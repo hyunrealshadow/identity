@@ -2,84 +2,72 @@
 
 ## Architecture and Domain Language
 
-- Identity is a self-hosted OAuth 2.0 authorization server and OpenID Connect provider. Preserve protocol behavior as well as account and instance-management behavior.
-- Use `CONTEXT.md` for domain terminology. Update it alongside changes to concepts, invariants, authorization semantics, or user-visible responsibilities. Check the executable implementation when older design documents disagree; do not restore superseded models from planning notes.
-- Reference documentation lives in `docs/`; start at the [documentation index](docs/README.md). When behaviour described there changes, update the affected page instead of adding another report.
-- Keep the Rust workspace boundaries: `src/domain` defines domain models, invariants, and repository ports; `src/application` coordinates use cases; `src/infrastructure` implements persistence and external services; `src/web` handles HTTP/GraphQL transport; `src/boot` and the root executable compose the application and its lifecycle.
-- Domain and application code must not depend on infrastructure or web implementations. Keep transport types and SeaORM entities out of domain contracts.
-- Organize backend and frontend code by functional module. Keep related behavior together rather than expanding a shared miscellaneous directory.
+- Identity is a self-hosted OAuth 2.0 authorization server and OpenID Connect provider. Preserve protocol behavior alongside account self-service and instance management.
+- Use `CONTEXT.md` for domain terminology and `docs/README.md` as the reference documentation index. Update affected pages when concepts, invariants, or user-visible behavior change; treat executable code as authoritative over older notes.
+- Keep Rust workspace boundaries strict: `src/domain` defines models, invariants, and repository ports; `src/application` coordinates use cases; `src/infrastructure` implements persistence and external services; `src/web` handles HTTP/GraphQL transport; `src/boot` and the root binary compose startup and lifecycle. Domain and application code must not depend on infrastructure, web, transport types, or SeaORM entities.
+- Organize backend and frontend code by functional module. Keep `src/application` top-level modules as directories (`Cargo.toml` and `mod.rs` only at top level; no single-file top-level modules).
+- Manage runtime settings as section-based `SettingSection`s registered through `SettingRegistrar::register` in `src/application/setting`. `src/infrastructure/settings` owns `SettingRegistry`, incremental `updated_at` sync with periodic full reconcile, and lock-free `Setting<T>` slots. Inject scoped `Setting<T>` handles (or grouped runtime structs) instead of a whole-bag settings source, keep `SettingsSnapshot` scoped to transactional management and tests, and keep `InstanceSettingRepository` generic over raw setting rows. Use `ReloadableCache<T>` and `SettingsRefresher` for reloadable runtime caches.
 
-## API Contracts and Authentication
+## API Contracts, Pagination, and Authentication
 
-- Use the single `/graphql` endpoint for account self-service and instance-management operations. Preserve the protocol and login-interaction endpoints needed by OAuth/OIDC and authentication flows; do not add parallel REST management APIs.
-- GraphQL has flat functional query fields and explicitly named mutations, composed from modules in `src/web/graphql/schema/modules`. Do not introduce `viewer` or `management` wrapper namespaces.
-- Use async-graphql input validators and guards for transport validation and admission checks. Application/domain checks and transactional repository checks remain authoritative for business invariants, ownership, and live authorization.
-- Declare each GraphQL operation's required scopes, principal restrictions, assurance, and freshness through the existing `@access` directive mechanism. Keep protected nested fields covered as well. Derive declarations and enforcement from the same policies.
-- Console and Login's account center share `packages/graphql-access` for operation-based preflight. Do not maintain independent frontend permission/freshness tables or infer requirements from operation names. Preflight improves interaction; it cannot prove target-dependent or live server conditions.
-- Only start reauthentication when current authentication fails the actual requirement. Use the existing session and identity hint where possible. Ordinary login omits `prompt`; explicit account switching uses `prompt=select_account`.
-- Treat MFA as an authentication-stage invariant: password is not an alternative once the flow enters MFA. Assurance and freshness are separate requirements.
-- Reauthentication uses a browser popup, not an embedded iframe. Validate callback origin, state, window, and subject; reject stale-session results. Preserve form drafts on cancellation, and do not automatically replay a mutation after successful authentication.
-- Keep issuer, Login, and Console public addresses independently configurable through existing settings. Keep the internal workload listener private and authenticated; do not expose workload credentials to browser code.
-- Use Relay connection semantics for pagination: `first` with `after`, `last` with `before`, stable ordering with a unique tie-breaker, and accurate page information in both directions.
+- Use the single `/graphql` endpoint for account self-service and instance management, with flat functional queries and explicitly named mutations in `src/web/graphql/schema/modules` (no `viewer` or `management` wrapper namespaces). Preserve OAuth/OIDC protocol and login-interaction endpoints; do not add parallel REST management APIs.
+- Use `async-graphql` validators and guards for transport validation and admission; keep application/domain and transactional repository checks authoritative for business invariants, ownership, and live authorization.
+- Declare required scopes, principal restrictions, assurance, and freshness through `@access` directives (including protected nested fields), derived from the same policies as enforcement. Console and Login share `packages/graphql-access` for preflight; do not maintain separate frontend permission/freshness tables.
+- Use Relay pagination (`first`/`after`, `last`/`before`, stable ordering with unique tie-breaker, accurate `pageInfo` in both directions) built on the unified model in `src/domain/pagination.rs` (`Page<T, C>`, `PageItem<T, C>`, `Cursor<K>`, `cursor_kind`, `VersionedPage<P, V>`) and `src/application/pagination` (`PreparedPage`, `paginate`, `paginate_versioned`). Do not add parallel page/edge types or per-module cursor codecs.
+- In GraphQL, declare and convert connections with `PagedConnection`, `TotalConnection`, `PageConnectionExt` (`into_connection`, `into_total_connection`, `into_edge_connection`), and `define_connection!` (`named`, `flat`, `simple_edge`) in `src/web/graphql/schema/connection.rs`. Keep `totalCount` lazy via look-ahead.
+- Start reauthentication only when current authentication fails the requirement, reusing the existing session and identity hint where possible. Omit `prompt` for ordinary login; use `prompt=select_account` for explicit account switching.
+- Treat MFA as an authentication-stage invariant (password is not an alternative once MFA starts); assurance and freshness are separate requirements.
+- Reauthentication uses a browser popup, never an embedded iframe. Validate callback origin, state, window, and subject; reject stale sessions, preserve form drafts on cancellation, and do not auto-replay mutations after reauthentication.
+- Keep issuer, Login, and Console public addresses independently configurable via settings. Keep the internal workload listener private and authenticated; never expose workload credentials to browser code.
 
 ## Authorization Model
 
-- A user is one identity for both ordinary access and instance administration. Administrative capability comes from effective permissions, not a separate account type or a privileged role name.
-- Users receive roles directly or through group membership. Groups receive permissions through roles. Preserve all effective permission sources when evaluating or displaying access.
-- Scope definitions belong directly to an API resource through `scope.resource_id`; protocol/identity scopes may have no resource. Client scope assignments and role permissions reference the same definitions. Do not reintroduce parallel resource-permission catalogs or redundant management-policy switches.
-- Client-credentials access represents the client itself. User access additionally depends on the user's live effective permissions. Enforce resource/audience, client-allowed scope, token scope, and applicable authentication requirements together; consent does not create permissions.
-- Use singular resource segments in scope codes, including `management.user`, `management.group`, `management.role`, and `management.permission`. Explicit `.*` selectors may occur at any hierarchy level and select registered descendants only; an exact code is not an implicit prefix grant.
-- Built-in groups, roles, and scopes have protected definitions identified by `built_in`. Do not authorize by display names or add role/group machine keys to recognize presets. Built-in group membership is managed separately from its immutable definition.
-- Custom roles may reference built-in scopes. Editing a role or group does not confer arbitrary delegation rights: enforce the actor's delegation ceiling and the explicit permission-delegation capability.
-- Preserve the last recoverable authorization administrator under concurrent changes. Recovery depends on actual access and credentials, not merely membership in a named preset.
-- `version` is a UUID used only for optimistic locking. Compare the submitted version and replace it on successful changes. Do not add revision counters, duplicate version fields, or use row-version equality as proof of authority.
-- Evaluate credential authority from live authorization, semantic dependency fingerprints, and permanent withdrawal facts. Display/profile edits must not invalidate grants; re-enabling an object or regranting access must not revive withdrawn credentials.
+- A user is one identity for both ordinary access and instance administration; administrative capability comes from live effective permissions, not an account type or role name.
+- Users receive roles directly or via group membership; groups receive permissions via roles. Preserve all effective permission sources when evaluating or displaying access.
+- Scope definitions belong to an API resource via `scope.resource_id` (protocol/identity scopes may have no resource); client scope assignments and role permissions reference the same definitions.
+- Client-credentials access represents the client itself; user access additionally depends on the user's live effective permissions. Enforce resource/audience, client-allowed scope, token scope, and authentication requirements together; consent does not create permissions.
+- Use singular resource segments in scope codes (`management.user`, `management.group`, `management.role`, `management.permission`). Explicit `.*` selectors match registered descendants only; exact codes never grant prefixes implicitly.
+- Protect built-in groups, roles, and scopes via `built_in`, never by display name or extra machine keys; manage built-in group membership separately from immutable definitions.
+- Custom roles may reference built-in scopes. Enforce the actor's delegation ceiling and explicit permission-delegation capability when editing roles or groups.
+- Preserve the last recoverable authorization administrator under concurrent changes based on actual access and credentials.
+- `version` is a UUID used solely for optimistic locking (compare submitted version and replace on change, never as proof of authority).
+- Evaluate credential authority from live authorization, semantic dependency fingerprints, and permanent withdrawal facts. Profile edits must not invalidate grants; re-enabling or regranting must not revive withdrawn credentials.
 
 ## Persistence, Migrations, and Audit
 
-- Follow `migration/AGENTS.md` for migration implementation and naming. Use one table per migration, action-based names, SeaORM/SeaQuery builders, and `DeriveIden` identifiers. Do not use raw SQL for changes those builders can express.
-- For undeployed features, put the final schema in the initial definitions and update existing seed code instead of preserving development-only compatibility steps. Preserve deployed migration identities and necessary upgrade paths.
-- Put business rules, authorization calculations, and audit writes in Rust, not database functions or triggers. Initialize preset data through `src/infrastructure/database/seed`; repeated seed execution must not restore revoked user grants.
-- Use foreign keys and appropriate dependent-row lifecycles to prevent dangling references, including OIDC configuration, credentials, platforms, and origins when a client is removed.
-- Persist semantic security audit records with their own stable `oid` in the same transaction as the business change. Audit failure must roll back the change. Preserve optimistic locks, live authorization, and recovery protections without requiring a manually entered reason or adding an approval workflow.
+- Follow `migration/AGENTS.md` for migrations (one table per migration, action-based names, SeaORM/SeaQuery builders, `DeriveIden`; avoid raw SQL where builders suffice).
+- For undeployed features, put the final schema in initial migrations and update seed code rather than adding dev-only upgrade steps; preserve deployed migration identities and upgrade paths.
+- Keep business rules, authorization calculations, and audit writes in Rust, not database functions or triggers. Seed preset data via `src/infrastructure/database/seed` idempotently without restoring revoked user grants.
+- Use foreign keys and dependent-row lifecycles to prevent dangling references.
+- Persist semantic security audit records with a stable `oid` in the same transaction as the business change; audit failure must roll back the change.
 
 ## Frontend and Presentation
 
-- `apps/login` owns sign-in, consent, installation, and account self-service. `apps/console` is a static instance-management frontend; it links to the account center from the top-right menu rather than reimplementing personal account management.
-- Use TanStack file/folder routes and functional module folders. Route files compose module behavior; avoid mixing every page, query, and component into one large directory.
-- Both frontends use shadcn components (Base UI, preset `bIkeymG`) shared from `packages/ui` through `@identity/ui/components/*` and `@identity/ui/globals.css`; add new ones with the shadcn CLI from `apps/login` so they land in `packages/ui`. Console follows Login's base theme and global radius tokens; do not add arbitrary per-page card radii or unnecessary card wrappers around tables.
-- Login's sign-in flow (identifier, password, OTP, recovery code, consent, device, sign-out, appearance) must work without JavaScript, except passkeys. The installer may rely on JavaScript. Keep native `<form method="post">` and native inputs as the source of submitted values; JavaScript only enhances them.
-- Interactive controls show a pointer cursor; the shared `globals.css` covers buttons and ARIA-role widgets, and shared shadcn items use `cursor-pointer` instead of `cursor-default`.
-- Reuse the date field and base table in `packages/ui`. Application adapters provide the account locale, time zone, and translated labels; shared styles consume global theme and radius tokens. Keep row actions and authorization behavior in their functional modules.
-- Present table row operations through the shared action dropdown. Functional modules still own action visibility, admission checks, navigation, and confirmation dialogs; keep dialog state mounted outside the menu so dismissing it cannot discard confirmation or form state.
-- Dashboard content should be real, authorized instance aggregates. Missing permission or unavailable data must not become zero. Do not make authentication diagnostics, scopes, request/trace IDs, or deployment metadata the main dashboard content.
-- Keep account summaries and two-letter avatar fallbacks consistent across applications. Offer explicit account switching through the existing account menu flow.
-- Use layout-matched skeletons for page and tab loading so navigation does not replace content with a differently sized spinner panel. Keep empty states concise; do not add filler labels for unavailable values.
-- Refresh an existing table with skeletons in its data rows only. Keep the header, tools, counts, and pagination mounted, preserve column widths and body height, and disable duplicate refreshes and page navigation until the request finishes.
+- `apps/login` owns sign-in, consent, installation, and account self-service; `apps/console` is a static instance-management frontend that links to the account center rather than reimplementing personal account management.
+- Use TanStack file/folder routes and functional module folders so route files compose module behavior.
+- Share shadcn components (Base UI, preset `bIkeymG`) from `packages/ui` (`@identity/ui/components/*`, `@identity/ui/globals.css`); add new components with the shadcn CLI from `apps/login` so they land in `packages/ui`. Follow global theme and radius tokens.
+- Login's sign-in flow (identifier, password, OTP, recovery code, consent, device, sign-out, appearance) must work without JavaScript, except passkeys (the installer may use JS). Keep native `<form method="post">` and native inputs as the submission source.
+- Reuse shared `packages/ui` date field, base table, and action dropdown with application locale/time-zone adapters; keep row actions, authorization checks, and confirmation dialogs in functional modules with dialog state mounted outside dropdown menus.
+- Use layout-matched skeletons for page/tab loading and row-only skeletons when refreshing tables (keeping headers, controls, counts, and pagination mounted and disabling duplicate requests until completion). Keep empty states concise without placeholder filler labels.
 
 ## Localization, Errors, and Observability
 
-- Localize every new page, control, validation message, empty/loading state, and user-visible backend error in the supported English and Simplified Chinese catalogs. Do not return raw internal errors or untranslated library validation text.
-- Keep localized object fields consistent: `names` and `descriptions` are locale-to-text maps in persistence. Keep `name` and `description` as independent default text: the default name is required, translations are optional, and translation edits never overwrite defaults. Editable fields show separate default and translation inputs. Use the existing API conversion and language-selection editor. The viewing frontend chooses language and fallback; do not add `default_locale` to role, group, or permission definitions.
-- Follow the authenticated user's locale, theme, and time-zone preferences in both applications. With no explicit preference, language follows the browser and time zone follows the system. Apply time zone to timestamps and calendar-day filters/aggregates, without shifting date-only values or elapsed durations.
-- Keep Chinese explanatory Console copy concise and omit trailing full stops. Use ` - ` as the title separator rather than a centered dot.
-- Extend the typed application error catalogs and existing localized transport mapping. Preserve structured field errors and real request/trace correlation; never fabricate backend identifiers for frontend preflight failures.
-- Add meaningful spans and structured diagnostics through the existing tracing/observability infrastructure. Keep credentials, tokens, passwords, MFA secrets, and sensitive request bodies out of logs and traces. Correlation IDs belong in diagnostics and error details, not permanent page furniture.
+- Localize all pages, controls, validation messages, empty/loading states, and user-visible backend errors in English and Simplified Chinese; never surface raw internal or library errors.
+- Keep `name`/`description` as independent defaults (default `name` required) and `names`/`descriptions` as optional locale-to-text maps; never add `default_locale` to role, group, or permission definitions.
+- Follow the authenticated user's locale, theme, and time-zone preferences (falling back to browser language and system time zone). Apply time zone to timestamps and calendar-day filters/aggregates without shifting date-only values or durations.
+- Keep Chinese explanatory Console copy concise without trailing full stops, and use ` - ` as the title separator.
+- Extend typed application error catalogs and localized transport mapping; preserve structured field errors and real request/trace correlation without fabricating backend IDs for frontend preflight failures.
+- Add structured spans and diagnostics through the existing observability stack; keep credentials, tokens, passwords, MFA secrets, and sensitive payloads out of logs and traces.
 
 ## Testing Boundaries
 
-- Keep only unit tests in `src/`.
-- Place all integration tests in the repository-root `tests/` directory.
-- Using a mock repository does not make a test an integration test. A test that isolates an application service or another component with fake/mock dependencies and verifies its own logic is still a unit test.
-- Classify tests by the behavior and component boundary they exercise, not by the presence of mocks or a particular test utility.
-- Real composed request flows and actual database, network, filesystem, or telemetry-export interactions belong in root `tests/`. Follow `tests/README.md` for suite entry points and isolated database setup; do not mount integration tests back into `src/` through path attributes.
-- Prefer tests of observable behavior, failure recovery, concurrency, and security boundaries. Avoid tests that merely restate constants, count catalog entries, exercise trivial getters, compare generated strings to themselves, or mirror implementation details. Do not test migration SQL text or naming snapshots.
-- Run checks appropriate to the changed boundary. Mock-based unit tests do not establish protocol or database correctness; use real runtime verification for authorization, withdrawal, audit rollback, and recovery changes, and report any unverified behavior explicitly.
+- Put unit tests in `src/` and integration tests in repository-root `tests/` (following `tests/README.md`; never mount `tests/` back into `src/` via `#[path]`). Classify by the boundary exercised, not by mocks: tests isolating a service with mock/fake dependencies are unit tests, while composed request flows and real database, network, filesystem, or telemetry interactions belong in `tests/`.
+- Test observable behavior, failure recovery, concurrency, and security boundaries. Avoid tests that restate constants, count catalog entries, test trivial getters, or snapshot migration SQL text.
+- Run verification matching the changed boundary. Mock-based unit tests do not establish protocol or database correctness; report any unverified runtime behavior explicitly.
 
 ## Contracts, Validation, and Working Data
 
-- Executable schema and typed backend catalogs are the source of exported contracts. Regenerate affected artifacts with `pnpm graphql:schema`, `pnpm errors:catalog`, or `pnpm scopes:catalog`; regenerate Console operation types with `pnpm graphql:codegen` when needed. Do not hand-edit generated SDL, access metadata, or client types.
-- Use the matching `pnpm graphql:check`, `pnpm errors:check`, and `pnpm scopes:check` commands for affected contracts. Common checks include `cargo fmt --all -- --check`, `cargo test --workspace --lib`, `pnpm typecheck:console`, and the affected application's test/build scripts. See `tests/README.md` for integration commands.
-- The user's test database means the database configured in the root `.env`. Read the configuration without exposing credentials, and do not substitute another database for it. Keep verification data isolated and clean it up, and do not reset existing data without authorization.
-- Keep private implementation plans, black-box reports, credentials, and local verification artifacts out of commits. Do not introduce reference identity-provider product names into committed source, comments, or documentation; private planning notes may retain reference links.
-- Keep changes scoped to the requested work and preserve unrelated workspace edits. Update domain language, API contracts, seed, localization, tracing, and relevant verification together when a functional change affects them.
+- Treat executable schema and backend catalogs as the source of truth; regenerate with `pnpm graphql:schema`, `pnpm errors:catalog`, `pnpm scopes:catalog`, and `pnpm graphql:codegen`, and verify with the matching `pnpm *:check` scripts. Never hand-edit generated SDL, access metadata, or client types.
+- Run affected checks such as `cargo fmt --all -- --check`, `cargo test --workspace --lib`, `pnpm typecheck:console`, and the relevant integration suites in `tests/README.md`.
+- The user's test database is the one configured in root `.env`. Read it without exposing credentials, keep test data isolated and cleaned up, and never substitute or reset it without authorization.
+- Keep private plans, black-box reports, credentials, and local verification artifacts out of commits, and never introduce reference identity-provider product names into committed files.
