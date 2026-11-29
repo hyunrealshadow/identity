@@ -2553,6 +2553,7 @@ name = "identity-application"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arc-swap",
  "async-trait",
  "base64 0.23.1",
  "chrono",
@@ -2623,6 +2624,7 @@ dependencies = [
  "apalis",
  "apalis-cron",
  "apalis-postgres",
+ "arc-swap",
  "argon2",
  "async-trait",
  "base64 0.23.1",

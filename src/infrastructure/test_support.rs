@@ -3,10 +3,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use chrono::Utc;
-use identity_application::setting::{
-    DeviceAuthorizationSettings, DomainSetting, LoginDomainSetting, PasswordHashSetting,
-    SettingDefinition,
-};
+use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use sea_orm::{DatabaseBackend, MockDatabase, Value};
 use serde_json::to_value;
 use uuid::Uuid;
@@ -41,8 +38,8 @@ async fn test_app_state_with_environment_and_cors_origin(
     let password_setting = setting::Model {
         id: 1,
         oid: Uuid::new_v4(),
-        key: PasswordHashSetting::KEY.to_string(),
-        value: to_value(PasswordHashSetting::default_value()).unwrap(),
+        key: "auth.password.hash_options".to_owned(),
+        value: to_value(PasswordSettings::default().hash_options).unwrap(),
         created_at: Utc::now().into(),
         updated_at: None,
     };
@@ -57,7 +54,7 @@ async fn test_app_state_with_environment_and_cors_origin(
     let domain_setting = setting::Model {
         id: 3,
         oid: Uuid::new_v4(),
-        key: DomainSetting::KEY.to_string(),
+        key: "app.domain".to_owned(),
         value: to_value("identity.example.com").unwrap(),
         created_at: Utc::now().into(),
         updated_at: None,
@@ -89,8 +86,8 @@ async fn test_app_state_with_environment_and_cors_origin(
     let login_domain_setting = setting::Model {
         id: 12,
         oid: Uuid::new_v4(),
-        key: LoginDomainSetting::KEY.to_string(),
-        value: to_value(LoginDomainSetting::default_value()).unwrap(),
+        key: "app.login_domain".to_owned(),
+        value: to_value(Option::<String>::None).unwrap(),
         created_at: Utc::now().into(),
         updated_at: None,
     };

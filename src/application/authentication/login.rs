@@ -8,10 +8,7 @@ use crate::{
     authentication::{password::PasswordHasher, totp::TotpVerifier},
     error::{AppError, codes::auth},
     observability::{EventSink, NoopEventSink},
-    setting::{
-        IdentifierEnumerationAllowedSetting, LockoutDurationMinutesSetting,
-        MaxFailedAttemptsSetting, SettingsSource,
-    },
+    setting::{EmailRuntimeSettings, PasswordSettings, SessionSettings, Setting, SignInSettings},
     user::{
         UserOid,
         model::{CredentialType, User},
@@ -115,6 +112,14 @@ pub enum ChallengeOutcome {
     PasswordChangeRequired { login: Login },
 }
 
+#[derive(Clone, Default)]
+pub struct LoginSettings {
+    pub password: Setting<PasswordSettings>,
+    pub sign_in: Setting<SignInSettings>,
+    pub session: Setting<SessionSettings>,
+    pub email: EmailRuntimeSettings,
+}
+
 // ─── LoginService ────────────────────────────────────────────────────────────
 
 pub struct LoginService {
@@ -124,7 +129,7 @@ pub struct LoginService {
     login_repo: Arc<dyn LoginRepository>,
     password_hasher: Arc<dyn PasswordHasher>,
     totp_verifier: Arc<dyn TotpVerifier>,
-    settings: Arc<dyn SettingsSource>,
+    settings: LoginSettings,
     events: Arc<dyn EventSink>,
     passkeys: Option<Arc<PasskeyService>>,
     mfa_enrollment: Option<LoginMfaEnrollmentDependencies>,
@@ -147,7 +152,7 @@ impl LoginService {
         login_repo: Arc<dyn LoginRepository>,
         password_hasher: Arc<dyn PasswordHasher>,
         totp_verifier: Arc<dyn TotpVerifier>,
-        settings: Arc<dyn SettingsSource>,
+        settings: LoginSettings,
     ) -> Self {
         Self {
             user_repo,
@@ -348,8 +353,9 @@ impl LoginService {
 
         if !self
             .settings
-            .snapshot()
-            .get::<IdentifierEnumerationAllowedSetting>()
+            .sign_in
+            .current()
+            .identifier_enumeration_allowed
         {
             return self.identify_concealed(login_oid, identifier).await;
         }
@@ -543,17 +549,14 @@ fn combine_amr(login: &Login, additional: &[&str], expect_first_factor: bool) ->
 
 impl LoginService {
     pub(super) fn max_failed_attempts(&self) -> i32 {
-        let max_attempts = self.settings.snapshot().get::<MaxFailedAttemptsSetting>();
+        let max_attempts = self.settings.sign_in.current().max_failed_attempts;
         i32::try_from(max_attempts)
             .unwrap_or(MAX_FAILED_ATTEMPTS)
             .max(1)
     }
 
     pub(super) fn failed_attempt_lock_until(&self) -> DateTime<Utc> {
-        let minutes = self
-            .settings
-            .snapshot()
-            .get::<LockoutDurationMinutesSetting>();
+        let minutes = self.settings.sign_in.current().lockout_duration_minutes;
         let lock_duration = Duration::try_minutes(i64::from(minutes)).unwrap_or_else(|| {
             Duration::from_std(LOCK_DURATION).unwrap_or_else(|_| Duration::seconds(900))
         });

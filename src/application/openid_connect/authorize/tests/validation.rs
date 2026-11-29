@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::{
     openid_connect::tests::fixtures::client::ConfiguredClientRepository,
-    setting::{OpenIdConnectSettings, SettingsSnapshot},
+    setting::{AppSettings, InstallationSettings, OpenIdConnectSettings, Setting},
 };
 
 use super::fixtures::*;
@@ -561,22 +561,24 @@ async fn global_oauth_version_applies_unless_client_explicitly_overrides_it() {
             Arc::new(empty_cred_repo()),
             Arc::new(mock_login_repo()),
         );
-        service.provider_service = Arc::new(OpenIdProviderService::new(Arc::new(
-            SettingsSnapshot::default()
-                .with_section(&AppSettings {
+        service.provider_service = Arc::new(OpenIdProviderService::new(
+            crate::openid_connect::provider::OpenIdProviderSettings {
+                app: Setting::fixed(AppSettings {
                     console_domain: None,
                     domain: Some("https://identity.example.com".to_owned()),
                     ..Default::default()
-                })
-                .with_section(&InstallationSettings {
+                }),
+                installation: Setting::fixed(InstallationSettings {
                     initialized: true,
                     ..Default::default()
-                })
-                .with_section(&OpenIdConnectSettings {
+                }),
+                oidc: Setting::fixed(OpenIdConnectSettings {
                     oauth_version: global,
                     ..Default::default()
                 }),
-        )));
+                ..Default::default()
+            },
+        ));
         let mut request = params("openid profile");
         request.code_challenge = None;
         request.code_challenge_method = None;

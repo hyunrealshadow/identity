@@ -15,8 +15,8 @@ use uuid::Uuid;
 use validator::ValidateEmail;
 
 use super::{
-    EmailDeliverySettings, EmailPolicySettings, EmailSecret, EmailTemplatesSetting, SettingChanges,
-    SmtpAuthentication, SmtpSecurity, Xoauth2Grant, Xoauth2Settings,
+    EmailDeliverySettings, EmailPolicySettings, EmailSecret, EmailTemplatesSettings,
+    SettingChanges, SmtpAuthentication, SmtpSecurity, Xoauth2Grant, Xoauth2Settings,
     management::{
         InstanceSettingSection, InstanceSettingService, InstanceSettingsState,
         InstanceSettingsView, SettingRange, map_repository_error, validate_client_mutation_id,
@@ -714,7 +714,7 @@ impl InstanceSettingService {
                     Some(template) => templates.insert(kind, template),
                     None => templates.remove(&kind),
                 };
-                Ok(SettingChanges::default().set::<EmailTemplatesSetting>(&templates)?)
+                Ok(SettingChanges::default().set_section(&EmailTemplatesSettings(templates))?)
             };
             self.write(
                 authority,
@@ -769,7 +769,12 @@ impl InstanceSettingService {
             if !recipient.validate_email() {
                 return Err(invalid(instance::error::InvalidEmailAddress, "recipient"));
             }
-            let state = self.repository.load().await.map_err(map_repository_error)?;
+            let snapshot = self
+                .repository
+                .load_snapshot()
+                .await
+                .map_err(map_repository_error)?;
+            let state = InstanceSettingsState::from(&snapshot);
             if !state.email_delivery.is_configured() {
                 return Err(instance::error::EmailDeliveryNotConfigured.into());
             }

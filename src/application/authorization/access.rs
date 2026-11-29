@@ -18,12 +18,12 @@ use identity_domain::{
 };
 
 use super::policy::{
-    CurrentManagementAuthority, DEFAULT_RECENT_AAL2_TTL, ManagementAuthorizationRequest,
-    ManagementTarget, ManagementTargetKind, evaluate_management_authority,
+    CurrentManagementAuthority, ManagementAuthorizationRequest, ManagementTarget,
+    ManagementTargetKind, evaluate_management_authority,
 };
 use crate::{
     error::{AppError, codes::common},
-    setting::{SessionSettings, SettingsSource},
+    setting::{SessionSettings, Setting},
 };
 
 /// Who holds the access token: a signed-in user, or a client acting for itself.
@@ -53,7 +53,7 @@ pub struct EffectiveManagementPermissions {
 pub struct ManagementAccessService {
     authority: Arc<dyn ManagementAuthorityRepository>,
     resources: Arc<dyn OAuthResourceRepository>,
-    settings: Option<Arc<dyn SettingsSource>>,
+    session: Setting<SessionSettings>,
 }
 
 impl ManagementAccessService {
@@ -64,25 +64,17 @@ impl ManagementAccessService {
         Self {
             authority,
             resources,
-            settings: None,
+            session: Setting::default(),
         }
     }
 
-    pub fn with_settings(mut self, settings: Arc<dyn SettingsSource>) -> Self {
-        self.settings = Some(settings);
+    pub fn with_session_settings(mut self, session: Setting<SessionSettings>) -> Self {
+        self.session = session;
         self
     }
 
     fn recent_aal2_ttl(&self) -> std::time::Duration {
-        self.settings
-            .as_ref()
-            .map(|settings| {
-                settings
-                    .snapshot()
-                    .section::<SessionSettings>()
-                    .recent_authentication_lifetime()
-            })
-            .unwrap_or(DEFAULT_RECENT_AAL2_TTL)
+        self.session.current().recent_authentication_lifetime()
     }
 
     /// Live authority of `principal`; `None` when it no longer exists.

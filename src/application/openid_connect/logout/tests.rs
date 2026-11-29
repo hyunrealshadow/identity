@@ -37,12 +37,12 @@ use crate::{
     },
     observability::{BusinessEvent, EventSink},
     openid_connect::{
-        provider::{OpenIdProviderService, SigningAlgorithmDetector},
+        provider::{OpenIdProviderService, OpenIdProviderSettings, SigningAlgorithmDetector},
         tests::fixtures::mocks::{
             MockKeyJwkRepository, MockKeyRepository, session::MockSessionRepository,
         },
     },
-    setting::{AppSettings, InstallationSettings, SettingsSnapshot, SettingsSource},
+    setting::{AppSettings, InstallationSettings, Setting},
 };
 
 struct NoopBackChannelLogoutSender;
@@ -98,14 +98,6 @@ struct SigningMaterial {
 }
 
 struct TestSigningAlgorithmDetector;
-
-struct TestInstallationSetting(Arc<SettingsSnapshot>);
-
-impl SettingsSource for TestInstallationSetting {
-    fn snapshot(&self) -> Arc<SettingsSnapshot> {
-        Arc::clone(&self.0)
-    }
-}
 
 #[async_trait]
 impl OpenIdConnectClientRepository for FakeClientRepository {
@@ -330,22 +322,20 @@ fn service_with_clients_and_signing(
         client_repo: Arc::new(FakeClientRepository {
             clients: client_map,
         }),
-        provider_service: Arc::new(OpenIdProviderService::new(Arc::new(
-            TestInstallationSetting(Arc::new(
-                SettingsSnapshot::default()
-                    .with_section(&AppSettings {
-                        console_domain: None,
-                        domain: Some("https://identity.example.com".to_owned()),
-                        login_domain: None,
-                        login_client_id: None,
-                        console_client_id: None,
-                    })
-                    .with_section(&InstallationSettings {
-                        initialized: true,
-                        initialized_at: None,
-                    }),
-            )),
-        ))),
+        provider_service: Arc::new(OpenIdProviderService::new(OpenIdProviderSettings {
+            app: Setting::fixed(AppSettings {
+                console_domain: None,
+                domain: Some("https://identity.example.com".to_owned()),
+                login_domain: None,
+                login_client_id: None,
+                console_client_id: None,
+            }),
+            installation: Setting::fixed(InstallationSettings {
+                initialized: true,
+                initialized_at: None,
+            }),
+            ..Default::default()
+        })),
         key_repo: Arc::new(key_repo),
         key_jwk_repo: Arc::new(jwk_repo),
         signing_algorithm_detector: Arc::new(TestSigningAlgorithmDetector),

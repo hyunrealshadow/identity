@@ -25,7 +25,6 @@ use crate::{
             AppError,
             codes::{authorize_http, common},
         },
-        setting::{AppSettings, SessionSettings},
     },
     controllers::response::redirect_to_response,
     domain::auth::model::{ActiveSession, SessionOid},
@@ -184,9 +183,8 @@ pub async fn parse_session_cookie(ctx: &AppState, headers: &HeaderMap) -> Vec<Se
 ///
 pub fn session_cookie_max_age_secs(ctx: &AppState) -> u64 {
     ctx.services()
-        .settings()
-        .snapshot()
-        .section::<SessionSettings>()
+        .session_settings()
+        .current()
         .session_lifetime()
         .as_secs()
 }
@@ -558,12 +556,7 @@ fn interaction_redirect(
     login_id: &str,
     ui_locales: Option<&str>,
 ) -> Result<Response, AppError> {
-    let login_domain = ctx
-        .services()
-        .settings()
-        .snapshot()
-        .section::<AppSettings>()
-        .login_domain;
+    let login_domain = ctx.services().app_settings().current().login_domain.clone();
     let login_domain = login_domain
         .as_deref()
         .map(str::trim)

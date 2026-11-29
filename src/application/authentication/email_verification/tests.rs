@@ -26,7 +26,7 @@ use crate::{
         RenderedEmail,
     },
     error::{code::AppErrorCode, codes::account::AccountErrorCode},
-    setting::{AppSettings, EmailDeliverySettings, SettingsSnapshot},
+    setting::{AppSettings, EmailDeliverySettings, EmailRuntimeSettings, Setting},
 };
 
 const LOGIN_DOMAIN: &str = "https://login.example.com";
@@ -221,20 +221,21 @@ impl EmailTemplateRenderer for ContextRenderer {
     }
 }
 
-fn settings(delivery: bool) -> Arc<SettingsSnapshot> {
-    let mut snapshot = SettingsSnapshot::default().with_section(&AppSettings {
+fn email_settings(delivery: bool) -> (Setting<AppSettings>, EmailRuntimeSettings) {
+    let app = Setting::fixed(AppSettings {
         login_domain: Some(LOGIN_DOMAIN.to_owned()),
         ..AppSettings::default()
     });
+    let mut email = EmailRuntimeSettings::default();
     if delivery {
-        snapshot = snapshot.with_section(&EmailDeliverySettings {
+        email.delivery = Setting::fixed(EmailDeliverySettings {
             enabled: true,
             host: "smtp.example.com".to_owned(),
             sender_address: "identity@example.com".to_owned(),
             ..EmailDeliverySettings::default()
         });
     }
-    Arc::new(snapshot)
+    (app, email)
 }
 
 struct Fixture {
@@ -254,11 +255,13 @@ fn fixture_with(account: User, delivery: bool) -> Fixture {
         .insert(account.oid, account.clone());
     let verifications = Arc::new(MemoryVerifications::default());
     let sender = Arc::clone(&verifications.queued);
+    let (app, email) = email_settings(delivery);
     let service =
         AccountService::new(users.clone()).with_email_verification(EmailVerificationDependencies {
             repository: verifications.clone(),
             renderer: Arc::new(ContextRenderer),
-            settings: settings(delivery),
+            app,
+            email,
         });
     Fixture {
         service,

@@ -36,6 +36,7 @@ use crate::{
             OpenIdConnectCredentialData, OpenIdConnectCredentialType, TokenEndpointAuthMethod,
         },
     },
+    openid_connect::provider::OpenIdProviderSettings,
     openid_connect::{
         client_authentication::{ClientAuthenticator, ClientAuthenticatorDependencies},
         device::{
@@ -50,60 +51,28 @@ use crate::{
         },
     },
     setting::{
-        AppSettings, DeviceAuthorizationSettings, InstallationSettings, LoginDomainSetting,
-        OpenIdConnectSettings, SettingsSnapshot, SettingsSource,
+        AppSettings, DeviceAuthorizationSettings, InstallationSettings, OpenIdConnectSettings,
+        Setting,
     },
 };
 
 const CLIENT_ID: Uuid = Uuid::nil();
 
-struct StaticInstallationProvider {
-    value: Arc<SettingsSnapshot>,
-}
-
-impl SettingsSource for StaticInstallationProvider {
-    fn snapshot(&self) -> Arc<SettingsSnapshot> {
-        Arc::clone(&self.value)
-    }
-}
-
-struct StaticDeviceAuthorizationProvider {
-    value: Arc<DeviceAuthorizationSettings>,
-    login_domain: Option<String>,
-}
-
-impl SettingsSource for StaticDeviceAuthorizationProvider {
-    fn snapshot(&self) -> Arc<SettingsSnapshot> {
-        Arc::new(
-            SettingsSnapshot::default()
-                .with_section(&OpenIdConnectSettings {
-                    device_authorization: (*self.value).clone(),
-                    ..OpenIdConnectSettings::default()
-                })
-                .with::<LoginDomainSetting>(self.login_domain.clone()),
-        )
-    }
-}
-
 fn provider_service() -> Arc<OpenIdProviderService> {
-    Arc::new(OpenIdProviderService::new(Arc::new(
-        StaticInstallationProvider {
-            value: Arc::new(
-                SettingsSnapshot::default()
-                    .with_section(&AppSettings {
-                        console_domain: None,
-                        domain: Some("https://identity.example.com".to_owned()),
-                        login_domain: None,
-                        login_client_id: None,
-                        console_client_id: None,
-                    })
-                    .with_section(&InstallationSettings {
-                        initialized: true,
-                        initialized_at: Some(Utc::now()),
-                    }),
-            ),
-        },
-    )))
+    Arc::new(OpenIdProviderService::new(OpenIdProviderSettings {
+        app: Setting::fixed(AppSettings {
+            console_domain: None,
+            domain: Some("https://identity.example.com".to_owned()),
+            login_domain: None,
+            login_client_id: None,
+            console_client_id: None,
+        }),
+        installation: Setting::fixed(InstallationSettings {
+            initialized: true,
+            initialized_at: Some(Utc::now()),
+        }),
+        ..Default::default()
+    }))
 }
 
 struct DeviceClientRepository {
@@ -219,9 +188,13 @@ fn build_service_with_credential(
         client_repo,
         device_repo,
         provider_service: provider_service(),
-        settings: Arc::new(StaticDeviceAuthorizationProvider {
-            value: Arc::new(settings),
+        app: Setting::fixed(AppSettings {
             login_domain: login_domain.map(str::to_owned),
+            ..AppSettings::default()
+        }),
+        oidc: Setting::fixed(OpenIdConnectSettings {
+            device_authorization: settings,
+            ..OpenIdConnectSettings::default()
         }),
     })
 }

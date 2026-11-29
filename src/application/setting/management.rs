@@ -11,7 +11,7 @@
 //! The repository re-checks live authority, compares the version and appends
 //! the semantic audit record inside the write transaction.
 
-use identity_domain::audit::AuditAction;
+use identity_domain::audit::{AuditAction, AuditChanges, AuditField, AuditRecord};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -22,13 +22,13 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::{
-    AppSettings, BreachedPasswordCheckEnabledSetting, EmailDeliverySettings, EmailPolicySettings,
-    EmailSignInEnabledSetting, IdentifierEnumerationAllowedSetting, InstallationSettings,
-    LockoutDurationMinutesSetting, MaxFailedAttemptsSetting, OpenIdConnectSettings,
-    PasswordHashSetting, PasswordHistoryCountSetting, PasswordMaxAgeDaysSetting,
-    PasswordMinLengthSetting, PasswordResetEnabledSetting, RegistrationEnabledSetting,
-    SessionSettings, SettingChanges,
-    email::{EmailManagementDependencies, EmailSettingsView},
+    AppSettings, EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSettings,
+    InstallationSettings, OpenIdConnectSettings, PasswordSettings, SessionSettings, SettingChanges,
+    SettingsSnapshot, SignInSettings,
+    email::{
+        EmailManagementDependencies, EmailSettingsView, email_delivery_audit_values,
+        email_delivery_secrets_changed, email_template_audit_values,
+    },
     runtime::RefreshableSetting,
 };
 use crate::{
@@ -157,6 +157,61 @@ impl InstanceSettingSection {
             Self::EmailTemplate(kind) => content_version(self, &state.email_templates.get(&kind)),
         }
     }
+
+    /// Builds the semantic audit record comparing `before` and `after` for this
+    /// section, redacting delivery secrets and hashing email template bodies.
+    #[must_use]
+    pub fn audit_record(
+        self,
+        before: &InstanceSettingsState,
+        after: &InstanceSettingsState,
+    ) -> AuditRecord {
+        let mut audited = AuditChanges::new();
+        match self {
+            Self::Protocol => {
+                audited.diff(
+                    AuditField::Settings,
+                    &before.openid_connect,
+                    &after.openid_connect,
+                );
+            }
+            Self::Authentication => {
+                audited.diff(
+                    AuditField::Settings,
+                    &before.authentication_values(),
+                    &after.authentication_values(),
+                );
+            }
+            Self::Session => {
+                audited.diff(AuditField::Settings, &before.session, &after.session);
+            }
+            Self::Email => {
+                audited.diff(
+                    AuditField::Settings,
+                    &email_delivery_audit_values(&before.email_delivery),
+                    &email_delivery_audit_values(&after.email_delivery),
+                );
+                if email_delivery_secrets_changed(&before.email_delivery, &after.email_delivery) {
+                    audited.secret(AuditField::Password);
+                }
+            }
+            Self::EmailPolicy => {
+                audited.diff(
+                    AuditField::Settings,
+                    &before.email_policy,
+                    &after.email_policy,
+                );
+            }
+            Self::EmailTemplate(kind) => {
+                audited.diff(
+                    AuditField::Settings,
+                    &email_template_audit_values(before.email_templates.get(&kind)),
+                    &email_template_audit_values(after.email_templates.get(&kind)),
+                );
+            }
+        }
+        AuditRecord::success(self.audit_action(), self.audit_target_oid()).changes(audited)
+    }
 }
 
 /// A UUID determined by the section's stored values: identical values give the
@@ -173,17 +228,8 @@ pub struct InstanceSettingsState {
     pub installation: InstallationSettings,
     pub openid_connect: OpenIdConnectSettings,
     pub session: SessionSettings,
-    pub password_hash: HashOptions,
-    pub breached_password_check_enabled: bool,
-    pub identifier_enumeration_allowed: bool,
-    pub email_sign_in_enabled: bool,
-    pub password_reset_enabled: bool,
-    pub registration_enabled: bool,
-    pub password_max_age_days: u32,
-    pub password_history_count: u32,
-    pub password_min_length: u32,
-    pub max_failed_attempts: u32,
-    pub lockout_duration_minutes: u32,
+    pub password: PasswordSettings,
+    pub sign_in: SignInSettings,
     pub email_delivery: EmailDeliverySettings,
     pub email_policy: EmailPolicySettings,
     pub email_templates: EmailTemplates,
@@ -209,17 +255,33 @@ impl InstanceSettingsState {
     #[must_use]
     pub fn authentication_values(&self) -> AuthenticationSectionValues<'_> {
         AuthenticationSectionValues {
-            password_hash: &self.password_hash,
-            breached_password_check_enabled: self.breached_password_check_enabled,
-            identifier_enumeration_allowed: self.identifier_enumeration_allowed,
-            email_sign_in_enabled: self.email_sign_in_enabled,
-            password_reset_enabled: self.password_reset_enabled,
-            registration_enabled: self.registration_enabled,
-            password_max_age_days: self.password_max_age_days,
-            password_history_count: self.password_history_count,
-            password_min_length: self.password_min_length,
-            max_failed_attempts: self.max_failed_attempts,
-            lockout_duration_minutes: self.lockout_duration_minutes,
+            password_hash: &self.password.hash_options,
+            breached_password_check_enabled: self.password.breached_check_enabled,
+            identifier_enumeration_allowed: self.sign_in.identifier_enumeration_allowed,
+            email_sign_in_enabled: self.sign_in.email_sign_in_enabled,
+            password_reset_enabled: self.sign_in.password_reset_enabled,
+            registration_enabled: self.sign_in.registration_enabled,
+            password_max_age_days: self.password.max_age_days,
+            password_history_count: self.password.history_count,
+            password_min_length: self.password.min_length,
+            max_failed_attempts: self.sign_in.max_failed_attempts,
+            lockout_duration_minutes: self.sign_in.lockout_duration_minutes,
+        }
+    }
+}
+
+impl From<&SettingsSnapshot> for InstanceSettingsState {
+    fn from(snapshot: &SettingsSnapshot) -> Self {
+        Self {
+            app: snapshot.section::<AppSettings>(),
+            installation: snapshot.section::<InstallationSettings>(),
+            openid_connect: snapshot.section::<OpenIdConnectSettings>(),
+            session: snapshot.section::<SessionSettings>(),
+            password: snapshot.section::<PasswordSettings>(),
+            sign_in: snapshot.section::<SignInSettings>(),
+            email_delivery: snapshot.section::<EmailDeliverySettings>(),
+            email_policy: snapshot.section::<EmailPolicySettings>(),
+            email_templates: snapshot.section::<EmailTemplatesSettings>().0,
         }
     }
 }
@@ -291,7 +353,7 @@ pub struct InstanceSettingsView {
 impl From<&InstanceSettingsState> for InstanceSettingsView {
     fn from(state: &InstanceSettingsState) -> Self {
         let oidc = &state.openid_connect;
-        let HashOptions::Argon2(argon2) = &state.password_hash;
+        let HashOptions::Argon2(argon2) = &state.password.hash_options;
         Self {
             general: GeneralSettingsView {
                 issuer: state.app.domain.clone(),
@@ -323,16 +385,16 @@ impl From<&InstanceSettingsState> for InstanceSettingsView {
                 version: InstanceSettingSection::Protocol.version(state),
             },
             authentication: AuthenticationSettingsView {
-                breached_password_check_enabled: state.breached_password_check_enabled,
-                identifier_enumeration_allowed: state.identifier_enumeration_allowed,
-                email_sign_in_enabled: state.email_sign_in_enabled,
-                password_reset_enabled: state.password_reset_enabled,
-                registration_enabled: state.registration_enabled,
-                password_max_age_days: state.password_max_age_days,
-                password_history_count: state.password_history_count,
-                password_min_length: state.password_min_length,
-                max_failed_attempts: state.max_failed_attempts,
-                lockout_duration_minutes: state.lockout_duration_minutes,
+                breached_password_check_enabled: state.password.breached_check_enabled,
+                identifier_enumeration_allowed: state.sign_in.identifier_enumeration_allowed,
+                email_sign_in_enabled: state.sign_in.email_sign_in_enabled,
+                password_reset_enabled: state.sign_in.password_reset_enabled,
+                registration_enabled: state.sign_in.registration_enabled,
+                password_max_age_days: state.password.max_age_days,
+                password_history_count: state.password.history_count,
+                password_min_length: state.password.min_length,
+                max_failed_attempts: state.sign_in.max_failed_attempts,
+                lockout_duration_minutes: state.sign_in.lockout_duration_minutes,
                 password_hashing: PasswordHashingView {
                     time_cost: argon2.time_cost,
                     memory_cost_kib: argon2.memory_cost,
@@ -403,15 +465,60 @@ pub struct UpdateSessionSettingsCommand {
 pub type SettingChangesBuilder =
     Box<dyn FnOnce(&InstanceSettingsState) -> Result<SettingChanges, AppError> + Send>;
 
-/// The settings to store when the section's version still matches.
+/// Validated settings changes together with the semantic audit record prepared
+/// inside the write transaction.
+pub struct PreparedInstanceSettingUpdate {
+    pub changes: SettingChanges,
+    pub audit_record: AuditRecord,
+}
+
+pub type InstanceSettingUpdatePreparer = Box<
+    dyn FnOnce(
+            &SettingsSnapshot,
+        ) -> Result<PreparedInstanceSettingUpdate, InstanceSettingRepositoryError>
+        + Send,
+>;
+
+/// A transactional instance settings write.
 ///
-/// `build` derives the full replacement from the state read inside the write
-/// transaction, so fields this surface does not edit keep their stored value.
+/// The repository reads the current snapshot inside the transaction lock and
+/// invokes `prepare` to check optimistic-lock `version`, derive `changes`, and
+/// build the semantic `audit_record`.
 pub struct UpdateInstanceSettingsTransaction {
     pub authority: RbacManagementAuthority,
     pub section: InstanceSettingSection,
-    pub expected_version: Uuid,
-    pub build: SettingChangesBuilder,
+    pub prepare: InstanceSettingUpdatePreparer,
+}
+
+impl UpdateInstanceSettingsTransaction {
+    #[must_use]
+    pub fn for_section(
+        authority: RbacManagementAuthority,
+        section: InstanceSettingSection,
+        expected_version: Uuid,
+        build: SettingChangesBuilder,
+    ) -> Self {
+        Self {
+            authority,
+            section,
+            prepare: Box::new(move |snapshot| {
+                let current = InstanceSettingsState::from(snapshot);
+                let current_version = section.version(&current);
+                if current_version != expected_version {
+                    return Err(InstanceSettingRepositoryError::VersionConflict {
+                        current_version,
+                    });
+                }
+                let changes = build(&current).map_err(InstanceSettingRepositoryError::Invalid)?;
+                let next = InstanceSettingsState::from(&snapshot.with_changes(&changes));
+                let audit_record = section.audit_record(&current, &next);
+                Ok(PreparedInstanceSettingUpdate {
+                    changes,
+                    audit_record,
+                })
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Error)]
@@ -434,12 +541,12 @@ pub enum InstanceSettingRepositoryError {
 pub trait InstanceSettingRepository: Send + Sync {
     /// Reads the stored settings directly, not through the runtime snapshot,
     /// so an editor sees the version a write will compare against.
-    async fn load(&self) -> Result<InstanceSettingsState, InstanceSettingRepositoryError>;
+    async fn load_snapshot(&self) -> Result<SettingsSnapshot, InstanceSettingRepositoryError>;
 
     async fn update(
         &self,
         transaction: UpdateInstanceSettingsTransaction,
-    ) -> Result<InstanceSettingsState, InstanceSettingRepositoryError>;
+    ) -> Result<SettingsSnapshot, InstanceSettingRepositoryError>;
 }
 
 pub struct InstanceSettingService {
@@ -478,7 +585,12 @@ impl InstanceSettingService {
 
     #[tracing::instrument(skip_all, name = "setting.instance.read")]
     pub async fn read(&self) -> Result<InstanceSettingsView, AppError> {
-        let state = self.repository.load().await.map_err(map_repository_error)?;
+        let snapshot = self
+            .repository
+            .load_snapshot()
+            .await
+            .map_err(map_repository_error)?;
+        let state = InstanceSettingsState::from(&snapshot);
         Ok(InstanceSettingsView::from(&state))
     }
 
@@ -597,53 +709,49 @@ impl InstanceSettingService {
                 i64::from(command.lockout_duration_minutes),
                 "lockout_duration_minutes",
             )?;
-            let max_age_days = command.password_max_age_days;
-            let history_count = command.password_history_count;
-            let password_min_length = command.password_min_length;
-            let max_failed_attempts = command.max_failed_attempts;
-            let lockout_duration_minutes = command.lockout_duration_minutes;
-            let breached = command.breached_password_check_enabled;
-            let enumeration = command.identifier_enumeration_allowed;
-            let email_sign_in = command.email_sign_in_enabled;
-            let password_reset = command.password_reset_enabled;
-            let registration = command.registration_enabled;
+            let next_password = PasswordSettings {
+                hash_options: options,
+                breached_check_enabled: command.breached_password_check_enabled,
+                max_age_days: command.password_max_age_days,
+                history_count: command.password_history_count,
+                min_length: command.password_min_length,
+            };
+            let next_sign_in = SignInSettings {
+                identifier_enumeration_allowed: command.identifier_enumeration_allowed,
+                email_sign_in_enabled: command.email_sign_in_enabled,
+                password_reset_enabled: command.password_reset_enabled,
+                registration_enabled: command.registration_enabled,
+                max_failed_attempts: command.max_failed_attempts,
+                lockout_duration_minutes: command.lockout_duration_minutes,
+            };
             let build = move |state: &InstanceSettingsState| {
                 // Turning email sign-in on needs a way to send it. Once on,
                 // it stays saved if delivery is later turned off; it is then
                 // simply not offered.
-                if email_sign_in
-                    && !state.email_sign_in_enabled
+                if next_sign_in.email_sign_in_enabled
+                    && !state.sign_in.email_sign_in_enabled
                     && !state.email_delivery.is_configured()
                 {
                     return Err(instance::error::EmailDeliveryNotConfigured
                         .with_field("email_sign_in_enabled"));
                 }
-                if password_reset
-                    && !state.password_reset_enabled
+                if next_sign_in.password_reset_enabled
+                    && !state.sign_in.password_reset_enabled
                     && !state.email_delivery.is_configured()
                 {
                     return Err(instance::error::EmailDeliveryNotConfigured
                         .with_field("password_reset_enabled"));
                 }
-                if registration
-                    && !state.registration_enabled
+                if next_sign_in.registration_enabled
+                    && !state.sign_in.registration_enabled
                     && !state.email_delivery.is_configured()
                 {
                     return Err(instance::error::EmailDeliveryNotConfigured
                         .with_field("registration_enabled"));
                 }
                 Ok(SettingChanges::default()
-                    .set::<PasswordHashSetting>(&options)?
-                    .set::<BreachedPasswordCheckEnabledSetting>(&breached)?
-                    .set::<IdentifierEnumerationAllowedSetting>(&enumeration)?
-                    .set::<EmailSignInEnabledSetting>(&email_sign_in)?
-                    .set::<PasswordResetEnabledSetting>(&password_reset)?
-                    .set::<RegistrationEnabledSetting>(&registration)?
-                    .set::<PasswordMaxAgeDaysSetting>(&max_age_days)?
-                    .set::<PasswordHistoryCountSetting>(&history_count)?
-                    .set::<PasswordMinLengthSetting>(&password_min_length)?
-                    .set::<MaxFailedAttemptsSetting>(&max_failed_attempts)?
-                    .set::<LockoutDurationMinutesSetting>(&lockout_duration_minutes)?)
+                    .set_section(&next_password)?
+                    .set_section(&next_sign_in)?)
             };
             self.write(
                 authority,
@@ -712,14 +820,14 @@ impl InstanceSettingService {
         expected_version: Uuid,
         build: SettingChangesBuilder,
     ) -> Result<InstanceSettingsView, AppError> {
-        let state = self
+        let snapshot = self
             .repository
-            .update(UpdateInstanceSettingsTransaction {
-                authority: authority.clone(),
+            .update(UpdateInstanceSettingsTransaction::for_section(
+                authority.clone(),
                 section,
                 expected_version,
                 build,
-            })
+            ))
             .await
             .map_err(map_repository_error)?;
         // Apply the change on this instance now; others pick it up on their
@@ -727,6 +835,7 @@ impl InstanceSettingService {
         if let Err(error) = self.runtime.refresh_value().await {
             tracing::warn!(error = %error, "failed to refresh settings after update");
         }
+        let state = InstanceSettingsState::from(&snapshot);
         Ok(InstanceSettingsView::from(&state))
     }
 
@@ -781,24 +890,13 @@ mod tests {
             installation: InstallationSettings::default(),
             openid_connect: OpenIdConnectSettings::default(),
             session: SessionSettings::default(),
-            password_hash: PasswordHashSetting::default_value(),
-            breached_password_check_enabled: true,
-            identifier_enumeration_allowed: true,
-            email_sign_in_enabled: false,
-            password_reset_enabled: true,
-            registration_enabled: false,
-            password_max_age_days: 0,
-            password_history_count: 0,
-            password_min_length: 12,
-            max_failed_attempts: 5,
-            lockout_duration_minutes: 15,
+            password: PasswordSettings::default(),
+            sign_in: SignInSettings::default(),
             email_delivery: EmailDeliverySettings::default(),
             email_policy: EmailPolicySettings::default(),
             email_templates: EmailTemplates::new(),
         }
     }
-
-    use crate::setting::SettingDefinition;
 
     #[test]
     fn a_section_version_changes_only_with_its_own_values() {
@@ -806,9 +904,9 @@ mod tests {
         let mut protocol_changed = before.clone();
         protocol_changed.openid_connect.dynamic_registration.enabled = true;
         let mut authentication_changed = before.clone();
-        authentication_changed.breached_password_check_enabled = false;
+        authentication_changed.password.breached_check_enabled = false;
         let mut enumeration_changed = before.clone();
-        enumeration_changed.identifier_enumeration_allowed = false;
+        enumeration_changed.sign_in.identifier_enumeration_allowed = false;
         let mut session_changed = before.clone();
         session_changed.session.lifetime_hours = 48;
 
@@ -849,15 +947,28 @@ mod tests {
         assert!(DEVICE_POLLING_INTERVAL_RANGE.check(61, "field").is_err());
     }
 
+    fn snapshot_from_state(state: &InstanceSettingsState) -> SettingsSnapshot {
+        SettingsSnapshot::default()
+            .with_section(&state.app)
+            .with_section(&state.installation)
+            .with_section(&state.openid_connect)
+            .with_section(&state.session)
+            .with_section(&state.password)
+            .with_section(&state.sign_in)
+            .with_section(&state.email_delivery)
+            .with_section(&state.email_policy)
+            .with_section(&EmailTemplatesSettings(state.email_templates.clone()))
+    }
+
     struct StubSettingRepository {
-        state: std::sync::Mutex<InstanceSettingsState>,
+        snapshot: std::sync::Mutex<SettingsSnapshot>,
         recorded: std::sync::Mutex<Vec<(InstanceSettingSection, Vec<(String, serde_json::Value)>)>>,
     }
 
     impl StubSettingRepository {
         fn new(initial: InstanceSettingsState) -> Self {
             Self {
-                state: std::sync::Mutex::new(initial),
+                snapshot: std::sync::Mutex::new(snapshot_from_state(&initial)),
                 recorded: std::sync::Mutex::new(Vec::new()),
             }
         }
@@ -865,94 +976,18 @@ mod tests {
 
     #[async_trait]
     impl InstanceSettingRepository for StubSettingRepository {
-        async fn load(&self) -> Result<InstanceSettingsState, InstanceSettingRepositoryError> {
-            Ok(self.state.lock().unwrap().clone())
+        async fn load_snapshot(&self) -> Result<SettingsSnapshot, InstanceSettingRepositoryError> {
+            Ok(self.snapshot.lock().unwrap().clone())
         }
 
         async fn update(
             &self,
             transaction: UpdateInstanceSettingsTransaction,
-        ) -> Result<InstanceSettingsState, InstanceSettingRepositoryError> {
-            let mut guard = self.state.lock().unwrap();
-            let current_version = transaction.section.version(&guard);
-            if current_version != transaction.expected_version {
-                return Err(InstanceSettingRepositoryError::VersionConflict { current_version });
-            }
-            let changes =
-                (transaction.build)(&guard).map_err(InstanceSettingRepositoryError::Invalid)?;
-            let mut pairs = Vec::new();
-            for (key, value) in changes {
-                match key.as_str() {
-                    "auth.session.lifetime_hours" => {
-                        guard.session.lifetime_hours =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "auth.session.elevated_authentication_lifetime_minutes" => {
-                        guard.session.elevated_authentication_lifetime_minutes =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "auth.session.recent_authentication_lifetime_minutes" => {
-                        guard.session.recent_authentication_lifetime_minutes =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "auth.session.login_lifetime_minutes" => {
-                        guard.session.login_lifetime_minutes =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "openid_connect.tokens" => {
-                        guard.openid_connect.tokens =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "auth.password.min_length" => {
-                        guard.password_min_length = serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "auth.login.max_failed_attempts" => {
-                        guard.max_failed_attempts = serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "auth.login.lockout_duration_minutes" => {
-                        guard.lockout_duration_minutes =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "email.policy.sign_in_code_lifetime_minutes" => {
-                        guard.email_policy.sign_in_code_lifetime_minutes =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "email.policy.password_reset_lifetime_minutes" => {
-                        guard.email_policy.password_reset_lifetime_minutes =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "email.policy.registration_lifetime_minutes" => {
-                        guard.email_policy.registration_lifetime_minutes =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "email.policy.email_verification_lifetime_hours" => {
-                        guard.email_policy.email_verification_lifetime_hours =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "email.policy.user_invitation_lifetime_days" => {
-                        guard.email_policy.user_invitation_lifetime_days =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "email.policy.resend_interval_seconds" => {
-                        guard.email_policy.resend_interval_seconds =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "email.policy.login_max_sends" => {
-                        guard.email_policy.login_max_sends =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "email.policy.verification_max_sends" => {
-                        guard.email_policy.verification_max_sends =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    "email.policy.verification_send_window_hours" => {
-                        guard.email_policy.verification_send_window_hours =
-                            serde_json::from_value(value.clone()).unwrap();
-                    }
-                    _ => {}
-                }
-                pairs.push((key, value));
-            }
+        ) -> Result<SettingsSnapshot, InstanceSettingRepositoryError> {
+            let mut guard = self.snapshot.lock().unwrap();
+            let prepared = (transaction.prepare)(&guard)?;
+            let pairs = prepared.changes.entries().to_vec();
+            *guard = guard.with_changes(&prepared.changes);
             self.recorded
                 .lock()
                 .unwrap()
@@ -1122,7 +1157,7 @@ mod tests {
     async fn update_authentication_persists_lockout_and_min_length_and_rejects_out_of_range() {
         let initial = state();
         let expected_version = InstanceSettingSection::Authentication.version(&initial);
-        let HashOptions::Argon2(argon2) = &initial.password_hash;
+        let HashOptions::Argon2(argon2) = &initial.password.hash_options;
         let hashing = PasswordHashingView {
             time_cost: argon2.time_cost,
             memory_cost_kib: argon2.memory_cost,
@@ -1259,5 +1294,29 @@ mod tests {
         let recorded = repo.recorded.lock().unwrap();
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].0, InstanceSettingSection::EmailPolicy);
+    }
+
+    #[test]
+    fn email_audit_record_redacts_secrets_and_marks_secret_change() {
+        use crate::setting::{EmailSecret, SmtpAuthentication};
+
+        let before = state();
+        let mut after = before.clone();
+        after.email_delivery.enabled = true;
+        after.email_delivery.host = "smtp.example.test".to_owned();
+        after.email_delivery.sender_address = "identity@example.test".to_owned();
+        after.email_delivery.authentication = SmtpAuthentication::Password {
+            username: "mailer".to_owned(),
+            password: EmailSecret::new("super-secret-smtp-password".to_owned()),
+        };
+
+        let record = InstanceSettingSection::Email.audit_record(&before, &after);
+        let serialized = serde_json::to_string(&record.changes).unwrap();
+        assert!(serialized.contains("smtp.example.test"), "{serialized}");
+        assert!(serialized.contains("[redacted]"), "{serialized}");
+        assert!(
+            !serialized.contains("super-secret-smtp-password"),
+            "{serialized}"
+        );
     }
 }

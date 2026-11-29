@@ -20,7 +20,7 @@ use identity_domain::{
 };
 use uuid::Uuid;
 
-use super::{ChallengeOutcome, LoginService, SessionContext};
+use super::{ChallengeOutcome, LoginService, LoginSettings, SessionContext};
 use crate::{
     application::error::{AppError, code::AppErrorCode, codes::auth::AuthErrorCode},
     authentication::{
@@ -28,7 +28,7 @@ use crate::{
         totp::{TotpError, TotpVerifier},
     },
     openid_connect::tests::fixtures::mocks::session::MockSessionRepository,
-    setting::{PasswordHashSetting, SettingsSnapshot},
+    setting::{EmailRuntimeSettings, PasswordSettings, Setting},
     user::{
         CredentialData, CredentialType, OtpAlgorithm, OtpCredentialData,
         RecoveryCodeCredentialData, UserCredential, UserCredentialOid, UserOid as UserUserOid,
@@ -40,8 +40,14 @@ use crate::{
     },
 };
 
-fn fixed_hash_options(options: HashOptions) -> Arc<SettingsSnapshot> {
-    Arc::new(SettingsSnapshot::default().with::<PasswordHashSetting>(options))
+fn fixed_hash_options(options: HashOptions) -> LoginSettings {
+    LoginSettings {
+        password: Setting::fixed(PasswordSettings {
+            hash_options: options,
+            ..PasswordSettings::default()
+        }),
+        ..LoginSettings::default()
+    }
 }
 
 struct AlwaysInvalidTotp;

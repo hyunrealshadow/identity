@@ -1,16 +1,12 @@
 use std::{
     io::{Error, ErrorKind},
     sync::Arc,
-    time::Duration,
 };
 
 use identity_application::{
     error::codes::install,
     install::{InstallInput, InstallService},
-    setting::{
-        ConsoleClientIdSetting, ConsoleDomainSetting, DomainSetting, InstallationSettings,
-        SettingsSource,
-    },
+    setting::{AppSettings, InstallationSettings, PasswordSettings},
 };
 use identity_domain::{key::JwaSigningAlgorithm, openid_connect::BUILTIN_CLIENT_SECRET_LIFETIME};
 use identity_infrastructure::{
@@ -106,8 +102,9 @@ impl AppBuilder {
         Ok(self)
     }
 
-    /// Load runtime settings from the database, enforce the installation
-    /// startup guard, and spawn the background refresh task.
+    /// Load runtime settings from the database and enforce the installation
+    /// startup guard. Background settings refresh runs inside
+    /// `spawn_background_workers` so it participates in graceful shutdown.
     pub async fn load_runtime_settings(mut self) -> AppResult<Self> {
         let db = self
             .db
@@ -116,9 +113,8 @@ impl AppBuilder {
 
         let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await?);
         let installed = settings
-            .store()
-            .snapshot()
-            .section::<InstallationSettings>()
+            .setting::<InstallationSettings>()
+            .current()
             .initialized;
         // Both first-party clients are system-managed and reconciled on start.
         if installed {
@@ -129,10 +125,6 @@ impl AppBuilder {
         }
         self.install_lock =
             ensure_install_startup_guard(&self.config.database, settings.as_ref()).await?;
-
-        let refresh_interval =
-            Duration::from_secs(self.config.settings.refresh_interval_secs.max(1));
-        settings.spawn_refresh_task(refresh_interval);
 
         self.runtime_settings = Some(settings);
         Ok(self)
@@ -281,20 +273,21 @@ async fn is_installed(db: &DatabaseConnection) -> AppResult<bool> {
 fn installed_console_seed_config(
     settings: &AppRuntimeSettings,
 ) -> AppResult<Option<ConsoleClientSeedConfig>> {
-    let snapshot = settings.store().snapshot();
-    if snapshot.get::<ConsoleClientIdSetting>().is_none() {
+    let app = settings.setting::<AppSettings>().current();
+    if app.console_client_id.is_none() {
         return Ok(None);
     }
-    let Some(base) = snapshot.get::<ConsoleDomainSetting>() else {
+    let Some(base) = app.console_domain.as_deref() else {
         return Ok(None);
     };
     let base = Url::parse(&format!("{}/", base.trim_end_matches('/')))
         .map_err(|error| Error::other(error.to_string()))?;
     let origin = base.origin().ascii_serialization();
-    let domain = snapshot
-        .get::<DomainSetting>()
+    let domain = app
+        .domain
+        .as_deref()
         .ok_or_else(|| Error::other("console requires the installed issuer domain"))?;
-    let issuer = issuer_from_domain(&domain)?;
+    let issuer = issuer_from_domain(domain)?;
     Ok(Some(ConsoleClientSeedConfig::new(
         &origin,
         issuer.as_str(),
@@ -335,11 +328,14 @@ fn build_install_service(
     Ok(InstallService {
         breach_checker: Arc::new(PwnedPasswordChecker::new()?),
         password_hasher: Arc::new(PasswordHasherImpl::new()),
-        settings: settings.store(),
+        installation: settings.setting::<InstallationSettings>(),
+        password: settings.setting::<PasswordSettings>(),
+        settings_refresher: settings.store(),
         key_generator: Arc::new(AsymmetricKeyGeneratorImpl),
         certificate_generator: Arc::new(CertificateGeneratorImpl),
         repository: Arc::new(InstallRepositoryImpl::new(db)),
         runtime_key_ring: settings.key_ring(),
+        cors_origins: Some(settings.cors_origins()),
         client_secret_lifetime: BUILTIN_CLIENT_SECRET_LIFETIME,
     })
 }

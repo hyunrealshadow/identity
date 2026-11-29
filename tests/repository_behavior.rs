@@ -9,9 +9,7 @@ use common::isolated;
 use chrono::{Duration, Utc};
 use identity_application::{
     rbac::{RbacManagementRepository, RoleFilter, RoleOrder, RoleQuery, cursor::RbacPageDirection},
-    setting::{
-        DynamicRegistrationSettings, LoginDomainSetting, OpenIdConnectSettings, SettingChanges,
-    },
+    setting::{AppSettings, DynamicRegistrationSettings, OpenIdConnectSettings, SettingChanges},
 };
 use identity_domain::{
     auth::{
@@ -39,7 +37,7 @@ use identity_infrastructure::database::{
         openid_connect_credential::OpenIdConnectCredentialRepositoryImpl,
         rbac_management::RbacManagementRepositoryImpl,
         session::SessionRepositoryImpl,
-        setting::{read_setting, write_settings},
+        setting::{read_section, write_settings},
         user::UserRepositoryImpl,
     },
 };
@@ -295,11 +293,20 @@ async fn postgres_settings_upsert_preserves_distinct_keys_without_duplicates() {
                     "dynamic_registration.enabled",
                 )
                 .unwrap()
-                .set::<LoginDomainSetting>(&Some(domain.to_owned()))
+                .set_section_field(
+                    &AppSettings {
+                        login_domain: Some(domain.to_owned()),
+                        ..AppSettings::default()
+                    },
+                    "login_domain",
+                )
                 .unwrap();
             write_settings(&db, changes).await.unwrap();
             assert_eq!(
-                read_setting::<LoginDomainSetting, _>(&db).await.unwrap(),
+                read_section::<AppSettings, _>(&db)
+                    .await
+                    .unwrap()
+                    .login_domain,
                 Some(domain.to_owned())
             );
             let actual = repository::setting::read_section::<OpenIdConnectSettings, _>(&db)
@@ -517,6 +524,96 @@ async fn postgres_relation_node_batches_return_only_existing_records() {
         expected.sort();
         assert_eq!(found, expected);
         assert!(users.find_users(Vec::new()).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_settings_store_syncs_incrementally_by_updated_at_and_reconciles_deletes() {
+    use chrono::DateTime;
+    use identity_application::setting::{AppSettings, DeviceAuthorizationSettings};
+    use identity_infrastructure::{
+        database::seed::setting::ensure_setting_defaults,
+        settings::{SettingRegistry, SettingsStore},
+    };
+
+    isolated(|db| async move {
+        let registry = SettingRegistry::default()
+            .register::<AppSettings>()
+            .register::<OpenIdConnectSettings>();
+        ensure_setting_defaults(&db, &registry).await.unwrap();
+
+        let store = SettingsStore::new(db.clone(), registry).await.unwrap();
+        let app = store.setting::<AppSettings>();
+        let oidc = store.setting::<OpenIdConnectSettings>();
+        assert_eq!(app.current().login_domain, None);
+
+        // Update only `app.login_domain`; `app.domain` must keep `updated_at IS NULL`.
+        let changes = SettingChanges::default()
+            .set_section_field(
+                &AppSettings {
+                    login_domain: Some("https://login.first.example".to_owned()),
+                    ..AppSettings::default()
+                },
+                "login_domain",
+            )
+            .unwrap();
+        write_settings(&db, changes).await.unwrap();
+
+        let login_updated_at: Option<DateTime<Utc>> =
+            row(&db, "SELECT updated_at FROM setting WHERE key = 'app.login_domain'")
+                .await
+                .try_get("", "updated_at")
+                .unwrap();
+        let domain_updated_at: Option<DateTime<Utc>> =
+            row(&db, "SELECT updated_at FROM setting WHERE key = 'app.domain'")
+                .await
+                .try_get("", "updated_at")
+                .unwrap();
+        assert!(login_updated_at.is_some());
+        assert!(domain_updated_at.is_none());
+
+        store.refresh().await.unwrap();
+        assert_eq!(
+            app.current().login_domain.as_deref(),
+            Some("https://login.first.example")
+        );
+
+        // Writing the identical JSON value must not bump `updated_at`.
+        let same_changes = SettingChanges::default()
+            .set_section_field(
+                &AppSettings {
+                    login_domain: Some("https://login.first.example".to_owned()),
+                    ..AppSettings::default()
+                },
+                "login_domain",
+            )
+            .unwrap();
+        write_settings(&db, same_changes).await.unwrap();
+        let login_updated_at_after_noop: Option<DateTime<Utc>> =
+            row(&db, "SELECT updated_at FROM setting WHERE key = 'app.login_domain'")
+                .await
+                .try_get("", "updated_at")
+                .unwrap();
+        assert_eq!(login_updated_at, login_updated_at_after_noop);
+
+        // A corrupt value written directly in SQL is rejected while keeping the last valid value.
+        sql(
+            &db,
+            "UPDATE setting SET value = '{\"request_ttl_seconds\":0,\"polling_interval_seconds\":5}'::jsonb, updated_at = NOW() WHERE key = 'openid_connect.device_authorization'",
+        )
+        .await;
+        store.refresh().await.unwrap();
+        assert_eq!(
+            oidc.current().device_authorization,
+            DeviceAuthorizationSettings::default()
+        );
+
+        // Deleting a row is reconciled back to its default on full reconcile.
+        sql(&db, "DELETE FROM setting WHERE key = 'app.login_domain'").await;
+        store.refresh_full().await.unwrap();
+        assert_eq!(app.current().login_domain, None);
     })
     .await;
 }

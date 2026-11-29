@@ -3,39 +3,22 @@ use std::collections::HashMap;
 use chrono::Utc;
 use identity_application::{
     error::AppError,
-    setting::{SettingChanges, SettingDefinition, SettingRegistry, SettingSection},
+    setting::{SettingChanges, SettingSection},
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
-    sea_query::{Expr, OnConflict},
+    sea_query::{Alias, Expr, ExprTrait, OnConflict},
 };
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::database::entity::{
-    setting,
-    setting::{Column as SettingColumn, Entity as SettingEntity},
+use crate::{
+    database::entity::{
+        setting,
+        setting::{Column as SettingColumn, Entity as SettingEntity},
+    },
+    settings::SettingRegistry,
 };
-
-/// The stored value of `S`, or its declared default when it has no row.
-///
-/// For reads that must see the database itself, such as inside a
-/// transaction; everything else reads the settings snapshot.
-pub async fn read_setting<S, C>(db: &C) -> Result<S::Value, AppError>
-where
-    S: SettingDefinition,
-    C: ConnectionTrait,
-{
-    let row = SettingEntity::find()
-        .filter(SettingColumn::Key.eq(S::KEY))
-        .one(db)
-        .await
-        .map_err(AppError::internal)?;
-    match row {
-        Some(row) => Ok(S::decode(&row.value)?),
-        None => Ok(S::default_value()),
-    }
-}
 
 /// Binds separate dotted keys beneath a section prefix from the database.
 pub async fn read_section<T, C>(db: &C) -> Result<T, AppError>
@@ -50,8 +33,8 @@ where
         .map_err(AppError::internal)?;
     let raw: HashMap<_, _> = rows.into_iter().map(|row| (row.key, row.value)).collect();
     let snapshot = SettingRegistry::default()
-        .register_section::<T>()
-        .resolve(&raw, None)?;
+        .register::<T>()
+        .resolve_snapshot(&raw)?;
     Ok(snapshot.section::<T>())
 }
 
@@ -69,6 +52,10 @@ where
         OnConflict::column(SettingColumn::Key)
             .update_column(SettingColumn::Value)
             .value(SettingColumn::UpdatedAt, Expr::current_timestamp())
+            .action_and_where(
+                Expr::col((SettingEntity, SettingColumn::Value))
+                    .ne(Expr::col((Alias::new("excluded"), SettingColumn::Value))),
+            )
             .to_owned(),
     )
     .await

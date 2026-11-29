@@ -1,10 +1,7 @@
 //! A sign-in held at a required password change, password expiry, and the
 //! recent-password check.
 use super::*;
-use crate::setting::{
-    BreachedPasswordCheckEnabledSetting, PasswordHistoryCountSetting, PasswordMaxAgeDaysSetting,
-    SettingDefinition as _,
-};
+use crate::setting::PasswordSettings;
 use identity_domain::user::RequiredAction;
 
 /// `correct-password` matches the stored password; a password recorded by
@@ -56,13 +53,15 @@ fn policy_flow(user: User, max_age_days: u32, history_count: u32) -> PolicyFlow 
     let credentials = Arc::new(TestCredentialRepo::new(sign_in_credentials(false)));
     service.credential_repo = Arc::clone(&credentials) as Arc<dyn UserCredentialRepository>;
     service.password_hasher = Arc::new(PolicyHasher);
-    service.settings = Arc::new(
-        SettingsSnapshot::default()
-            .with::<PasswordHashSetting>(PasswordHashSetting::default_value())
-            .with::<BreachedPasswordCheckEnabledSetting>(false)
-            .with::<PasswordMaxAgeDaysSetting>(max_age_days)
-            .with::<PasswordHistoryCountSetting>(history_count),
-    );
+    service.settings = LoginSettings {
+        password: Setting::fixed(PasswordSettings {
+            breached_check_enabled: false,
+            max_age_days,
+            history_count,
+            ..PasswordSettings::default()
+        }),
+        ..LoginSettings::default()
+    };
     PolicyFlow {
         service,
         credentials,
@@ -197,7 +196,7 @@ async fn a_recent_password_cannot_be_reused() {
         .into_iter()
         .map(|hash| {
             RecordingPasswordHasher
-                .hash(hash, &PasswordHashSetting::default_value())
+                .hash(hash, &PasswordSettings::default().hash_options)
                 .unwrap()
         })
         .collect();

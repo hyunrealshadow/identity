@@ -1,30 +1,26 @@
 //! WebAuthn SDK adapter. No SDK types cross the application boundary.
-use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_application::{
     auth::passkey::{PasskeyAuthenticator, PasskeyCeremony, StoredPasskey, VerifiedPasskey},
     error::{AppError, codes::auth},
-    setting::{LoginDomainSetting, SettingsSource},
+    setting::{AppSettings, Setting},
     user::UserOid,
 };
 use serde_json::Value;
 use webauthn_rs::prelude::*;
 
 pub struct WebAuthnAuthenticator {
-    settings: Arc<dyn SettingsSource>,
+    app: Setting<AppSettings>,
 }
 impl WebAuthnAuthenticator {
-    pub fn new(settings: Arc<dyn SettingsSource>) -> Self {
-        Self { settings }
+    pub fn new(app: Setting<AppSettings>) -> Self {
+        Self { app }
     }
     fn webauthn(&self) -> Result<Webauthn, AppError> {
-        let origin = self
-            .settings
-            .snapshot()
-            .get::<LoginDomainSetting>()
-            .ok_or_else(invalid)?;
-        let origin = Url::parse(&origin).map_err(AppError::internal)?;
+        let app = self.app.current();
+        let origin = app.login_domain.as_deref().ok_or_else(invalid)?;
+        let origin = Url::parse(origin).map_err(AppError::internal)?;
         let rp = origin.host_str().ok_or_else(invalid)?;
         WebauthnBuilder::new(rp, &origin)
             .map_err(AppError::internal)?

@@ -40,10 +40,7 @@ use crate::{
     },
     error::{AppError, codes::auth},
     observability::{BusinessEvent, EventValue},
-    setting::{
-        EmailDeliverySettings, EmailPolicySettings, EmailSignInEnabledSetting,
-        EmailTemplatesSetting, SettingsSnapshot,
-    },
+    setting::{EmailDeliverySettings, SignInSettings},
 };
 
 /// Data-protection purpose of the stored sign-in code.
@@ -102,9 +99,8 @@ fn challenge_context(user_oid: Uuid, login_oid: Uuid) -> ChallengeContext {
 
 /// Whether email sign-in is turned on and email can be sent.
 #[must_use]
-pub fn email_sign_in_available(snapshot: &SettingsSnapshot) -> bool {
-    snapshot.get::<EmailSignInEnabledSetting>()
-        && snapshot.section::<EmailDeliverySettings>().is_configured()
+pub fn email_sign_in_available(sign_in: &SignInSettings, delivery: &EmailDeliverySettings) -> bool {
+    sign_in.email_sign_in_enabled && delivery.is_configured()
 }
 
 /// Whether an account may receive a sign-in email.
@@ -120,7 +116,11 @@ impl LoginService {
     /// Whether this instance offers email sign-in right now.
     #[must_use]
     pub fn email_sign_in_available(&self) -> bool {
-        self.email.is_some() && email_sign_in_available(&self.settings.snapshot())
+        self.email.is_some()
+            && email_sign_in_available(
+                &self.settings.sign_in.current(),
+                &self.settings.email.delivery.current(),
+            )
     }
 
     /// When another sign-in email may be requested for `login`, if one was
@@ -144,10 +144,7 @@ impl LoginService {
             )
             .await?;
         let resend_interval = email_duration(
-            self.settings
-                .snapshot()
-                .section::<EmailPolicySettings>()
-                .resend_interval(),
+            self.settings.email.policy.current().resend_interval(),
             Duration::seconds(60),
         );
         Ok(status.map(|status| status.sent_at + resend_interval))
@@ -223,8 +220,8 @@ impl LoginService {
             (None, None)
         };
 
-        let snapshot = self.settings.snapshot();
-        let email_policy = snapshot.section::<EmailPolicySettings>();
+        let email_policy = self.settings.email.policy.current();
+        let templates = self.settings.email.templates.current();
         let lifetime = email_duration(email_policy.sign_in_code_lifetime(), Duration::minutes(10));
         let expires_at = now + lifetime;
         let (email, render_failed) = match recipient.as_ref().zip(generated.as_ref()) {
@@ -237,7 +234,7 @@ impl LoginService {
                     .collect();
                 let rendered = render_templated_email(
                     dependencies.renderer.as_ref(),
-                    &snapshot.get::<EmailTemplatesSetting>(),
+                    &templates.0,
                     EmailTemplateKind::SignInCode,
                     EmailRecipient {
                         address: &user.email,

@@ -12,6 +12,7 @@ pub struct RuntimeSigningKey {
     pub algorithm: JwaSigningAlgorithm,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeKeyRing {
     data_protection: KeyRing,
     signing_key: Option<RuntimeSigningKey>,

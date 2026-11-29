@@ -481,11 +481,13 @@ pub(super) fn login_link_prefix(
 ) -> Result<String, AppError> {
     let login_domain = ctx
         .services()
-        .settings()
-        .snapshot()
-        .section::<crate::application::setting::AppSettings>()
+        .app_settings()
+        .current()
         .login_domain
-        .filter(|value| !value.trim().is_empty())
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
         .ok_or_else(|| authorize_http::error::LoginDomainNotConfigured::new(route).into_error())?;
     let mut url = url::Url::parse(login_domain.trim())
         .and_then(|base| base.join(route))

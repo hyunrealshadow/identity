@@ -36,10 +36,7 @@ use crate::{
         codes::{auth, user_management},
     },
     observability::{BusinessEvent, EventSink, NoopEventSink},
-    setting::{
-        AppSettings, EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSetting,
-        PasswordHashSetting, SettingsSource,
-    },
+    setting::{AppSettings, EmailRuntimeSettings, PasswordSettings, Setting},
 };
 
 /// How long an invitation link stays valid.
@@ -119,7 +116,8 @@ pub trait UserInvitationRepository: Send + Sync {
 #[derive(Clone)]
 pub struct InvitationDelivery {
     pub renderer: Arc<dyn EmailTemplateRenderer>,
-    pub settings: Arc<dyn SettingsSource>,
+    pub app: Setting<AppSettings>,
+    pub email: EmailRuntimeSettings,
 }
 
 /// Who an invitation is for, as the account is now.
@@ -135,9 +133,8 @@ impl InvitationDelivery {
     /// Login address is known.
     #[must_use]
     pub fn available(&self) -> bool {
-        let snapshot = self.settings.snapshot();
-        snapshot.section::<EmailDeliverySettings>().is_configured()
-            && invitation_link_prefix(&snapshot.section::<AppSettings>()).is_ok()
+        self.email.delivery.current().is_configured()
+            && invitation_link_prefix(&self.app.current()).is_ok()
     }
 
     /// A new link for `invitee` with its email, ready to store and queue.
@@ -146,17 +143,17 @@ impl InvitationDelivery {
         invitee: &Invitee<'_>,
         now: DateTime<Utc>,
     ) -> Result<InvitationIssue, AppError> {
-        let snapshot = self.settings.snapshot();
-        let email_policy = snapshot.section::<EmailPolicySettings>();
+        let email_policy = self.email.policy.current();
+        let templates = self.email.templates.current();
         let lifetime = chrono::Duration::from_std(email_policy.user_invitation_lifetime())
             .unwrap_or_else(|_| chrono::Duration::days(7));
-        let link_prefix = invitation_link_prefix(&snapshot.section::<AppSettings>())?;
+        let link_prefix = invitation_link_prefix(&self.app.current())?;
         let LinkToken { token, digest } = LinkToken::generate();
         let expires_at = now + lifetime;
         let locales: Vec<&str> = invitee.locale.into_iter().collect();
         let email = render_templated_email(
             self.renderer.as_ref(),
-            &snapshot.get::<EmailTemplatesSetting>(),
+            &templates.0,
             EmailTemplateKind::UserInvitation,
             EmailRecipient {
                 address: invitee.email,
@@ -204,7 +201,7 @@ pub struct InvitationService {
     repository: Arc<dyn UserInvitationRepository>,
     password_hasher: Arc<dyn PasswordHasher>,
     breach_checker: Arc<dyn BreachedPasswordChecker>,
-    settings: Arc<dyn SettingsSource>,
+    password: Setting<PasswordSettings>,
     events: Arc<dyn EventSink>,
 }
 
@@ -214,13 +211,13 @@ impl InvitationService {
         repository: Arc<dyn UserInvitationRepository>,
         password_hasher: Arc<dyn PasswordHasher>,
         breach_checker: Arc<dyn BreachedPasswordChecker>,
-        settings: Arc<dyn SettingsSource>,
+        password: Setting<PasswordSettings>,
     ) -> Self {
         Self {
             repository,
             password_hasher,
             breach_checker,
-            settings,
+            password,
             events: Arc::new(NoopEventSink),
         }
     }
@@ -269,21 +266,21 @@ impl InvitationService {
 
     async fn accept_inner(&self, token: &str, password: &str) -> Result<(), AppError> {
         let user = self.matching_user(token).await?;
-        let snapshot = self.settings.snapshot();
+        let password_settings = self.password.current();
         validate_password_for_settings(
-            &snapshot,
+            &password_settings,
             password,
             &[&user.name, &user.email],
             "new_password",
         )?;
         validate_breached_password(
             self.breach_checker.as_ref(),
-            &snapshot,
+            &password_settings,
             password,
             "new_password",
         )
         .await?;
-        let options = snapshot.get::<PasswordHashSetting>();
+        let options = password_settings.hash_options.clone();
         let hasher = Arc::clone(&self.password_hasher);
         let password = password.to_owned();
         let password = run_password_hashing(move || hasher.hash(&password, &options)).await?;

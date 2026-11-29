@@ -19,7 +19,7 @@ use crate::{
             AppError,
             codes::{common, install},
         },
-        setting::{PasswordHashSetting, SettingsSource, runtime::RefreshableSetting},
+        setting::runtime::RefreshableSetting,
     },
     authentication::{
         password::{PasswordHasher, run_password_hashing},
@@ -29,10 +29,7 @@ use crate::{
     domain::key::{AsymmetricKeyAlgorithm, JwaSigningAlgorithm, generator::AsymmetricKeyGenerator},
     key::runtime::RuntimeKeyRingProvider,
     observability::{BusinessEvent, EventValue, error_outcome, event_sink},
-    setting::{
-        ConsoleClientIdSetting, ConsoleDomainSetting, DomainSetting, InstallationSettings,
-        LoginClientIdSetting, LoginDomainSetting, SettingChanges,
-    },
+    setting::{AppSettings, InstallationSettings, PasswordSettings, Setting, SettingChanges},
     user::model::Password,
 };
 
@@ -69,18 +66,17 @@ impl fmt::Debug for InstallInput {
     }
 }
 
-pub trait InstallSettings: SettingsSource + RefreshableSetting {}
-
-impl<T> InstallSettings for T where T: SettingsSource + RefreshableSetting + ?Sized {}
-
 pub struct InstallService {
     pub breach_checker: Arc<dyn BreachedPasswordChecker>,
     pub password_hasher: Arc<dyn PasswordHasher>,
-    pub settings: Arc<dyn InstallSettings>,
+    pub installation: Setting<InstallationSettings>,
+    pub password: Setting<PasswordSettings>,
+    pub settings_refresher: Arc<dyn RefreshableSetting>,
     pub key_generator: Arc<dyn AsymmetricKeyGenerator>,
     pub certificate_generator: Arc<dyn CertificateGenerator>,
     pub repository: Arc<dyn InstallRepository>,
     pub runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
+    pub cors_origins: Option<Arc<dyn RefreshableSetting>>,
     pub client_secret_lifetime: Duration,
 }
 
@@ -151,10 +147,7 @@ pub trait InstallRepository: Send + Sync {
 
 impl InstallService {
     pub fn is_initialized(&self) -> bool {
-        self.settings
-            .snapshot()
-            .section::<InstallationSettings>()
-            .initialized
+        self.installation.current().initialized
     }
 
     #[tracing::instrument(skip_all, name = "install")]
@@ -188,15 +181,16 @@ impl InstallService {
             &[&input.username, &input.email],
             "password",
         )?;
+        let password_settings = self.password.current();
         password_policy::validate_breached_password(
             self.breach_checker.as_ref(),
-            &self.settings.snapshot(),
+            &password_settings,
             &input.password,
             "password",
         )
         .await?;
 
-        let hash_options = self.settings.snapshot().get::<PasswordHashSetting>();
+        let hash_options = password_settings.hash_options.clone();
         let password_hasher = Arc::clone(&self.password_hasher);
         let password =
             run_password_hashing(move || password_hasher.hash(&input.password, &hash_options))
@@ -219,11 +213,13 @@ impl InstallService {
         let key_oid = Uuid::new_v4();
         let console_domain = input.console_url.to_string();
         let settings = SettingChanges::default()
-            .set::<DomainSetting>(&Some(input.domain))?
-            .set::<LoginDomainSetting>(&login_app_domain(&input.application_url))?
-            .set::<ConsoleDomainSetting>(&Some(console_domain))?
-            .set::<LoginClientIdSetting>(&Some(client_id))?
-            .set::<ConsoleClientIdSetting>(&Some(console_client_id))?
+            .set_section(&AppSettings {
+                domain: Some(input.domain.clone()),
+                login_domain: login_app_domain(&input.application_url),
+                console_domain: Some(console_domain),
+                login_client_id: Some(client_id),
+                console_client_id: Some(console_client_id),
+            })?
             .set_section(&InstallationSettings {
                 initialized: true,
                 initialized_at: Some(Utc::now()),
@@ -249,8 +245,11 @@ impl InstallService {
             })
             .await?;
 
-        self.settings.refresh_value().await?;
+        self.settings_refresher.refresh_value().await?;
         self.runtime_key_ring.refresh_value().await?;
+        if let Some(cors_origins) = &self.cors_origins {
+            cors_origins.refresh_value().await?;
+        }
 
         Ok(())
     }

@@ -54,7 +54,7 @@ impl AppState {
     /// Whether `origin` is permitted by the cached application/CORS allowlist.
     #[must_use]
     pub fn allows_cors_origin(&self, origin: &str) -> bool {
-        self.settings.cors_origins().allows(origin)
+        self.settings.allows_cors_origin(origin)
     }
 
     #[must_use]

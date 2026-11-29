@@ -37,7 +37,7 @@ use super::{
 use crate::{
     application::{
         error::{AppError, codes::common},
-        setting::ConsoleClientIdSetting,
+        setting::AppSettings,
     },
     database::{
         audit, client_authorization_boundary,
@@ -56,7 +56,7 @@ use crate::{
             client_scope,
             client_scope::{Column as ClientScopeColumn, Entity as ClientScopeEntity},
         },
-        repository::setting::read_setting,
+        repository::setting::read_section,
     },
 };
 
@@ -203,7 +203,7 @@ pub async fn ensure_console_client_scopes(db: &DatabaseConnection) -> Result<(),
 async fn ensure_console_client_scopes_in_transaction(
     db: &DatabaseTransaction,
 ) -> Result<(), AppError> {
-    let Some(oid) = read_setting::<ConsoleClientIdSetting, _>(db).await? else {
+    let Some(oid) = read_section::<AppSettings, _>(db).await?.console_client_id else {
         return Ok(());
     };
     let existing = ClientEntity::find()
@@ -257,8 +257,9 @@ pub async fn ensure_console_client_in_transaction(
     db: &DatabaseTransaction,
     config: &ConsoleClientSeedConfig,
 ) -> Result<(), AppError> {
-    let oid = read_setting::<ConsoleClientIdSetting, _>(db)
+    let oid = read_section::<AppSettings, _>(db)
         .await?
+        .console_client_id
         .ok_or_else(|| common::error::InternalError.into_error())?;
     let existing = ClientEntity::find()
         .filter(ClientColumn::Oid.eq(oid))

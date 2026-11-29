@@ -4,7 +4,10 @@ pub(crate) use discovery::normalize_issuer;
 
 use crate::{
     error::{AppError, codes::common},
-    setting::{OpenIdConnectSettings, PushedAuthorizationSettings, SettingsSource},
+    setting::{
+        AppSettings, InstallationSettings, OpenIdConnectSettings, PushedAuthorizationSettings,
+        SessionSettings, Setting,
+    },
 };
 use identity_domain::{
     authorization::{PolicyVersion, catalog, catalog::ManagementScope},
@@ -29,9 +32,17 @@ pub use signing::SigningAlgorithmDetector;
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone, Default)]
+pub struct OpenIdProviderSettings {
+    pub app: Setting<AppSettings>,
+    pub installation: Setting<InstallationSettings>,
+    pub oidc: Setting<OpenIdConnectSettings>,
+    pub session: Setting<SessionSettings>,
+}
+
 #[derive(Clone)]
 pub struct OpenIdProviderService {
-    settings: Arc<dyn SettingsSource>,
+    settings: OpenIdProviderSettings,
     pub(super) capabilities: OpenIdProviderCapabilities,
     pub(super) resource_repo: Option<Arc<dyn OAuthResourceRepository>>,
     pub(super) rbac_authorization_repo: Option<Arc<dyn RbacAuthorizationRepository>>,
@@ -42,7 +53,7 @@ pub struct OpenIdProviderService {
 }
 
 impl OpenIdProviderService {
-    pub fn new(settings: Arc<dyn SettingsSource>) -> Self {
+    pub fn new(settings: OpenIdProviderSettings) -> Self {
         Self {
             settings,
             capabilities: OpenIdProviderCapabilities::default(),
@@ -56,7 +67,7 @@ impl OpenIdProviderService {
     }
 
     pub fn with_capabilities(
-        settings: Arc<dyn SettingsSource>,
+        settings: OpenIdProviderSettings,
         capabilities: OpenIdProviderCapabilities,
     ) -> Self {
         Self {
@@ -253,13 +264,11 @@ impl OpenIdProviderService {
     }
 
     pub fn openid_connect_settings(&self) -> OpenIdConnectSettings {
-        self.settings.snapshot().section::<OpenIdConnectSettings>()
+        self.settings.oidc.value()
     }
 
-    pub fn session_settings(&self) -> crate::setting::SessionSettings {
-        self.settings
-            .snapshot()
-            .section::<crate::setting::SessionSettings>()
+    pub fn session_settings(&self) -> SessionSettings {
+        self.settings.session.value()
     }
 
     pub fn with_key_repo(mut self, key_repo: Arc<dyn KeyRepository>) -> Self {
@@ -282,18 +291,14 @@ impl OpenIdProviderService {
 
     /// Explicit client configuration takes precedence over the live global default.
     pub fn oauth_version(&self, client: &OpenIdConnectClient) -> OAuthProtocolVersion {
-        client.metadata().settings.oauth_version.unwrap_or_else(|| {
-            self.settings
-                .snapshot()
-                .section::<OpenIdConnectSettings>()
-                .oauth_version
-        })
+        client
+            .metadata()
+            .settings
+            .oauth_version
+            .unwrap_or_else(|| self.settings.oidc.current().oauth_version)
     }
 
     pub fn pushed_authorization_settings(&self) -> PushedAuthorizationSettings {
-        self.settings
-            .snapshot()
-            .section::<OpenIdConnectSettings>()
-            .pushed_authorization
+        self.settings.oidc.current().pushed_authorization
     }
 }

@@ -1,7 +1,4 @@
-use std::{
-    collections::HashSet,
-    sync::{Arc, RwLock},
-};
+use std::collections::HashSet;
 
 use async_trait::async_trait;
 use identity_application::{error::AppError, setting::runtime::RefreshableSetting};
@@ -9,6 +6,7 @@ use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, JoinType, QueryFilter, QuerySelect, RelationTrait,
 };
 
+use super::cache::ReloadableCache;
 use crate::database::entity::{
     client::Column as ClientColumn,
     client_openid_connect::Relation as ClientOpenIdConnectRelation,
@@ -22,7 +20,7 @@ use crate::database::entity::{
 /// A global, read-only setting derived from per-client CORS origin rows.
 pub struct CachedCorsOrigins {
     db: DatabaseConnection,
-    origins: RwLock<Arc<HashSet<String>>>,
+    cache: ReloadableCache<HashSet<String>>,
 }
 
 impl CachedCorsOrigins {
@@ -30,7 +28,7 @@ impl CachedCorsOrigins {
         let origins = Self::load(&db).await?;
         Ok(Self {
             db,
-            origins: RwLock::new(Arc::new(origins)),
+            cache: ReloadableCache::new(origins),
         })
     }
 
@@ -59,10 +57,7 @@ impl CachedCorsOrigins {
 
     #[must_use]
     pub fn allows(&self, origin: &str) -> bool {
-        self.origins
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .contains(origin)
+        self.cache.current().contains(origin)
     }
 }
 
@@ -73,15 +68,10 @@ impl RefreshableSetting for CachedCorsOrigins {
     }
 
     async fn refresh_value(&self) -> Result<(), AppError> {
-        let latest = Self::load(&self.db).await?;
-        let mut origins = self
-            .origins
-            .write()
-            .unwrap_or_else(|error| error.into_inner());
-        if origins.as_ref() != &latest {
-            *origins = Arc::new(latest);
-        }
-        Ok(())
+        self.cache
+            .refresh_with(|| Self::load(&self.db))
+            .await
+            .map(|_| ())
     }
 }
 

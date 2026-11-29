@@ -26,7 +26,7 @@ use super::{
 use crate::{
     application::{
         error::{AppError, codes::registration},
-        setting::{OpenIdConnectSettings, SettingsSource},
+        setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
     },
     domain::{
         client::model::{Client, ClientProtocol},
@@ -104,28 +104,30 @@ pub(super) fn choose_effective_jwks(
 }
 
 pub struct DynamicClientRegistrationService {
-    settings: Arc<dyn SettingsSource>,
+    oidc: Setting<OpenIdConnectSettings>,
     repo: Arc<dyn OpenIdConnectClientRegistrationRepository>,
     credential_repo: Option<Arc<dyn OpenIdConnectCredentialRepository>>,
     scope_catalog: Option<Arc<dyn ScopeCatalogRepository>>,
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
     default_skip_consent: bool,
+    cors_origins: Option<Arc<dyn RefreshableSetting>>,
     events: Arc<dyn EventSink>,
 }
 
 impl DynamicClientRegistrationService {
     #[must_use]
     pub fn new(
-        settings: Arc<dyn SettingsSource>,
+        oidc: Setting<OpenIdConnectSettings>,
         repo: Arc<dyn OpenIdConnectClientRegistrationRepository>,
     ) -> Self {
         Self {
-            settings,
+            oidc,
             repo,
             credential_repo: None,
             scope_catalog: None,
             remote_fetcher: Arc::new(UnconfiguredRemoteDocumentFetcher),
             default_skip_consent: false,
+            cors_origins: None,
             events: Arc::new(NoopEventSink),
         }
     }
@@ -165,12 +167,26 @@ impl DynamicClientRegistrationService {
         self
     }
 
+    #[must_use]
+    pub fn with_cors_origins_refresher(
+        mut self,
+        cors_origins: Arc<dyn RefreshableSetting>,
+    ) -> Self {
+        self.cors_origins = Some(cors_origins);
+        self
+    }
+
+    async fn refresh_cors_origins(&self) {
+        let Some(cors_origins) = &self.cors_origins else {
+            return;
+        };
+        if let Err(error) = cors_origins.refresh_value().await {
+            tracing::warn!(error = %error, "failed to refresh CORS origins after dynamic registration mutation");
+        }
+    }
+
     fn enabled(&self) -> bool {
-        self.settings
-            .snapshot()
-            .section::<OpenIdConnectSettings>()
-            .dynamic_registration
-            .enabled
+        self.oidc.current().dynamic_registration.enabled
     }
 
     fn record_client_change(&self, event: &'static str, client_oid: Uuid, outcome: &'static str) {
@@ -200,6 +216,7 @@ impl DynamicClientRegistrationService {
         response.client_id = identity_domain::openid_connect::identifier::client_id(client_id);
         response.registration_client_uri = Some(registration_client_uri(issuer, client_id)?);
         self.record_client_change("client.registered", client_id, "success");
+        self.refresh_cors_origins().await;
         Ok(response)
     }
 
@@ -802,6 +819,7 @@ impl DynamicClientRegistrationService {
         response.registration_client_uri = Some(registration_client_uri(issuer, client_oid)?);
         response.registration_access_token = Some(registration_access_token.to_owned());
         self.record_client_change("client.updated", client_oid, "success");
+        self.refresh_cors_origins().await;
         Ok(response)
     }
 
@@ -921,6 +939,7 @@ impl DynamicClientRegistrationService {
             .await
             .map_err(registration::error::ClientDeleteFailed::map_source())?;
         self.record_client_change("client.deleted", client_oid, "success");
+        self.refresh_cors_origins().await;
 
         Ok(())
     }

@@ -36,10 +36,7 @@ use crate::{
     email::{EmailRecipient, EmailTemplateKind, LinkToken, link_matches, render_templated_email},
     error::{AppError, codes::auth},
     observability::{BusinessEvent, EventValue},
-    setting::{
-        EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSetting,
-        PasswordResetEnabledSetting, SettingsSnapshot,
-    },
+    setting::{EmailDeliverySettings, SignInSettings},
     user::{CredentialType, UserOid, repository::PasswordReplacementKind},
 };
 
@@ -83,9 +80,11 @@ fn challenge_context(user_oid: Uuid, login_oid: Uuid) -> ChallengeContext {
 
 /// Whether password reset is turned on and email can be sent.
 #[must_use]
-pub fn password_reset_available(snapshot: &SettingsSnapshot) -> bool {
-    snapshot.get::<PasswordResetEnabledSetting>()
-        && snapshot.section::<EmailDeliverySettings>().is_configured()
+pub fn password_reset_available(
+    sign_in: &SignInSettings,
+    delivery: &EmailDeliverySettings,
+) -> bool {
+    sign_in.password_reset_enabled && delivery.is_configured()
 }
 
 /// Whether an account may receive a password reset email. A lockout from
@@ -106,9 +105,12 @@ fn login_accepts_reset(login: &Login) -> bool {
 
 impl LoginService {
     fn password_reset_dependencies(&self) -> Option<LoginEmailDependencies> {
-        self.email
-            .clone()
-            .filter(|_| password_reset_available(&self.settings.snapshot()))
+        self.email.clone().filter(|_| {
+            password_reset_available(
+                &self.settings.sign_in.current(),
+                &self.settings.email.delivery.current(),
+            )
+        })
     }
 
     /// Whether the password step of `login` offers a reset. While the login
@@ -160,10 +162,7 @@ impl LoginService {
             )
             .await?;
         let resend_interval = reset_duration(
-            self.settings
-                .snapshot()
-                .section::<EmailPolicySettings>()
-                .resend_interval(),
+            self.settings.email.policy.current().resend_interval(),
             Duration::seconds(60),
         );
         Ok(status.map(|status| status.sent_at + resend_interval))
@@ -222,8 +221,8 @@ impl LoginService {
             (None, None)
         };
 
-        let snapshot = self.settings.snapshot();
-        let email_policy = snapshot.section::<EmailPolicySettings>();
+        let email_policy = self.settings.email.policy.current();
+        let templates = self.settings.email.templates.current();
         let lifetime = reset_duration(
             email_policy.password_reset_lifetime(),
             Duration::minutes(15),
@@ -239,7 +238,7 @@ impl LoginService {
                     .collect();
                 let rendered = render_templated_email(
                     dependencies.renderer.as_ref(),
-                    &snapshot.get::<EmailTemplatesSetting>(),
+                    &templates.0,
                     EmailTemplateKind::PasswordReset,
                     EmailRecipient {
                         address: &user.email,

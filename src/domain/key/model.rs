@@ -51,7 +51,7 @@ impl FromStr for KeyType {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub oid: KeyOid,
     pub r#type: KeyType,

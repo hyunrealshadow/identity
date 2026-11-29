@@ -23,7 +23,7 @@ use crate::{
         },
         user_info::UserInfoService,
     },
-    setting::{AppSettings, InstallationSettings, OpenIdConnectSettings, SettingsSnapshot},
+    setting::{AppSettings, InstallationSettings, OpenIdConnectSettings, Setting},
 };
 
 use crate::openid_connect::token::tests::{fixtures::*, *};
@@ -1588,22 +1588,24 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
                 methods: vec![TokenEndpointAuthMethod::ClientSecretBasic],
             }),
         );
-        service.provider_service = Arc::new(OpenIdProviderService::new(Arc::new(
-            SettingsSnapshot::default()
-                .with_section(&AppSettings {
+        service.provider_service = Arc::new(OpenIdProviderService::new(
+            crate::openid_connect::provider::OpenIdProviderSettings {
+                app: Setting::fixed(AppSettings {
                     console_domain: None,
                     domain: Some("https://identity.example.com".to_owned()),
                     ..Default::default()
-                })
-                .with_section(&InstallationSettings {
+                }),
+                installation: Setting::fixed(InstallationSettings {
                     initialized: true,
                     ..Default::default()
-                })
-                .with_section(&OpenIdConnectSettings {
+                }),
+                oidc: Setting::fixed(OpenIdConnectSettings {
                     oauth_version: global,
                     ..Default::default()
                 }),
-        )));
+                ..Default::default()
+            },
+        ));
         let result = service
             .exchange_authorization_code(AuthorizationCodeGrantParams {
                 resources: Vec::new(),

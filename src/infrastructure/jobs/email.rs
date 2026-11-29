@@ -17,7 +17,7 @@ use identity_application::{
     email::EmailDeliveryError,
     key::runtime::RuntimeKeyRingProvider as _,
     observability::{BusinessEvent, EventValue, event_sink},
-    setting::{EmailDeliverySettings, SettingsSource as _},
+    setting::EmailDeliverySettings,
 };
 use sea_orm::sqlx::PgPool;
 use tracing::{Instrument, info, info_span, warn};
@@ -129,11 +129,8 @@ async fn open_message(state: &AppState, job: &EmailJob) -> Result<EmailMessage, 
 }
 
 async fn configured_delivery(state: &AppState, kind: &str) -> Option<EmailDeliverySettings> {
-    let delivery = state
-        .settings()
-        .store()
-        .snapshot()
-        .section::<EmailDeliverySettings>();
+    let delivery_setting = state.settings().setting::<EmailDeliverySettings>();
+    let delivery = delivery_setting.value();
     if delivery.is_configured() {
         return Some(delivery);
     }
@@ -141,11 +138,7 @@ async fn configured_delivery(state: &AppState, kind: &str) -> Option<EmailDelive
     if let Err(error) = state.settings().store().refresh().await {
         warn!(email_kind = %kind, error = %error, "settings refresh failed");
     }
-    let delivery = state
-        .settings()
-        .store()
-        .snapshot()
-        .section::<EmailDeliverySettings>();
+    let delivery = delivery_setting.value();
     delivery.is_configured().then_some(delivery)
 }
 
@@ -186,11 +179,7 @@ async fn deliver(job: EmailJob, state: Data<AppState>) -> Result<(), BoxDynError
             if let Err(error) = state.settings().store().refresh().await {
                 warn!(email_kind = %job.kind, error = %error, "settings refresh failed");
             }
-            delivery = state
-                .settings()
-                .store()
-                .snapshot()
-                .section::<EmailDeliverySettings>();
+            delivery = state.settings().setting::<EmailDeliverySettings>().value();
             if !delivery.is_configured() {
                 return Err(
                     give_up(&state, &job, EmailDeliveryFailure::NotConfigured, attempts).await,

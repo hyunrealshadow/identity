@@ -7,20 +7,14 @@ pub mod error;
 pub mod management;
 pub mod runtime;
 
-pub use binding::{SettingChanges, SettingRegistry, SettingsSnapshot, SettingsSource};
-pub use definition::{SettingDefinition, SettingSection, SettingValidationError, SettingValue};
+pub use binding::{SettingChanges, SettingsSnapshot};
+pub use definition::{SettingRegistrar, SettingSection, SettingValidationError};
 pub use definitions::{
-    AppSettings, BreachedPasswordCheckEnabledSetting, ConsoleClientIdSetting, ConsoleDomainSetting,
-    DeviceAuthorizationSettings, DomainSetting, DynamicRegistrationSettings, EmailDeliverySettings,
-    EmailPolicySettings, EmailSignInEnabledSetting, EmailTemplatesSetting,
-    IdentifierEnumerationAllowedSetting, InstallationSettings, LockoutDurationMinutesSetting,
-    LoginClientIdSetting, LoginDomainSetting, MaxFailedAttemptsSetting, OpenIdConnectSettings,
-    PasswordHashSetting, PasswordHistoryCountSetting, PasswordMaxAgeDaysSetting,
-    PasswordMinLengthSetting, PasswordResetEnabledSetting, RegistrationEnabledSetting,
-    SessionSettings, TokenLifetimeSettings,
-};
-pub use definitions::{
-    EmailSecret, PushedAuthorizationSettings, SmtpAuthentication, SmtpSecurity, Xoauth2Grant,
-    Xoauth2Settings,
+    AppSettings, DeviceAuthorizationSettings, DynamicRegistrationSettings, EmailDeliverySettings,
+    EmailPolicySettings, EmailSecret, EmailTemplatesSettings, InstallationSettings,
+    OpenIdConnectSettings, PasswordSettings, PushedAuthorizationSettings, SessionSettings,
+    SignInSettings, SmtpAuthentication, SmtpSecurity, TokenLifetimeSettings, Xoauth2Grant,
+    Xoauth2Settings, declare_application_settings,
 };
 pub use error::SettingError;
+pub use runtime::{EmailRuntimeSettings, Setting};

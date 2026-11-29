@@ -1,12 +1,12 @@
 use async_trait::async_trait;
-use identity_application::setting::SettingRegistry;
 use sea_orm::DatabaseConnection;
 
 use super::Seed;
 use crate::{
     application::error::AppError,
     infrastructure::{
-        database::repository::setting::insert_missing_settings, settings::setting_registry,
+        database::repository::setting::insert_missing_settings,
+        settings::{SettingRegistry, application_setting_registry},
     },
 };
 
@@ -20,7 +20,7 @@ impl Seed for SettingDefaultsSeed {
     }
 
     async fn run(&self, db: &DatabaseConnection) -> Result<(), AppError> {
-        ensure_setting_defaults(db, &setting_registry()).await
+        ensure_setting_defaults(db, &application_setting_registry()).await
     }
 }
 
@@ -38,12 +38,10 @@ pub async fn ensure_setting_defaults(
 
 #[cfg(test)]
 mod tests {
-    use identity_application::setting::{
-        DomainSetting, LoginDomainSetting, OpenIdConnectSettings, SettingRegistry,
-    };
+    use identity_application::setting::{AppSettings, OpenIdConnectSettings};
     use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult};
 
-    use super::ensure_setting_defaults;
+    use super::{SettingRegistry, ensure_setting_defaults};
 
     #[tokio::test]
     async fn seeds_every_default_without_overwriting_stored_values() {
@@ -54,9 +52,8 @@ mod tests {
             }])
             .into_connection();
         let registry = SettingRegistry::default()
-            .register::<DomainSetting>()
-            .register::<LoginDomainSetting>()
-            .register_section::<OpenIdConnectSettings>();
+            .register::<AppSettings>()
+            .register::<OpenIdConnectSettings>();
 
         ensure_setting_defaults(&db, &registry).await.unwrap();
 

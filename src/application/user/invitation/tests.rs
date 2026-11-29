@@ -21,8 +21,7 @@ use crate::{
     },
     error::{AppError, code::AppErrorCode, codes::auth::AuthErrorCode},
     setting::{
-        AppSettings, BreachedPasswordCheckEnabledSetting, EmailDeliverySettings,
-        PasswordHashSetting, SettingDefinition as _, SettingsSnapshot,
+        AppSettings, EmailDeliverySettings, EmailRuntimeSettings, PasswordSettings, Setting,
     },
     user::{Argon2Password, Password, User, UserOid},
 };
@@ -148,16 +147,15 @@ fn service() -> (InvitationService, Arc<OneInvitation>, String) {
         user: invited_user(),
         accepted: Mutex::new(None),
     });
-    let settings = Arc::new(
-        SettingsSnapshot::default()
-            .with::<PasswordHashSetting>(PasswordHashSetting::default_value())
-            .with::<BreachedPasswordCheckEnabledSetting>(false),
-    );
+    let password = Setting::fixed(PasswordSettings {
+        breached_check_enabled: false,
+        ..PasswordSettings::default()
+    });
     let service = InvitationService::new(
         Arc::clone(&repository) as Arc<dyn UserInvitationRepository>,
         Arc::new(PlainHasher),
         Arc::new(NeverBreached),
-        settings,
+        password,
     );
     (service, repository, token.token)
 }
@@ -182,19 +180,19 @@ impl EmailTemplateRenderer for LinkRenderer {
 fn a_new_link_is_emailed_to_its_account_and_only_its_digest_is_kept() {
     let delivery = InvitationDelivery {
         renderer: Arc::new(LinkRenderer),
-        settings: Arc::new(
-            SettingsSnapshot::default()
-                .with_section(&AppSettings {
-                    login_domain: Some("https://login.example.com".to_owned()),
-                    ..AppSettings::default()
-                })
-                .with_section(&EmailDeliverySettings {
-                    enabled: true,
-                    host: "smtp.example.com".to_owned(),
-                    sender_address: "identity@example.com".to_owned(),
-                    ..EmailDeliverySettings::default()
-                }),
-        ),
+        app: Setting::fixed(AppSettings {
+            login_domain: Some("https://login.example.com".to_owned()),
+            ..AppSettings::default()
+        }),
+        email: EmailRuntimeSettings {
+            delivery: Setting::fixed(EmailDeliverySettings {
+                enabled: true,
+                host: "smtp.example.com".to_owned(),
+                sender_address: "identity@example.com".to_owned(),
+                ..EmailDeliverySettings::default()
+            }),
+            ..EmailRuntimeSettings::default()
+        },
     };
     let now = Utc::now();
     let issue = delivery

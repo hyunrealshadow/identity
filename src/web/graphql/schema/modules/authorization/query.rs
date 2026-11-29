@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use async_graphql::{Context, Object, Result, SimpleObject};
 use chrono::{DateTime, Utc};
-use identity_application::setting::SessionSettings;
 use identity_domain::auth::{AuthenticationContextClass, authentication_is_fresh};
 
 use crate::graphql::schema::{
@@ -48,9 +47,8 @@ impl AuthorizationQuery {
         let recent_ttl = request
             .state
             .services()
-            .settings()
-            .snapshot()
-            .section::<SessionSettings>()
+            .session_settings()
+            .current()
             .recent_authentication_lifetime()
             .as_secs();
         let recent = aal2

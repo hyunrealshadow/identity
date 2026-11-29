@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::{
     error::AppError,
-    setting::{AppSettings, LoginClientIdSetting, SettingsSource},
+    setting::{AppSettings, Setting},
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -35,25 +35,23 @@ pub struct OAuthClientRuntimeConfiguration {
 
 pub struct LoginRuntimeService {
     repository: Arc<dyn LoginRuntimeRepository>,
-    settings: Arc<dyn SettingsSource>,
+    app: Setting<AppSettings>,
     policy: LoginRotationPolicy,
 }
 
 impl LoginRuntimeService {
     #[must_use]
-    pub fn new(
-        repository: Arc<dyn LoginRuntimeRepository>,
-        settings: Arc<dyn SettingsSource>,
-    ) -> Self {
+    pub fn new(repository: Arc<dyn LoginRuntimeRepository>, app: Setting<AppSettings>) -> Self {
         Self {
             repository,
-            settings,
+            app,
             policy: LoginRotationPolicy::default(),
         }
     }
 
     pub async fn runtime_config(&self) -> Result<Option<RuntimeConfigurationResponse>, AppError> {
-        let Some(client_oid) = self.settings.snapshot().get::<LoginClientIdSetting>() else {
+        let applications = self.app.current();
+        let Some(client_oid) = applications.login_client_id else {
             return Ok(None);
         };
         let Some(config) = self
@@ -64,11 +62,10 @@ impl LoginRuntimeService {
         else {
             return Ok(None);
         };
-        let applications = self.settings.snapshot().section::<AppSettings>();
         let applications = ApplicationOrigins {
-            domain: applications.domain,
-            login_domain: applications.login_domain,
-            console_domain: applications.console_domain,
+            domain: applications.domain.clone(),
+            login_domain: applications.login_domain.clone(),
+            console_domain: applications.console_domain.clone(),
         };
         Ok(Some(RuntimeConfigurationResponse {
             version: 1,
@@ -103,7 +100,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::LoginRuntimeService;
-    use crate::setting::{LoginClientIdSetting, SettingsSnapshot};
+    use crate::setting::{AppSettings, Setting};
 
     #[derive(Default)]
     struct RecordingRepository {
@@ -137,19 +134,21 @@ mod tests {
         }
     }
 
-    fn service(
-        repository: Arc<RecordingRepository>,
-        settings: SettingsSnapshot,
-    ) -> LoginRuntimeService {
-        LoginRuntimeService::new(repository, Arc::new(settings))
+    fn service(repository: Arc<RecordingRepository>, app: AppSettings) -> LoginRuntimeService {
+        LoginRuntimeService::new(repository, Setting::fixed(app))
     }
 
     #[tokio::test]
     async fn runtime_config_and_rotation_use_the_configured_login_client() {
         let repository = Arc::new(RecordingRepository::default());
         let client_oid = Uuid::new_v4();
-        let settings = SettingsSnapshot::default().with::<LoginClientIdSetting>(Some(client_oid));
-        let service = service(Arc::clone(&repository), settings);
+        let service = service(
+            Arc::clone(&repository),
+            AppSettings {
+                login_client_id: Some(client_oid),
+                ..AppSettings::default()
+            },
+        );
 
         let config = service.runtime_config().await.unwrap().unwrap();
         assert_eq!(
@@ -164,7 +163,7 @@ mod tests {
     #[tokio::test]
     async fn missing_login_client_does_not_block_builtin_rotation() {
         let repository = Arc::new(RecordingRepository::default());
-        let service = service(Arc::clone(&repository), SettingsSnapshot::default());
+        let service = service(Arc::clone(&repository), AppSettings::default());
 
         assert!(service.runtime_config().await.unwrap().is_none());
         assert_eq!(service.maintain().await.unwrap(), 1);

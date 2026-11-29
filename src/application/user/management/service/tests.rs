@@ -25,7 +25,7 @@ use crate::{
     data_protection::DataProtector,
     domain::data_protection::DataProtectionError,
     error::{AppError, kind::ErrorKind},
-    setting::{SettingsSnapshot, SettingsSource},
+    setting::{EmailPolicySettings, PasswordSettings, Setting},
     user::{
         Password,
         management::{
@@ -185,14 +185,6 @@ impl DataProtector for TestProtector {
     }
 }
 
-struct TestSettings;
-
-impl SettingsSource for TestSettings {
-    fn snapshot(&self) -> Arc<SettingsSnapshot> {
-        Arc::new(SettingsSnapshot::default())
-    }
-}
-
 struct NeverHasher;
 
 impl PasswordHasher for NeverHasher {
@@ -225,7 +217,8 @@ fn service(outcome: UserManagementMutationOutcome) -> UserManagementService {
         }),
         Arc::new(NeverHasher),
         Arc::new(NeverBreached),
-        Arc::new(TestSettings),
+        Setting::<PasswordSettings>::default(),
+        Setting::<EmailPolicySettings>::default(),
         Arc::new(TestProtector),
     )
 }

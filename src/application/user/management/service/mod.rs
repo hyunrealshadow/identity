@@ -36,9 +36,7 @@ use crate::{
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     pagination::{PaginationError, RawPageArgs, validate_page_arguments},
-    setting::{
-        EmailPolicySettings, PasswordHashSetting, PasswordHistoryCountSetting, SettingsSource,
-    },
+    setting::{EmailPolicySettings, PasswordSettings, Setting},
     user::invitation::{
         InvitationDelivery, Invitee, UserInvitationRepository, UserInvitationStatus,
     },
@@ -71,7 +69,8 @@ pub struct UserManagementService {
     repository: Arc<dyn UserManagementRepository>,
     password_hasher: Arc<dyn PasswordHasher>,
     breach_checker: Arc<dyn BreachedPasswordChecker>,
-    settings: Arc<dyn SettingsSource>,
+    password: Setting<PasswordSettings>,
+    email_policy: Setting<EmailPolicySettings>,
     data_protector: Arc<dyn DataProtector>,
     invitations: Option<UserInvitations>,
     events: Arc<dyn EventSink>,
@@ -90,14 +89,16 @@ impl UserManagementService {
         repository: Arc<dyn UserManagementRepository>,
         password_hasher: Arc<dyn PasswordHasher>,
         breach_checker: Arc<dyn BreachedPasswordChecker>,
-        settings: Arc<dyn SettingsSource>,
+        password: Setting<PasswordSettings>,
+        email_policy: Setting<EmailPolicySettings>,
         data_protector: Arc<dyn DataProtector>,
     ) -> Self {
         Self {
             repository,
             password_hasher,
             breach_checker,
-            settings,
+            password,
+            email_policy,
             data_protector,
             invitations: None,
             events: Arc::new(NoopEventSink),
@@ -181,11 +182,7 @@ impl UserManagementService {
             },
             now,
         )?;
-        let delivery = self
-            .settings
-            .snapshot()
-            .section::<EmailPolicySettings>()
-            .invitation_delivery_policy();
+        let delivery = self.email_policy.current().invitation_delivery_policy();
         let outcome = self
             .repository
             .send_user_invitation(SendUserInvitationTransaction {
@@ -366,11 +363,9 @@ impl UserManagementService {
             reject_self_credential_action(authority, command.user_oid)?;
             let transaction = self.state_transaction(authority, &command)?;
             let temporary_password = temporary_password();
-            let snapshot = self.settings.snapshot();
-            let hash_options = snapshot.get::<PasswordHashSetting>();
-            let keep_history = snapshot
-                .get::<PasswordHistoryCountSetting>()
-                .saturating_sub(1);
+            let password_settings = self.password.current();
+            let hash_options = password_settings.hash_options.clone();
+            let keep_history = password_settings.history_count.saturating_sub(1);
             let hasher = Arc::clone(&self.password_hasher);
             let plain = temporary_password.clone();
             let password = run_password_hashing(move || hasher.hash(&plain, &hash_options)).await?;
@@ -550,21 +545,21 @@ impl UserManagementService {
 
         let (password, invitation) = match (command.password, command.send_invitation) {
             (Some(password), false) => {
-                let snapshot = self.settings.snapshot();
+                let password_settings = self.password.current();
                 validate_password_for_settings(
-                    &snapshot,
+                    &password_settings,
                     password.as_str(),
                     &[&username, &email],
                     "password",
                 )?;
                 validate_breached_password(
                     self.breach_checker.as_ref(),
-                    &snapshot,
+                    &password_settings,
                     password.as_str(),
                     "password",
                 )
                 .await?;
-                let hash_options = snapshot.get::<PasswordHashSetting>();
+                let hash_options = password_settings.hash_options.clone();
                 let hasher = Arc::clone(&self.password_hasher);
                 let password = password.into_inner();
                 let password =

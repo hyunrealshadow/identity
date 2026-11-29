@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use uuid::Uuid;
 
-use crate::setting::{SettingDefinition, SettingSection, SettingValidationError};
+use crate::setting::{SettingSection, SettingValidationError};
 
 /// Where this installation, its login application and its management console
 /// are served, as given during installation.
@@ -21,6 +21,7 @@ pub struct AppSettings {
     /// identity service itself, so its origin is recorded on its own.
     pub login_domain: Option<String>,
     /// Public base URL of the management console, including its deployment path.
+    /// Credentials, queries and fragments are forbidden.
     pub console_domain: Option<String>,
     /// Built-in OAuth client used by the login application.
     pub login_client_id: Option<Uuid>,
@@ -30,47 +31,12 @@ pub struct AppSettings {
 
 impl SettingSection for AppSettings {
     const PREFIX: &'static str = "app";
-}
 
-pub struct DomainSetting;
-
-impl SettingDefinition for DomainSetting {
-    type Value = Option<String>;
-    const KEY: &'static str = "app.domain";
-
-    fn default_value() -> Self::Value {
-        None
-    }
-}
-
-pub struct LoginDomainSetting;
-
-impl SettingDefinition for LoginDomainSetting {
-    type Value = Option<String>;
-    const KEY: &'static str = "app.login_domain";
-
-    fn default_value() -> Self::Value {
-        None
-    }
-}
-
-/// Public base URL of the management console, recorded during installation.
-/// The deployment path is retained; credentials, queries and fragments are forbidden.
-pub struct ConsoleDomainSetting;
-
-impl SettingDefinition for ConsoleDomainSetting {
-    type Value = Option<String>;
-    const KEY: &'static str = "app.console_domain";
-
-    fn default_value() -> Self::Value {
-        None
-    }
-
-    fn validate(value: &Self::Value) -> Result<(), SettingValidationError> {
-        let Some(raw) = value else {
+    fn validate(&self) -> Result<(), SettingValidationError> {
+        let Some(raw) = self.console_domain.as_deref() else {
             return Ok(());
         };
-        let url = Url::parse(raw.as_str())
+        let url = Url::parse(raw)
             .map_err(|_| SettingValidationError::new("console origin is not a valid URL"))?;
         if url.scheme() != "https"
             || url.host_str().is_none()
@@ -88,39 +54,16 @@ impl SettingDefinition for ConsoleDomainSetting {
     }
 }
 
-pub struct LoginClientIdSetting;
-
-impl SettingDefinition for LoginClientIdSetting {
-    type Value = Option<Uuid>;
-    const KEY: &'static str = "app.login_client_id";
-
-    fn default_value() -> Self::Value {
-        None
-    }
-}
-
-pub struct ConsoleClientIdSetting;
-
-impl SettingDefinition for ConsoleClientIdSetting {
-    type Value = Option<Uuid>;
-    const KEY: &'static str = "app.console_client_id";
-
-    fn default_value() -> Self::Value {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use uuid::Uuid;
 
-    use super::{
-        AppSettings, ConsoleDomainSetting, DomainSetting, LoginClientIdSetting, LoginDomainSetting,
-    };
-    use crate::setting::{InstallationSettings, SettingDefinition, SettingsSnapshot};
+    use super::AppSettings;
+    use crate::setting::{InstallationSettings, SettingChanges, SettingSection, SettingsSnapshot};
 
     #[test]
-    fn app_fields_and_installation_rows_are_read_independently() {
+    fn app_and_installation_sections_are_read_independently() {
         let app = AppSettings {
             console_domain: Some("https://console.example.com".to_owned()),
             domain: Some("identity.example.com".to_owned()),
@@ -135,37 +78,68 @@ mod tests {
 
         let snapshot = SettingsSnapshot::default()
             .with_section(&app)
-            .with::<ConsoleDomainSetting>(Some("https://console.example.com".to_owned()))
             .with_section(&installation);
 
         assert_eq!(snapshot.section::<AppSettings>(), app);
-        assert_eq!(snapshot.get::<DomainSetting>(), app.domain);
-        assert_eq!(snapshot.get::<LoginDomainSetting>(), app.login_domain);
-        assert_eq!(snapshot.get::<LoginClientIdSetting>(), app.login_client_id);
-        assert_eq!(
-            snapshot.get::<ConsoleDomainSetting>().as_deref(),
-            Some("https://console.example.com")
-        );
         assert_eq!(snapshot.section::<InstallationSettings>(), installation);
     }
 
     #[test]
+    fn binds_every_app_key() {
+        let app = AppSettings {
+            domain: Some("identity.example.com".to_owned()),
+            login_domain: Some("https://login.example.com".to_owned()),
+            console_domain: Some("https://console.example.com".to_owned()),
+            login_client_id: Some(Uuid::new_v4()),
+            console_client_id: Some(Uuid::new_v4()),
+        };
+        let mut keys = SettingChanges::default()
+            .set_section(&app)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>();
+        keys.sort_by(|a, b| a.0.cmp(&b.0));
+
+        assert_eq!(
+            keys,
+            vec![
+                (
+                    "app.console_client_id".to_owned(),
+                    json!(app.console_client_id)
+                ),
+                (
+                    "app.console_domain".to_owned(),
+                    json!("https://console.example.com")
+                ),
+                ("app.domain".to_owned(), json!("identity.example.com")),
+                ("app.login_client_id".to_owned(), json!(app.login_client_id)),
+                (
+                    "app.login_domain".to_owned(),
+                    json!("https://login.example.com")
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn console_address_validation_allows_paths_but_rejects_unsafe_urls() {
-        assert!(ConsoleDomainSetting::validate(&None).is_ok());
+        assert!(AppSettings::default().validate().is_ok());
         for origin in [
             "http://console.example.com",
             "https://user:pass@console.example.com",
             "https://console.example.com?query=1",
             "https://console.example.com#fragment",
         ] {
-            assert!(
-                ConsoleDomainSetting::validate(&Some(origin.to_owned())).is_err(),
-                "{origin}"
-            );
+            let settings = AppSettings {
+                console_domain: Some(origin.to_owned()),
+                ..AppSettings::default()
+            };
+            assert!(settings.validate().is_err(), "{origin}");
         }
-        assert!(
-            ConsoleDomainSetting::validate(&Some("https://login.example.com/console".to_owned()))
-                .is_ok()
-        );
+        let valid = AppSettings {
+            console_domain: Some("https://login.example.com/console".to_owned()),
+            ..AppSettings::default()
+        };
+        assert!(valid.validate().is_ok());
     }
 }

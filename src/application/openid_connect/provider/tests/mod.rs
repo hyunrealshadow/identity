@@ -3,7 +3,7 @@ use std::{io::Error as IoError, sync::Arc};
 use chrono::Utc;
 use uuid::Uuid;
 
-use super::{OpenIdProviderService, SigningAlgorithmDetector};
+use super::{OpenIdProviderService, OpenIdProviderSettings, SigningAlgorithmDetector};
 use crate::{
     domain::key::{
         JwaSigningAlgorithm, JwkAlgorithm, Key, KeyData, KeyJwk, KeyJwkOid, KeyOid, KeyType,
@@ -12,7 +12,7 @@ use crate::{
     openid_connect::tests::fixtures::mocks::{MockKeyJwkRepository, MockKeyRepository},
     setting::{
         AppSettings, DynamicRegistrationSettings, InstallationSettings, OpenIdConnectSettings,
-        SettingsSnapshot,
+        SessionSettings, Setting, SettingsSnapshot,
     },
 };
 
@@ -22,13 +22,18 @@ use std::iter;
 fn static_settings(
     settings: SettingsSnapshot,
     dynamic_client_registration: bool,
-) -> Arc<SettingsSnapshot> {
-    Arc::new(settings.with_section(&OpenIdConnectSettings {
-        dynamic_registration: DynamicRegistrationSettings {
-            enabled: dynamic_client_registration,
-        },
-        ..OpenIdConnectSettings::default()
-    }))
+) -> OpenIdProviderSettings {
+    OpenIdProviderSettings {
+        app: Setting::fixed(settings.section::<AppSettings>()),
+        installation: Setting::fixed(settings.section::<InstallationSettings>()),
+        oidc: Setting::fixed(OpenIdConnectSettings {
+            dynamic_registration: DynamicRegistrationSettings {
+                enabled: dynamic_client_registration,
+            },
+            ..settings.section::<OpenIdConnectSettings>()
+        }),
+        session: Setting::fixed(settings.section::<SessionSettings>()),
+    }
 }
 
 #[cfg(feature = "allow-none-alg")]

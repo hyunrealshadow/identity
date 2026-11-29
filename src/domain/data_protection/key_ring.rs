@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 
 use crate::key::{Key, KeyOid, KeyType};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyRing {
     keys: Vec<Key>,
 }

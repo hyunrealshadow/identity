@@ -1,6 +1,6 @@
 use std::io::Error as IoError;
 
-use identity_application::setting::{InstallationSettings, SettingsSource};
+use identity_application::setting::InstallationSettings;
 use identity_infrastructure::{
     config::DatabaseConfig,
     database::install_lock::{InstallLockGuard, try_acquire_install_lock},
@@ -14,14 +14,8 @@ pub async fn ensure_install_startup_guard(
     database: &DatabaseConfig,
     settings: &AppRuntimeSettings,
 ) -> AppResult<Option<InstallLockGuard>> {
-    let initialized = || {
-        settings
-            .store()
-            .snapshot()
-            .section::<InstallationSettings>()
-            .initialized
-    };
-    if initialized() {
+    let installation = settings.setting::<InstallationSettings>();
+    if installation.current().initialized {
         return Ok(None);
     }
 
@@ -31,7 +25,7 @@ pub async fn ensure_install_startup_guard(
     }
 
     settings.store().refresh().await?;
-    if initialized() {
+    if installation.current().initialized {
         return Ok(None);
     }
 

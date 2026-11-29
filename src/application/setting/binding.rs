@@ -1,34 +1,72 @@
-use std::{collections::HashMap, sync::Arc, vec::IntoIter};
+use std::{collections::HashMap, vec::IntoIter};
 
-use serde::Deserialize;
 use serde_json::{Map, Value, to_value};
-use tracing::{error, warn};
+use tracing::error;
 
-use super::{SettingDefinition, SettingError, SettingSection};
+use super::{SettingError, SettingSection};
 
-/// A consistent view of every registered setting, refreshed as one unit.
-///
-/// Each value is the validated JSON of its key.
+/// A consistent view of stored setting keys, used by transactional management
+/// reads and writes.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct SettingsSnapshot {
-    values: HashMap<String, Value>,
-}
+pub struct SettingsSnapshot(HashMap<String, Value>);
 
 impl SettingsSnapshot {
-    /// The value of `S`, or its declared default when `S` is absent.
     #[must_use]
-    pub fn get<S: SettingDefinition>(&self) -> S::Value {
-        self.values
-            .get(S::KEY)
-            .and_then(|value| S::Value::deserialize(value).ok())
-            .unwrap_or_else(S::default_value)
+    pub fn from_raw(values: HashMap<String, Value>) -> Self {
+        Self(values)
+    }
+
+    /// Returns the raw validated JSON stored for `key`, if present.
+    #[must_use]
+    pub fn raw_value(&self, key: &str) -> Option<&Value> {
+        self.0.get(key)
     }
 
     /// The section `T`, bound from every setting under `T::PREFIX`.
     #[must_use]
     pub fn section<T: SettingSection>(&self) -> T {
-        let mut entries = self
-            .values
+        match decode_section_from_values::<T>(&self.0) {
+            Ok(section) => section,
+            Err(error) => {
+                error!(section = T::PREFIX, error = %error, "failed to bind setting section");
+                T::default()
+            }
+        }
+    }
+
+    /// Binds a section into its stored dotted keys, updating every key it owns.
+    #[must_use]
+    pub fn with_section<T: SettingSection>(mut self, section: &T) -> Self {
+        let Ok(tree) = to_value(section) else {
+            return self;
+        };
+        for (key, value) in section_leaves::<T>(&tree) {
+            self.0.insert(key, value);
+        }
+        self
+    }
+
+    /// Produces a copy of `self` with `changes` applied to the stored values.
+    #[must_use]
+    pub fn with_changes(&self, changes: &SettingChanges) -> Self {
+        let mut values = self.0.clone();
+        for (key, value) in changes.entries() {
+            values.insert(key.clone(), value.clone());
+        }
+        Self(values)
+    }
+}
+
+pub fn decode_section_from_values<T: SettingSection>(
+    values: &HashMap<String, Value>,
+) -> Result<T, SettingError> {
+    let section = if T::ROOT_VALUE {
+        match values.get(T::PREFIX) {
+            Some(raw) => T::deserialize(raw.clone()).map_err(SettingError::Deserialize)?,
+            None => T::default(),
+        }
+    } else {
+        let mut entries = values
             .iter()
             .filter_map(|(key, value)| Some((key, section_path(key, T::PREFIX)?, value)))
             .collect::<Vec<_>>();
@@ -38,58 +76,15 @@ impl SettingsSnapshot {
         for (_, path, value) in entries {
             merge_at(&mut tree, &path, value.clone());
         }
-        match T::deserialize(tree) {
-            Ok(section) => match section.validate() {
-                Ok(()) => section,
-                Err(error) => {
-                    error!(section = T::PREFIX, error = %error, "failed to validate setting section");
-                    T::default()
-                }
-            },
-            Err(error) => {
-                error!(section = T::PREFIX, error = %error, "failed to bind setting section");
-                T::default()
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn with<S: SettingDefinition>(mut self, value: S::Value) -> Self {
-        if let Ok(value) = to_value(value) {
-            self.values.insert(S::KEY.to_owned(), value);
-        }
-        self
-    }
-
-    /// Binds a section into separate dotted keys, updating any keys already
-    /// present and inserting its declared fields when absent.
-    #[must_use]
-    pub fn with_section<T: SettingSection>(mut self, section: &T) -> Self {
-        let Ok(tree) = to_value(section) else {
-            return self;
-        };
-        for (key, value) in &mut self.values {
-            let found = section_path(key, T::PREFIX)
-                .and_then(|path| path.iter().try_fold(&tree, |node, part| node.get(part)));
-            if let Some(found) = found {
-                value.clone_from(found);
-            }
-        }
-        for (key, _, value) in section_leaves::<T>(&tree) {
-            self.values.entry(key).or_insert(value);
-        }
-        self
-    }
-
-    /// Keys whose value in `next` differs from the value in `self`.
-    pub fn changed_keys<'a>(&'a self, next: &'a Self) -> impl Iterator<Item = &'a str> + 'a {
-        next.values
-            .iter()
-            .filter(|(key, value)| self.values.get(*key) != Some(*value))
-            .map(|(key, _)| key.as_str())
-    }
+        T::deserialize(tree).map_err(SettingError::Deserialize)?
+    };
+    section
+        .validate()
+        .map_err(|error| SettingError::Validation(error.message().to_owned()))?;
+    Ok(section)
 }
 
+#[must_use]
 fn section_path<'a>(key: &'a str, prefix: &str) -> Option<Vec<&'a str>> {
     let rest = key.strip_prefix(prefix)?;
     if rest.is_empty() {
@@ -122,13 +117,18 @@ fn merge(node: &mut Value, value: Value) {
     }
 }
 
-fn section_leaves<T: SettingSection>(value: &Value) -> Vec<(String, Vec<String>, Value)> {
+#[must_use]
+pub fn section_leaves<T: SettingSection>(value: &Value) -> Vec<(String, Value)> {
+    if T::ROOT_VALUE {
+        return vec![(T::PREFIX.to_owned(), value.clone())];
+    }
+
     fn visit(
         prefix: &str,
         object_fields: &[&str],
         path: &mut Vec<String>,
         value: &Value,
-        leaves: &mut Vec<(String, Vec<String>, Value)>,
+        leaves: &mut Vec<(String, Value)>,
     ) {
         if let Value::Object(fields) = value
             && !fields.is_empty()
@@ -140,11 +140,7 @@ fn section_leaves<T: SettingSection>(value: &Value) -> Vec<(String, Vec<String>,
                 path.pop();
             }
         } else if !path.is_empty() {
-            leaves.push((
-                format!("{prefix}.{}", path.join(".")),
-                path.clone(),
-                value.clone(),
-            ));
+            leaves.push((format!("{prefix}.{}", path.join(".")), value.clone()));
         }
     }
 
@@ -159,17 +155,6 @@ fn section_leaves<T: SettingSection>(value: &Value) -> Vec<(String, Vec<String>,
     leaves
 }
 
-/// Where consumers read the current settings snapshot from.
-pub trait SettingsSource: Send + Sync {
-    fn snapshot(&self) -> Arc<SettingsSnapshot>;
-}
-
-impl SettingsSource for SettingsSnapshot {
-    fn snapshot(&self) -> Arc<SettingsSnapshot> {
-        Arc::new(self.clone())
-    }
-}
-
 /// A typed batch of setting writes, validated before it reaches storage.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettingChanges {
@@ -177,22 +162,13 @@ pub struct SettingChanges {
 }
 
 impl SettingChanges {
-    /// Adds `value` for `S`, replacing an earlier value for the same key.
-    pub fn set<S: SettingDefinition>(mut self, value: &S::Value) -> Result<Self, SettingError> {
-        S::validate(value).map_err(|error| SettingError::Validation(error.message().to_owned()))?;
-        let value = to_value(value).map_err(SettingError::Serialize)?;
-        self.values.retain(|(key, _)| *key != S::KEY);
-        self.values.push((S::KEY.to_owned(), value));
-        Ok(self)
-    }
-
-    /// Writes the fields of a section as separate dotted keys.
+    /// Writes the fields of a section as separate dotted keys (or one key when `ROOT_VALUE`).
     pub fn set_section<T: SettingSection>(mut self, section: &T) -> Result<Self, SettingError> {
         section
             .validate()
             .map_err(|error| SettingError::Validation(error.message().to_owned()))?;
         let value = to_value(section).map_err(SettingError::Serialize)?;
-        for (key, _, value) in section_leaves::<T>(&value) {
+        for (key, value) in section_leaves::<T>(&value) {
             self.values.retain(|(existing, _)| existing != &key);
             self.values.push((key, value));
         }
@@ -209,14 +185,31 @@ impl SettingChanges {
             .validate()
             .map_err(|error| SettingError::Validation(error.message().to_owned()))?;
         let value = to_value(section).map_err(SettingError::Serialize)?;
-        let key = format!("{}.{}", T::PREFIX, path);
-        let (_, _, value) = section_leaves::<T>(&value)
+        let key = if path.is_empty() && T::ROOT_VALUE {
+            T::PREFIX.to_owned()
+        } else {
+            format!("{}.{}", T::PREFIX, path)
+        };
+        let (_, value) = section_leaves::<T>(&value)
             .into_iter()
-            .find(|(candidate, _, _)| candidate == &key)
+            .find(|(candidate, _)| candidate == &key)
             .ok_or_else(|| SettingError::Validation(format!("unknown setting field `{key}`")))?;
         self.values.retain(|(existing, _)| existing != &key);
         self.values.push((key, value));
         Ok(self)
+    }
+
+    /// Removes entries whose value already equals the stored value in `current`.
+    #[must_use]
+    pub fn filter_unchanged(mut self, current: &HashMap<String, Value>) -> Self {
+        self.values
+            .retain(|(key, value)| current.get(key) != Some(value));
+        self
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[(String, Value)] {
+        &self.values
     }
 
     #[must_use]
@@ -234,177 +227,52 @@ impl IntoIterator for SettingChanges {
     }
 }
 
-type SettingValidator = dyn Fn(&Value) -> Result<(), SettingError> + Send + Sync;
-
-/// The type-erased decoding rules of one [`SettingDefinition`].
-#[derive(Clone)]
-struct SettingDescriptor {
-    key: String,
-    check: Arc<SettingValidator>,
-    default_json: Value,
-}
-
-impl SettingDescriptor {
-    fn of<S: SettingDefinition>() -> Self {
-        Self {
-            key: S::KEY.to_owned(),
-            check: Arc::new(check::<S>),
-            default_json: to_value(S::default_value()).expect("setting default must serialize"),
-        }
-    }
-}
-
-fn check<S: SettingDefinition>(raw: &Value) -> Result<(), SettingError> {
-    S::decode(raw).map(drop)
-}
-
-/// The settings kept in the key-value setting store, and how to decode them.
-#[derive(Clone, Default)]
-pub struct SettingRegistry {
-    descriptors: Vec<SettingDescriptor>,
-}
-
-impl SettingRegistry {
-    /// # Panics
-    ///
-    /// Panics when another setting with the same key is already registered.
-    #[must_use]
-    pub fn register<S: SettingDefinition>(mut self) -> Self {
-        assert!(
-            self.descriptors.iter().all(|entry| entry.key != S::KEY),
-            "setting `{}` is registered twice",
-            S::KEY
-        );
-        self.descriptors.push(SettingDescriptor::of::<S>());
-        self
-    }
-
-    /// Registers every field of a section as its own dotted storage key.
-    #[must_use]
-    pub fn register_section<T: SettingSection>(mut self) -> Self {
-        let defaults = to_value(T::default()).expect("setting section default must serialize");
-        for (key, path, default_json) in section_leaves::<T>(&defaults) {
-            assert!(
-                self.descriptors.iter().all(|entry| entry.key != key),
-                "setting `{key}` is registered twice"
-            );
-            let template = defaults.clone();
-            let check = move |raw: &Value| {
-                let mut tree = template.clone();
-                let path = path.iter().map(String::as_str).collect::<Vec<_>>();
-                merge_at(&mut tree, &path, raw.clone());
-                let section = T::deserialize(tree).map_err(SettingError::Deserialize)?;
-                section
-                    .validate()
-                    .map_err(|error| SettingError::Validation(error.message().to_owned()))
-            };
-            self.descriptors.push(SettingDescriptor {
-                key,
-                check: Arc::new(check),
-                default_json,
-            });
-        }
-        self
-    }
-
-    /// Serialized default of every registered setting, for seeding the store.
-    pub fn defaults(&self) -> Result<Vec<(String, Value)>, SettingError> {
-        Ok(self
-            .descriptors
-            .iter()
-            .map(|entry| (entry.key.clone(), entry.default_json.clone()))
-            .collect())
-    }
-
-    /// Validates the stored values into one snapshot.
-    ///
-    /// A missing value takes its declared default. A value that fails to
-    /// decode keeps its `previous` value, and fails the load only when there
-    /// is none.
-    pub fn resolve(
-        &self,
-        raw: &HashMap<String, Value>,
-        previous: Option<&SettingsSnapshot>,
-    ) -> Result<SettingsSnapshot, SettingError> {
-        let mut values = HashMap::with_capacity(self.descriptors.len());
-        for entry in &self.descriptors {
-            let value = match raw.get(&entry.key) {
-                None => entry.default_json.clone(),
-                Some(stored) => match (
-                    (entry.check)(stored),
-                    previous.and_then(|snapshot| snapshot.values.get(&entry.key)),
-                ) {
-                    (Ok(()), _) => stored.clone(),
-                    (Err(error), Some(previous)) => {
-                        warn!(key = %entry.key, error = %error, "failed to refresh setting");
-                        previous.clone()
-                    }
-                    (Err(error), None) => return Err(error),
-                },
-            };
-            values.insert(entry.key.clone(), value);
-        }
-        Ok(SettingsSnapshot { values })
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
 
     use serde::{Deserialize, Serialize};
-    use serde_json::{Value, json, to_value};
+    use serde_json::{Value, json};
 
-    use super::{SettingChanges, SettingRegistry, SettingsSnapshot};
+    use super::{SettingChanges, SettingsSnapshot};
     use crate::setting::{
-        DeviceAuthorizationSettings, SettingDefinition, SettingSection, SettingValidationError,
+        DeviceAuthorizationSettings, PasswordSettings, SettingSection, SettingValidationError,
     };
 
-    struct TestDynamicSetting;
-
-    impl SettingDefinition for TestDynamicSetting {
-        type Value = bool;
-        const KEY: &'static str = "test.dynamic_registration.enabled";
-
-        fn default_value() -> bool {
-            false
-        }
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    struct DynamicRegistration {
+        enabled: bool,
     }
 
-    struct TestDeviceSetting;
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    struct OpenIdConnect {
+        dynamic_registration: DynamicRegistration,
+        device_authorization: DeviceAuthorizationSettings,
+    }
 
-    impl SettingDefinition for TestDeviceSetting {
-        type Value = DeviceAuthorizationSettings;
-        const KEY: &'static str = "test.device_authorization";
+    impl SettingSection for OpenIdConnect {
+        const PREFIX: &'static str = "test";
+        const OBJECT_FIELDS: &'static [&'static str] = &["device_authorization"];
 
-        fn default_value() -> Self::Value {
-            DeviceAuthorizationSettings::default()
-        }
-
-        fn validate(value: &Self::Value) -> Result<(), SettingValidationError> {
-            if value.request_ttl_seconds < 1 || value.polling_interval_seconds < 1 {
+        fn validate(&self) -> Result<(), SettingValidationError> {
+            if self.device_authorization.request_ttl_seconds < 1
+                || self.device_authorization.polling_interval_seconds < 1
+            {
                 return Err(SettingValidationError::new("invalid device interval"));
             }
             Ok(())
         }
     }
 
-    struct Greeting;
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(transparent)]
+    struct DynamicMap(BTreeMap<String, String>);
 
-    impl SettingDefinition for Greeting {
-        type Value = Option<String>;
-        const KEY: &'static str = "greeting";
-
-        fn default_value() -> Self::Value {
-            None
-        }
-    }
-
-    fn registry() -> SettingRegistry {
-        SettingRegistry::default()
-            .register::<Greeting>()
-            .register::<TestDynamicSetting>()
-            .register::<TestDeviceSetting>()
+    impl SettingSection for DynamicMap {
+        const PREFIX: &'static str = "test.map";
+        const ROOT_VALUE: bool = true;
     }
 
     fn raw(entries: &[(&str, Value)]) -> HashMap<String, Value> {
@@ -414,110 +282,8 @@ mod tests {
             .collect()
     }
 
-    #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
-    #[serde(default)]
-    struct DynamicRegistration {
-        enabled: bool,
-    }
-
-    #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
-    #[serde(default)]
-    struct OpenIdConnect {
-        dynamic_registration: DynamicRegistration,
-        device_authorization: DeviceAuthorizationSettings,
-    }
-
-    impl SettingSection for OpenIdConnect {
-        const PREFIX: &'static str = "test";
-    }
-
     #[test]
-    fn resolves_stored_values_and_defaults_missing_ones() {
-        let snapshot = registry()
-            .resolve(&raw(&[(Greeting::KEY, json!("hello"))]), None)
-            .unwrap();
-
-        assert_eq!(snapshot.get::<Greeting>().as_deref(), Some("hello"));
-        assert!(!snapshot.get::<TestDynamicSetting>());
-        assert_eq!(
-            snapshot.get::<TestDeviceSetting>(),
-            TestDeviceSetting::default_value()
-        );
-    }
-
-    #[test]
-    fn invalid_value_keeps_previous_value_or_fails_the_first_load() {
-        let invalid = raw(&[(
-            TestDeviceSetting::KEY,
-            json!({ "request_ttl_seconds": 0, "polling_interval_seconds": 5 }),
-        )]);
-        assert!(registry().resolve(&invalid, None).is_err());
-
-        let previous =
-            SettingsSnapshot::default().with::<TestDeviceSetting>(DeviceAuthorizationSettings {
-                request_ttl_seconds: 30,
-                polling_interval_seconds: 2,
-            });
-        let next = registry().resolve(&invalid, Some(&previous)).unwrap();
-
-        assert_eq!(next.get::<TestDeviceSetting>().request_ttl_seconds, 30);
-    }
-
-    #[test]
-    fn section_merges_every_key_under_its_prefix() {
-        let snapshot = registry()
-            .resolve(
-                &raw(&[
-                    (TestDynamicSetting::KEY, json!(true)),
-                    (
-                        TestDeviceSetting::KEY,
-                        json!({ "request_ttl_seconds": 30, "polling_interval_seconds": 2 }),
-                    ),
-                ]),
-                None,
-            )
-            .unwrap();
-
-        assert_eq!(
-            snapshot.section::<OpenIdConnect>(),
-            OpenIdConnect {
-                dynamic_registration: DynamicRegistration { enabled: true },
-                device_authorization: DeviceAuthorizationSettings {
-                    request_ttl_seconds: 30,
-                    polling_interval_seconds: 2,
-                },
-            }
-        );
-    }
-
-    #[test]
-    fn child_keys_refine_an_object_stored_at_their_parent() {
-        let snapshot = SettingsSnapshot::default()
-            .with::<TestDeviceSetting>(DeviceAuthorizationSettings {
-                request_ttl_seconds: 30,
-                polling_interval_seconds: 2,
-            })
-            .with::<PollingInterval>(9);
-
-        let section = snapshot.section::<OpenIdConnect>();
-
-        assert_eq!(section.device_authorization.request_ttl_seconds, 30);
-        assert_eq!(section.device_authorization.polling_interval_seconds, 9);
-    }
-
-    struct PollingInterval;
-
-    impl SettingDefinition for PollingInterval {
-        type Value = i64;
-        const KEY: &'static str = "test.device_authorization.polling_interval_seconds";
-
-        fn default_value() -> Self::Value {
-            5
-        }
-    }
-
-    #[test]
-    fn with_section_writes_back_into_each_present_key() {
+    fn with_section_writes_back_object_and_leaf_keys() {
         let section = OpenIdConnect {
             dynamic_registration: DynamicRegistration { enabled: true },
             device_authorization: DeviceAuthorizationSettings {
@@ -526,71 +292,82 @@ mod tests {
             },
         };
 
-        let snapshot = registry()
-            .resolve(&raw(&[]), None)
-            .unwrap()
-            .with_section(&section);
+        let snapshot = SettingsSnapshot::default().with_section(&section);
 
-        assert!(snapshot.get::<TestDynamicSetting>());
+        assert_eq!(snapshot.section::<OpenIdConnect>(), section);
         assert_eq!(
-            snapshot.get::<TestDeviceSetting>(),
-            section.device_authorization
+            snapshot.raw_value("test.dynamic_registration.enabled"),
+            Some(&json!(true))
         );
-        assert_eq!(snapshot.get::<Greeting>(), None);
-    }
-
-    #[test]
-    fn reports_the_keys_that_changed() {
-        let registry = registry();
-        let previous = registry.resolve(&raw(&[]), None).unwrap();
-        let next = registry
-            .resolve(&raw(&[(TestDynamicSetting::KEY, json!(true))]), None)
-            .unwrap();
-
         assert_eq!(
-            previous.changed_keys(&next).collect::<Vec<_>>(),
-            vec![TestDynamicSetting::KEY]
+            snapshot.raw_value("test.device_authorization"),
+            Some(&json!({ "request_ttl_seconds": 30, "polling_interval_seconds": 2 }))
         );
     }
 
     #[test]
-    fn changes_are_validated_and_keep_the_last_value_per_key() {
+    fn root_value_section_binds_and_emits_single_prefix_key() {
+        let map = DynamicMap(BTreeMap::from([("welcome".to_owned(), "hi".to_owned())]));
+        let snapshot = SettingsSnapshot::default().with_section(&map);
+        assert_eq!(snapshot.section::<DynamicMap>(), map);
+
+        let changes = SettingChanges::default().set_section(&map).unwrap();
+        assert_eq!(
+            changes.into_iter().collect::<Vec<_>>(),
+            vec![("test.map".to_owned(), json!({ "welcome": "hi" }))]
+        );
+    }
+
+    #[test]
+    fn changes_validate_and_keep_the_last_value_per_key() {
+        let mut invalid = OpenIdConnect::default();
+        invalid.device_authorization.request_ttl_seconds = 0;
+        assert!(SettingChanges::default().set_section(&invalid).is_err());
+
         let changes = SettingChanges::default()
-            .set::<TestDynamicSetting>(&false)
+            .set_section_field(&PasswordSettings::default(), "min_length")
             .unwrap()
-            .set::<TestDynamicSetting>(&true)
+            .set_section_field(
+                &PasswordSettings {
+                    min_length: 16,
+                    ..PasswordSettings::default()
+                },
+                "min_length",
+            )
             .unwrap();
         assert_eq!(
             changes.into_iter().collect::<Vec<_>>(),
-            vec![(TestDynamicSetting::KEY.to_owned(), json!(true))]
+            vec![("auth.password.min_length".to_owned(), json!(16))]
         );
+    }
 
-        let invalid =
-            SettingChanges::default().set::<TestDeviceSetting>(&DeviceAuthorizationSettings {
-                request_ttl_seconds: 0,
+    #[test]
+    fn filter_unchanged_drops_entries_matching_current_storage() {
+        let current = raw(&[
+            ("test.dynamic_registration.enabled", json!(true)),
+            (
+                "test.device_authorization",
+                json!({ "request_ttl_seconds": 600, "polling_interval_seconds": 5 }),
+            ),
+        ]);
+        let next = OpenIdConnect {
+            dynamic_registration: DynamicRegistration { enabled: true },
+            device_authorization: DeviceAuthorizationSettings {
+                request_ttl_seconds: 300,
                 polling_interval_seconds: 5,
-            });
-        assert!(invalid.is_err());
-    }
+            },
+        };
+        let changes = SettingChanges::default()
+            .set_section(&next)
+            .unwrap()
+            .filter_unchanged(&current);
 
-    #[test]
-    fn defaults_serialize_every_registered_setting() {
         assert_eq!(
-            registry().defaults().unwrap(),
-            vec![
-                (Greeting::KEY.to_owned(), json!(null)),
-                (TestDynamicSetting::KEY.to_owned(), json!(false)),
-                (
-                    TestDeviceSetting::KEY.to_owned(),
-                    to_value(TestDeviceSetting::default_value()).unwrap()
-                ),
-            ]
+            changes.into_iter().collect::<Vec<_>>(),
+            vec![(
+                "test.device_authorization".to_owned(),
+                json!({ "request_ttl_seconds": 300, "polling_interval_seconds": 5 })
+            )]
         );
-    }
-
-    #[test]
-    #[should_panic(expected = "registered twice")]
-    fn rejects_duplicate_registration() {
-        let _ = registry().register::<Greeting>();
     }
 }

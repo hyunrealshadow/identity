@@ -4,7 +4,7 @@ use crate::{
         AppError,
         codes::{auth, common},
     },
-    setting::{BreachedPasswordCheckEnabledSetting, PasswordMinLengthSetting, SettingsSnapshot},
+    setting::PasswordSettings,
 };
 use async_trait::async_trait;
 use tracing::Span;
@@ -30,11 +30,11 @@ impl BreachedPasswordChecker for UnavailableBreachChecker {
 #[tracing::instrument(skip_all, name = "password.breach_check", fields(enabled))]
 pub async fn validate_breached_password(
     checker: &dyn BreachedPasswordChecker,
-    settings: &SettingsSnapshot,
+    settings: &PasswordSettings,
     password: &str,
     field: &str,
 ) -> Result<(), AppError> {
-    let enabled = settings.get::<BreachedPasswordCheckEnabledSetting>();
+    let enabled = settings.breached_check_enabled;
     Span::current().record("enabled", enabled);
     if enabled && checker.is_breached(password).await? {
         return Err(password_error(auth::error::PasswordBreached, field));
@@ -55,12 +55,12 @@ pub fn validate_password(
 }
 
 pub fn validate_password_for_settings(
-    settings: &SettingsSnapshot,
+    settings: &PasswordSettings,
     password: &str,
     identifiers: &[&str],
     field: &str,
 ) -> Result<(), AppError> {
-    let min_length = usize::try_from(settings.get::<PasswordMinLengthSetting>())
+    let min_length = usize::try_from(settings.min_length)
         .unwrap_or(MIN_PASSWORD_CHARACTERS)
         .clamp(1, MAX_PASSWORD_CHARACTERS);
     validate_password_with_min_length(password, identifiers, field, min_length)
@@ -146,7 +146,7 @@ fn edit_distance(left: &str, right: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::setting::{BreachedPasswordCheckEnabledSetting, SettingsSnapshot};
+    use crate::setting::PasswordSettings;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct UnavailableCountingChecker(AtomicUsize);
@@ -162,8 +162,10 @@ mod tests {
     #[tokio::test]
     async fn disabled_breach_check_never_contacts_the_dependency() {
         let checker = UnavailableCountingChecker(AtomicUsize::new(0));
-        let settings =
-            SettingsSnapshot::default().with::<BreachedPasswordCheckEnabledSetting>(false);
+        let settings = PasswordSettings {
+            breached_check_enabled: false,
+            ..PasswordSettings::default()
+        };
         validate_breached_password(&checker, &settings, "test-only password", "password")
             .await
             .unwrap();
@@ -175,7 +177,7 @@ mod tests {
         let checker = UnavailableCountingChecker(AtomicUsize::new(0));
         let error = validate_breached_password(
             &checker,
-            &SettingsSnapshot::default(),
+            &PasswordSettings::default(),
             "test-only password",
             "password",
         )
@@ -213,7 +215,10 @@ mod tests {
 
     #[test]
     fn enforces_configured_minimum_length_and_reports_min() {
-        let settings = SettingsSnapshot::default().with::<PasswordMinLengthSetting>(16);
+        let settings = PasswordSettings {
+            min_length: 16,
+            ..PasswordSettings::default()
+        };
         let err = validate_password_for_settings(&settings, "fifteen-chars1!", &[], "new_password")
             .unwrap_err();
         let validation = err.validation().expect("validation error");

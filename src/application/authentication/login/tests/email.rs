@@ -26,10 +26,7 @@ use crate::{
         EmailMessage, EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer,
         OutboundEmail, RenderedEmail,
     },
-    setting::{
-        EmailDeliverySettings, EmailSignInEnabledSetting, IdentifierEnumerationAllowedSetting,
-        SettingDefinition as _,
-    },
+    setting::{EmailDeliverySettings, SignInSettings},
 };
 
 pub(super) struct StoredMemoryChallenge {
@@ -305,19 +302,24 @@ struct EmailFlow {
     login_oid: Uuid,
 }
 
-fn settings(enabled: bool, conceal: bool) -> Arc<SettingsSnapshot> {
-    Arc::new(
-        SettingsSnapshot::default()
-            .with::<PasswordHashSetting>(PasswordHashSetting::default_value())
-            .with::<EmailSignInEnabledSetting>(enabled)
-            .with::<IdentifierEnumerationAllowedSetting>(!conceal)
-            .with_section(&EmailDeliverySettings {
+fn settings(enabled: bool, conceal: bool) -> LoginSettings {
+    LoginSettings {
+        sign_in: Setting::fixed(SignInSettings {
+            email_sign_in_enabled: enabled,
+            identifier_enumeration_allowed: !conceal,
+            ..SignInSettings::default()
+        }),
+        email: EmailRuntimeSettings {
+            delivery: Setting::fixed(EmailDeliverySettings {
                 enabled: true,
                 host: "smtp.example.com".to_owned(),
                 sender_address: "identity@example.com".to_owned(),
                 ..EmailDeliverySettings::default()
             }),
-    )
+            ..EmailRuntimeSettings::default()
+        },
+        ..LoginSettings::default()
+    }
 }
 
 fn email_flow(user: User, mfa: bool, login: Login) -> EmailFlow {

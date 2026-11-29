@@ -6,9 +6,7 @@ mod login_installer;
 use std::{env, sync::Arc};
 
 use http::StatusCode;
-use identity_application::setting::{
-    BreachedPasswordCheckEnabledSetting, ConsoleClientIdSetting, SettingChanges,
-};
+use identity_application::setting::{AppSettings, PasswordSettings, SettingChanges};
 use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
     auth::workload::build_workload_authenticator,
@@ -17,7 +15,7 @@ use identity_infrastructure::{
         WorkloadsConfig,
     },
     database::{
-        repository::setting::{read_setting, write_settings},
+        repository::setting::{read_section, write_settings},
         seed,
         seed::{console, console::ConsoleClientSeedConfig},
     },
@@ -42,8 +40,20 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
         assert!(console::ensure_console_client(&db, &console_seed).await.is_err(),
             "startup must not provision a Console client before installation");
         // This test exercises local installation, not the external password service.
-        write_settings(&db, SettingChanges::default()
-            .set::<BreachedPasswordCheckEnabledSetting>(&false).unwrap()).await.unwrap();
+        write_settings(
+            &db,
+            SettingChanges::default()
+                .set_section_field(
+                    &PasswordSettings {
+                        breached_check_enabled: false,
+                        ..PasswordSettings::default()
+                    },
+                    "breached_check_enabled",
+                )
+                .unwrap(),
+        )
+        .await
+        .unwrap();
         let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
         let services = Arc::new(AppServices::from_db(db.clone(), settings.as_ref()).unwrap());
         let i18n = build_i18n().unwrap();
@@ -100,7 +110,11 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
             .add_header("Authorization", format!("Bearer {console_token}"), true).send(&app).await;
         assert_eq!(response.status_code, Some(StatusCode::OK));
         let console: Value = response.take_json().await.unwrap();
-        let console_oid = read_setting::<ConsoleClientIdSetting, _>(&db).await.unwrap().unwrap();
+        let console_oid = read_section::<AppSettings, _>(&db)
+            .await
+            .unwrap()
+            .console_client_id
+            .unwrap();
         assert_eq!(console["clientId"], identity_domain::openid_connect::identifier::client_id(console_oid));
         assert_eq!(console["redirectUri"], "https://identity.example.test/console/callback");
         assert_eq!(console["postLogoutRedirectUri"], "https://identity.example.test/console/logout");
@@ -136,7 +150,13 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
         let before = count.try_get::<i64>("", "total").unwrap();
         console::ensure_console_client(&db, &console_seed).await.unwrap();
         console::ensure_console_client(&db, &console_seed).await.unwrap();
-        assert_eq!(read_setting::<ConsoleClientIdSetting, _>(&db).await.unwrap(), Some(console_oid));
+        assert_eq!(
+            read_section::<AppSettings, _>(&db)
+                .await
+                .unwrap()
+                .console_client_id,
+            Some(console_oid)
+        );
         let count = db.query_one_raw(Statement::from_string(DbBackend::Postgres,
             "SELECT count(*) AS total FROM client".to_owned())).await.unwrap().unwrap();
         assert_eq!(count.try_get::<i64>("", "total").unwrap(), before,

@@ -47,10 +47,7 @@ use crate::{
         codes::{account, auth},
     },
     observability::{BusinessEvent, EventValue},
-    setting::{
-        EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSetting, PasswordHashSetting,
-        RegistrationEnabledSetting, SettingsSnapshot,
-    },
+    setting::{EmailDeliverySettings, SignInSettings},
     user::Password,
 };
 
@@ -134,9 +131,8 @@ fn registration_duration(value: std::time::Duration, fallback: Duration) -> Dura
 
 /// Whether self-registration is turned on and email can be sent.
 #[must_use]
-pub fn registration_available(snapshot: &SettingsSnapshot) -> bool {
-    snapshot.get::<RegistrationEnabledSetting>()
-        && snapshot.section::<EmailDeliverySettings>().is_configured()
+pub fn registration_available(sign_in: &SignInSettings, delivery: &EmailDeliverySettings) -> bool {
+    sign_in.registration_enabled && delivery.is_configured()
 }
 
 /// Whether a login may create an account: it is still at its identifier
@@ -163,7 +159,12 @@ impl LoginService {
         let repository = self.registration.clone()?;
         self.email
             .clone()
-            .filter(|_| registration_available(&self.settings.snapshot()))
+            .filter(|_| {
+                registration_available(
+                    &self.settings.sign_in.current(),
+                    &self.settings.email.delivery.current(),
+                )
+            })
             .map(|email| (email, repository))
     }
 
@@ -199,10 +200,7 @@ impl LoginService {
             )
             .await?;
         let resend_interval = registration_duration(
-            self.settings
-                .snapshot()
-                .section::<EmailPolicySettings>()
-                .resend_interval(),
+            self.settings.email.policy.current().resend_interval(),
             Duration::seconds(60),
         );
         Ok(status.map(|status| status.sent_at + resend_interval))
@@ -256,8 +254,8 @@ impl LoginService {
         })
         .map_err(AppError::internal)?;
 
-        let snapshot = self.settings.snapshot();
-        let email_policy = snapshot.section::<EmailPolicySettings>();
+        let email_policy = self.settings.email.policy.current();
+        let templates = self.settings.email.templates.current();
         let lifetime =
             registration_duration(email_policy.registration_lifetime(), Duration::minutes(15));
         let expires_at = now + lifetime;
@@ -267,7 +265,7 @@ impl LoginService {
         // account; the answer is the same either way.
         let (email, render_failed) = match render_templated_email(
             dependencies.renderer.as_ref(),
-            &snapshot.get::<EmailTemplatesSetting>(),
+            &templates.0,
             EmailTemplateKind::Registration,
             EmailRecipient {
                 address: &value,
@@ -390,21 +388,21 @@ impl LoginService {
         else {
             return Err(account::error::UsernameInvalid.with_field("username"));
         };
-        let snapshot = self.settings.snapshot();
+        let password_settings = self.settings.password.current();
         validate_password_for_settings(
-            &snapshot,
+            &password_settings,
             password,
             &[&username, &verifier.email],
             "new_password",
         )?;
         validate_breached_password(
             self.breach_checker.as_ref(),
-            &snapshot,
+            &password_settings,
             password,
             "new_password",
         )
         .await?;
-        let options = snapshot.get::<PasswordHashSetting>();
+        let options = password_settings.hash_options.clone();
         let hasher = std::sync::Arc::clone(&self.password_hasher);
         let plain = password.to_owned();
         let password = run_password_hashing(move || hasher.hash(&plain, &options)).await?;

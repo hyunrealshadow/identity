@@ -10,7 +10,7 @@ use crate::{
         EmailTemplateContent, EmailTemplates, MAX_BODY_LENGTH, MAX_SUBJECT_LENGTH,
         MAX_TEMPLATE_TRANSLATIONS,
     },
-    setting::{SettingDefinition, SettingSection, SettingValidationError},
+    setting::{SettingSection, SettingValidationError},
 };
 
 /// A secret kept in email delivery settings, redacted in `Debug` and never
@@ -149,23 +149,20 @@ impl SettingSection for EmailDeliverySettings {
 }
 
 /// Operator replacements of the built-in email templates.
-pub struct EmailTemplatesSetting;
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EmailTemplatesSettings(pub EmailTemplates);
 
-impl SettingDefinition for EmailTemplatesSetting {
-    type Value = EmailTemplates;
+impl SettingSection for EmailTemplatesSettings {
+    const PREFIX: &'static str = "email.templates";
+    const ROOT_VALUE: bool = true;
 
-    const KEY: &'static str = "email.templates";
-
-    fn default_value() -> Self::Value {
-        EmailTemplates::new()
-    }
-
-    fn validate(value: &Self::Value) -> Result<(), SettingValidationError> {
+    fn validate(&self) -> Result<(), SettingValidationError> {
         let too_long = |content: &EmailTemplateContent| {
             content.subject.chars().count() > MAX_SUBJECT_LENGTH
                 || content.html.chars().count() > MAX_BODY_LENGTH
         };
-        for template in value.values() {
+        for template in self.0.values() {
             if template.translations.len() > MAX_TEMPLATE_TRANSLATIONS {
                 return Err(SettingValidationError::new(
                     "too many template translations",

@@ -15,11 +15,10 @@ use identity_application::{
     },
     rbac::{RbacManagementAuthority, cursor::RbacPageDirection},
     setting::{
-        EmailDeliverySettings, EmailSecret, IdentifierEnumerationAllowedSetting, SettingChanges,
-        SmtpAuthentication,
+        EmailDeliverySettings, EmailSecret, SettingChanges, SignInSettings, SmtpAuthentication,
         management::{
             InstanceSettingRepository, InstanceSettingRepositoryError, InstanceSettingSection,
-            UpdateInstanceSettingsTransaction,
+            InstanceSettingsState, UpdateInstanceSettingsTransaction,
         },
     },
 };
@@ -71,16 +70,20 @@ fn enable_registration(
     authority: &RbacManagementAuthority,
     expected_version: Uuid,
 ) -> UpdateInstanceSettingsTransaction {
-    UpdateInstanceSettingsTransaction {
-        authority: authority.clone(),
-        section: InstanceSettingSection::Protocol,
+    UpdateInstanceSettingsTransaction::for_section(
+        authority.clone(),
+        InstanceSettingSection::Protocol,
         expected_version,
-        build: Box::new(|state| {
+        Box::new(|state| {
             let mut next = state.openid_connect.clone();
             next.dynamic_registration.enabled = true;
             Ok(SettingChanges::default().set_section(&next)?)
         }),
-    }
+    )
+}
+
+async fn load_state(repo: &InstanceSettingRepositoryImpl) -> InstanceSettingsState {
+    InstanceSettingsState::from(&repo.load_snapshot().await.unwrap())
 }
 
 #[tokio::test]
@@ -89,9 +92,9 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
-        let repo = InstanceSettingRepositoryImpl::new(db.clone());
+        let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
         let section = InstanceSettingSection::Protocol;
-        let before = repo.load().await.unwrap();
+        let before = load_state(&repo).await;
         assert!(!before.openid_connect.dynamic_registration.enabled);
         let version = section.version(&before);
 
@@ -100,10 +103,12 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
         let robot = machine(&db, &[ManagementScope::SettingsWrite]).await;
         let denied = repo.update(enable_registration(&robot, version)).await.unwrap_err();
         assert!(matches!(denied, InstanceSettingRepositoryError::Authorization(_)), "{denied:?}");
-        assert_eq!(section.version(&repo.load().await.unwrap()), version);
+        assert_eq!(section.version(&load_state(&repo).await), version);
 
         let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
-        let after = repo.update(enable_registration(&owner, version)).await.unwrap();
+        let after = InstanceSettingsState::from(
+            &repo.update(enable_registration(&owner, version)).await.unwrap(),
+        );
         assert!(after.openid_connect.dynamic_registration.enabled);
         let next = section.version(&after);
         assert_ne!(next, version);
@@ -112,7 +117,7 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
             InstanceSettingSection::Authentication.version(&after),
             InstanceSettingSection::Authentication.version(&before)
         );
-        assert_eq!(repo.load().await.unwrap(), after);
+        assert_eq!(load_state(&repo).await, after);
         assert_eq!(audit_count(&db, AuditAction::SettingProtocolUpdate, section.audit_target_oid()).await, 1);
 
         // A stale editor loses: no write and no audit record.
@@ -132,26 +137,33 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
-        let repo = InstanceSettingRepositoryImpl::new(db.clone());
+        let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
         let section = InstanceSettingSection::Authentication;
-        let before = repo.load().await.unwrap();
-        assert!(before.identifier_enumeration_allowed);
+        let before = load_state(&repo).await;
+        assert!(before.sign_in.identifier_enumeration_allowed);
 
         let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
-        let after = repo
-            .update(UpdateInstanceSettingsTransaction {
-                authority: owner,
-                section,
-                expected_version: section.version(&before),
-                build: Box::new(|_| {
-                    Ok(SettingChanges::default()
-                        .set::<IdentifierEnumerationAllowedSetting>(&false)?)
-                }),
-            })
-            .await
-            .unwrap();
-        assert!(!after.identifier_enumeration_allowed);
-        assert_eq!(repo.load().await.unwrap(), after);
+        let after = InstanceSettingsState::from(
+            &repo
+                .update(UpdateInstanceSettingsTransaction::for_section(
+                    owner,
+                    section,
+                    section.version(&before),
+                    Box::new(|_| {
+                        Ok(SettingChanges::default().set_section_field(
+                            &SignInSettings {
+                                identifier_enumeration_allowed: false,
+                                ..SignInSettings::default()
+                            },
+                            "identifier_enumeration_allowed",
+                        )?)
+                    }),
+                ))
+                .await
+                .unwrap(),
+        );
+        assert!(!after.sign_in.identifier_enumeration_allowed);
+        assert_eq!(load_state(&repo).await, after);
         assert_ne!(section.version(&after), section.version(&before));
         assert_eq!(
             InstanceSettingSection::Protocol.version(&after),
@@ -184,36 +196,38 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
-        let repo = InstanceSettingRepositoryImpl::new(db.clone());
+        let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
         let section = InstanceSettingSection::Email;
-        let before = repo.load().await.unwrap();
+        let before = load_state(&repo).await;
         assert!(!before.email_delivery.is_configured());
 
         let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
-        let after = repo
-            .update(UpdateInstanceSettingsTransaction {
-                authority: owner.clone(),
-                section,
-                expected_version: section.version(&before),
-                build: Box::new(|_| {
-                    Ok(
-                        SettingChanges::default().set_section(&EmailDeliverySettings {
-                            enabled: true,
-                            host: "smtp.example.test".to_owned(),
-                            sender_address: "identity@example.test".to_owned(),
-                            authentication: SmtpAuthentication::Password {
-                                username: "mailer".to_owned(),
-                                password: EmailSecret::new("protected-secret-token".to_owned()),
-                            },
-                            ..EmailDeliverySettings::default()
-                        })?,
-                    )
-                }),
-            })
-            .await
-            .unwrap();
+        let after = InstanceSettingsState::from(
+            &repo
+                .update(UpdateInstanceSettingsTransaction::for_section(
+                    owner.clone(),
+                    section,
+                    section.version(&before),
+                    Box::new(|_| {
+                        Ok(
+                            SettingChanges::default().set_section(&EmailDeliverySettings {
+                                enabled: true,
+                                host: "smtp.example.test".to_owned(),
+                                sender_address: "identity@example.test".to_owned(),
+                                authentication: SmtpAuthentication::Password {
+                                    username: "mailer".to_owned(),
+                                    password: EmailSecret::new("protected-secret-token".to_owned()),
+                                },
+                                ..EmailDeliverySettings::default()
+                            })?,
+                        )
+                    }),
+                ))
+                .await
+                .unwrap(),
+        );
         assert!(after.email_delivery.is_configured());
-        assert_eq!(repo.load().await.unwrap(), after);
+        assert_eq!(load_state(&repo).await, after);
         assert_ne!(section.version(&after), section.version(&before));
         for other in [
             InstanceSettingSection::Authentication,
@@ -242,23 +256,23 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
 
         // A stale editor loses without writing or auditing.
         let stale = repo
-            .update(UpdateInstanceSettingsTransaction {
-                authority: owner,
+            .update(UpdateInstanceSettingsTransaction::for_section(
+                owner,
                 section,
-                expected_version: section.version(&before),
-                build: Box::new(|state| {
+                section.version(&before),
+                Box::new(|state| {
                     let mut next = state.email_delivery.clone();
                     next.enabled = false;
                     Ok(SettingChanges::default().set_section(&next)?)
                 }),
-            })
+            ))
             .await
             .unwrap_err();
         assert!(matches!(
             stale,
             InstanceSettingRepositoryError::VersionConflict { .. }
         ));
-        assert!(repo.load().await.unwrap().email_delivery.enabled);
+        assert!(load_state(&repo).await.email_delivery.enabled);
         assert_eq!(
             audit_count(
                 &db,

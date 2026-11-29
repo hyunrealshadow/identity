@@ -15,41 +15,29 @@ use crate::{
             MockOpenIdConnectCredentialRepository, MockUserRepository,
         },
     },
-    setting::{SettingsSnapshot, SettingsSource},
+    setting::Setting,
     user::repository::UserRepositoryError,
 };
 
 use super::*;
 
-pub(in crate::openid_connect) struct StaticInstallationProvider {
-    pub(in crate::openid_connect) value: Arc<SettingsSnapshot>,
-}
-
-impl SettingsSource for StaticInstallationProvider {
-    fn snapshot(&self) -> Arc<SettingsSnapshot> {
-        Arc::clone(&self.value)
-    }
-}
-
 pub(in crate::openid_connect) fn provider_service() -> Arc<OpenIdProviderService> {
-    Arc::new(OpenIdProviderService::new(Arc::new(
-        StaticInstallationProvider {
-            value: Arc::new(
-                SettingsSnapshot::default()
-                    .with_section(&AppSettings {
-                        console_domain: None,
-                        domain: Some("https://identity.example.com".to_string()),
-                        login_domain: None,
-                        login_client_id: None,
-                        console_client_id: None,
-                    })
-                    .with_section(&InstallationSettings {
-                        initialized: true,
-                        initialized_at: Some(Utc::now()),
-                    }),
-            ),
+    Arc::new(OpenIdProviderService::new(
+        crate::openid_connect::provider::OpenIdProviderSettings {
+            app: Setting::fixed(AppSettings {
+                console_domain: None,
+                domain: Some("https://identity.example.com".to_string()),
+                login_domain: None,
+                login_client_id: None,
+                console_client_id: None,
+            }),
+            installation: Setting::fixed(InstallationSettings {
+                initialized: true,
+                initialized_at: Some(Utc::now()),
+            }),
+            ..Default::default()
         },
-    )))
+    ))
 }
 
 struct TestCipher;

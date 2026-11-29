@@ -18,10 +18,7 @@ use crate::{
         },
     },
     email::{EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer, RenderedEmail},
-    setting::{
-        BreachedPasswordCheckEnabledSetting, EmailDeliverySettings, RegistrationEnabledSetting,
-        SettingDefinition as _,
-    },
+    setting::{EmailDeliverySettings, PasswordSettings, SignInSettings},
 };
 
 const LINK_PREFIX: &str = "https://login.example.com/login/register?login_id=x&token=";
@@ -138,19 +135,27 @@ struct RegistrationFlow {
     login_oid: Uuid,
 }
 
-fn settings(enabled: bool) -> Arc<SettingsSnapshot> {
-    Arc::new(
-        SettingsSnapshot::default()
-            .with::<PasswordHashSetting>(PasswordHashSetting::default_value())
-            .with::<RegistrationEnabledSetting>(enabled)
-            .with::<BreachedPasswordCheckEnabledSetting>(false)
-            .with_section(&EmailDeliverySettings {
+fn settings(enabled: bool) -> LoginSettings {
+    LoginSettings {
+        password: Setting::fixed(PasswordSettings {
+            breached_check_enabled: false,
+            ..PasswordSettings::default()
+        }),
+        sign_in: Setting::fixed(SignInSettings {
+            registration_enabled: enabled,
+            ..SignInSettings::default()
+        }),
+        email: EmailRuntimeSettings {
+            delivery: Setting::fixed(EmailDeliverySettings {
                 enabled: true,
                 host: "smtp.example.com".to_owned(),
                 sender_address: "identity@example.com".to_owned(),
                 ..EmailDeliverySettings::default()
             }),
-    )
+            ..EmailRuntimeSettings::default()
+        },
+        ..LoginSettings::default()
+    }
 }
 
 /// A login waiting at its identifier step.

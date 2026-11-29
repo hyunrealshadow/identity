@@ -2,10 +2,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{Duration, Utc};
-use identity_application::setting::{
-    DeviceAuthorizationSettings, DomainSetting, LoginDomainSetting, PasswordHashSetting,
-    SettingDefinition,
-};
+use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
     auth::{LoginStatus, SessionStatus},
     client_authorization::{
@@ -53,8 +50,8 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
     let password_setting = setting::Model {
         id: 1,
         oid: Uuid::new_v4(),
-        key: PasswordHashSetting::KEY.to_string(),
-        value: to_value(PasswordHashSetting::default_value()).unwrap(),
+        key: "auth.password.hash_options".to_owned(),
+        value: to_value(PasswordSettings::default().hash_options).unwrap(),
         created_at: now.into(),
         updated_at: None,
     };
@@ -69,7 +66,7 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
     let domain_setting = setting::Model {
         id: 3,
         oid: Uuid::new_v4(),
-        key: DomainSetting::KEY.to_string(),
+        key: "app.domain".to_owned(),
         value: to_value("identity.example.com").unwrap(),
         created_at: now.into(),
         updated_at: None,
@@ -93,7 +90,7 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
     let login_domain_setting = setting::Model {
         id: 12,
         oid: Uuid::new_v4(),
-        key: LoginDomainSetting::KEY.to_string(),
+        key: "app.login_domain".to_owned(),
         value: to_value(Some("https://ui.example.com".to_owned())).unwrap(),
         created_at: now.into(),
         updated_at: None,

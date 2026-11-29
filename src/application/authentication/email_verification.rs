@@ -31,10 +31,7 @@ use crate::{
         codes::{account, common},
     },
     observability::{BusinessEvent, EventValue},
-    setting::{
-        AppSettings, EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSetting,
-        SettingsSource,
-    },
+    setting::{AppSettings, EmailRuntimeSettings, Setting},
 };
 
 /// Login route that confirms a verification link.
@@ -45,7 +42,8 @@ const VERIFY_EMAIL_ROUTE: &str = "verify-email";
 pub struct EmailVerificationDependencies {
     pub repository: Arc<dyn EmailVerificationRepository>,
     pub renderer: Arc<dyn EmailTemplateRenderer>,
-    pub settings: Arc<dyn SettingsSource>,
+    pub app: Setting<AppSettings>,
+    pub email: EmailRuntimeSettings,
 }
 
 /// The result of asking to change the account's email address.
@@ -91,13 +89,7 @@ impl AccountService {
     pub fn email_verification_available(&self) -> bool {
         self.email_verification
             .as_ref()
-            .is_some_and(|dependencies| {
-                dependencies
-                    .settings
-                    .snapshot()
-                    .section::<EmailDeliverySettings>()
-                    .is_configured()
-            })
+            .is_some_and(|dependencies| dependencies.email.delivery.current().is_configured())
     }
 
     /// Change the account's email address. While email can be sent, the new
@@ -183,11 +175,7 @@ impl AccountService {
             .pending(user_oid, Utc::now())
             .await
             .map_err(AppError::internal)?;
-        let resend_interval = dependencies
-            .settings
-            .snapshot()
-            .section::<EmailPolicySettings>()
-            .resend_interval();
+        let resend_interval = dependencies.email.policy.current().resend_interval();
         Ok(pending.map(|verification| PendingEmailVerification {
             resend_available_at: verification.sent_at + duration(resend_interval),
             verification,
@@ -302,9 +290,10 @@ impl AccountService {
         else {
             return Err(account::error::EmailVerificationUnavailable.into());
         };
-        let snapshot = dependencies.settings.snapshot();
-        let email_policy = snapshot.section::<EmailPolicySettings>();
-        let link_prefix = verification_link_prefix(&snapshot.section::<AppSettings>())?;
+        let email_policy = dependencies.email.policy.current();
+        let app = dependencies.app.current();
+        let templates = dependencies.email.templates.current();
+        let link_prefix = verification_link_prefix(&app)?;
         let LinkToken { token, digest } = LinkToken::generate();
         let now = Utc::now();
         let expires_at = now + duration(email_policy.email_verification_lifetime());
@@ -317,7 +306,7 @@ impl AccountService {
             .collect();
         let message = render_templated_email(
             dependencies.renderer.as_ref(),
-            &snapshot.get::<EmailTemplatesSetting>(),
+            &templates.0,
             EmailTemplateKind::EmailVerification,
             EmailRecipient {
                 address: &email,

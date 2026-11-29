@@ -5,7 +5,6 @@ use crate::{
         codes::auth::{self, AuthErrorCode},
     },
     observability::{BusinessEvent, EventValue, error_outcome},
-    setting::PasswordHashSetting,
     user::model::CredentialType,
 };
 use chrono::Utc;
@@ -218,7 +217,7 @@ impl LoginService {
             return Err(auth::error::LoginExpired.into());
         }
 
-        let hash_options = self.settings.snapshot().get::<PasswordHashSetting>();
+        let hash_options = self.settings.password.current().hash_options.clone();
 
         match credential_type {
             CredentialType::Passkey => self.challenge_passkey(login, credential, ctx).await,

@@ -60,6 +60,7 @@ use crate::{
         RbacManagementAuthority,
         cursor::{CURSOR_KIND_CLIENT, PageArguments, encode_cursors, prepare_page},
     },
+    setting::runtime::RefreshableSetting,
 };
 
 const SECRET_BYTES: usize = 32;
@@ -71,6 +72,7 @@ pub struct ClientManagementService {
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
     /// Live supported metadata values; without it the static capabilities apply.
     provider: Option<Arc<OpenIdProviderService>>,
+    cors_origins: Option<Arc<dyn RefreshableSetting>>,
     events: Arc<dyn EventSink>,
 }
 
@@ -87,6 +89,7 @@ impl ClientManagementService {
             public_keys,
             remote_fetcher: Arc::new(UnconfiguredRemoteDocumentFetcher),
             provider: None,
+            cors_origins: None,
             events: Arc::new(NoopEventSink),
         }
     }
@@ -102,6 +105,24 @@ impl ClientManagementService {
     pub fn with_provider(mut self, provider: Arc<OpenIdProviderService>) -> Self {
         self.provider = Some(provider);
         self
+    }
+
+    #[must_use]
+    pub fn with_cors_origins_refresher(
+        mut self,
+        cors_origins: Arc<dyn RefreshableSetting>,
+    ) -> Self {
+        self.cors_origins = Some(cors_origins);
+        self
+    }
+
+    async fn refresh_cors_origins(&self) {
+        let Some(cors_origins) = &self.cors_origins else {
+            return;
+        };
+        if let Err(error) = cors_origins.refresh_value().await {
+            tracing::warn!(error = %error, "failed to refresh CORS origins after client mutation");
+        }
     }
 
     async fn metadata_options(&self) -> Result<ClientMetadataOptions, AppError> {
@@ -251,6 +272,9 @@ impl ClientManagementService {
         }
         .await;
         self.emit_result("client.create", &result);
+        if result.is_ok() {
+            self.refresh_cors_origins().await;
+        }
         result
     }
 
@@ -260,6 +284,7 @@ impl ClientManagementService {
         authority: &RbacManagementAuthority,
         command: UpdateClientCommand,
     ) -> Result<ClientRecord, AppError> {
+        let cors_may_have_changed = command.settings.is_some() || command.advanced.is_some();
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -332,6 +357,9 @@ impl ClientManagementService {
         }
         .await;
         self.emit_result("client.update", &result);
+        if result.is_ok() && cors_may_have_changed {
+            self.refresh_cors_origins().await;
+        }
         result
     }
 
@@ -375,6 +403,9 @@ impl ClientManagementService {
             },
             &result,
         );
+        if result.is_ok() {
+            self.refresh_cors_origins().await;
+        }
         result
     }
 
@@ -393,6 +424,9 @@ impl ClientManagementService {
         }
         .await;
         self.emit_result("client.delete", &result);
+        if result.is_ok() {
+            self.refresh_cors_origins().await;
+        }
         result
     }
 

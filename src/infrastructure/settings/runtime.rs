@@ -1,15 +1,25 @@
 use std::{sync::Arc, time::Duration};
 
-use identity_application::error::AppError;
+use identity_application::{
+    error::AppError,
+    setting::{
+        EmailDeliverySettings, EmailPolicySettings, EmailRuntimeSettings, EmailTemplatesSettings,
+        Setting, SettingSection,
+    },
+};
 use sea_orm::DatabaseConnection;
 
 use super::{
-    key_ring::CachedRuntimeKeyRingProvider, openid_connect::CachedCorsOrigins,
-    refresher::SettingsRefresher, setting_registry, store::SettingsStore,
+    key_ring::CachedRuntimeKeyRingProvider,
+    openid_connect::CachedCorsOrigins,
+    refresher::SettingsRefresher,
+    registry::{SettingRegistry, application_setting_registry},
+    store::SettingsStore,
 };
 
 #[derive(Clone)]
 pub struct AppRuntimeSettings {
+    registry: Arc<SettingRegistry>,
     store: Arc<SettingsStore>,
     cors_origins: Arc<CachedCorsOrigins>,
     key_ring: Arc<CachedRuntimeKeyRingProvider>,
@@ -17,19 +27,46 @@ pub struct AppRuntimeSettings {
 
 impl AppRuntimeSettings {
     pub async fn from_db(db: DatabaseConnection) -> Result<Self, AppError> {
+        let registry = Arc::new(application_setting_registry());
         Ok(Self {
-            store: Arc::new(SettingsStore::new(db.clone(), setting_registry()).await?),
+            store: Arc::new(SettingsStore::new(db.clone(), Arc::clone(&registry)).await?),
             cors_origins: Arc::new(CachedCorsOrigins::new(db.clone()).await?),
             key_ring: Arc::new(CachedRuntimeKeyRingProvider::new(db).await?),
+            registry,
         })
     }
 
-    pub fn spawn_refresh_task(&self, refresh_interval: Duration) {
+    #[must_use]
+    pub fn registry(&self) -> Arc<SettingRegistry> {
+        Arc::clone(&self.registry)
+    }
+
+    #[must_use]
+    pub fn setting<T: SettingSection>(&self) -> Setting<T> {
+        self.store.setting::<T>()
+    }
+
+    #[must_use]
+    pub fn email_settings(&self) -> EmailRuntimeSettings {
+        EmailRuntimeSettings {
+            delivery: self.setting::<EmailDeliverySettings>(),
+            policy: self.setting::<EmailPolicySettings>(),
+            templates: self.setting::<EmailTemplatesSettings>(),
+        }
+    }
+
+    #[must_use]
+    pub fn build_refresher(&self, refresh_interval: Duration) -> SettingsRefresher {
         let mut refresher = SettingsRefresher::new(refresh_interval);
         refresher.register(Arc::clone(&self.store));
         refresher.register(Arc::clone(&self.cors_origins));
         refresher.register(Arc::clone(&self.key_ring));
-        refresher.spawn_detached();
+        refresher
+    }
+
+    #[must_use]
+    pub fn allows_cors_origin(&self, origin: &str) -> bool {
+        self.cors_origins.allows(origin)
     }
 
     #[must_use]

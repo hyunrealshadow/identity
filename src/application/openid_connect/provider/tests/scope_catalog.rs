@@ -1,24 +1,26 @@
-use crate::{
-    openid_connect::tests::fixtures::scope_catalog::TestScopeCatalog, setting::SettingsSnapshot,
-};
+use crate::openid_connect::tests::fixtures::scope_catalog::TestScopeCatalog;
 
 use super::*;
 use identity_domain::{authorization::catalog::ManagementScope, openid_connect::ApiScope};
 
 #[tokio::test]
 async fn validation_uses_catalog_and_discovery_does_not_list_scopes() {
-    let settings = SettingsSnapshot::default().with_section(&AppSettings {
-        console_domain: None,
-        domain: Some("https://identity.example.com".to_owned()),
+    let provider = OpenIdProviderService::new(OpenIdProviderSettings {
+        app: Setting::fixed(AppSettings {
+            console_domain: None,
+            domain: Some("https://identity.example.com".to_owned()),
+            ..Default::default()
+        }),
+        installation: Setting::fixed(InstallationSettings {
+            initialized: true,
+            initialized_at: None,
+        }),
         ..Default::default()
-    });
-    let settings = settings.with_section(&InstallationSettings {
-        initialized: true,
-        initialized_at: None,
-    });
-    let provider = OpenIdProviderService::new(Arc::new(settings)).with_scope_catalog(Arc::new(
-        TestScopeCatalog(vec!["openid".into(), "orders.read".into()]),
-    ));
+    })
+    .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+        "openid".into(),
+        "orders.read".into(),
+    ])));
     // The scope catalog grows with every API resource; discovery never lists it.
     let discovery = serde_json::to_value(provider.discovery_metadata().await.unwrap()).unwrap();
     assert!(discovery.get("scopes_supported").is_none());
@@ -40,7 +42,7 @@ async fn validation_uses_catalog_and_discovery_does_not_list_scopes() {
 
 #[tokio::test]
 async fn wildcard_requests_expand_known_names_at_any_depth_without_crossing_boundaries() {
-    let provider = OpenIdProviderService::new(Arc::new(SettingsSnapshot::default()))
+    let provider = OpenIdProviderService::new(OpenIdProviderSettings::default())
         .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
             "openid".into(),
             "user.read".into(),

@@ -1,8 +1,5 @@
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde::{Serialize, de::DeserializeOwned};
 use thiserror::Error;
-
-use super::error::SettingError;
 
 #[derive(Debug, Error)]
 #[error("{message}")]
@@ -22,47 +19,32 @@ impl SettingValidationError {
     }
 }
 
-pub trait SettingValue:
-    Clone + PartialEq + Send + Sync + Serialize + DeserializeOwned + 'static
+/// A strongly typed group of settings stored under `PREFIX`.
+///
+/// By default, each leaf field becomes its own dotted storage key (`PREFIX.a.b`)
+/// while fields listed in `OBJECT_FIELDS` stay stored as a single JSON object.
+/// When `ROOT_VALUE` is `true`, the whole value is stored directly at `PREFIX`.
+pub trait SettingSection:
+    Clone + PartialEq + Send + Sync + Serialize + DeserializeOwned + Default + 'static
 {
-}
-
-impl<T> SettingValue for T where
-    T: Clone + PartialEq + Send + Sync + Serialize + DeserializeOwned + 'static
-{
-}
-
-/// A typed view over every setting stored under `PREFIX`, bound the way a
-/// configuration section is: the value of `PREFIX.a.b` fills field `a.b`, and a
-/// JSON object stored at a key fills the fields beneath it.
-pub trait SettingSection: Serialize + DeserializeOwned + Default {
     const PREFIX: &'static str;
 
     /// Object-valued fields stored at their own key instead of being split
     /// into keys for every child field.
     const OBJECT_FIELDS: &'static [&'static str] = &[];
 
+    /// Stores the serialized value directly at `PREFIX` rather than splitting
+    /// its fields into child keys (e.g., dynamic maps such as `email.templates`).
+    const ROOT_VALUE: bool = false;
+
     fn validate(&self) -> Result<(), SettingValidationError> {
         Ok(())
     }
 }
 
-pub trait SettingDefinition: Send + Sync + 'static {
-    type Value: SettingValue;
-
-    const KEY: &'static str;
-
-    fn default_value() -> Self::Value;
-
-    fn validate(_value: &Self::Value) -> Result<(), SettingValidationError> {
-        Ok(())
-    }
-
-    /// Decodes and validates a stored value.
-    fn decode(raw: &Value) -> Result<Self::Value, SettingError> {
-        let value = Self::Value::deserialize(raw).map_err(SettingError::Deserialize)?;
-        Self::validate(&value)
-            .map_err(|error| SettingError::Validation(error.message().to_owned()))?;
-        Ok(value)
-    }
+/// Declarative registration sink implemented by the infrastructure settings
+/// resolver. Application code declares the setting sections it owns without
+/// knowing how they are loaded, cached, or merged.
+pub trait SettingRegistrar {
+    fn register<T: SettingSection>(&mut self);
 }

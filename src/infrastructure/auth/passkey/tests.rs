@@ -156,7 +156,7 @@ impl ChallengeRepository for MemoryRepo {
 use super::WebAuthnAuthenticator;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_application::{
-    setting::{LoginDomainSetting, SettingsSnapshot},
+    setting::{AppSettings, Setting},
     user::RecoveryCodeCredentialData,
 };
 use openssl::{
@@ -256,13 +256,15 @@ fn fixture() -> (
     Authenticator,
 ) {
     let repo = Arc::new(MemoryRepo::default());
-    let settings = SettingsSnapshot::default()
-        .with::<LoginDomainSetting>(Some("https://login.example.com".to_owned()));
+    let settings = Setting::fixed(AppSettings {
+        login_domain: Some("https://login.example.com".to_owned()),
+        ..AppSettings::default()
+    });
     (
         PasskeyService::new(
             repo.clone(),
             repo.clone(),
-            Arc::new(WebAuthnAuthenticator::new(Arc::new(settings))),
+            Arc::new(WebAuthnAuthenticator::new(settings)),
         ),
         repo,
         UserOid(Uuid::new_v4()),

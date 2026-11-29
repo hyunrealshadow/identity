@@ -21,10 +21,7 @@ pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastruct
     use std::{collections::BTreeMap, sync::Arc};
 
     use chrono::Utc;
-    use identity_application::setting::{
-        ConsoleClientIdSetting, ConsoleDomainSetting, DeviceAuthorizationSettings, DomainSetting,
-        LoginDomainSetting, PasswordHashSetting, SettingDefinition,
-    };
+    use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
     use identity_infrastructure::{
         AppContext, AppLifecycle, AppResources, AppState,
         config::{AppEnvironment, HealthChecksConfig},
@@ -42,8 +39,8 @@ pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastruct
     let password_setting = setting::Model {
         id: 1,
         oid: Uuid::new_v4(),
-        key: PasswordHashSetting::KEY.to_string(),
-        value: to_value(PasswordHashSetting::default_value()).unwrap(),
+        key: "auth.password.hash_options".to_owned(),
+        value: to_value(PasswordSettings::default().hash_options).unwrap(),
         created_at: now.into(),
         updated_at: None,
     };
@@ -58,7 +55,7 @@ pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastruct
     let domain_setting = setting::Model {
         id: 3,
         oid: Uuid::new_v4(),
-        key: DomainSetting::KEY.to_string(),
+        key: "app.domain".to_owned(),
         value: to_value(if console.is_some() {
             "https://identity.example.com/tenant/"
         } else {
@@ -95,7 +92,7 @@ pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastruct
     let login_domain_setting = setting::Model {
         id: 12,
         oid: Uuid::new_v4(),
-        key: LoginDomainSetting::KEY.to_string(),
+        key: "app.login_domain".to_owned(),
         value: to_value(console.map(|_| "https://login.example.com")).unwrap(),
         created_at: now.into(),
         updated_at: None,
@@ -104,7 +101,7 @@ pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastruct
     let console_domain_setting = setting::Model {
         id: 13,
         oid: Uuid::new_v4(),
-        key: ConsoleDomainSetting::KEY.to_owned(),
+        key: "app.console_domain".to_owned(),
         value: to_value(console).unwrap(),
         created_at: now.into(),
         updated_at: None,
@@ -112,7 +109,7 @@ pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastruct
     let console_client_id_setting = setting::Model {
         id: 14,
         oid: Uuid::new_v4(),
-        key: ConsoleClientIdSetting::KEY.to_owned(),
+        key: "app.console_client_id".to_owned(),
         value: to_value(console.map(|_| CONSOLE_CLIENT_ID)).unwrap(),
         created_at: now.into(),
         updated_at: None,

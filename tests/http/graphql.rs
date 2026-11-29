@@ -6,10 +6,7 @@ use std::{
 
 use chrono::{DateTime, Duration, Utc};
 use http::{StatusCode, header::WWW_AUTHENTICATE};
-use identity_application::setting::{
-    DeviceAuthorizationSettings, DomainSetting, LoginDomainSetting, PasswordHashSetting,
-    SettingDefinition,
-};
+use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
     auth::SessionOid,
     client_authorization::{AccessTokenData, ClientAuthorizationType},
@@ -1051,53 +1048,42 @@ fn access_token(
 
 fn setting_rows(now: DateTime<Utc>) -> Vec<setting::Model> {
     vec![
-        setting::Model {
-            id: 1,
-            oid: Uuid::new_v4(),
-            key: "app.installation.initialized".to_owned(),
-            value: json!(true),
-            created_at: now.into(),
-            updated_at: None,
-        },
-        setting_model::<DomainSetting>(2, Some("identity.example.com".to_owned()), now),
-        setting::Model {
-            id: 5,
-            oid: Uuid::new_v4(),
-            key: "app.installation.initialized_at".to_owned(),
-            value: json!(now),
-            created_at: now.into(),
-            updated_at: None,
-        },
-        setting_model::<PasswordHashSetting>(6, PasswordHashSetting::default_value(), now),
-        setting::Model {
-            id: 7,
-            oid: Uuid::new_v4(),
-            key: "openid_connect.dynamic_registration.enabled".to_owned(),
-            value: json!(false),
-            created_at: now.into(),
-            updated_at: None,
-        },
-        setting_model::<LoginDomainSetting>(11, Some("https://ui.example.com".to_owned()), now),
-        setting::Model {
-            id: 10,
-            oid: Uuid::new_v4(),
-            key: "openid_connect.device_authorization".to_owned(),
-            value: json!(DeviceAuthorizationSettings::default()),
-            created_at: now.into(),
-            updated_at: None,
-        },
+        setting_model(1, "app.installation.initialized", json!(true), now),
+        setting_model(2, "app.domain", json!("identity.example.com"), now),
+        setting_model(5, "app.installation.initialized_at", json!(now), now),
+        setting_model(
+            6,
+            "auth.password.hash_options",
+            to_value(PasswordSettings::default().hash_options).unwrap(),
+            now,
+        ),
+        setting_model(
+            7,
+            "openid_connect.dynamic_registration.enabled",
+            json!(false),
+            now,
+        ),
+        setting_model(11, "app.login_domain", json!("https://ui.example.com"), now),
+        setting_model(
+            10,
+            "openid_connect.device_authorization",
+            json!(DeviceAuthorizationSettings::default()),
+            now,
+        ),
     ]
 }
 
-fn setting_model<S>(id: i32, value: S::Value, now: DateTime<Utc>) -> setting::Model
-where
-    S: SettingDefinition,
-{
+fn setting_model(
+    id: i32,
+    key: &str,
+    value: serde_json::Value,
+    now: DateTime<Utc>,
+) -> setting::Model {
     setting::Model {
         id,
         oid: Uuid::new_v4(),
-        key: S::KEY.to_owned(),
-        value: to_value(value).unwrap(),
+        key: key.to_owned(),
+        value,
         created_at: now.into(),
         updated_at: None,
     }

@@ -1,6 +1,6 @@
 //! Sign-in that does not reveal whether an entered identifier has an account.
 use super::*;
-use crate::setting::IdentifierEnumerationAllowedSetting;
+use crate::setting::SignInSettings;
 
 struct Concealed {
     service: LoginService,
@@ -25,11 +25,13 @@ fn concealed(user: User) -> Concealed {
     let (mut service, user) = otp_service(Arc::clone(&login_repo), user);
     service.credential_repo = Arc::new(TestCredentialRepo::new(sign_in_credentials(true)));
     service.password_hasher = Arc::new(TestSignInHasher);
-    service.settings = Arc::new(
-        SettingsSnapshot::default()
-            .with::<PasswordHashSetting>(PasswordHashSetting::default_value())
-            .with::<IdentifierEnumerationAllowedSetting>(false),
-    );
+    service.settings = LoginSettings {
+        sign_in: Setting::fixed(SignInSettings {
+            identifier_enumeration_allowed: false,
+            ..SignInSettings::default()
+        }),
+        ..LoginSettings::default()
+    };
     Concealed {
         service,
         login_repo,
@@ -59,8 +61,6 @@ impl Concealed {
             .clone()
     }
 }
-
-use crate::setting::SettingDefinition as _;
 
 #[tokio::test]
 async fn an_unknown_identifier_continues_to_the_password_and_fails_like_a_wrong_password() {

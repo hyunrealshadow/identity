@@ -1,17 +1,16 @@
 use super::OpenIdProviderService;
 use crate::{
     error::{AppError, codes::provider},
-    setting::{AppSettings, InstallationSettings, OpenIdConnectSettings},
+    setting::InstallationSettings,
 };
 use identity_domain::openid_connect::OpenIdProviderMetadata;
 use url::Url;
 
 impl OpenIdProviderService {
     pub fn issuer(&self) -> Result<Url, AppError> {
-        let snapshot = self.settings.snapshot();
         normalize_issuer(
-            &snapshot.section::<InstallationSettings>(),
-            snapshot.section::<AppSettings>().domain.as_deref(),
+            &self.settings.installation.current(),
+            self.settings.app.current().domain.as_deref(),
         )
     }
 
@@ -149,13 +148,7 @@ impl OpenIdProviderService {
     }
 
     fn registration_endpoint(&self, issuer: &Url) -> Result<Option<Url>, AppError> {
-        if self
-            .settings
-            .snapshot()
-            .section::<OpenIdConnectSettings>()
-            .dynamic_registration
-            .enabled
-        {
+        if self.settings.oidc.current().dynamic_registration.enabled {
             endpoint_url(issuer, "/oauth2/register").map(Some)
         } else {
             Ok(None)

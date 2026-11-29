@@ -8,7 +8,6 @@ use crate::{
         codes::{auth, common},
     },
     observability::{BusinessEvent, EventValue},
-    setting::{PasswordHashSetting, PasswordHistoryCountSetting, PasswordMaxAgeDaysSetting},
     user::{
         Password, RequiredAction, UserCredentialOid, UserOid,
         model::{CredentialData, CredentialType},
@@ -49,16 +48,16 @@ impl LoginService {
         new_password: &str,
     ) -> Result<PreparedPassword, AppError> {
         let user = self.get_user(user_oid).await?;
-        let snapshot = self.settings.snapshot();
+        let password_settings = self.settings.password.current();
         password_policy::validate_password_for_settings(
-            &snapshot,
+            &password_settings,
             new_password,
             &[&user.name, &user.email],
             "new_password",
         )?;
         password_policy::validate_breached_password(
             self.breach_checker.as_ref(),
-            &snapshot,
+            &password_settings,
             new_password,
             "new_password",
         )
@@ -76,15 +75,15 @@ impl LoginService {
                 return Err(auth::error::CredentialTypeUnsupported::new("password").into());
             }
         };
-        let options = snapshot.get::<PasswordHashSetting>();
+        let options = &password_settings.hash_options;
         if self
-            .matches_password(new_password, &stored_password, &options)
+            .matches_password(new_password, &stored_password, options)
             .await?
         {
             return Err(common::error::ValidationFailed
                 .with_field_error("new_password", auth::error::PasswordUnchanged));
         }
-        let history_count = snapshot.get::<PasswordHistoryCountSetting>();
+        let history_count = password_settings.history_count;
         let keep_history = history_count.saturating_sub(1);
         for previous in self
             .credential_repo
@@ -92,7 +91,7 @@ impl LoginService {
             .await?
         {
             if self
-                .matches_password(new_password, &previous, &options)
+                .matches_password(new_password, &previous, options)
                 .await?
             {
                 return Err(common::error::ValidationFailed.with_field_error(
@@ -162,7 +161,7 @@ impl LoginService {
         {
             return Ok(true);
         }
-        let max_age_days = self.settings.snapshot().get::<PasswordMaxAgeDaysSetting>();
+        let max_age_days = self.settings.password.current().max_age_days;
         Ok(max_age_days > 0 && set_at + Duration::days(i64::from(max_age_days)) <= Utc::now())
     }
 

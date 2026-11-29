@@ -75,7 +75,26 @@ pub async fn spawn_background_workers(
         .await?;
     email::spawn_email_workers(&state, &pool, &mut workers);
     queue_cleanup::spawn_cleanup_worker(&state, &pool, &mut workers);
+    spawn_settings_refresher(&state, config, &mut workers);
     Ok(workers)
+}
+
+fn spawn_settings_refresher(state: &AppState, config: &AppConfig, workers: &mut BackgroundWorkers) {
+    let refresh_interval = Duration::from_secs(config.settings.refresh_interval_secs.max(1));
+    let settings = state.settings().clone();
+    let shutdown = state.lifecycle().subscribe_shutdown();
+    workers.tasks.spawn(supervise(
+        shutdown.clone(),
+        "settings-refresher",
+        move |_| {
+            let refresher = settings.build_refresher(refresh_interval);
+            let shutdown = shutdown.clone();
+            async move {
+                refresher.run_until_shutdown(shutdown).await;
+                Ok::<(), std::convert::Infallible>(())
+            }
+        },
+    ));
 }
 
 /// Create or upgrade the job queue's tables in the `apalis` schema.

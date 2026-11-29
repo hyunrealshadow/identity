@@ -11,7 +11,7 @@ use crate::{
         client_authentication::ClientAuthenticator, provider::OpenIdProviderService,
         token::resolve_client_id,
     },
-    setting::{AppSettings, OpenIdConnectSettings, SettingsSource},
+    setting::{AppSettings, OpenIdConnectSettings, Setting},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, Utc};
@@ -87,7 +87,8 @@ pub struct DeviceAuthorizationService {
     client_repo: Arc<dyn OpenIdConnectClientRepository>,
     device_repo: Arc<dyn DeviceAuthorizationRepository>,
     provider_service: Arc<OpenIdProviderService>,
-    settings: Arc<dyn SettingsSource>,
+    app: Setting<AppSettings>,
+    oidc: Setting<OpenIdConnectSettings>,
     events: Arc<dyn EventSink>,
 }
 
@@ -96,7 +97,8 @@ pub struct DeviceAuthorizationServiceDependencies {
     pub client_repo: Arc<dyn OpenIdConnectClientRepository>,
     pub device_repo: Arc<dyn DeviceAuthorizationRepository>,
     pub provider_service: Arc<OpenIdProviderService>,
-    pub settings: Arc<dyn SettingsSource>,
+    pub app: Setting<AppSettings>,
+    pub oidc: Setting<OpenIdConnectSettings>,
 }
 
 impl DeviceAuthorizationService {
@@ -107,7 +109,8 @@ impl DeviceAuthorizationService {
             client_repo: deps.client_repo,
             device_repo: deps.device_repo,
             provider_service: deps.provider_service,
-            settings: deps.settings,
+            app: deps.app,
+            oidc: deps.oidc,
             events: Arc::new(NoopEventSink),
         }
     }
@@ -124,10 +127,7 @@ impl DeviceAuthorizationService {
         &self,
         params: DeviceAuthorizationParams,
     ) -> Result<DeviceAuthorizationResponse, AppError> {
-        let snapshot = self.settings.snapshot();
-        let settings = snapshot
-            .section::<OpenIdConnectSettings>()
-            .device_authorization;
+        let settings = self.oidc.current().device_authorization.clone();
         // A JWT authenticated client may identify itself through the
         // assertion alone (RFC 7523 §2.2). The unverified subject only locates
         // the client; the assertion is fully verified before it authenticates
@@ -217,8 +217,8 @@ impl DeviceAuthorizationService {
             .await?;
 
         let user_code_display = request.user_code_display.clone();
-        let login_domain = snapshot.section::<AppSettings>().login_domain;
-        let verification_uri = self.verification_uri(&issuer, login_domain.as_deref())?;
+        let app = self.app.current();
+        let verification_uri = self.verification_uri(&issuer, app.login_domain.as_deref())?;
         let verification_uri_complete =
             verification_uri_complete(&verification_uri, &user_code_display);
 

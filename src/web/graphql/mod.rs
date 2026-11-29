@@ -403,16 +403,9 @@ fn apply_cors(req: &Request, res: &mut Response, config: &GraphqlConfig, depot: 
         return true;
     };
     let installed_origin = app_state(depot).ok().is_some_and(|state| {
-        use identity_application::setting::AppSettings;
-        application_origins::trusted_application_origins(
-            &state
-                .services()
-                .settings()
-                .snapshot()
-                .section::<AppSettings>(),
-        )
-        .iter()
-        .any(|allowed| allowed == origin)
+        application_origins::trusted_application_origins(&state.services().app_settings().current())
+            .iter()
+            .any(|allowed| allowed == origin)
     });
     if !installed_origin
         && !config

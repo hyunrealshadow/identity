@@ -107,7 +107,7 @@ impl LoginService {
                 })
             }
         };
-        let session_settings = self.settings.snapshot().section::<SessionSettings>();
+        let session_settings = self.settings.session.current();
         let now = Utc::now();
         let expires_at = now
             + Duration::from_std(session_settings.session_lifetime())

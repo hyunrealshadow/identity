@@ -19,7 +19,7 @@ use super::{
 use crate::{
     application::{
         error::{AppError, codes::common},
-        setting::LoginClientIdSetting,
+        setting::AppSettings,
     },
     database::{
         audit, client_authorization_boundary,
@@ -30,7 +30,7 @@ use crate::{
                 Column as ClientOpenIdConnectColumn, Entity as ClientOpenIdConnectEntity,
             },
         },
-        repository::setting::read_setting,
+        repository::setting::read_section,
     },
     domain::openid_connect::{ApiScope, GrantType, ResponseType, model::claim::StandardScopes},
 };
@@ -56,7 +56,7 @@ pub async fn ensure_login_client(db: &DatabaseConnection) -> Result<(), AppError
 }
 
 async fn ensure_login_client_in_transaction(db: &DatabaseTransaction) -> Result<(), AppError> {
-    let Some(oid) = read_setting::<LoginClientIdSetting, _>(db).await? else {
+    let Some(oid) = read_section::<AppSettings, _>(db).await?.login_client_id else {
         return Ok(());
     };
     let client = ClientEntity::find()

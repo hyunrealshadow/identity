@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use identity_domain::client::built_in::CONSOLE_CLIENT_NAME;
 use serde::Serialize;
 use url::Url;
@@ -7,7 +5,7 @@ use url::Url;
 use crate::{
     error::AppError,
     openid_connect::provider,
-    setting::{AppSettings, InstallationSettings, SettingsSource},
+    setting::{AppSettings, InstallationSettings, Setting},
 };
 
 /// Browser-visible configuration only. Workload credentials never enter this value.
@@ -26,12 +24,13 @@ pub struct ConsoleRuntimeConfiguration {
 }
 
 pub struct ConsoleRuntimeService {
-    settings: Arc<dyn SettingsSource>,
+    app: Setting<AppSettings>,
+    installation: Setting<InstallationSettings>,
 }
 
 impl ConsoleRuntimeService {
-    pub fn new(settings: Arc<dyn SettingsSource>) -> Self {
-        Self { settings }
+    pub fn new(app: Setting<AppSettings>, installation: Setting<InstallationSettings>) -> Self {
+        Self { app, installation }
     }
 
     #[tracing::instrument(skip_all, name = "console.runtime_configuration")]
@@ -39,17 +38,16 @@ impl ConsoleRuntimeService {
         &self,
         environment: &str,
     ) -> Result<Option<ConsoleRuntimeConfiguration>, AppError> {
-        let snapshot = self.settings.snapshot();
-        let app = snapshot.section::<AppSettings>();
-        let (Some(login), Some(console), Some(client_id)) =
-            (app.login_domain, app.console_domain, app.console_client_id)
-        else {
+        let app = self.app.current();
+        let (Some(login), Some(console), Some(client_id)) = (
+            app.login_domain.as_deref(),
+            app.console_domain.as_deref(),
+            app.console_client_id,
+        ) else {
             return Ok(None);
         };
-        let issuer = provider::normalize_issuer(
-            &snapshot.section::<InstallationSettings>(),
-            app.domain.as_deref(),
-        )?;
+        let issuer =
+            provider::normalize_issuer(&self.installation.current(), app.domain.as_deref())?;
         let endpoint = |base: &str, path: &str| -> Result<String, AppError> {
             let base = Url::parse(&format!("{}/", base.trim_end_matches('/')))
                 .map_err(AppError::internal)?;
@@ -61,9 +59,9 @@ impl ConsoleRuntimeService {
             issuer: issuer.to_string(),
             graphql_url: endpoint(issuer.as_str(), "graphql")?,
             client_id: identity_domain::openid_connect::identifier::client_id(client_id),
-            redirect_uri: endpoint(&console, "callback")?,
-            post_logout_redirect_uri: endpoint(&console, "logout")?,
-            account_url: endpoint(&login, "account")?,
+            redirect_uri: endpoint(console, "callback")?,
+            post_logout_redirect_uri: endpoint(console, "logout")?,
+            account_url: endpoint(login, "account")?,
             scope: "openid profile email user.read management.*",
             display_name: CONSOLE_CLIENT_NAME,
             environment: environment.to_owned(),
@@ -74,7 +72,6 @@ impl ConsoleRuntimeService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::setting::SettingsSnapshot;
     use uuid::Uuid;
 
     #[test]
@@ -86,14 +83,13 @@ mod tests {
             ..Default::default()
         };
         let runtime = |app: &AppSettings| {
-            ConsoleRuntimeService::new(Arc::new(
-                SettingsSnapshot::default()
-                    .with_section(app)
-                    .with_section(&InstallationSettings {
-                        initialized: true,
-                        ..Default::default()
-                    }),
-            ))
+            ConsoleRuntimeService::new(
+                Setting::fixed(app.clone()),
+                Setting::fixed(InstallationSettings {
+                    initialized: true,
+                    ..Default::default()
+                }),
+            )
             .runtime_config("test")
             .unwrap()
         };
