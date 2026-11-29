@@ -46,8 +46,6 @@ impl RbacManagementRepositoryImpl {
             }
             None => None,
         };
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
         let mut binds = Binds::new();
         let mut conditions = vec!["1=1".to_owned()];
         if let Some(user_oid) = query.user_oid {
@@ -59,31 +57,15 @@ impl RbacManagementRepositoryImpl {
         if let Some(enabled) = query.enabled {
             conditions.push(format!("urb.enabled = {}", binds.push(enabled)));
         }
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                "urb.created_at",
-                "urb.id",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                "urb.created_at",
-                "urb.id",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            "urb.created_at",
+            "urb.id",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "{BINDING_SELECT} WHERE {where_sql} \
@@ -97,35 +79,16 @@ impl RbacManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
+        let page = finalize_rows(&query.window, rows, |row| {
             let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let record = binding_from_row(&row)?;
-            let sort_key = RbacSortKey::CreatedAt {
-                created_at: record.created_at,
-                tie: RbacTie::Id(id),
-            };
-            items.push(UserRolePageEntry { sort_key, record });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
+            let item = binding_from_row(&row)?;
+            Ok(PageItem {
+                cursor: SortKey::created_at_id(item.created_at, id),
+                item,
+            })
+        })?;
         txn.commit().await.map_err(storage)?;
-        Ok(UserRolePageData {
-            items,
-            has_previous_page,
-            has_next_page,
-            user_version,
-        })
+        Ok(VersionedPage { page, user_version })
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.operation = "user_role_grant_list"))]
@@ -146,8 +109,6 @@ impl RbacManagementRepositoryImpl {
             return Err(not_found(RbacEntityKind::User));
         };
         let user_version = current_user_version(&txn, user_id).await?;
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
         let mut binds = Binds::new();
         let user_placeholder = binds.push(user_id);
         let include_direct = query.source != Some(AuthorizationSource::Group);
@@ -164,39 +125,21 @@ impl RbacManagementRepositoryImpl {
         }
         if parts.is_empty() {
             txn.commit().await.map_err(storage)?;
-            return Ok(UserRoleGrantPageData {
-                items: Vec::new(),
-                has_previous_page: false,
-                has_next_page: false,
+            return Ok(VersionedPage {
+                page: Page::empty(),
                 user_version,
             });
         }
         let mut conditions = vec!["1=1".to_owned()];
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                "g.granted_at",
-                "g.tie_oid",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                "g.granted_at",
-                "g.tie_oid",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            "g.granted_at",
+            "g.tie_oid",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let sql = format!(
             "SELECT g.* FROM ({}) g WHERE {} \
              ORDER BY g.granted_at {direction_sql}, g.tie_oid {direction_sql} LIMIT {limit_placeholder}",
@@ -211,21 +154,14 @@ impl RbacManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
+        let page = finalize_rows(&query.window, rows, |row| {
             let tie_oid = row.try_get::<Uuid>("", "tie_oid").map_err(storage)?;
             let created_at = utc(row
                 .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "granted_at")
                 .map_err(storage)?);
             let role_oid = RoleOid(row.try_get::<Uuid>("", "role_oid").map_err(storage)?);
             let kind = row.try_get::<String>("", "kind").map_err(storage)?;
-            let grant = match kind.as_str() {
+            let item = match kind.as_str() {
                 "direct" => UserRoleGrant::Direct(UserRoleRecord {
                     oid: UserRoleOid(tie_oid),
                     user_oid: query.user_oid,
@@ -269,25 +205,13 @@ impl RbacManagementRepositoryImpl {
                 }),
                 _ => return Err(corrupt()),
             };
-            let sort_key = RbacSortKey::CreatedAt {
-                created_at,
-                tie: RbacTie::Oid(tie_oid),
-            };
-            items.push(UserRoleGrantPageEntry { sort_key, grant });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
+            Ok(PageItem {
+                cursor: SortKey::created_at_oid(created_at, tie_oid),
+                item,
+            })
+        })?;
         txn.commit().await.map_err(storage)?;
-        Ok(UserRoleGrantPageData {
-            items,
-            has_previous_page,
-            has_next_page,
-            user_version,
-        })
+        Ok(VersionedPage { page, user_version })
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.operation = "effective_permission_count"))]
@@ -367,15 +291,11 @@ impl RbacManagementRepositoryImpl {
             .map_err(storage)?;
         if !enabled {
             txn.commit().await.map_err(storage)?;
-            return Ok(EffectivePermissionPageData {
-                items: Vec::new(),
-                has_previous_page: false,
-                has_next_page: false,
+            return Ok(VersionedPage {
+                page: Page::empty(),
                 user_version: version,
             });
         }
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
         let mut binds = Binds::new();
         let mut conditions = effective_permission_conditions(
             user_id,
@@ -384,31 +304,15 @@ impl RbacManagementRepositoryImpl {
             query.source,
             &mut binds,
         );
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                "s.code",
-                "s.id",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                "s.code",
-                "s.id",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            "s.code",
+            "s.id",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "SELECT s.id, s.oid AS permission_oid, s.resource_id, s.code, s.code AS scope \
@@ -423,10 +327,10 @@ impl RbacManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
+        let has_more = rows.len() > query.window.limit;
         let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
+        rows.truncate(query.window.limit);
+        if query.window.direction == PageDirection::Backward {
             rows.reverse();
         }
         let permission_ids = rows
@@ -439,7 +343,7 @@ impl RbacManagementRepositoryImpl {
         let mut items = Vec::with_capacity(rows.len());
         for row in rows {
             let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let record = EffectivePermissionRecord {
+            let item = EffectivePermissionRecord {
                 permission_oid: ResourcePermissionOid(
                     row.try_get::<Uuid>("", "permission_oid").map_err(storage)?,
                 ),
@@ -453,23 +357,24 @@ impl RbacManagementRepositoryImpl {
                 sources: sources.get(&id).cloned().unwrap_or_default(),
                 group_sources: group_sources.get(&id).cloned().unwrap_or_default(),
             };
-            let sort_key = RbacSortKey::Text {
-                value: record.code.clone(),
-                tie: RbacTie::Id(id),
-            };
-            items.push(EffectivePermissionPageEntry { sort_key, record });
+            items.push(PageItem {
+                cursor: SortKey::text_id(item.code.clone(), id),
+                item,
+            });
         }
         let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
+            query.window.direction,
             has_more,
-            query.after.is_some(),
-            query.before.is_some(),
+            query.window.after.is_some(),
+            query.window.before.is_some(),
         );
         txn.commit().await.map_err(storage)?;
-        Ok(EffectivePermissionPageData {
-            items,
-            has_previous_page,
-            has_next_page,
+        Ok(VersionedPage {
+            page: Page {
+                items,
+                has_previous_page,
+                has_next_page,
+            },
             user_version: version,
         })
     }
@@ -504,45 +409,23 @@ impl RbacManagementRepositoryImpl {
     pub(crate) async fn account_role_list(
         &self,
         query: AccountRoleQuery,
-    ) -> Result<RbacPageData<AccountRolePageEntry>, RbacManagementRepositoryError> {
+    ) -> Result<Page<AccountRoleGrant>, RbacManagementRepositoryError> {
         let Some(user_id) = active_user_id_by_oid(&self.db, query.user_oid).await? else {
-            return Ok(RbacPageData {
-                items: Vec::new(),
-                has_previous_page: false,
-                has_next_page: false,
-            });
+            return Ok(Page::empty());
         };
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
         let mut binds = Binds::new();
         let user_placeholder = binds.push(user_id);
         let union_sql = account_role_union(&user_placeholder, query.source);
         let mut conditions = vec!["1=1".to_owned()];
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                "g.granted_at",
-                "g.tie_oid",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                "g.granted_at",
-                "g.tie_oid",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            "g.granted_at",
+            "g.tie_oid",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let sql = format!(
             "SELECT g.* FROM ({union_sql}) g WHERE {} \
              ORDER BY g.granted_at {direction_sql}, g.tie_oid {direction_sql} LIMIT {limit_placeholder}",
@@ -557,21 +440,14 @@ impl RbacManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
+        finalize_rows(&query.window, rows, |row| {
             let tie_oid = row.try_get::<Uuid>("", "tie_oid").map_err(storage)?;
             let granted_at = utc(row
                 .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "granted_at")
                 .map_err(storage)?);
             let role_oid = RoleOid(row.try_get::<Uuid>("", "role_oid").map_err(storage)?);
             let kind = row.try_get::<String>("", "kind").map_err(storage)?;
-            let grant = match kind.as_str() {
+            let item = match kind.as_str() {
                 "direct" => AccountRoleGrant::Direct {
                     role_oid,
                     granted_at,
@@ -587,22 +463,10 @@ impl RbacManagementRepositoryImpl {
                 },
                 _ => return Err(corrupt()),
             };
-            let sort_key = RbacSortKey::CreatedAt {
-                created_at: granted_at,
-                tie: RbacTie::Oid(tie_oid),
-            };
-            items.push(AccountRolePageEntry { sort_key, grant });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
-        Ok(RbacPageData {
-            items,
-            has_previous_page,
-            has_next_page,
+            Ok(PageItem {
+                cursor: SortKey::created_at_oid(granted_at, tie_oid),
+                item,
+            })
         })
     }
 
@@ -645,7 +509,7 @@ impl RbacManagementRepositoryImpl {
     pub(crate) async fn account_permission_list(
         &self,
         query: AccountPermissionQuery,
-    ) -> Result<RbacPageData<AccountPermissionPageEntry>, RbacManagementRepositoryError> {
+    ) -> Result<Page<AccountPermissionRecord>, RbacManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
         txn.execute_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -655,42 +519,20 @@ impl RbacManagementRepositoryImpl {
         .map_err(storage)?;
         let Some(user_id) = active_user_id_by_oid(&txn, query.user_oid).await? else {
             txn.commit().await.map_err(storage)?;
-            return Ok(RbacPageData {
-                items: Vec::new(),
-                has_previous_page: false,
-                has_next_page: false,
-            });
+            return Ok(Page::empty());
         };
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
         let mut binds = Binds::new();
         let mut conditions =
             account_permission_conditions(user_id, query.resource_oid, query.source, &mut binds);
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                "s.code",
-                "s.id",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                "s.code",
-                "s.id",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            "s.code",
+            "s.id",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "SELECT s.id, s.oid AS permission_oid, s.resource_id, \
@@ -709,10 +551,10 @@ impl RbacManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
+        let has_more = rows.len() > query.window.limit;
         let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
+        rows.truncate(query.window.limit);
+        if query.window.direction == PageDirection::Backward {
             rows.reverse();
         }
         let permission_ids = rows
@@ -732,7 +574,7 @@ impl RbacManagementRepositoryImpl {
                     .map_err(storage)?,
             )?;
             let code = row.try_get::<String>("", "code").map_err(storage)?;
-            let record = AccountPermissionRecord {
+            let item = AccountPermissionRecord {
                 permission_oid: ResourcePermissionOid(
                     row.try_get::<Uuid>("", "permission_oid").map_err(storage)?,
                 ),
@@ -755,20 +597,19 @@ impl RbacManagementRepositoryImpl {
                 sources: sources.get(&id).cloned().unwrap_or_default(),
                 group_sources: group_sources.get(&id).cloned().unwrap_or_default(),
             };
-            let sort_key = RbacSortKey::Text {
-                value: record.code.clone(),
-                tie: RbacTie::Id(id),
-            };
-            items.push(AccountPermissionPageEntry { sort_key, record });
+            items.push(PageItem {
+                cursor: SortKey::text_id(item.code.clone(), id),
+                item,
+            });
         }
         let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
+            query.window.direction,
             has_more,
-            query.after.is_some(),
-            query.before.is_some(),
+            query.window.after.is_some(),
+            query.window.before.is_some(),
         );
         txn.commit().await.map_err(storage)?;
-        Ok(RbacPageData {
+        Ok(Page {
             items,
             has_previous_page,
             has_next_page,

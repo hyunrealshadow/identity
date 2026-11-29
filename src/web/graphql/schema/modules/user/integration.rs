@@ -18,27 +18,19 @@ use identity_application::{
     user::management::{
         CreateUserCommand, RevokeUserSessionsCommand, SendUserInvitationCommand, UpdateUserCommand,
         UserFilter as ManagementFilter, UserManagementAuthority, UserManagementMutationResult,
-        UserOrder as ManagementOrder, UserPageRequest, UserStateCommand,
+        UserOrder as ManagementOrder, UserPageRequest, UserRecord, UserStateCommand,
     },
 };
-use identity_domain::user::{User, UserOid};
+use identity_domain::{
+    pagination::{Cursor, Page, PageInput, cursor_kind},
+    user::{User, UserOid},
+};
 
 use super::{
     super::resource::support,
     types::{UserFilter, UserOrder},
 };
 use crate::graphql::schema::RequestContext;
-
-pub(super) struct UserPage {
-    pub items: Vec<UserPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
-
-pub(super) struct UserPageItem {
-    pub user: User,
-    pub cursor: String,
-}
 
 async fn authority(request: &RequestContext) -> Result<UserManagementAuthority, AppError> {
     let authority = support::request_authority(request).await?;
@@ -110,12 +102,9 @@ pub(super) async fn list_users(
     request: &RequestContext,
     filter: UserFilter,
     order: UserOrder,
-    first: Option<u32>,
-    after: Option<String>,
-    last: Option<u32>,
-    before: Option<String>,
-) -> Result<UserPage, AppError> {
-    let page = request
+    page: PageInput,
+) -> Result<Page<UserRecord, Cursor<cursor_kind::User>>, AppError> {
+    request
         .state
         .services()
         .user_management()
@@ -127,24 +116,9 @@ pub(super) async fn list_users(
                 UserOrder::UsernameAsc => ManagementOrder::UsernameAsc,
                 UserOrder::UsernameDesc => ManagementOrder::UsernameDesc,
             },
-            first,
-            after,
-            last,
-            before,
+            page,
         })
-        .await?;
-    Ok(UserPage {
-        items: page
-            .items
-            .into_iter()
-            .map(|item| UserPageItem {
-                user: item.record.user,
-                cursor: item.cursor,
-            })
-            .collect(),
-        has_previous_page: page.has_previous_page,
-        has_next_page: page.has_next_page,
-    })
+        .await
 }
 
 pub(super) async fn create_user(

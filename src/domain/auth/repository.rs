@@ -2,6 +2,7 @@ use std::error::Error as StdError;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -10,6 +11,7 @@ use crate::auth::{
     AuthenticationContextClass, LoginFailureReason, LoginStatus,
     model::{ActiveSession, Login, Session, SessionOid},
 };
+use crate::pagination::{Page, PageDirection, PageItem};
 
 #[derive(Debug, Error)]
 pub enum SessionRepositoryError {
@@ -45,28 +47,20 @@ pub enum SessionRepositoryError {
 }
 
 /// Stable sort key for session pagination.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionSortKey {
+    #[serde(with = "chrono::serde::ts_microseconds")]
     pub last_active_at: DateTime<Utc>,
     pub id: i64,
 }
 
 /// Direction of a cursor page request.
-pub type SessionPageDirection = crate::pagination::PageDirection;
+pub type SessionPageDirection = PageDirection;
 
 /// One page of sessions with the cursors needed by the adapter.
-#[derive(Debug)]
-pub struct SessionPage {
-    pub items: Vec<SessionPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type SessionPage = Page<Session, SessionSortKey>;
 
-#[derive(Debug)]
-pub struct SessionPageItem {
-    pub session: Session,
-    pub sort_key: SessionSortKey,
-}
+pub type SessionPageItem = PageItem<Session, SessionSortKey>;
 
 #[derive(Debug, Error)]
 pub enum LoginRepositoryError {

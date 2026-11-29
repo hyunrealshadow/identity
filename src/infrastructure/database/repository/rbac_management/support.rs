@@ -7,11 +7,14 @@ use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
 pub(crate) use super::super::sql_support::{
-    Binds, CursorComparison, escape_like, keyset_condition, order_is_descending, page_flags, utc,
+    Binds, escape_like, finalize_rows, page_flags, push_keyset_window, utc,
 };
 use super::super::{
     authorization_lifecycle,
     localized::{self, LocalizedJsonError},
+};
+pub(crate) use identity_domain::pagination::{
+    Page, PageDirection, PageItem, SortKey, VersionedPage,
 };
 
 pub(crate) fn storage(error: DbErr) -> RbacManagementRepositoryError {

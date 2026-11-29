@@ -17,20 +17,20 @@ mod user_role;
 
 use async_trait::async_trait;
 use identity_application::rbac::{
-    AccountPermissionPageEntry, AccountPermissionQuery, AccountRolePageEntry, AccountRoleQuery,
-    ApiResourceRecord, AssignUserRolesTransaction, AuthorizationSource, ClientScopePageEntry,
-    ClientScopeQuery, ClientScopeSetResult, CreateResourceTransaction, CreateRoleTransaction,
+    AccountPermissionQuery, AccountPermissionRecord, AccountRoleGrant, AccountRoleQuery,
+    ApiResourceRecord, AssignUserRolesTransaction, AuthorizationSource, ClientScopeQuery,
+    ClientScopeRecord, ClientScopeSetResult, CreateResourceTransaction, CreateRoleTransaction,
     CreateScopeTransaction, EffectivePermissionPageData, EffectivePermissionQuery,
-    RbacManagementRepository, RbacManagementRepositoryError, RbacPageData, ResourcePageEntry,
-    ResourceQuery, ResourceStateTransaction, RevokeUserRolesTransaction, RoleFilter, RolePageEntry,
-    RoleQuery, RoleRecord, RoleStateTransaction, ScopeFilter, ScopeOid, ScopePageEntry, ScopeQuery,
-    ScopeRecord, ScopeStateTransaction, SetClientScopesTransaction, SetRolePermissionsTransaction,
-    UpdateResourceTransaction, UpdateRoleTransaction, UpdateScopeTransaction,
-    UserRoleGrantPageData, UserRoleGrantQuery, UserRoleMutationResult, UserRolePageData,
-    UserRoleQuery,
+    RbacManagementRepository, RbacManagementRepositoryError, ResourceQuery,
+    ResourceStateTransaction, RevokeUserRolesTransaction, RoleFilter, RoleQuery, RoleRecord,
+    RoleStateTransaction, ScopeFilter, ScopeOid, ScopeQuery, ScopeRecord, ScopeStateTransaction,
+    SetClientScopesTransaction, SetRolePermissionsTransaction, UpdateResourceTransaction,
+    UpdateRoleTransaction, UpdateScopeTransaction, UserRoleGrantPageData, UserRoleGrantQuery,
+    UserRoleMutationResult, UserRolePageData, UserRoleQuery,
 };
 use identity_domain::{
     client::model::ClientOid,
+    pagination::Page,
     rbac::{ResourceOid, RoleOid},
     user::UserOid,
 };
@@ -69,7 +69,7 @@ impl RbacManagementRepository for RbacManagementRepositoryImpl {
     async fn list_resources(
         &self,
         query: ResourceQuery,
-    ) -> Result<RbacPageData<ResourcePageEntry>, RbacManagementRepositoryError> {
+    ) -> Result<Page<ApiResourceRecord>, RbacManagementRepositoryError> {
         self.resource_list(query).await
     }
 
@@ -105,7 +105,7 @@ impl RbacManagementRepository for RbacManagementRepositoryImpl {
     async fn list_scopes(
         &self,
         query: ScopeQuery,
-    ) -> Result<RbacPageData<ScopePageEntry>, RbacManagementRepositoryError> {
+    ) -> Result<Page<ScopeRecord>, RbacManagementRepositoryError> {
         self.scope_list(query).await
     }
 
@@ -141,7 +141,7 @@ impl RbacManagementRepository for RbacManagementRepositoryImpl {
     async fn list_roles(
         &self,
         query: RoleQuery,
-    ) -> Result<RbacPageData<RolePageEntry>, RbacManagementRepositoryError> {
+    ) -> Result<Page<RoleRecord>, RbacManagementRepositoryError> {
         self.role_list(query).await
     }
 
@@ -236,7 +236,7 @@ impl RbacManagementRepository for RbacManagementRepositoryImpl {
     async fn list_account_roles(
         &self,
         query: AccountRoleQuery,
-    ) -> Result<RbacPageData<AccountRolePageEntry>, RbacManagementRepositoryError> {
+    ) -> Result<Page<AccountRoleGrant>, RbacManagementRepositoryError> {
         self.account_role_list(query).await
     }
 
@@ -253,7 +253,7 @@ impl RbacManagementRepository for RbacManagementRepositoryImpl {
     async fn list_account_permissions(
         &self,
         query: AccountPermissionQuery,
-    ) -> Result<RbacPageData<AccountPermissionPageEntry>, RbacManagementRepositoryError> {
+    ) -> Result<Page<AccountPermissionRecord>, RbacManagementRepositoryError> {
         self.account_permission_list(query).await
     }
 
@@ -274,7 +274,7 @@ impl RbacManagementRepository for RbacManagementRepositoryImpl {
     async fn list_client_scopes(
         &self,
         query: ClientScopeQuery,
-    ) -> Result<RbacPageData<ClientScopePageEntry>, RbacManagementRepositoryError> {
+    ) -> Result<Page<ClientScopeRecord>, RbacManagementRepositoryError> {
         self.client_scope_list(query).await
     }
 

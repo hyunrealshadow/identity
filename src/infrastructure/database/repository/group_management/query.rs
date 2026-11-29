@@ -1,11 +1,9 @@
 //! Read and page queries for groups, memberships and group roles.
 
 use identity_application::rbac::{
-    AccountGroupPageEntry, AccountGroupQuery, AccountGroupRecord, GroupEntityKind, GroupFilter,
-    GroupManagementRepositoryError, GroupMembershipPageEntry, GroupMembershipQuery,
-    GroupMembershipRecord, GroupOrder, GroupPageData, GroupPageEntry, GroupQuery, GroupRecord,
-    GroupRoleOrder, GroupRolePageEntry, GroupRoleQuery, GroupRoleRecord,
-    cursor::{RbacPageDirection, RbacSortKey, RbacTie},
+    AccountGroupQuery, AccountGroupRecord, GroupEntityKind, GroupFilter,
+    GroupManagementRepositoryError, GroupMembershipQuery, GroupMembershipRecord, GroupOrder,
+    GroupQuery, GroupRecord, GroupRoleOrder, GroupRoleQuery, GroupRoleRecord,
 };
 use identity_domain::{
     rbac::{GroupMembershipOid, GroupOid, GroupRoleOid, RoleOid},
@@ -17,8 +15,8 @@ use uuid::Uuid;
 use super::{
     GroupManagementRepositoryImpl,
     support::{
-        Binds, CursorComparison, corrupt, escape_like, keyset_condition, not_found,
-        order_is_descending, page_flags, parse_localized, storage, utc,
+        Binds, Page, PageItem, SortKey, corrupt, escape_like, finalize_rows, not_found,
+        parse_localized, push_keyset_window, storage, utc,
     },
 };
 
@@ -333,39 +331,21 @@ impl GroupManagementRepositoryImpl {
     pub(crate) async fn account_group_list(
         &self,
         query: AccountGroupQuery,
-    ) -> Result<GroupPageData<AccountGroupPageEntry>, GroupManagementRepositoryError> {
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
+    ) -> Result<Page<AccountGroupRecord>, GroupManagementRepositoryError> {
         let column = match query.order {
             GroupOrder::CreatedAtAsc | GroupOrder::CreatedAtDesc => "gm.created_at",
         };
         let mut binds = Binds::new();
         let mut conditions = account_group_conditions(query.user_oid, &mut binds);
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                column,
-                "gm.id",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                column,
-                "gm.id",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            column,
+            "gm.id",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "SELECT gm.id AS membership_id, gm.created_at AS joined_at, \
@@ -386,77 +366,37 @@ impl GroupManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
+        finalize_rows(&query.window, rows, |row| {
             let membership_id = row.try_get::<i64>("", "membership_id").map_err(storage)?;
             let joined_at = utc(row
                 .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "joined_at")
                 .map_err(storage)?);
             let group = group_from_row(&row)?;
-            let sort_key = RbacSortKey::CreatedAt {
-                created_at: joined_at,
-                tie: RbacTie::Id(membership_id),
-            };
-            items.push(AccountGroupPageEntry {
-                sort_key,
-                record: AccountGroupRecord { group, joined_at },
-            });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
-        Ok(GroupPageData {
-            items,
-            has_previous_page,
-            has_next_page,
+            Ok(PageItem {
+                cursor: SortKey::created_at_id(joined_at, membership_id),
+                item: AccountGroupRecord { group, joined_at },
+            })
         })
     }
 
     pub(crate) async fn group_list(
         &self,
         query: GroupQuery,
-    ) -> Result<GroupPageData<GroupPageEntry>, GroupManagementRepositoryError> {
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
+    ) -> Result<Page<GroupRecord>, GroupManagementRepositoryError> {
         let column = match query.order {
             GroupOrder::CreatedAtAsc | GroupOrder::CreatedAtDesc => "ug.created_at",
         };
         let mut binds = Binds::new();
         let mut conditions = group_filter_conditions(&query.filter, &mut binds);
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                column,
-                "ug.id",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                column,
-                "ug.id",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            column,
+            "ug.id",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "{GROUP_SELECT} WHERE {where_sql} \
@@ -471,44 +411,22 @@ impl GroupManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
+        finalize_rows(&query.window, rows, |row| {
             let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let record = group_from_row(&row)?;
-            let tie = RbacTie::Id(id);
-            let sort_key = match query.order {
-                GroupOrder::CreatedAtAsc | GroupOrder::CreatedAtDesc => RbacSortKey::CreatedAt {
-                    created_at: record.created_at,
-                    tie,
-                },
+            let item = group_from_row(&row)?;
+            let cursor = match query.order {
+                GroupOrder::CreatedAtAsc | GroupOrder::CreatedAtDesc => {
+                    SortKey::created_at_id(item.created_at, id)
+                }
             };
-            items.push(GroupPageEntry { sort_key, record });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
-        Ok(GroupPageData {
-            items,
-            has_previous_page,
-            has_next_page,
+            Ok(PageItem { cursor, item })
         })
     }
 
     pub(crate) async fn membership_list(
         &self,
         query: GroupMembershipQuery,
-    ) -> Result<GroupPageData<GroupMembershipPageEntry>, GroupManagementRepositoryError> {
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
+    ) -> Result<Page<GroupMembershipRecord>, GroupManagementRepositoryError> {
         let mut binds = Binds::new();
         let group_placeholder = binds.push(Uuid::from(query.group_oid));
         let mut conditions = vec![
@@ -521,31 +439,15 @@ impl GroupManagementRepositoryImpl {
         if let Some(user_oid) = query.filter.user_oid {
             conditions.push(format!("u.oid = {}", binds.push(Uuid::from(user_oid))));
         }
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                "gm.created_at",
-                "gm.id",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                "gm.created_at",
-                "gm.id",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            "gm.created_at",
+            "gm.id",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "{MEMBERSHIP_SELECT} WHERE {where_sql} \
@@ -560,41 +462,20 @@ impl GroupManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
+        finalize_rows(&query.window, rows, |row| {
             let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let record = membership_from_row(&row)?;
-            let sort_key = RbacSortKey::CreatedAt {
-                created_at: record.created_at,
-                tie: RbacTie::Id(id),
-            };
-            items.push(GroupMembershipPageEntry { sort_key, record });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
-        Ok(GroupPageData {
-            items,
-            has_previous_page,
-            has_next_page,
+            let item = membership_from_row(&row)?;
+            Ok(PageItem {
+                cursor: SortKey::created_at_id(item.created_at, id),
+                item,
+            })
         })
     }
 
     pub(crate) async fn role_list(
         &self,
         query: GroupRoleQuery,
-    ) -> Result<GroupPageData<GroupRolePageEntry>, GroupManagementRepositoryError> {
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
+    ) -> Result<Page<GroupRoleRecord>, GroupManagementRepositoryError> {
         let column = match query.order {
             GroupRoleOrder::CreatedAtAsc | GroupRoleOrder::CreatedAtDesc => "grb.created_at",
             GroupRoleOrder::RoleNameAsc | GroupRoleOrder::RoleNameDesc => "r.name",
@@ -611,31 +492,15 @@ impl GroupManagementRepositoryImpl {
         if let Some(role_oid) = query.filter.role_oid {
             conditions.push(format!("r.oid = {}", binds.push(Uuid::from(role_oid))));
         }
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                column,
-                "grb.id",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                column,
-                "grb.id",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            column,
+            "grb.id",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "{GROUP_ROLE_SELECT} WHERE {where_sql} \
@@ -650,41 +515,18 @@ impl GroupManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
+        finalize_rows(&query.window, rows, |row| {
             let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let (record, role_name) = group_role_from_row(&row)?;
-            let tie = RbacTie::Id(id);
-            let sort_key = match query.order {
+            let (item, role_name) = group_role_from_row(&row)?;
+            let cursor = match query.order {
                 GroupRoleOrder::CreatedAtAsc | GroupRoleOrder::CreatedAtDesc => {
-                    RbacSortKey::CreatedAt {
-                        created_at: record.created_at,
-                        tie,
-                    }
+                    SortKey::created_at_id(item.created_at, id)
                 }
-                GroupRoleOrder::RoleNameAsc | GroupRoleOrder::RoleNameDesc => RbacSortKey::Text {
-                    value: role_name,
-                    tie,
-                },
+                GroupRoleOrder::RoleNameAsc | GroupRoleOrder::RoleNameDesc => {
+                    SortKey::text_id(role_name, id)
+                }
             };
-            items.push(GroupRolePageEntry { sort_key, record });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
-        Ok(GroupPageData {
-            items,
-            has_previous_page,
-            has_next_page,
+            Ok(PageItem { cursor, item })
         })
     }
 }

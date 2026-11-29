@@ -9,9 +9,8 @@ use std::collections::BTreeSet;
 
 use identity_application::rbac::{
     ApiResourceRecord, CreateResourceTransaction, RbacDuplicateKind, RbacEntityKind,
-    RbacManagementRepositoryError, RbacPageData, RbacProtectedKind, ResourceOrder,
-    ResourcePageEntry, ResourceQuery, ResourceStateTransaction, UpdateResourceTransaction,
-    cursor::{RbacPageDirection, RbacSortKey, RbacTie},
+    RbacManagementRepositoryError, RbacProtectedKind, ResourceOrder, ResourceQuery,
+    ResourceStateTransaction, UpdateResourceTransaction,
 };
 use identity_domain::{
     authorization::ManagementScope, openid_connect::API_RESOURCE, rbac::ResourceOid,
@@ -26,8 +25,8 @@ use super::{
     authority::recheck_authority,
     delegation,
     support::{
-        Binds, CursorComparison, escape_like, keyset_condition, not_found, order_is_descending,
-        page_flags, parse_scope_names, storage, utc, withdraw_users_affected_by_resource,
+        Binds, Page, PageItem, SortKey, escape_like, finalize_rows, not_found, parse_scope_names,
+        push_keyset_window, storage, utc, withdraw_users_affected_by_resource,
     },
 };
 
@@ -121,9 +120,7 @@ impl RbacManagementRepositoryImpl {
     pub(crate) async fn resource_list(
         &self,
         query: ResourceQuery,
-    ) -> Result<RbacPageData<ResourcePageEntry>, RbacManagementRepositoryError> {
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
+    ) -> Result<Page<ApiResourceRecord>, RbacManagementRepositoryError> {
         let column = match query.order {
             ResourceOrder::CreatedAtAsc | ResourceOrder::CreatedAtDesc => "r.created_at",
             ResourceOrder::NameAsc | ResourceOrder::NameDesc => "r.name",
@@ -140,31 +137,15 @@ impl RbacManagementRepositoryImpl {
         if let Some(enabled) = query.filter.enabled {
             conditions.push(format!("r.enabled = {}", binds.push(enabled)));
         }
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                column,
-                "r.oid",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                column,
-                "r.oid",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            column,
+            "r.oid",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "{RESOURCE_SELECT} WHERE {where_sql} \
@@ -179,44 +160,20 @@ impl RbacManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
-            let record = resource_from_row(&row)?;
-            let tie = RbacTie::Oid(Uuid::from(record.oid));
-            let sort_key = match query.order {
+        finalize_rows(&query.window, rows, |row| {
+            let item = resource_from_row(&row)?;
+            let cursor = match query.order {
                 ResourceOrder::CreatedAtAsc | ResourceOrder::CreatedAtDesc => {
-                    RbacSortKey::CreatedAt {
-                        created_at: record.created_at,
-                        tie,
-                    }
+                    SortKey::created_at_oid(item.created_at, item.oid)
                 }
-                ResourceOrder::NameAsc | ResourceOrder::NameDesc => RbacSortKey::Text {
-                    value: record.name.clone(),
-                    tie,
-                },
-                ResourceOrder::UriAsc | ResourceOrder::UriDesc => RbacSortKey::Text {
-                    value: record.uri.clone(),
-                    tie,
-                },
+                ResourceOrder::NameAsc | ResourceOrder::NameDesc => {
+                    SortKey::text_oid(item.name.clone(), item.oid)
+                }
+                ResourceOrder::UriAsc | ResourceOrder::UriDesc => {
+                    SortKey::text_oid(item.uri.clone(), item.oid)
+                }
             };
-            items.push(ResourcePageEntry { sort_key, record });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
-        Ok(RbacPageData {
-            items,
-            has_previous_page,
-            has_next_page,
+            Ok(PageItem { cursor, item })
         })
     }
 

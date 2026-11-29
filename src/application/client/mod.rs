@@ -10,9 +10,8 @@ pub mod service;
 pub use model::*;
 pub use repository::{
     AddClientCredentialTransaction, ClientEntityKind, ClientManagementRepository,
-    ClientManagementRepositoryError, ClientPageData, ClientPageEntry, ClientQuery,
-    ClientStateTransaction, CreateClientSecretTransaction, CreateClientTransaction,
-    NewClientSecret, RevokeClientCredentialTransaction, SharedClientManagementRepository,
-    UpdateClientTransaction,
+    ClientManagementRepositoryError, ClientQuery, ClientStateTransaction,
+    CreateClientSecretTransaction, CreateClientTransaction, NewClientSecret,
+    RevokeClientCredentialTransaction, SharedClientManagementRepository, UpdateClientTransaction,
 };
 pub use service::ClientManagementService;

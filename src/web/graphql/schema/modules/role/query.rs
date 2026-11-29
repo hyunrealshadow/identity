@@ -1,13 +1,15 @@
 use crate::graphql::schema::access::access;
-use async_graphql::{
-    Context, ID, Object, Result,
-    connection::{Connection, Edge},
-};
+use async_graphql::{Context, ID, Object, Result};
 use identity_application::{authorization::ManagementTarget, rbac::EffectivePermissionPageRequest};
-use identity_domain::{authorization::ManagementScope, rbac::ResourceOid, user::UserOid};
+use identity_domain::{
+    authorization::ManagementScope,
+    pagination::{PageInput, cursor_kind},
+    rbac::ResourceOid,
+    user::UserOid,
+};
 
 use super::{
-    connection::{EffectivePermissionConnection, EffectivePermissionEdge},
+    connection::EffectivePermissionConnection,
     integration,
     types::{RoleFilter, RoleNode, RoleOrder, decode_role_oid},
     user_role::{
@@ -18,7 +20,7 @@ use super::{
 use crate::graphql::schema::{
     RequestContext,
     authorization::request_context,
-    connection::{self, ConnectionTotal, OpaqueCursor, PageArgs, page_args},
+    connection::{self, PageConnectionExt, TotalConnection, page_args},
     error::app_error,
     management_guard::ManagementGuard,
     modules::resource::{support::decode_oid, types::ResourceGlobalId},
@@ -57,7 +59,7 @@ impl RoleQuery {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> Result<Connection<OpaqueCursor, RoleNode, ConnectionTotal>> {
+    ) -> Result<TotalConnection<cursor_kind::Role, RoleNode>> {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         load_role_connection(
@@ -76,31 +78,22 @@ pub(crate) async fn load_role_connection(
     request: &RequestContext,
     filter: RoleFilter,
     order: RoleOrder,
-    page: PageArgs,
-) -> Result<Connection<OpaqueCursor, RoleNode, ConnectionTotal>> {
+    page: PageInput,
+) -> Result<TotalConnection<cursor_kind::Role, RoleNode>> {
     let filter = filter.into_application(ctx)?;
     let page = integration::list_roles(request, filter.clone(), order.into(), page)
         .await
         .map_err(|error| app_error(ctx, error))?;
-    let additional = connection::connection_total(ctx, async {
+    page.into_total_connection(
+        ctx,
         request
             .state
             .services()
             .rbac_management()
-            .count_roles(filter)
-            .await
-            .map_err(|error| app_error(ctx, error))
-    })
-    .await?;
-    let mut connection =
-        Connection::with_additional_fields(page.has_previous_page, page.has_next_page, additional);
-    connection.edges.extend(page.items.into_iter().map(|item| {
-        Edge::new(
-            OpaqueCursor::from_backend(item.cursor),
-            RoleNode::new(item.record),
-        )
-    }));
-    Ok(connection)
+            .count_roles(filter),
+        RoleNode::new,
+    )
+    .await
 }
 
 pub(crate) async fn load_effective_permission_connection(
@@ -110,7 +103,7 @@ pub(crate) async fn load_effective_permission_connection(
     resource_oid: ResourceOid,
     source: Option<AuthorizationSource>,
     order: EffectivePermissionOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<EffectivePermissionConnection> {
     if source.is_some() {
         // Either filter value is derived from group memberships and roles.
@@ -124,10 +117,7 @@ pub(crate) async fn load_effective_permission_connection(
             resource_oid,
             source,
             order: order.into(),
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         },
     )
     .await
@@ -142,19 +132,12 @@ pub(crate) async fn load_effective_permission_connection(
             .map_err(|error| app_error(ctx, error))
     })
     .await?;
-    let mut connection = EffectivePermissionConnection::new(
-        page.has_previous_page,
-        page.has_next_page,
+    Ok(EffectivePermissionConnection::from_page(
+        page.page,
         page.user_version,
         total.total_count,
-    );
-    connection.edges.extend(page.items.into_iter().map(|item| {
-        EffectivePermissionEdge::new(
-            OpaqueCursor::from_backend(item.cursor),
-            EffectivePermissionNode::new(item.record),
-        )
-    }));
-    Ok(connection)
+        EffectivePermissionNode::new,
+    ))
 }
 
 pub(crate) fn decode_resource_oid(ctx: &Context<'_>, id: &ID) -> Result<ResourceOid> {

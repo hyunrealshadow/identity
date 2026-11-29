@@ -5,6 +5,8 @@ use identity_domain::rbac::ResourceOid;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::pagination::{Cursor, Page, PageInput, PageItem, cursor_kind};
+
 /// One API resource plus its own UUID optimistic-lock version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiResourceRecord {
@@ -73,24 +75,11 @@ impl ResourceOrder {
 pub struct ResourcePageRequest {
     pub filter: ResourceFilter,
     pub order: ResourceOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct ResourcePageItem {
-    pub record: ApiResourceRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ResourcePage {
-    pub items: Vec<ResourcePageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type ResourcePageItem = PageItem<ApiResourceRecord, Cursor<cursor_kind::Resource>>;
+pub type ResourcePage = Page<ApiResourceRecord, Cursor<cursor_kind::Resource>>;
 
 #[derive(Debug, Clone)]
 pub struct CreateResourceCommand {

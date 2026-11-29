@@ -7,8 +7,9 @@ use serde_json::Value as JsonValue;
 
 use super::super::localized::{self, LocalizedJsonError};
 pub(crate) use super::super::sql_support::{
-    Binds, CursorComparison, escape_like, keyset_condition, order_is_descending, page_flags, utc,
+    Binds, escape_like, finalize_rows, push_keyset_window, utc,
 };
+pub(crate) use identity_domain::pagination::{Page, PageItem, SortKey};
 
 pub(crate) fn storage(error: DbErr) -> GroupManagementRepositoryError {
     GroupManagementRepositoryError::Storage(Box::new(error))

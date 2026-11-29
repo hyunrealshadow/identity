@@ -524,8 +524,11 @@ async fn conflicting_pagination_is_rejected_before_storage() {
     let service = service(UserManagementMutationOutcome::UserNotFound);
     let error = service
         .list_users(UserPageRequest {
-            first: Some(10),
-            last: Some(5),
+            page: crate::pagination::PageInput {
+                first: Some(10),
+                last: Some(5),
+                ..Default::default()
+            },
             ..Default::default()
         })
         .await

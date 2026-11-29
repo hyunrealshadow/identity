@@ -29,11 +29,10 @@ use super::super::{
 };
 use crate::graphql::schema::{
     authorization::request_context,
-    connection::{ConnectionTotal, OpaqueCursor, page_args},
+    connection::{TotalConnection, page_args},
     error::app_error,
     management_guard::ManagementGuard,
 };
-use async_graphql::connection::Connection;
 
 pub(crate) use identity_domain::global_id::kind::Scope as ScopeGlobalId;
 
@@ -252,7 +251,8 @@ impl ScopeNode {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> GraphqlResult<Connection<OpaqueCursor, RoleNode, ConnectionTotal>> {
+    ) -> GraphqlResult<TotalConnection<identity_domain::pagination::cursor_kind::Role, RoleNode>>
+    {
         let page = page_args(ctx, first, after, last, before)?;
         load_role_connection(
             ctx,

@@ -1,10 +1,7 @@
 use crate::graphql::schema::access::access;
-use async_graphql::{
-    Context, ID, Object, Result, SimpleObject,
-    connection::{Connection, Edge},
-};
+use async_graphql::{Context, ID, Object, Result, SimpleObject};
 use identity_application::authorization::ManagementTarget;
-use identity_domain::authorization::ManagementScope;
+use identity_domain::{authorization::ManagementScope, pagination::cursor_kind};
 
 use super::{
     integration,
@@ -12,7 +9,7 @@ use super::{
 };
 use crate::graphql::schema::{
     authorization::request_context,
-    connection::{self, ConnectionTotal, OpaqueCursor, page_args},
+    connection::{PageConnectionExt, TotalConnection, page_args},
     error::app_error,
     management_guard::ManagementGuard,
 };
@@ -49,7 +46,7 @@ impl ClientQuery {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> Result<Connection<OpaqueCursor, ClientNode, ConnectionTotal>> {
+    ) -> Result<TotalConnection<cursor_kind::Client, ClientNode>> {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         let filter = filter.unwrap_or_default();
@@ -61,24 +58,12 @@ impl ClientQuery {
         )
         .await
         .map_err(|error| app_error(ctx, error))?;
-        let additional = connection::connection_total(ctx, async {
-            integration::count_clients(request, filter.into())
-                .await
-                .map_err(|error| app_error(ctx, error))
-        })
-        .await?;
-        let mut connection = Connection::with_additional_fields(
-            page.has_previous_page,
-            page.has_next_page,
-            additional,
-        );
-        connection.edges.extend(page.items.into_iter().map(|item| {
-            Edge::new(
-                OpaqueCursor::from_backend(item.cursor),
-                ClientNode::new(item.record),
-            )
-        }));
-        Ok(connection)
+        page.into_total_connection(
+            ctx,
+            integration::count_clients(request, filter.into()),
+            ClientNode::new,
+        )
+        .await
     }
 
     /// Values a client may register in its advanced settings: everything the

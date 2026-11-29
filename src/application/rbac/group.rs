@@ -12,6 +12,8 @@ use identity_domain::{
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::pagination::{Cursor, Page, PageInput, PageItem, cursor_kind};
+
 pub const MAX_GROUP_MEMBERSHIPS: usize = 1_000;
 pub const MAX_GROUP_ROLES: usize = 1_000;
 
@@ -106,24 +108,11 @@ impl GroupOrder {
 pub struct GroupPageRequest {
     pub filter: GroupFilter,
     pub order: GroupOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct GroupPageItem {
-    pub record: GroupRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct GroupPage {
-    pub items: Vec<GroupPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type GroupPageItem = PageItem<GroupRecord, Cursor<cursor_kind::Group>>;
+pub type GroupPage = Page<GroupRecord, Cursor<cursor_kind::Group>>;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct GroupMembershipFilter {
@@ -157,24 +146,12 @@ impl GroupMembershipOrder {
 pub struct GroupMembershipPageRequest {
     pub filter: GroupMembershipFilter,
     pub order: GroupMembershipOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct GroupMembershipPageItem {
-    pub record: GroupMembershipRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct GroupMembershipPage {
-    pub items: Vec<GroupMembershipPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type GroupMembershipPageItem =
+    PageItem<GroupMembershipRecord, Cursor<cursor_kind::GroupMembership>>;
+pub type GroupMembershipPage = Page<GroupMembershipRecord, Cursor<cursor_kind::GroupMembership>>;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct GroupRoleFilter {
@@ -212,24 +189,11 @@ impl GroupRoleOrder {
 pub struct GroupRolePageRequest {
     pub filter: GroupRoleFilter,
     pub order: GroupRoleOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct GroupRolePageItem {
-    pub record: GroupRoleRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct GroupRolePage {
-    pub items: Vec<GroupRolePageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type GroupRolePageItem = PageItem<GroupRoleRecord, Cursor<cursor_kind::GroupRole>>;
+pub type GroupRolePage = Page<GroupRoleRecord, Cursor<cursor_kind::GroupRole>>;
 
 #[derive(Debug, Clone)]
 pub struct CreateGroupCommand {
@@ -328,21 +292,8 @@ pub struct AccountGroupRecord {
 pub struct AccountGroupPageRequest {
     pub user_oid: UserOid,
     pub order: GroupOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct AccountGroupPageItem {
-    pub record: AccountGroupRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct AccountGroupPage {
-    pub items: Vec<AccountGroupPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type AccountGroupPageItem = PageItem<AccountGroupRecord, Cursor<cursor_kind::AccountGroup>>;
+pub type AccountGroupPage = Page<AccountGroupRecord, Cursor<cursor_kind::AccountGroup>>;

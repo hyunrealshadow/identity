@@ -3,17 +3,20 @@ use identity_application::{
     audit::{AuditEventCountRequest, AuditEventPageRequest, AuditEventPageResult},
     error::AppError,
 };
-use identity_domain::audit::{AuditEvent, AuditEventOid, AuditEventOrder};
+use identity_domain::{
+    audit::{AuditEvent, AuditEventOid, AuditEventOrder},
+    pagination::PageInput,
+};
 
 use super::types::AuditEventOrder as GraphqlAuditEventOrder;
-use crate::graphql::schema::{RequestContext, connection::PageArgs};
+use crate::graphql::schema::RequestContext;
 
 pub(super) async fn list_events(
     request: &RequestContext,
     query: Option<String>,
     time_zone: Option<String>,
     order: GraphqlAuditEventOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<AuditEventPageResult, AppError> {
     request
         .state

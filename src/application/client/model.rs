@@ -230,24 +230,17 @@ impl ClientOrder {
 pub struct ClientPageRequest {
     pub filter: ClientFilter,
     pub order: ClientOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: crate::pagination::PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct ClientPageItem {
-    pub record: ClientRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ClientPage {
-    pub items: Vec<ClientPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type ClientPageItem = crate::pagination::PageItem<
+    ClientRecord,
+    crate::pagination::Cursor<crate::pagination::cursor_kind::Client>,
+>;
+pub type ClientPage = crate::pagination::Page<
+    ClientRecord,
+    crate::pagination::Cursor<crate::pagination::cursor_kind::Client>,
+>;
 
 #[derive(Debug, Clone)]
 pub struct CreateClientCommand {

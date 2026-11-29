@@ -1,7 +1,5 @@
 use crate::graphql::schema::access::access;
-use async_graphql::{
-    Context, Enum, ID, InputObject, Object, Result as GraphqlResult, connection::Connection,
-};
+use async_graphql::{Context, Enum, ID, InputObject, Object, Result as GraphqlResult};
 use chrono::{DateTime, Utc};
 use identity_application::{
     authorization::ManagementTarget,
@@ -27,7 +25,7 @@ use super::super::{
 };
 use crate::graphql::schema::{
     authorization::request_context,
-    connection::{ConnectionTotal, OpaqueCursor, page_args},
+    connection::{TotalConnection, page_args},
     management_guard::ManagementGuard,
 };
 
@@ -166,7 +164,8 @@ impl RoleNode {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> GraphqlResult<Connection<OpaqueCursor, GroupNode, ConnectionTotal>> {
+    ) -> GraphqlResult<TotalConnection<identity_domain::pagination::cursor_kind::Group, GroupNode>>
+    {
         let mut filter = filter.unwrap_or_default();
         filter.role_id = Some(self.id.clone());
         let page = page_args(ctx, first, after, last, before)?;

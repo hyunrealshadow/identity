@@ -1,10 +1,7 @@
 use crate::graphql::schema::access::access;
-use async_graphql::{
-    Context, ID, Object, Result,
-    connection::{Connection, Edge},
-};
+use async_graphql::{Context, ID, Object, Result};
 use identity_application::authorization::ManagementTarget;
-use identity_domain::authorization::ManagementScope;
+use identity_domain::{authorization::ManagementScope, pagination::cursor_kind};
 
 use super::{
     integration,
@@ -12,7 +9,7 @@ use super::{
 };
 use crate::graphql::schema::{
     authorization::request_context,
-    connection::{OpaqueCursor, page_args},
+    connection::{PageConnectionExt, PagedConnection, page_args},
     error::app_error,
     management_guard::ManagementGuard,
 };
@@ -50,7 +47,7 @@ impl ResourceQuery {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> Result<Connection<OpaqueCursor, ResourceNode>> {
+    ) -> Result<PagedConnection<cursor_kind::Resource, ResourceNode>> {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         let page = integration::list_resources(
@@ -62,13 +59,6 @@ impl ResourceQuery {
         .await
         .map_err(|error| app_error(ctx, error))?;
 
-        let mut connection = Connection::new(page.has_previous_page, page.has_next_page);
-        connection.edges.extend(page.items.into_iter().map(|item| {
-            Edge::new(
-                OpaqueCursor::from_backend(item.cursor),
-                ResourceNode::new(item.record),
-            )
-        }));
-        Ok(connection)
+        Ok(page.into_connection(ResourceNode::new))
     }
 }

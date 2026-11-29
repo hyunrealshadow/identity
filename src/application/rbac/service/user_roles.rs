@@ -12,62 +12,29 @@ impl RbacManagementService {
         // The repository returns the page rows and the live version from one
         // REPEATABLE READ snapshot, so the version stays valid for the page
         // even when it is empty.
-        let fingerprint_input = (request.user_oid, request.source, request.enabled);
-        let prepared = prepare_page(
+        paginate_versioned::<cursor_kind::UserRoleGrant, _, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_USER_ROLE_GRANT,
-            order.as_u8(),
-            &fingerprint_input,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (
+                order.as_u8(),
+                request.user_oid,
+                request.source,
+                request.enabled,
+            ),
+            request.page,
+            |_, window| async move {
+                self.repository
+                    .list_user_role_grants(UserRoleGrantQuery {
+                        user_oid: request.user_oid,
+                        source: request.source,
+                        enabled: request.enabled,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_user_role_grants(UserRoleGrantQuery {
-                user_oid: request.user_oid,
-                source: request.source,
-                enabled: request.enabled,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_USER_ROLE_GRANT,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| UserRoleGrantPageItem {
-                grant: entry.grant,
-                cursor,
-            })
-            .collect();
-        Ok(UserRoleGrantPage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-            user_version: data.user_version,
-        })
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "rbac.role_users.list")]
@@ -75,16 +42,28 @@ impl RbacManagementService {
         &self,
         request: RoleUserPageRequest,
     ) -> Result<UserRolePage, AppError> {
-        let role_oid = request.role_oid;
-        self.list_bindings(
-            None,
-            Some(role_oid),
-            request.enabled,
-            request.order,
-            request.first,
-            request.after,
-            request.last,
-            request.before,
+        let order = request.order;
+        paginate_versioned::<cursor_kind::UserRole, _, _, _, _, _>(
+            self.data_protector.as_ref(),
+            (
+                order.as_u8(),
+                None::<UserOid>,
+                Some(request.role_oid),
+                request.enabled,
+            ),
+            request.page,
+            |_, window| async move {
+                self.repository
+                    .list_user_roles(UserRoleQuery {
+                        user_oid: None,
+                        role_oid: Some(request.role_oid),
+                        enabled: request.enabled,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
+            },
         )
         .await
     }
@@ -119,130 +98,23 @@ impl RbacManagementService {
         request: AccountRolePageRequest,
     ) -> Result<AccountRolePage, AppError> {
         let order = request.order;
-        let fingerprint_input = (request.user_oid, request.source);
-        let prepared = prepare_page(
+        paginate::<cursor_kind::AccountRole, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_ACCOUNT_ROLE,
-            order.as_u8(),
-            &fingerprint_input,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (order.as_u8(), request.user_oid, request.source),
+            request.page,
+            |_, window| async move {
+                self.repository
+                    .list_account_roles(AccountRoleQuery {
+                        user_oid: request.user_oid,
+                        source: request.source,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_account_roles(AccountRoleQuery {
-                user_oid: request.user_oid,
-                source: request.source,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_ACCOUNT_ROLE,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| AccountRolePageItem {
-                grant: entry.grant,
-                cursor,
-            })
-            .collect();
-        Ok(AccountRolePage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn list_bindings(
-        &self,
-        user_oid: Option<UserOid>,
-        role_oid: Option<RoleOid>,
-        enabled: Option<bool>,
-        order: UserRoleOrder,
-        first: Option<u32>,
-        after: Option<String>,
-        last: Option<u32>,
-        before: Option<String>,
-    ) -> Result<UserRolePage, AppError> {
-        let fingerprint_input = (user_oid, role_oid, enabled);
-        let prepared = prepare_page(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_USER_ROLE,
-            order.as_u8(),
-            &fingerprint_input,
-            PageArguments {
-                first,
-                after,
-                last,
-                before,
-            },
-        )
-        .await?;
-        let data = self
-            .repository
-            .list_user_roles(UserRoleQuery {
-                user_oid,
-                role_oid,
-                enabled,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_USER_ROLE,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| UserRolePageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(UserRolePage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-            user_version: data.user_version,
-        })
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "rbac.effective_permissions.count", fields(source = ?source))]
@@ -264,62 +136,29 @@ impl RbacManagementService {
         request: EffectivePermissionPageRequest,
     ) -> Result<EffectivePermissionPage, AppError> {
         let order = request.order;
-        let fingerprint_input = (request.user_oid, request.resource_oid, request.source);
-        let prepared = prepare_page(
+        paginate_versioned::<cursor_kind::EffectivePermission, _, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_EFFECTIVE,
-            order.as_u8(),
-            &fingerprint_input,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (
+                order.as_u8(),
+                request.user_oid,
+                request.resource_oid,
+                request.source,
+            ),
+            request.page,
+            |_, window| async move {
+                self.repository
+                    .list_effective_permissions(EffectivePermissionQuery {
+                        user_oid: request.user_oid,
+                        resource_oid: request.resource_oid,
+                        source: request.source,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_effective_permissions(EffectivePermissionQuery {
-                user_oid: request.user_oid,
-                resource_oid: request.resource_oid,
-                source: request.source,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_EFFECTIVE,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| EffectivePermissionPageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(EffectivePermissionPage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-            user_version: data.user_version,
-        })
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "rbac.account_permissions.count", fields(source = ?source))]
@@ -341,61 +180,29 @@ impl RbacManagementService {
         request: AccountPermissionPageRequest,
     ) -> Result<AccountPermissionPage, AppError> {
         let order = request.order;
-        let fingerprint_input = (request.user_oid, request.resource_oid, request.source);
-        let prepared = prepare_page(
+        paginate::<cursor_kind::AccountPermission, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_ACCOUNT_PERMISSION,
-            order.as_u8(),
-            &fingerprint_input,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (
+                order.as_u8(),
+                request.user_oid,
+                request.resource_oid,
+                request.source,
+            ),
+            request.page,
+            |_, window| async move {
+                self.repository
+                    .list_account_permissions(AccountPermissionQuery {
+                        user_oid: request.user_oid,
+                        resource_oid: request.resource_oid,
+                        source: request.source,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_account_permissions(AccountPermissionQuery {
-                user_oid: request.user_oid,
-                resource_oid: request.resource_oid,
-                source: request.source,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_ACCOUNT_PERMISSION,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| AccountPermissionPageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(AccountPermissionPage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "rbac.user_roles.assign")]

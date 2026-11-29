@@ -1,8 +1,10 @@
 //! Shared SQL bind, keyset pagination, and LIKE-escaping helpers for repositories.
 
 use chrono::{DateTime, FixedOffset, Utc};
-use identity_application::rbac::cursor::{RbacPageDirection, RbacSortKey, RbacTie};
-use sea_orm::Value;
+use identity_domain::pagination::{
+    CursorComparison, Page, PageDirection, PageItem, PageWindow, SortKey, Tie,
+};
+use sea_orm::{DbErr, Value};
 
 #[derive(Default)]
 pub(crate) struct Binds {
@@ -24,20 +26,9 @@ impl Binds {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CursorComparison {
-    After,
-    Before,
-}
-
-#[must_use]
-pub(crate) fn order_is_descending(order_descending: bool, direction: RbacPageDirection) -> bool {
-    direction.order_is_descending(order_descending)
-}
-
 #[must_use]
 pub(crate) fn page_flags(
-    direction: RbacPageDirection,
+    direction: PageDirection,
     has_more: bool,
     after_present: bool,
     before_present: bool,
@@ -52,20 +43,20 @@ pub(crate) fn page_flags(
 pub(crate) fn keyset_condition(
     column: &str,
     tie_expr: &str,
-    key: &RbacSortKey,
+    key: &SortKey,
     comparison: CursorComparison,
     ascending: bool,
     binds: &mut Binds,
 ) -> String {
     let (value_placeholder, equal_placeholder, tie_placeholder) = match key {
-        RbacSortKey::CreatedAt { created_at, tie } => {
-            let value = created_at.fixed_offset();
+        SortKey::Timestamp { at, tie } => {
+            let value = at.fixed_offset();
             let first = binds.push(value);
             let second = binds.push(value);
             let tie = push_tie(binds, tie);
             (first, second, tie)
         }
-        RbacSortKey::Text { value, tie } => {
+        SortKey::Text { value, tie } => {
             let first = binds.push(value.clone());
             let second = binds.push(value.clone());
             let tie = push_tie(binds, tie);
@@ -83,10 +74,69 @@ pub(crate) fn keyset_condition(
     )
 }
 
-fn push_tie(binds: &mut Binds, tie: &RbacTie) -> String {
+/// Push keyset boundary conditions + fetch `LIMIT` bind onto `conditions` and `binds`,
+/// returning `(direction_sql, limit_placeholder)`.
+pub(crate) fn push_keyset_window(
+    column: &str,
+    tie_expr: &str,
+    window: &PageWindow<SortKey>,
+    order_descending: bool,
+    conditions: &mut Vec<String>,
+    binds: &mut Binds,
+) -> Result<(&'static str, String), DbErr> {
+    let ascending = !order_descending;
+    for (key, comparison) in [
+        (&window.after, CursorComparison::After),
+        (&window.before, CursorComparison::Before),
+    ] {
+        if let Some(key) = key {
+            conditions.push(keyset_condition(
+                column, tie_expr, key, comparison, ascending, binds,
+            ));
+        }
+    }
+    let direction_sql = if window.order_is_descending(order_descending) {
+        "DESC"
+    } else {
+        "ASC"
+    };
+    let limit_placeholder = binds.push(super::shared::page_fetch_limit_i64(window.limit)?);
+    Ok((direction_sql, limit_placeholder))
+}
+
+/// Truncate an over-fetched (`limit + 1`) row set, reverse on backward paging,
+/// map rows into [`PageItem`], and compute accurate Relay edge flags.
+pub(crate) fn finalize_rows<R, T, E>(
+    window: &PageWindow<SortKey>,
+    mut rows: Vec<R>,
+    mut map: impl FnMut(R) -> Result<PageItem<T, SortKey>, E>,
+) -> Result<Page<T, SortKey>, E> {
+    let has_more = rows.len() > window.limit;
+    rows.truncate(window.limit);
+    if window.direction == PageDirection::Backward {
+        rows.reverse();
+    }
+    let items = rows
+        .into_iter()
+        .map(&mut map)
+        .collect::<Result<Vec<_>, _>>()?;
+    let (has_previous_page, has_next_page) = page_flags(
+        window.direction,
+        has_more,
+        window.after.is_some(),
+        window.before.is_some(),
+    );
+    Ok(Page {
+        items,
+        has_previous_page,
+        has_next_page,
+    })
+}
+
+fn push_tie(binds: &mut Binds, tie: &Tie) -> String {
     match tie {
-        RbacTie::Id(id) => binds.push(*id),
-        RbacTie::Oid(oid) => binds.push(*oid),
+        Tie::Id(id) => binds.push(*id),
+        Tie::Oid(oid) => binds.push(*oid),
     }
 }
 

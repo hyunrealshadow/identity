@@ -3,22 +3,24 @@ use std::sync::Arc;
 use chrono::{DateTime, SubsecRound, Utc};
 use identity_domain::{
     audit::{
-        AuditEvent, AuditEventOid, AuditEventOrder, AuditEventPageDirection, AuditEventQuery,
+        AuditEvent, AuditEventOid, AuditEventOrder, AuditEventQuery, AuditEventSortKey,
         AuditQueryError, AuditQueryExpr, AuditQueryRepository, AuditQueryRepositoryError,
         parse_audit_query,
     },
     time_zone::TimeZone,
 };
 
-use super::cursor::{audit_filter_hash, decode_cursor, encode_cursors};
 use crate::{
     data_protection::DataProtector,
     error::{AppError, codes::audit},
-    pagination::{PaginationError, RawPageArgs, validate_page_arguments},
+    pagination::{
+        AuditCursorKey, Cursor, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, RawPageArgs, cursor_kind,
+        prepare_raw_page,
+    },
 };
 
-pub const DEFAULT_AUDIT_PAGE_SIZE: usize = 20;
-pub const MAX_AUDIT_PAGE_SIZE: usize = 100;
+pub const DEFAULT_AUDIT_PAGE_SIZE: usize = DEFAULT_PAGE_SIZE;
+pub const MAX_AUDIT_PAGE_SIZE: usize = MAX_PAGE_SIZE;
 
 #[derive(Debug, Clone)]
 pub struct AuditEventPageRequest {
@@ -38,17 +40,12 @@ pub struct AuditEventCountRequest {
     pub snapshot_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct AuditEventPageItem {
-    pub event: AuditEvent,
-    pub cursor: String,
-}
+pub type AuditEventPageItem =
+    crate::pagination::PageItem<AuditEvent, Cursor<cursor_kind::AuditEvent>>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEventPageResult {
-    pub items: Vec<AuditEventPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
+    pub page: Page<AuditEvent, Cursor<cursor_kind::AuditEvent>>,
     pub snapshot_at: DateTime<Utc>,
 }
 
@@ -74,22 +71,28 @@ impl AuditQueryService {
         &self,
         request: AuditEventPageRequest,
     ) -> Result<AuditEventPageResult, AppError> {
-        let (direction, cursor_token, limit) = validate_pagination(&request)?;
         let normalized_query = normalize_query(request.query.as_deref());
         let time_zone = parse_time_zone(request.time_zone.as_deref())?;
-        let filter_hash = audit_filter_hash(&normalized_query, time_zone, request.order);
-
-        let (cursor_key, snapshot_at) = match cursor_token {
-            Some(token) => {
-                let decoded = decode_cursor(
-                    self.data_protector.as_ref(),
-                    token,
-                    &filter_hash,
-                    request.order,
-                )
-                .await?;
-                (Some(decoded.sort_key), decoded.snapshot_at)
-            }
+        let prepared = prepare_raw_page::<cursor_kind::AuditEvent, _>(
+            self.data_protector.as_ref(),
+            &(&normalized_query, time_zone.name(), request.order),
+            RawPageArgs::from_i32(
+                request.first,
+                request.after.as_deref(),
+                request.last,
+                request.before.as_deref(),
+            ),
+        )
+        .await?;
+        let boundary = prepared.window.after.or(prepared.window.before);
+        let (cursor_key, snapshot_at) = match boundary {
+            Some(key) => (
+                Some(AuditEventSortKey {
+                    occurred_at: key.occurred_at,
+                    id: key.id,
+                }),
+                key.snapshot_at,
+            ),
             None => (None, snapshot_instant(None)),
         };
 
@@ -99,41 +102,24 @@ impl AuditQueryService {
             .list_events(AuditEventQuery {
                 expr,
                 order: request.order,
-                direction,
+                direction: prepared.window.direction,
                 cursor: cursor_key,
-                limit,
+                limit: prepared.window.limit,
             })
             .await
             .map_err(map_repository_error)?;
 
-        let sort_keys = page
-            .items
-            .iter()
-            .map(|record| record.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            &filter_hash,
+        let sealed_input = page.map_cursors(|key| AuditCursorKey {
+            occurred_at: key.occurred_at,
+            id: key.id,
             snapshot_at,
-            request.order,
-            &sort_keys,
-        )
-        .await?;
-
-        let items = page
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(record, cursor)| AuditEventPageItem {
-                event: record.event,
-                cursor,
-            })
-            .collect();
+        });
+        let sealed = prepared
+            .seal(self.data_protector.as_ref(), sealed_input)
+            .await?;
 
         Ok(AuditEventPageResult {
-            items,
-            has_previous_page: page.has_previous_page,
-            has_next_page: page.has_next_page,
+            page: sealed,
             snapshot_at,
         })
     }
@@ -157,34 +143,6 @@ impl AuditQueryService {
             .await
             .map_err(map_repository_error)
     }
-}
-
-fn validate_pagination(
-    request: &AuditEventPageRequest,
-) -> Result<(AuditEventPageDirection, Option<&str>, usize), AppError> {
-    let validated = validate_page_arguments(
-        RawPageArgs::from_i32(
-            request.first,
-            request.after.as_deref(),
-            request.last,
-            request.before.as_deref(),
-        ),
-        DEFAULT_AUDIT_PAGE_SIZE,
-        MAX_AUDIT_PAGE_SIZE,
-    )
-    .map_err(|error| match error {
-        PaginationError::ConflictingArguments { both_sizes: true } => {
-            audit::error::InvalidPageSize::new(MAX_AUDIT_PAGE_SIZE).into()
-        }
-        PaginationError::ConflictingArguments { both_sizes: false } => {
-            audit::error::InvalidCursor.into()
-        }
-        PaginationError::InvalidPageSize { field, max } => {
-            audit::error::InvalidPageSize::new(max).with_field(field)
-        }
-    })?;
-    let cursor = validated.after.or(validated.before);
-    Ok((validated.direction, cursor, validated.limit))
 }
 
 fn normalize_query(raw: Option<&str>) -> String {
@@ -341,14 +299,14 @@ mod tests {
             Ok(self
                 .events
                 .iter()
-                .find(|record| record.event.oid == oid)
-                .map(|record| record.event.clone()))
+                .find(|record| record.item.oid == oid)
+                .map(|record| record.item.clone()))
         }
     }
 
     fn sample_event(id: i64, occurred_at: DateTime<Utc>) -> AuditEventRecord {
         AuditEventRecord {
-            event: AuditEvent {
+            item: AuditEvent {
                 oid: AuditEventOid::from_uuid(Uuid::new_v4()),
                 occurred_at,
                 category: AuditCategory::Management,
@@ -369,7 +327,7 @@ mod tests {
                 trace_id: Some("trace-1".to_owned()),
                 changes: Vec::new(),
             },
-            sort_key: AuditEventSortKey { occurred_at, id },
+            cursor: AuditEventSortKey { occurred_at, id },
         }
     }
 
@@ -397,8 +355,8 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(page1.items.len(), 1);
-        assert!(page1.has_next_page);
+        assert_eq!(page1.page.items.len(), 1);
+        assert!(page1.page.has_next_page);
 
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
@@ -408,7 +366,7 @@ mod tests {
                 time_zone: Some("Asia/Shanghai".to_owned()),
                 order: AuditEventOrder::default(),
                 first: Some(1),
-                after: Some(page1.items[0].cursor.clone()),
+                after: Some(page1.page.items[0].cursor.clone().into_token()),
                 last: None,
                 before: None,
             })
@@ -451,7 +409,7 @@ mod tests {
                 time_zone: Some("UTC".to_owned()),
                 order: AuditEventOrder::default(),
                 first: Some(10),
-                after: Some(page1.items[0].cursor.clone()),
+                after: Some(page1.page.items[0].cursor.clone().into_token()),
                 last: None,
                 before: None,
             })
@@ -465,7 +423,7 @@ mod tests {
                 time_zone: Some("Asia/Shanghai".to_owned()),
                 order: AuditEventOrder::default(),
                 first: Some(10),
-                after: Some(page1.items[0].cursor.clone()),
+                after: Some(page1.page.items[0].cursor.clone().into_token()),
                 last: None,
                 before: None,
             })

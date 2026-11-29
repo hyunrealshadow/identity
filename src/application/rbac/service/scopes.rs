@@ -22,58 +22,22 @@ impl RbacManagementService {
     pub async fn list_scopes(&self, request: ScopePageRequest) -> Result<ScopePage, AppError> {
         let filter = normalize_scope_filter(request.filter)?;
         let order = request.order;
-        let prepared = prepare_page(
+        paginate::<cursor_kind::Scope, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_SCOPE,
-            order.as_u8(),
-            &filter,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (order.as_u8(), filter),
+            request.page,
+            |(_, filter), window| async move {
+                self.repository
+                    .list_scopes(ScopeQuery {
+                        filter,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_scopes(ScopeQuery {
-                filter,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_SCOPE,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| ScopePageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(ScopePage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "rbac.scope.create")]

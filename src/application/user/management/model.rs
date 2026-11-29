@@ -194,7 +194,7 @@ pub struct UserPasswordResetResult {
 
 /// List filter. All strings are free-form and treated literally, never as SQL
 /// wildcards.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct UserFilter {
     pub query: Option<String>,
     pub username: Option<String>,
@@ -248,26 +248,20 @@ impl UserOrder {
 pub struct UserPageRequest {
     pub filter: UserFilter,
     pub order: UserOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: crate::pagination::PageInput,
 }
 
 /// One management list item with its protected cursor.
-#[derive(Debug, Clone)]
-pub struct UserManagementPageItem {
-    pub record: UserManagementRecord,
-    pub cursor: String,
-}
+pub type UserManagementPageItem = crate::pagination::PageItem<
+    UserManagementRecord,
+    crate::pagination::Cursor<crate::pagination::cursor_kind::User>,
+>;
 
 /// Relay-style page with accurate boundary flags and no fabricated count.
-#[derive(Debug, Clone)]
-pub struct UserManagementPage {
-    pub items: Vec<UserManagementPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type UserManagementPage = crate::pagination::Page<
+    UserManagementRecord,
+    crate::pagination::Cursor<crate::pagination::cursor_kind::User>,
+>;
 
 /// Bundle returned by the service after a successful mutation.
 pub type UserManagementMutationResult = UserManagementRecord;

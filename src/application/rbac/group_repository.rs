@@ -15,10 +15,12 @@ use identity_domain::{
 };
 use uuid::Uuid;
 
-use crate::authorization::ManagementAuthorizationError;
+use crate::{
+    authorization::ManagementAuthorizationError,
+    pagination::{Page, PageWindow},
+};
 
 use super::{
-    cursor::{RbacPageDirection, RbacSortKey},
     group::{
         AccountGroupRecord, DeleteGroupResult, GroupFilter, GroupMembershipFilter,
         GroupMembershipMutationResult, GroupMembershipOrder, GroupMembershipRecord, GroupOrder,
@@ -73,54 +75,17 @@ pub enum GroupManagementRepositoryError {
 }
 
 #[derive(Debug, Clone)]
-pub struct GroupPageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: GroupRecord,
-}
-
-#[derive(Debug, Clone)]
-pub struct GroupMembershipPageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: GroupMembershipRecord,
-}
-
-#[derive(Debug, Clone)]
-pub struct GroupRolePageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: GroupRoleRecord,
-}
-
-#[derive(Debug, Clone)]
-pub struct AccountGroupPageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: AccountGroupRecord,
-}
-
-#[derive(Debug, Clone)]
-pub struct GroupPageData<T> {
-    pub items: Vec<T>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
-
-#[derive(Debug, Clone)]
 pub struct AccountGroupQuery {
     pub user_oid: UserOid,
     pub order: GroupOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
 pub struct GroupQuery {
     pub filter: GroupFilter,
     pub order: GroupOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
@@ -128,10 +93,7 @@ pub struct GroupMembershipQuery {
     pub group_oid: GroupOid,
     pub filter: GroupMembershipFilter,
     pub order: GroupMembershipOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
@@ -139,10 +101,7 @@ pub struct GroupRoleQuery {
     pub group_oid: GroupOid,
     pub filter: GroupRoleFilter,
     pub order: GroupRoleOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Clone)]
@@ -216,7 +175,7 @@ pub trait GroupManagementRepository: Send + Sync {
     async fn list_groups(
         &self,
         query: GroupQuery,
-    ) -> Result<GroupPageData<GroupPageEntry>, GroupManagementRepositoryError>;
+    ) -> Result<Page<GroupRecord>, GroupManagementRepositoryError>;
 
     async fn find_group(
         &self,
@@ -236,17 +195,17 @@ pub trait GroupManagementRepository: Send + Sync {
     async fn list_account_groups(
         &self,
         query: AccountGroupQuery,
-    ) -> Result<GroupPageData<AccountGroupPageEntry>, GroupManagementRepositoryError>;
+    ) -> Result<Page<AccountGroupRecord>, GroupManagementRepositoryError>;
 
     async fn list_group_memberships(
         &self,
         query: GroupMembershipQuery,
-    ) -> Result<GroupPageData<GroupMembershipPageEntry>, GroupManagementRepositoryError>;
+    ) -> Result<Page<GroupMembershipRecord>, GroupManagementRepositoryError>;
 
     async fn list_group_roles(
         &self,
         query: GroupRoleQuery,
-    ) -> Result<GroupPageData<GroupRolePageEntry>, GroupManagementRepositoryError>;
+    ) -> Result<Page<GroupRoleRecord>, GroupManagementRepositoryError>;
 
     async fn create_group(
         &self,

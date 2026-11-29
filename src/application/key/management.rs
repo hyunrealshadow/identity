@@ -39,14 +39,11 @@ use crate::{
         codes::{authorization, instance},
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
-    rbac::{
-        RbacManagementAuthority,
-        cursor::{PageArguments, RbacPageDirection, RbacSortKey, encode_cursors, prepare_page},
-    },
+    pagination::{Cursor, Page, PageInput, PageWindow, TimestampOidKey, cursor_kind, paginate},
+    rbac::RbacManagementAuthority,
     setting::management::validate_client_mutation_id,
 };
 
-pub(crate) const CURSOR_KIND_KEY: u8 = 13;
 const KEY_ORDER_CREATED_AT_DESC: u8 = 1;
 
 /// What a key is used for. Asymmetric keys sign tokens; symmetric keys
@@ -149,37 +146,18 @@ pub struct ManagedKeyFilter {
 #[derive(Debug, Clone, Default)]
 pub struct ManagedKeyPageRequest {
     pub filter: ManagedKeyFilter,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
 pub struct ManagedKeyQuery {
     pub filter: ManagedKeyFilter,
     pub now: DateTime<Utc>,
-    pub direction: RbacPageDirection,
-    pub after: Option<(DateTime<Utc>, Uuid)>,
-    pub before: Option<(DateTime<Utc>, Uuid)>,
-    pub limit: usize,
+    pub window: PageWindow<TimestampOidKey>,
 }
 
-pub struct ManagedKeyPageData {
-    pub items: Vec<ManagedKeyRecord>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
-
-pub struct ManagedKeyPageItem {
-    pub view: ManagedKeyView,
-    pub cursor: String,
-}
-
-pub struct ManagedKeyPage {
-    pub items: Vec<ManagedKeyPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type ManagedKeyPageData = Page<ManagedKeyRecord, TimestampOidKey>;
+pub type ManagedKeyPageItem = crate::pagination::PageItem<ManagedKeyView, Cursor<cursor_kind::Key>>;
+pub type ManagedKeyPage = Page<ManagedKeyView, Cursor<cursor_kind::Key>>;
 
 #[derive(Debug, Clone)]
 pub struct KeyLifecycleCommand {
@@ -366,73 +344,24 @@ impl KeyManagementService {
     #[tracing::instrument(skip_all, name = "key.management.list")]
     pub async fn list(&self, request: ManagedKeyPageRequest) -> Result<ManagedKeyPage, AppError> {
         let filter = normalize_filter(request.filter);
-        let prepared = prepare_page(
+        let now = Utc::now();
+        let page = paginate::<cursor_kind::Key, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_KEY,
-            KEY_ORDER_CREATED_AT_DESC,
-            &filter,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (KEY_ORDER_CREATED_AT_DESC, filter),
+            request.page,
+            |(_, filter), window| async move {
+                self.repository
+                    .list(ManagedKeyQuery {
+                        filter,
+                        now,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
         .await?;
-        let position = |key: Option<RbacSortKey>| -> Result<_, AppError> {
-            match key {
-                None => Ok(None),
-                Some(RbacSortKey::CreatedAt {
-                    created_at,
-                    tie: crate::rbac::cursor::RbacTie::Oid(oid),
-                }) => Ok(Some((created_at, oid))),
-                Some(_) => Err(crate::error::codes::rbac::error::InvalidCursor.into()),
-            }
-        };
-        let now = Utc::now();
-        let data = self
-            .repository
-            .list(ManagedKeyQuery {
-                filter,
-                now,
-                direction: prepared.direction,
-                after: position(prepared.after)?,
-                before: position(prepared.before)?,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|record| RbacSortKey::CreatedAt {
-                created_at: record.created_at,
-                tie: crate::rbac::cursor::RbacTie::Oid(Uuid::from(record.oid)),
-            })
-            .collect::<Vec<_>>();
-        let sort_key_refs = sort_keys.iter().collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_KEY,
-            KEY_ORDER_CREATED_AT_DESC,
-            &prepared.filter_fingerprint,
-            &sort_key_refs,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(record, cursor)| ManagedKeyPageItem {
-                view: self.view(record, now),
-                cursor,
-            })
-            .collect();
-        Ok(ManagedKeyPage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
+        Ok(page.map_items(|record| self.view(record, now)))
     }
 
     #[tracing::instrument(skip_all, name = "key.management.find")]

@@ -260,16 +260,16 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
             public_key::{ClientPublicKeyReader, PublicKeyError, ReadPublicKey},
             repository::{
                 AddClientCredentialTransaction, ClientManagementRepository,
-                ClientManagementRepositoryError, ClientPageData, ClientQuery,
-                ClientStateTransaction, CreateClientSecretTransaction, CreateClientTransaction,
+                ClientManagementRepositoryError, ClientQuery, ClientStateTransaction,
+                CreateClientSecretTransaction, CreateClientTransaction,
                 RevokeClientCredentialTransaction, UpdateClientTransaction,
             },
         },
         ClientManagementService,
     };
     use crate::{
-        data_protection::DataProtector, error::AppError, rbac::RbacManagementAuthority,
-        setting::runtime::RefreshableSetting,
+        data_protection::DataProtector, error::AppError, pagination::Page,
+        rbac::RbacManagementAuthority, setting::runtime::RefreshableSetting,
     };
 
     struct StubClientRepo {
@@ -288,7 +288,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
         async fn list_clients(
             &self,
             _query: ClientQuery,
-        ) -> Result<ClientPageData, ClientManagementRepositoryError> {
+        ) -> Result<Page<ClientRecord>, ClientManagementRepositoryError> {
             unreachable!()
         }
 

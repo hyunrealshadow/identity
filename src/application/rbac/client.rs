@@ -15,6 +15,7 @@ use super::{
     model::ScopeOid,
     scope::{ScopeOrder, ScopeRecord},
 };
+use crate::pagination::{Cursor, Page, PageInput, PageItem, cursor_kind};
 
 /// One client API-scope assignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -24,29 +25,21 @@ pub struct ClientScopeAssignment {
     pub client_granted: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct ClientScopeRecord {
+    pub scope: ScopeRecord,
+    pub client_granted: bool,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ClientScopePageRequest {
     pub client_oid: ClientOid,
     pub order: ScopeOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct ClientScopePageItem {
-    pub record: ScopeRecord,
-    pub client_granted: bool,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ClientScopePage {
-    pub items: Vec<ClientScopePageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type ClientScopePageItem = PageItem<ClientScopeRecord, Cursor<cursor_kind::ClientScope>>;
+pub type ClientScopePage = Page<ClientScopeRecord, Cursor<cursor_kind::ClientScope>>;
 
 #[derive(Debug, Clone)]
 pub struct SetClientScopesCommand {

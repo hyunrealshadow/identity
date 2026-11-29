@@ -3,10 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use async_graphql::{
-    Context, ID, Object, Result,
-    connection::{CursorType, PageInfo},
-};
+use async_graphql::{Context, ID, Object, Result, connection::CursorType};
 use chrono::{DateTime, Utc};
 use identity_application::{
     error::AppError,
@@ -15,7 +12,10 @@ use identity_application::{
         AccountRoleGrant, AccountRolePageRequest, GroupRecord, RoleRecord, ScopeOid,
     },
 };
-use identity_domain::rbac::{GroupOid, ResourceOid, RoleOid};
+use identity_domain::{
+    pagination::{PageInput, cursor_kind},
+    rbac::{GroupOid, ResourceOid, RoleOid},
+};
 
 use super::super::{
     group::{
@@ -36,7 +36,7 @@ use super::super::{
 };
 use crate::graphql::schema::{
     RequestContext,
-    connection::{self, ConnectionTotal, OpaqueCursor, PageArgs},
+    connection::{self, ConnectionTotal, OpaqueCursor, define_connection},
     error::app_error,
 };
 
@@ -101,7 +101,7 @@ impl AccountGroupNode {
 }
 
 pub(crate) struct AccountGroupEdge {
-    cursor: OpaqueCursor,
+    cursor: OpaqueCursor<cursor_kind::AccountGroup>,
     joined_at: DateTime<Utc>,
     node: AccountGroupNode,
 }
@@ -124,40 +124,7 @@ impl AccountGroupEdge {
     }
 }
 
-pub(crate) struct AccountGroupConnection {
-    edges: Vec<AccountGroupEdge>,
-    has_previous_page: bool,
-    has_next_page: bool,
-    total_count: u64,
-}
-
-#[Object]
-impl AccountGroupConnection {
-    #[graphql(complexity = 0)]
-    async fn page_info(&self) -> PageInfo {
-        PageInfo {
-            has_previous_page: self.has_previous_page,
-            has_next_page: self.has_next_page,
-            start_cursor: self.edges.first().map(|edge| edge.cursor.encode_cursor()),
-            end_cursor: self.edges.last().map(|edge| edge.cursor.encode_cursor()),
-        }
-    }
-
-    #[graphql(complexity = "child_complexity")]
-    async fn edges(&self) -> &[AccountGroupEdge] {
-        &self.edges
-    }
-
-    #[graphql(complexity = "child_complexity")]
-    async fn nodes(&self) -> Vec<&AccountGroupNode> {
-        self.edges.iter().map(|edge| &edge.node).collect()
-    }
-
-    #[graphql(complexity = 0)]
-    async fn total_count(&self) -> u64 {
-        self.total_count
-    }
-}
+define_connection!(flat pub(crate) struct AccountGroupConnection, AccountGroupEdge, AccountGroupNode);
 
 #[derive(Clone)]
 pub(crate) struct AccountRoleNode {
@@ -218,7 +185,7 @@ impl AccountRoleNode {
 }
 
 pub(crate) struct AccountRoleEdge {
-    cursor: OpaqueCursor,
+    cursor: OpaqueCursor<cursor_kind::AccountRole>,
     source: AuthorizationSource,
     granted_at: DateTime<Utc>,
     group_id: Option<ID>,
@@ -259,40 +226,7 @@ impl AccountRoleEdge {
     }
 }
 
-pub(crate) struct AccountRoleConnection {
-    edges: Vec<AccountRoleEdge>,
-    has_previous_page: bool,
-    has_next_page: bool,
-    total_count: u64,
-}
-
-#[Object]
-impl AccountRoleConnection {
-    #[graphql(complexity = 0)]
-    async fn page_info(&self) -> PageInfo {
-        PageInfo {
-            has_previous_page: self.has_previous_page,
-            has_next_page: self.has_next_page,
-            start_cursor: self.edges.first().map(|edge| edge.cursor.encode_cursor()),
-            end_cursor: self.edges.last().map(|edge| edge.cursor.encode_cursor()),
-        }
-    }
-
-    #[graphql(complexity = "child_complexity")]
-    async fn edges(&self) -> &[AccountRoleEdge] {
-        &self.edges
-    }
-
-    #[graphql(complexity = "child_complexity")]
-    async fn nodes(&self) -> Vec<&AccountRoleNode> {
-        self.edges.iter().map(|edge| &edge.node).collect()
-    }
-
-    #[graphql(complexity = 0)]
-    async fn total_count(&self) -> u64 {
-        self.total_count
-    }
-}
+define_connection!(flat pub(crate) struct AccountRoleConnection, AccountRoleEdge, AccountRoleNode);
 
 pub(crate) struct AccountPermissionRoleSource {
     role_id: ID,
@@ -428,58 +362,17 @@ impl AccountPermissionNode {
     }
 }
 
-pub(crate) struct AccountPermissionEdge {
-    cursor: OpaqueCursor,
-    node: AccountPermissionNode,
-}
+define_connection!(
+    simple_edge pub(crate) struct AccountPermissionEdge,
+    cursor_kind::AccountPermission,
+    AccountPermissionNode
+);
 
-#[Object]
-impl AccountPermissionEdge {
-    #[graphql(complexity = 0)]
-    async fn cursor(&self) -> String {
-        self.cursor.encode_cursor()
-    }
-
-    #[graphql(complexity = "child_complexity")]
-    async fn node(&self) -> &AccountPermissionNode {
-        &self.node
-    }
-}
-
-pub(crate) struct AccountPermissionConnection {
-    edges: Vec<AccountPermissionEdge>,
-    has_previous_page: bool,
-    has_next_page: bool,
-    total_count: u64,
-}
-
-#[Object]
-impl AccountPermissionConnection {
-    #[graphql(complexity = 0)]
-    async fn page_info(&self) -> PageInfo {
-        PageInfo {
-            has_previous_page: self.has_previous_page,
-            has_next_page: self.has_next_page,
-            start_cursor: self.edges.first().map(|edge| edge.cursor.encode_cursor()),
-            end_cursor: self.edges.last().map(|edge| edge.cursor.encode_cursor()),
-        }
-    }
-
-    #[graphql(complexity = "child_complexity")]
-    async fn edges(&self) -> &[AccountPermissionEdge] {
-        &self.edges
-    }
-
-    #[graphql(complexity = "child_complexity")]
-    async fn nodes(&self) -> Vec<&AccountPermissionNode> {
-        self.edges.iter().map(|edge| &edge.node).collect()
-    }
-
-    #[graphql(complexity = 0)]
-    async fn total_count(&self) -> u64 {
-        self.total_count
-    }
-}
+define_connection!(
+    flat pub(crate) struct AccountPermissionConnection,
+    AccountPermissionEdge,
+    AccountPermissionNode
+);
 
 async fn batch_find_roles(
     request: &RequestContext,
@@ -519,7 +412,7 @@ pub(crate) async fn load_account_groups(
     ctx: &Context<'_>,
     request: &RequestContext,
     order: GroupOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<AccountGroupConnection> {
     let user_oid = request.user_oid()?;
     let page_result = request
@@ -529,10 +422,7 @@ pub(crate) async fn load_account_groups(
         .list_account_groups(AccountGroupPageRequest {
             user_oid,
             order: order.into(),
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         })
         .await
         .map_err(|error| app_error(ctx, error))?;
@@ -547,21 +437,17 @@ pub(crate) async fn load_account_groups(
     })
     .await?;
 
-    let edges = page_result
-        .items
-        .into_iter()
-        .map(|item| AccountGroupEdge {
-            cursor: OpaqueCursor::from_backend(item.cursor),
-            joined_at: item.record.joined_at,
-            node: AccountGroupNode::from(item.record.group),
-        })
-        .collect();
-    Ok(AccountGroupConnection {
-        edges,
-        has_previous_page: page_result.has_previous_page,
-        has_next_page: page_result.has_next_page,
-        total_count: total.total_count,
-    })
+    Ok(AccountGroupConnection::from_page_edges(
+        page_result,
+        total.total_count,
+        |cursor, item| {
+            Some(AccountGroupEdge {
+                cursor,
+                joined_at: item.joined_at,
+                node: AccountGroupNode::from(item.group),
+            })
+        },
+    ))
 }
 
 pub(crate) async fn load_account_roles(
@@ -569,7 +455,7 @@ pub(crate) async fn load_account_roles(
     request: &RequestContext,
     source: Option<AuthorizationSource>,
     order: UserRoleOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<AccountRoleConnection> {
     let user_oid = request.user_oid()?;
     let app_source = source.map(Into::into);
@@ -581,10 +467,7 @@ pub(crate) async fn load_account_roles(
             user_oid,
             source: app_source,
             order: order.into(),
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         })
         .await
         .map_err(|error| app_error(ctx, error))?;
@@ -602,12 +485,12 @@ pub(crate) async fn load_account_roles(
     let role_oids = page_result
         .items
         .iter()
-        .map(|item| item.grant.role_oid())
+        .map(|edge| edge.item.role_oid())
         .collect::<Vec<_>>();
     let group_oids = page_result
         .items
         .iter()
-        .filter_map(|item| item.grant.group_oid())
+        .filter_map(|edge| edge.item.group_oid())
         .collect::<Vec<_>>();
     let roles = batch_find_roles(request, role_oids)
         .await
@@ -616,47 +499,39 @@ pub(crate) async fn load_account_roles(
         .await
         .map_err(|error| app_error(ctx, error))?;
 
-    let mut edges = Vec::with_capacity(page_result.items.len());
-    for item in page_result.items {
-        let Some(role) = roles.get(&item.grant.role_oid()) else {
-            continue;
-        };
-        let (edge_source, group_id, group, granted_at) = match item.grant {
-            AccountRoleGrant::Direct { granted_at, .. } => {
-                (AuthorizationSource::Direct, None, None, granted_at)
-            }
-            AccountRoleGrant::Group {
-                group_oid,
-                granted_at,
-                ..
-            } => {
-                let Some(group) = groups.get(&group_oid) else {
-                    continue;
-                };
-                (
-                    AuthorizationSource::Group,
-                    Some(group_global_id(group_oid)),
-                    Some(AccountGroupNode::from(group.clone())),
+    Ok(AccountRoleConnection::from_page_edges(
+        page_result,
+        total.total_count,
+        |cursor, item| {
+            let role = roles.get(&item.role_oid())?;
+            let (edge_source, group_id, group, granted_at) = match item {
+                AccountRoleGrant::Direct { granted_at, .. } => {
+                    (AuthorizationSource::Direct, None, None, granted_at)
+                }
+                AccountRoleGrant::Group {
+                    group_oid,
                     granted_at,
-                )
-            }
-        };
-        edges.push(AccountRoleEdge {
-            cursor: OpaqueCursor::from_backend(item.cursor),
-            source: edge_source,
-            granted_at,
-            group_id,
-            group,
-            node: AccountRoleNode::from(role.clone()),
-        });
-    }
-
-    Ok(AccountRoleConnection {
-        edges,
-        has_previous_page: page_result.has_previous_page,
-        has_next_page: page_result.has_next_page,
-        total_count: total.total_count,
-    })
+                    ..
+                } => {
+                    let group = groups.get(&group_oid)?;
+                    (
+                        AuthorizationSource::Group,
+                        Some(group_global_id(group_oid)),
+                        Some(AccountGroupNode::from(group.clone())),
+                        granted_at,
+                    )
+                }
+            };
+            Some(AccountRoleEdge {
+                cursor,
+                source: edge_source,
+                granted_at,
+                group_id,
+                group,
+                node: AccountRoleNode::from(role.clone()),
+            })
+        },
+    ))
 }
 
 pub(crate) async fn load_account_permissions(
@@ -665,7 +540,7 @@ pub(crate) async fn load_account_permissions(
     resource_id: Option<ID>,
     source: Option<AuthorizationSource>,
     order: EffectivePermissionOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<AccountPermissionConnection> {
     let user_oid = request.user_oid()?;
     let resource_oid = resource_id
@@ -682,10 +557,7 @@ pub(crate) async fn load_account_permissions(
             resource_oid,
             source: app_source,
             order: order.into(),
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         })
         .await
         .map_err(|error| app_error(ctx, error))?;
@@ -703,24 +575,19 @@ pub(crate) async fn load_account_permissions(
     let role_oids = page_result
         .items
         .iter()
-        .flat_map(|item| {
-            item.record
+        .flat_map(|edge| {
+            edge.item
                 .sources
                 .iter()
                 .map(|source| source.role_oid)
-                .chain(
-                    item.record
-                        .group_sources
-                        .iter()
-                        .map(|source| source.role_oid),
-                )
+                .chain(edge.item.group_sources.iter().map(|source| source.role_oid))
         })
         .collect::<Vec<_>>();
     let group_oids = page_result
         .items
         .iter()
-        .flat_map(|item| {
-            item.record
+        .flat_map(|edge| {
+            edge.item
                 .group_sources
                 .iter()
                 .map(|source| source.group_oid)
@@ -733,50 +600,42 @@ pub(crate) async fn load_account_permissions(
         .await
         .map_err(|error| app_error(ctx, error))?;
 
-    let mut edges = Vec::with_capacity(page_result.items.len());
-    for item in page_result.items {
-        let record = item.record;
-        let sources = record
-            .sources
-            .iter()
-            .filter_map(|source| {
-                let role = roles.get(&source.role_oid)?;
-                Some(AccountPermissionRoleSource {
-                    role_id: role_global_id(source.role_oid),
-                    role: AccountRoleNode::from(role.clone()),
+    Ok(AccountPermissionConnection::from_page(
+        page_result,
+        total.total_count,
+        |record| {
+            let sources = record
+                .sources
+                .iter()
+                .filter_map(|source| {
+                    let role = roles.get(&source.role_oid)?;
+                    Some(AccountPermissionRoleSource {
+                        role_id: role_global_id(source.role_oid),
+                        role: AccountRoleNode::from(role.clone()),
+                    })
                 })
-            })
-            .collect();
-        let group_sources = record
-            .group_sources
-            .iter()
-            .filter_map(|source| {
-                let group = groups.get(&source.group_oid)?;
-                let role = roles.get(&source.role_oid)?;
-                Some(AccountPermissionGroupSource {
-                    group_id: group_global_id(source.group_oid),
-                    role_id: role_global_id(source.role_oid),
-                    group: AccountGroupNode::from(group.clone()),
-                    role: AccountRoleNode::from(role.clone()),
+                .collect();
+            let group_sources = record
+                .group_sources
+                .iter()
+                .filter_map(|source| {
+                    let group = groups.get(&source.group_oid)?;
+                    let role = roles.get(&source.role_oid)?;
+                    Some(AccountPermissionGroupSource {
+                        group_id: group_global_id(source.group_oid),
+                        role_id: role_global_id(source.role_oid),
+                        group: AccountGroupNode::from(group.clone()),
+                        role: AccountRoleNode::from(role.clone()),
+                    })
                 })
-            })
-            .collect();
-        edges.push(AccountPermissionEdge {
-            cursor: OpaqueCursor::from_backend(item.cursor),
-            node: AccountPermissionNode {
+                .collect();
+            AccountPermissionNode {
                 permission_id: scope_global_id(ScopeOid(record.permission_oid.0)),
                 resource_id: resource_global_id(record.resource_oid),
                 record,
                 sources,
                 group_sources,
-            },
-        });
-    }
-
-    Ok(AccountPermissionConnection {
-        edges,
-        has_previous_page: page_result.has_previous_page,
-        has_next_page: page_result.has_next_page,
-        total_count: total.total_count,
-    })
+            }
+        },
+    ))
 }

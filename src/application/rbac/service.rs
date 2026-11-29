@@ -25,14 +25,9 @@ use crate::{
         codes::{authorization, rbac as rbac_codes},
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
+    pagination::{cursor_kind, paginate, paginate_versioned},
     rbac::{
         client::{ClientScopePageRequest, ClientScopeSetResult, SetClientScopesCommand},
-        cursor::{
-            CURSOR_KIND_ACCOUNT_PERMISSION, CURSOR_KIND_ACCOUNT_ROLE, CURSOR_KIND_CLIENT_SCOPE,
-            CURSOR_KIND_EFFECTIVE, CURSOR_KIND_RESOURCE, CURSOR_KIND_ROLE, CURSOR_KIND_SCOPE,
-            CURSOR_KIND_USER_ROLE, CURSOR_KIND_USER_ROLE_GRANT, PageArguments, encode_cursors,
-            prepare_page,
-        },
         model::{
             MAX_DESCRIPTION_LENGTH, MAX_DESCRIPTION_LOCALES, MAX_DISPLAY_NAME_LENGTH,
             MAX_QUERY_FILTER_LENGTH, MAX_ROLE_PERMISSIONS, MAX_USER_ROLES, RbacManagementAuthority,
@@ -50,23 +45,22 @@ use crate::{
         },
         resource::{
             ApiResourceRecord, CreateResourceCommand, ResourceFilter, ResourcePage,
-            ResourcePageItem, ResourcePageRequest, ResourceStateCommand, UpdateResourceCommand,
+            ResourcePageRequest, ResourceStateCommand, UpdateResourceCommand,
         },
         role::{
-            CreateRoleCommand, RoleFilter, RolePage, RolePageItem, RolePageRequest,
-            RoleStateCommand, SetRolePermissionsCommand, UpdateRoleCommand,
+            CreateRoleCommand, RoleFilter, RolePage, RolePageRequest, RoleStateCommand,
+            SetRolePermissionsCommand, UpdateRoleCommand,
         },
         scope::{
-            CreateScopeCommand, ScopeFilter, ScopePage, ScopePageItem, ScopePageRequest,
-            ScopeStateCommand, UpdateScopeCommand,
+            CreateScopeCommand, ScopeFilter, ScopePage, ScopePageRequest, ScopeStateCommand,
+            UpdateScopeCommand,
         },
         user_role::{
-            AccountPermissionPage, AccountPermissionPageItem, AccountPermissionPageRequest,
-            AccountRolePage, AccountRolePageItem, AccountRolePageRequest, AssignUserRolesCommand,
-            AuthorizationSource, EffectivePermissionPage, EffectivePermissionPageItem,
-            EffectivePermissionPageRequest, RevokeUserRolesCommand, RoleUserPageRequest,
-            UserRoleGrantPage, UserRoleGrantPageItem, UserRoleMutationResult, UserRoleOrder,
-            UserRolePage, UserRolePageItem, UserRolePageRequest,
+            AccountPermissionPage, AccountPermissionPageRequest, AccountRolePage,
+            AccountRolePageRequest, AssignUserRolesCommand, AuthorizationSource,
+            EffectivePermissionPage, EffectivePermissionPageRequest, RevokeUserRolesCommand,
+            RoleUserPageRequest, UserRoleGrantPage, UserRoleMutationResult, UserRolePage,
+            UserRolePageRequest,
         },
     },
 };

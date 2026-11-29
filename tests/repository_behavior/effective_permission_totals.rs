@@ -3,11 +3,12 @@ use identity_application::rbac::{
     AccountGroupQuery, AccountPermissionQuery, AccountRoleGrant, AccountRoleQuery,
     AuthorizationSource, EffectivePermissionOrder, EffectivePermissionQuery,
     GroupManagementRepository, GroupOrder, RbacManagementRepository, UserRoleGrant,
-    UserRoleGrantQuery, UserRoleOrder, cursor::RbacPageDirection,
+    UserRoleGrantQuery, UserRoleOrder,
 };
 use identity_domain::{
     authorization::ManagementScope,
     openid_connect::API_RESOURCE,
+    pagination::{PageDirection, PageItem, PageWindow, SortKey},
     rbac::{GroupOid, RoleOid, built_in_permission_oid},
 };
 use identity_infrastructure::database::repository::{
@@ -43,27 +44,27 @@ async fn postgres_effective_permission_totals_follow_live_union_and_relay_pages(
         assert_eq!(repo.count_effective_permissions(user_oid.into(),other_resource.into(),None).await.unwrap(),1);
         assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),Some(AuthorizationSource::Direct)).await.unwrap(),100);
         assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),Some(AuthorizationSource::Group)).await.unwrap(),10);
-        let group_only=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:Some(AuthorizationSource::Group),order:EffectivePermissionOrder::CodeAsc,direction:RbacPageDirection::Forward,after:None,before:None,limit:3}).await.unwrap();
-        assert_eq!(group_only.items.iter().map(|entry|entry.record.code.as_str()).collect::<Vec<_>>(),["read.001","read.002","read.003"]);
-        assert!(group_only.items.iter().all(|entry|!entry.record.group_sources.is_empty()));
-        let after_overlap=repo.list_effective_permissions(EffectivePermissionQuery {after:Some(group_only.items.last().unwrap().sort_key.clone()),limit:5,..EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:Some(AuthorizationSource::Group),order:EffectivePermissionOrder::CodeAsc,direction:RbacPageDirection::Forward,after:None,before:None,limit:5}}).await.unwrap();
-        assert_eq!(after_overlap.items.iter().map(|entry|entry.record.code.as_str()).collect::<Vec<_>>(),["read.004","read.005","read.101","read.102","read.103"],"group pages skip direct-only scopes");
+        let group_only=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:Some(AuthorizationSource::Group),order:EffectivePermissionOrder::CodeAsc,window:PageWindow{direction:PageDirection::Forward,after:None,before:None,limit:3}}).await.unwrap();
+        assert_eq!(group_only.page.items.iter().map(|entry|entry.item.code.as_str()).collect::<Vec<_>>(),["read.001","read.002","read.003"]);
+        assert!(group_only.page.items.iter().all(|entry|!entry.item.group_sources.is_empty()));
+        let after_overlap=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:Some(AuthorizationSource::Group),order:EffectivePermissionOrder::CodeAsc,window:PageWindow{direction:PageDirection::Forward,after:Some(group_only.page.items.last().unwrap().cursor.clone()),before:None,limit:5}}).await.unwrap();
+        assert_eq!(after_overlap.page.items.iter().map(|entry|entry.item.code.as_str()).collect::<Vec<_>>(),["read.004","read.005","read.101","read.102","read.103"],"group pages skip direct-only scopes");
         for order in [EffectivePermissionOrder::CodeAsc,EffectivePermissionOrder::CodeDesc] {
-            let query=EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:None,order,direction:RbacPageDirection::Forward,after:None,before:None,limit:100};
+            let query=EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:None,order,window:PageWindow{direction:PageDirection::Forward,after:None,before:None,limit:100}};
             let first=repo.list_effective_permissions(query.clone()).await.unwrap();
-            assert_eq!(first.items.len(),100);
-            assert!(first.has_next_page && !first.has_previous_page);
-            let second=repo.list_effective_permissions(EffectivePermissionQuery {after:Some(first.items.last().unwrap().sort_key.clone()),..query.clone()}).await.unwrap();
-            assert_eq!(second.items.len(),5);
-            assert!(!second.has_next_page && second.has_previous_page);
-            let previous=repo.list_effective_permissions(EffectivePermissionQuery {direction:RbacPageDirection::Backward,before:Some(second.items[0].sort_key.clone()),..query.clone()}).await.unwrap();
-            assert_eq!(previous.items.iter().map(|entry|&entry.record.code).collect::<Vec<_>>(),first.items.iter().map(|entry|&entry.record.code).collect::<Vec<_>>());
-            assert!(!previous.has_previous_page && previous.has_next_page);
+            assert_eq!(first.page.items.len(),100);
+            assert!(first.page.has_next_page && !first.page.has_previous_page);
+            let second=repo.list_effective_permissions(EffectivePermissionQuery {window:PageWindow{after:Some(first.page.items.last().unwrap().cursor.clone()),..query.window.clone()},..query.clone()}).await.unwrap();
+            assert_eq!(second.page.items.len(),5);
+            assert!(!second.page.has_next_page && second.page.has_previous_page);
+            let previous=repo.list_effective_permissions(EffectivePermissionQuery {window:PageWindow{direction:PageDirection::Backward,before:Some(second.page.items[0].cursor.clone()),..query.window.clone()},..query.clone()}).await.unwrap();
+            assert_eq!(previous.page.items.iter().map(|entry|&entry.item.code).collect::<Vec<_>>(),first.page.items.iter().map(|entry|&entry.item.code).collect::<Vec<_>>());
+            assert!(!previous.page.has_previous_page && previous.page.has_next_page);
             assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),None).await.unwrap(),105);
         }
-        let first=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:None,order:EffectivePermissionOrder::CodeAsc,direction:RbacPageDirection::Forward,after:None,before:None,limit:100}).await.unwrap();
-        assert_eq!(first.items[0].record.sources.len(),1);
-        assert_eq!(first.items[0].record.group_sources.len(),1,"overlapping sources stay visible but do not multiply totals");
+        let first=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:None,order:EffectivePermissionOrder::CodeAsc,window:PageWindow{direction:PageDirection::Forward,after:None,before:None,limit:100}}).await.unwrap();
+        assert_eq!(first.page.items[0].item.sources.len(),1);
+        assert_eq!(first.page.items[0].item.group_sources.len(),1,"overlapping sources stay visible but do not multiply totals");
         sql(&db,"UPDATE user_group SET enabled=false WHERE id=1").await;
         assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),None).await.unwrap(),100);
         sql(&db,"UPDATE user_group SET enabled=true WHERE id=1; UPDATE role SET enabled=false WHERE id=1").await;
@@ -97,15 +98,17 @@ async fn postgres_user_role_grants_merge_direct_and_inherited_roles_by_source() 
             source,
             enabled,
             order: UserRoleOrder::CreatedAtDesc,
-            direction: RbacPageDirection::Forward,
-            after: None,
-            before: None,
-            limit,
+            window: PageWindow {
+                direction: PageDirection::Forward,
+                after: None,
+                before: None,
+                limit,
+            },
         };
-        let kinds = |items: &[identity_application::rbac::UserRoleGrantPageEntry]| {
+        let kinds = |items: &[PageItem<UserRoleGrant, SortKey>]| {
             items
                 .iter()
-                .map(|entry| match &entry.grant {
+                .map(|entry| match &entry.item {
                     UserRoleGrant::Direct(record) => ("direct", record.enabled),
                     UserRoleGrant::Group(_) => ("group", true),
                 })
@@ -114,54 +117,61 @@ async fn postgres_user_role_grants_merge_direct_and_inherited_roles_by_source() 
 
         let all = repo.list_user_role_grants(query(None, None, 10)).await.unwrap();
         assert_eq!(
-            kinds(&all.items),
+            kinds(&all.page.items),
             [("group", true), ("direct", true), ("direct", true), ("direct", false)],
             "a role held both ways appears once per source; disabled groups grant nothing"
         );
         let active = repo.list_user_role_grants(query(None, Some(true), 10)).await.unwrap();
-        assert_eq!(active.items.len(), 3);
+        assert_eq!(active.page.items.len(), 3);
         let revoked = repo.list_user_role_grants(query(None, Some(false), 10)).await.unwrap();
-        assert_eq!(kinds(&revoked.items), [("direct", false)], "inherited roles have no revoked history");
+        assert_eq!(kinds(&revoked.page.items), [("direct", false)], "inherited roles have no revoked history");
         let inherited = repo
             .list_user_role_grants(query(Some(AuthorizationSource::Group), None, 10))
             .await
             .unwrap();
-        assert_eq!(kinds(&inherited.items), [("group", true)]);
+        assert_eq!(kinds(&inherited.page.items), [("group", true)]);
         let direct = repo
             .list_user_role_grants(query(Some(AuthorizationSource::Direct), Some(true), 10))
             .await
             .unwrap();
-        assert_eq!(kinds(&direct.items), [("direct", true), ("direct", true)]);
+        assert_eq!(kinds(&direct.page.items), [("direct", true), ("direct", true)]);
 
         let first = repo.list_user_role_grants(query(None, None, 2)).await.unwrap();
-        assert!(first.has_next_page && !first.has_previous_page);
+        assert!(first.page.has_next_page && !first.page.has_previous_page);
+        let base_two = query(None, None, 2);
         let second = repo
             .list_user_role_grants(UserRoleGrantQuery {
-                after: Some(first.items.last().unwrap().sort_key.clone()),
-                ..query(None, None, 2)
+                window: PageWindow {
+                    after: Some(first.page.items.last().unwrap().cursor.clone()),
+                    ..base_two.window.clone()
+                },
+                ..base_two.clone()
             })
             .await
             .unwrap();
-        assert_eq!(kinds(&second.items), [("direct", true), ("direct", false)]);
-        assert!(!second.has_next_page && second.has_previous_page);
+        assert_eq!(kinds(&second.page.items), [("direct", true), ("direct", false)]);
+        assert!(!second.page.has_next_page && second.page.has_previous_page);
         let back = repo
             .list_user_role_grants(UserRoleGrantQuery {
-                direction: RbacPageDirection::Backward,
-                before: Some(second.items[0].sort_key.clone()),
-                ..query(None, None, 2)
+                window: PageWindow {
+                    direction: PageDirection::Backward,
+                    before: Some(second.page.items[0].cursor.clone()),
+                    ..base_two.window.clone()
+                },
+                ..base_two
             })
             .await
             .unwrap();
         assert_eq!(
-            back.items.iter().map(|entry| entry.sort_key.clone()).collect::<Vec<_>>(),
-            first.items.iter().map(|entry| entry.sort_key.clone()).collect::<Vec<_>>()
+            back.page.items.iter().map(|entry| entry.cursor.clone()).collect::<Vec<_>>(),
+            first.page.items.iter().map(|entry| entry.cursor.clone()).collect::<Vec<_>>()
         );
-        assert!(!back.has_previous_page && back.has_next_page);
+        assert!(!back.page.has_previous_page && back.page.has_next_page);
         assert_eq!(all.user_version, first.user_version);
 
         sql(&db, &format!("UPDATE group_membership SET enabled=false, revoked_at=now() WHERE user_id={subject} AND group_id=1")).await;
         let after_leave = repo.list_user_role_grants(query(Some(AuthorizationSource::Group), None, 10)).await.unwrap();
-        assert!(after_leave.items.is_empty(), "leaving the group removes its roles immediately");
+        assert!(after_leave.page.items.is_empty(), "leaving the group removes its roles immediately");
     })
     .await;
 }
@@ -230,10 +240,12 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
             .list_account_groups(AccountGroupQuery {
                 user_oid: user_oid.into(),
                 order: GroupOrder::CreatedAtDesc,
-                direction: RbacPageDirection::Forward,
-                after: None,
-                before: None,
-                limit: 10,
+                window: PageWindow {
+                    direction: PageDirection::Forward,
+                    after: None,
+                    before: None,
+                    limit: 10,
+                },
             })
             .await
             .unwrap();
@@ -241,14 +253,14 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
             desc_all
                 .items
                 .iter()
-                .map(|entry| entry.record.group.name.as_str())
+                .map(|entry| entry.item.group.name.as_str())
                 .collect::<Vec<_>>(),
             ["Gamma", "Beta", "Alpha"]
         );
-        assert!(desc_all.items[0].record.joined_at > desc_all.items[1].record.joined_at);
-        assert!(desc_all.items[1].record.joined_at > desc_all.items[2].record.joined_at);
-        assert!(!desc_all.items[0].record.group.built_in);
-        assert!(desc_all.items[1].record.group.built_in);
+        assert!(desc_all.items[0].item.joined_at > desc_all.items[1].item.joined_at);
+        assert!(desc_all.items[1].item.joined_at > desc_all.items[2].item.joined_at);
+        assert!(!desc_all.items[0].item.group.built_in);
+        assert!(desc_all.items[1].item.group.built_in);
 
         for (order, expected) in [
             (GroupOrder::CreatedAtAsc, ["Alpha", "Beta", "Gamma"]),
@@ -257,17 +269,19 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
             let base = AccountGroupQuery {
                 user_oid: user_oid.into(),
                 order,
-                direction: RbacPageDirection::Forward,
-                after: None,
-                before: None,
-                limit: 2,
+                window: PageWindow {
+                    direction: PageDirection::Forward,
+                    after: None,
+                    before: None,
+                    limit: 2,
+                },
             };
             let first = repo.list_account_groups(base.clone()).await.unwrap();
             assert_eq!(
                 first
                     .items
                     .iter()
-                    .map(|entry| entry.record.group.name.as_str())
+                    .map(|entry| entry.item.group.name.as_str())
                     .collect::<Vec<_>>(),
                 &expected[..2]
             );
@@ -275,7 +289,10 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
 
             let second = repo
                 .list_account_groups(AccountGroupQuery {
-                    after: Some(first.items.last().unwrap().sort_key.clone()),
+                    window: PageWindow {
+                        after: Some(first.items.last().unwrap().cursor.clone()),
+                        ..base.window.clone()
+                    },
                     ..base.clone()
                 })
                 .await
@@ -284,7 +301,7 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
                 second
                     .items
                     .iter()
-                    .map(|entry| entry.record.group.name.as_str())
+                    .map(|entry| entry.item.group.name.as_str())
                     .collect::<Vec<_>>(),
                 &expected[2..]
             );
@@ -292,8 +309,11 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
 
             let back = repo
                 .list_account_groups(AccountGroupQuery {
-                    direction: RbacPageDirection::Backward,
-                    before: Some(second.items[0].sort_key.clone()),
+                    window: PageWindow {
+                        direction: PageDirection::Backward,
+                        before: Some(second.items[0].cursor.clone()),
+                        ..base.window.clone()
+                    },
                     ..base
                 })
                 .await
@@ -301,7 +321,7 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
             assert_eq!(
                 back.items
                     .iter()
-                    .map(|entry| entry.record.group.name.as_str())
+                    .map(|entry| entry.item.group.name.as_str())
                     .collect::<Vec<_>>(),
                 &expected[..2]
             );
@@ -318,10 +338,12 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
             .list_account_groups(AccountGroupQuery {
                 user_oid: user_oid.into(),
                 order: GroupOrder::CreatedAtDesc,
-                direction: RbacPageDirection::Forward,
-                after: None,
-                before: None,
-                limit: 10,
+                window: PageWindow {
+                    direction: PageDirection::Forward,
+                    after: None,
+                    before: None,
+                    limit: 10,
+                },
             })
             .await
             .unwrap();
@@ -433,23 +455,28 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
             user_oid: user_oid.into(),
             source: None,
             order: UserRoleOrder::CreatedAtDesc,
-            direction: RbacPageDirection::Forward,
-            after: None,
-            before: None,
-            limit: 1,
+            window: PageWindow {
+                direction: PageDirection::Forward,
+                after: None,
+                before: None,
+                limit: 1,
+            },
         };
         let roles_first = repo.list_account_roles(role_base.clone()).await.unwrap();
         assert_eq!(roles_first.items.len(), 1);
         assert!(!roles_first.has_previous_page && roles_first.has_next_page);
         assert!(matches!(
-            roles_first.items[0].grant,
+            roles_first.items[0].item,
             AccountRoleGrant::Group { role_oid, group_oid, .. }
             if role_oid == RoleOid(r_group) && group_oid == GroupOid(g_active)
         ));
 
         let roles_second = repo
             .list_account_roles(AccountRoleQuery {
-                after: Some(roles_first.items[0].sort_key.clone()),
+                window: PageWindow {
+                    after: Some(roles_first.items[0].cursor.clone()),
+                    ..role_base.window.clone()
+                },
                 ..role_base.clone()
             })
             .await
@@ -457,20 +484,23 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
         assert_eq!(roles_second.items.len(), 1);
         assert!(roles_second.has_previous_page && !roles_second.has_next_page);
         assert!(matches!(
-            roles_second.items[0].grant,
+            roles_second.items[0].item,
             AccountRoleGrant::Direct { role_oid, .. } if role_oid == RoleOid(r_direct)
         ));
 
         let roles_back = repo
             .list_account_roles(AccountRoleQuery {
-                direction: RbacPageDirection::Backward,
-                before: Some(roles_second.items[0].sort_key.clone()),
+                window: PageWindow {
+                    direction: PageDirection::Backward,
+                    before: Some(roles_second.items[0].cursor.clone()),
+                    ..role_base.window.clone()
+                },
                 ..role_base
             })
             .await
             .unwrap();
         assert_eq!(roles_back.items.len(), 1);
-        assert_eq!(roles_back.items[0].grant.role_oid(), RoleOid(r_group));
+        assert_eq!(roles_back.items[0].item.role_oid(), RoleOid(r_group));
         assert!(!roles_back.has_previous_page && roles_back.has_next_page);
 
         assert_eq!(
@@ -522,10 +552,12 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
                 resource_oid: None,
                 source: None,
                 order: EffectivePermissionOrder::CodeAsc,
-                direction: RbacPageDirection::Forward,
-                after: None,
-                before: None,
-                limit: 10,
+                window: PageWindow {
+                    direction: PageDirection::Forward,
+                    after: None,
+                    before: None,
+                    limit: 10,
+                },
             })
             .await
             .unwrap();
@@ -533,24 +565,24 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
             all_perms
                 .items
                 .iter()
-                .map(|entry| entry.record.code.as_str())
+                .map(|entry| entry.item.code.as_str())
                 .collect::<Vec<_>>(),
             [trusted_scope_code, "orders.read", "orders.write"]
         );
-        let mgmt_perm = &all_perms.items[0].record;
+        let mgmt_perm = &all_perms.items[0].item;
         assert_eq!(mgmt_perm.resource_uri, API_RESOURCE);
         assert_eq!(mgmt_perm.names[0].locale, "zh-CN");
         assert_eq!(mgmt_perm.names[0].value, "读取用户");
         assert_eq!(mgmt_perm.sources.len(), 1);
         assert!(mgmt_perm.group_sources.is_empty());
 
-        let shared_perm = &all_perms.items[1].record;
+        let shared_perm = &all_perms.items[1].item;
         assert_eq!(shared_perm.resource_uri, "urn:orders:api");
         assert_eq!(shared_perm.resource_name, "Orders");
         assert_eq!(shared_perm.sources.len(), 1);
         assert_eq!(shared_perm.group_sources.len(), 1);
 
-        let write_perm = &all_perms.items[2].record;
+        let write_perm = &all_perms.items[2].item;
         assert!(write_perm.sources.is_empty());
         assert_eq!(write_perm.group_sources.len(), 1);
 
@@ -569,17 +601,19 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
                 resource_oid: None,
                 source: None,
                 order,
-                direction: RbacPageDirection::Forward,
-                after: None,
-                before: None,
-                limit: 2,
+                window: PageWindow {
+                    direction: PageDirection::Forward,
+                    after: None,
+                    before: None,
+                    limit: 2,
+                },
             };
             let first = repo.list_account_permissions(base.clone()).await.unwrap();
             assert_eq!(
                 first
                     .items
                     .iter()
-                    .map(|entry| entry.record.code.as_str())
+                    .map(|entry| entry.item.code.as_str())
                     .collect::<Vec<_>>(),
                 &expected[..2]
             );
@@ -587,7 +621,10 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
 
             let second = repo
                 .list_account_permissions(AccountPermissionQuery {
-                    after: Some(first.items.last().unwrap().sort_key.clone()),
+                    window: PageWindow {
+                        after: Some(first.items.last().unwrap().cursor.clone()),
+                        ..base.window.clone()
+                    },
                     ..base.clone()
                 })
                 .await
@@ -596,7 +633,7 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
                 second
                     .items
                     .iter()
-                    .map(|entry| entry.record.code.as_str())
+                    .map(|entry| entry.item.code.as_str())
                     .collect::<Vec<_>>(),
                 &expected[2..]
             );
@@ -604,8 +641,11 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
 
             let back = repo
                 .list_account_permissions(AccountPermissionQuery {
-                    direction: RbacPageDirection::Backward,
-                    before: Some(second.items[0].sort_key.clone()),
+                    window: PageWindow {
+                        direction: PageDirection::Backward,
+                        before: Some(second.items[0].cursor.clone()),
+                        ..base.window.clone()
+                    },
                     ..base
                 })
                 .await
@@ -613,7 +653,7 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
             assert_eq!(
                 back.items
                     .iter()
-                    .map(|entry| entry.record.code.as_str())
+                    .map(|entry| entry.item.code.as_str())
                     .collect::<Vec<_>>(),
                 &expected[..2]
             );
@@ -631,10 +671,12 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
                 user_oid: user_oid.into(),
                 source: None,
                 order: UserRoleOrder::CreatedAtDesc,
-                direction: RbacPageDirection::Forward,
-                after: None,
-                before: None,
-                limit: 10,
+                window: PageWindow {
+                    direction: PageDirection::Forward,
+                    after: None,
+                    before: None,
+                    limit: 10,
+                },
             })
             .await
             .unwrap()
@@ -653,10 +695,12 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
                 resource_oid: None,
                 source: None,
                 order: EffectivePermissionOrder::CodeAsc,
-                direction: RbacPageDirection::Forward,
-                after: None,
-                before: None,
-                limit: 10,
+                window: PageWindow {
+                    direction: PageDirection::Forward,
+                    after: None,
+                    before: None,
+                    limit: 10,
+                },
             })
             .await
             .unwrap()

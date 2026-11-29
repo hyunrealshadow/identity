@@ -1,11 +1,8 @@
 use crate::graphql::schema::access::access;
-use async_graphql::{
-    Context, ID, Object, Result,
-    connection::{Connection, Edge},
-};
+use async_graphql::{Context, ID, Object, Result};
 use identity_application::{authorization::ManagementTarget, error::codes::graphql};
 use identity_domain::global_id::GlobalId;
-use identity_domain::{authorization::ManagementScope, user::UserOid};
+use identity_domain::{authorization::ManagementScope, pagination::cursor_kind, user::UserOid};
 
 use super::{
     integration,
@@ -13,7 +10,7 @@ use super::{
 };
 use crate::graphql::schema::{
     authorization::request_context,
-    connection::{self, ConnectionTotal, OpaqueCursor, page_args},
+    connection::{PageConnectionExt, TotalConnection, page_args},
     error::app_error,
     management_guard::ManagementGuard,
     modules::account::{UserGlobalId, UserNode},
@@ -67,40 +64,23 @@ impl UserManagementQuery {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> Result<Connection<OpaqueCursor, UserNode, ConnectionTotal>> {
-        let args = page_args(ctx, first, after, last, before)?;
+    ) -> Result<TotalConnection<cursor_kind::User, UserNode>> {
+        let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         let filter = filter.unwrap_or_default();
         let page = integration::list_users(
             request,
             filter.clone(),
             order_by.unwrap_or_else(UserOrder::default_order),
-            args.first,
-            args.after,
-            args.last,
-            args.before,
+            page,
         )
         .await
         .map_err(|error| app_error(ctx, error))?;
 
-        let additional = connection::connection_total(ctx, async {
-            integration::count_users(request, filter)
-                .await
-                .map_err(|error| app_error(ctx, error))
+        page.into_total_connection(ctx, integration::count_users(request, filter), |record| {
+            UserNode::managed(record.user)
         })
-        .await?;
-        let mut connection = Connection::with_additional_fields(
-            page.has_previous_page,
-            page.has_next_page,
-            additional,
-        );
-        connection.edges.extend(page.items.into_iter().map(|item| {
-            Edge::new(
-                OpaqueCursor::from_backend(item.cursor),
-                UserNode::managed(item.user),
-            )
-        }));
-        Ok(connection)
+        .await
     }
 }
 

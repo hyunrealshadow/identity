@@ -14,10 +14,10 @@ use identity_application::{
     },
     error::AppError,
 };
-use identity_domain::client::model::ClientOid;
+use identity_domain::{client::model::ClientOid, pagination::PageInput};
 
 use super::super::resource::support::request_authority;
-use crate::graphql::schema::{RequestContext, connection::PageArgs};
+use crate::graphql::schema::RequestContext;
 
 pub(crate) async fn find_client(
     request: &RequestContext,
@@ -59,7 +59,7 @@ pub(crate) async fn list_clients(
     request: &RequestContext,
     filter: ClientFilter,
     order: ClientOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<ClientPage, AppError> {
     request
         .state
@@ -68,10 +68,7 @@ pub(crate) async fn list_clients(
         .list_clients(ClientPageRequest {
             filter,
             order,
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         })
         .await
 }

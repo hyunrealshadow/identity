@@ -7,10 +7,7 @@
 
 use std::collections::HashMap;
 
-use async_graphql::{
-    Context, Object, OutputType, Result, SimpleObject,
-    connection::{Connection, ConnectionNameType, EdgeNameType},
-};
+use async_graphql::{Context, Object, Result, SimpleObject};
 use chrono::{DateTime, Utc};
 use identity_application::authorization::ManagementTarget;
 use identity_domain::{authorization::ManagementScope, user::UserOid};
@@ -18,7 +15,7 @@ use uuid::Uuid;
 
 use super::{account::UserNode, user::integration as user_integration};
 use crate::graphql::schema::{
-    access::access, authorization::request_context, connection::OpaqueCursor, error::app_error,
+    access::access, authorization::request_context, error::app_error,
     management_guard::ManagementGuard,
 };
 
@@ -78,44 +75,11 @@ impl RelationFacts {
     }
 }
 
-/// Connection whose edges carry relation facts and point at the related node.
-pub(crate) type RelationConnection<Node, Fields, Name, EdgeName> =
-    Connection<OpaqueCursor, Node, Fields, RelationFacts, Name, EdgeName>;
-
 /// Current version of the single parent whose relations a connection lists.
 /// Callers pass it as the expected version when changing those relations.
 #[derive(SimpleObject)]
 pub(crate) struct UserVersionFields {
     pub user_version: Uuid,
-}
-
-macro_rules! relation_names {
-    ($($connection:ident, $edge:ident => $name:literal;)*) => {
-        $(
-            pub(crate) struct $connection;
-
-            impl ConnectionNameType for $connection {
-                fn type_name<T: OutputType>() -> String {
-                    concat!($name, "Connection").to_owned()
-                }
-            }
-
-            pub(crate) struct $edge;
-
-            impl EdgeNameType for $edge {
-                fn type_name<T: OutputType>() -> String {
-                    concat!($name, "Edge").to_owned()
-                }
-            }
-        )*
-    };
-}
-
-relation_names! {
-    UserRoleConnectionName, UserRoleEdgeName => "UserRole";
-    RoleUserConnectionName, RoleUserEdgeName => "RoleUser";
-    GroupRoleConnectionName, GroupRoleEdgeName => "GroupRole";
-    GroupMemberConnectionName, GroupMemberEdgeName => "GroupMember";
 }
 
 /// Index one page of related nodes by OID. Edges whose node vanished

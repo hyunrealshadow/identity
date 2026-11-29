@@ -6,6 +6,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::model::ScopeOid;
+use crate::pagination::{Cursor, Page, PageInput, PageItem, cursor_kind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleRecord {
@@ -83,24 +84,11 @@ impl RoleOrder {
 pub struct RolePageRequest {
     pub filter: RoleFilter,
     pub order: RoleOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct RolePageItem {
-    pub record: RoleRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct RolePage {
-    pub items: Vec<RolePageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type RolePageItem = PageItem<RoleRecord, Cursor<cursor_kind::Role>>;
+pub type RolePage = Page<RoleRecord, Cursor<cursor_kind::Role>>;
 
 #[derive(Debug, Clone)]
 pub struct CreateRoleCommand {

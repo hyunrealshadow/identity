@@ -1,18 +1,20 @@
 use std::{collections::HashMap, sync::Arc};
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use identity_domain::auth::{
     SessionOid,
     repository::{SessionPage, SessionPageDirection, SessionSortKey},
 };
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
     application::{
         data_protection::DataProtector,
-        error::{AppError, codes::graphql},
-        pagination::{PageDirection, ValidatedPage, protect_json_cursors, unprotect_json_cursor},
+        error::AppError,
+        pagination::{
+            Cursor, Page, PageDirection, PageItem, ValidatedPage, cursor_kind,
+            prepare_validated_page,
+        },
     },
     domain::auth::{
         SessionStatus,
@@ -22,31 +24,11 @@ use crate::{
     observability::{BusinessEvent, EventSeverity, EventSink, EventValue, NoopEventSink},
 };
 
-const SESSION_CURSOR_PURPOSE: &str = "cursor:session";
-const SESSION_CURSOR_VERSION: u8 = 1;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SessionCursorPayload {
-    version: u8,
-    user_oid: Uuid,
-    last_active_at_micros: i64,
-    id: i64,
-}
-
 /// One edge in an active-session Relay connection page.
-#[derive(Debug, Clone)]
-pub struct SessionEdge {
-    pub cursor: String,
-    pub session: Session,
-}
+pub type SessionEdge = PageItem<Session, Cursor<cursor_kind::Session>>;
 
 /// Protected Relay connection page of active sessions for one user.
-#[derive(Debug, Clone)]
-pub struct SessionConnectionPage {
-    pub edges: Vec<SessionEdge>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type SessionConnectionPage = Page<Session, Cursor<cursor_kind::Session>>;
 
 /// Outcome of revoking every session except one. Failures are reported per
 /// session instead of being collapsed into a single result so callers can
@@ -295,76 +277,23 @@ impl SessionService {
             .data_protector
             .as_deref()
             .ok_or_else(|| crate::error::codes::common::error::InternalError.into_error())?;
-        let after = match page.after {
-            Some(token) => Some(decode_session_cursor(protector, user_oid, token).await?),
-            None => None,
-        };
-        let before = match page.before {
-            Some(token) => Some(decode_session_cursor(protector, user_oid, token).await?),
-            None => None,
-        };
-        let direction = match page.direction {
+        let prepared =
+            prepare_validated_page::<cursor_kind::Session, _>(protector, &user_oid, page).await?;
+        let direction = match prepared.window.direction {
             PageDirection::Forward => SessionPageDirection::Forward,
             PageDirection::Backward => SessionPageDirection::Backward,
         };
-
         let result = self
-            .list_active_sessions_page(user_oid, after, before, page.limit, direction)
-            .await?;
-
-        let payloads = result
-            .items
-            .iter()
-            .map(|item| SessionCursorPayload {
-                version: SESSION_CURSOR_VERSION,
+            .list_active_sessions_page(
                 user_oid,
-                last_active_at_micros: item.sort_key.last_active_at.timestamp_micros(),
-                id: item.sort_key.id,
-            })
-            .collect::<Vec<_>>();
-        let tokens = protect_json_cursors(protector, SESSION_CURSOR_PURPOSE, &payloads)
-            .await
-            .map_err(AppError::internal)?;
-
-        let edges = result
-            .items
-            .into_iter()
-            .zip(tokens)
-            .map(|(item, cursor)| SessionEdge {
-                cursor,
-                session: item.session,
-            })
-            .collect();
-
-        Ok(SessionConnectionPage {
-            edges,
-            has_previous_page: result.has_previous_page,
-            has_next_page: result.has_next_page,
-        })
+                prepared.window.after,
+                prepared.window.before,
+                prepared.window.limit,
+                direction,
+            )
+            .await?;
+        prepared.seal(protector, result).await
     }
-}
-
-async fn decode_session_cursor(
-    protector: &dyn DataProtector,
-    expected_user_oid: Uuid,
-    token: &str,
-) -> Result<SessionSortKey, AppError> {
-    let payload: SessionCursorPayload =
-        unprotect_json_cursor(protector, SESSION_CURSOR_PURPOSE, token)
-            .await
-            .map_err(|_| graphql::error::InvalidCursor)?;
-    if payload.version != SESSION_CURSOR_VERSION
-        || payload.user_oid != expected_user_oid
-        || payload.id <= 0
-    {
-        return Err(graphql::error::InvalidCursor.into());
-    }
-    let last_active_at = DateTime::from_timestamp_micros(payload.last_active_at_micros)
-        .ok_or(graphql::error::InvalidCursor)?;
-    Ok(SessionSortKey {
-        last_active_at,
-        id: payload.id,
-    })
 }
 
 fn validate_selectable_session(session: &Session) -> Result<(), AppError> {
@@ -429,8 +358,10 @@ mod tests {
     use crate::{
         application::{
             data_protection::DataProtector,
-            error::codes::graphql::GraphqlErrorCode,
-            pagination::{RawPageArgs, validate_page_arguments},
+            pagination::{
+                CursorKind, RawPageArgs, cursor_kind, forge_envelope_bytes,
+                json_filter_fingerprint, validate_page_arguments,
+            },
         },
         domain::{auth::repository::SessionPageItem, data_protection::DataProtectionError},
     };
@@ -596,8 +527,8 @@ mod tests {
                 .page_items
                 .iter()
                 .map(|item| SessionPageItem {
-                    session: item.session.clone(),
-                    sort_key: item.sort_key,
+                    item: item.item.clone(),
+                    cursor: item.cursor,
                 })
                 .collect::<Vec<_>>();
             let has_next_page = !items.is_empty();
@@ -667,7 +598,10 @@ mod tests {
         let repo = Arc::new(StubSessionRepo {
             sessions: Vec::new(),
             failing_oid: None,
-            page_items: vec![SessionPageItem { session, sort_key }],
+            page_items: vec![SessionPageItem {
+                item: session,
+                cursor: sort_key,
+            }],
             last_after: Mutex::new(None),
         });
         let service =
@@ -681,14 +615,14 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(first_page.edges.len(), 1);
-        let cursor = first_page.edges[0].cursor.clone();
+        assert_eq!(first_page.items.len(), 1);
+        let cursor = first_page.items[0].cursor.clone();
 
         service
             .list_active_sessions_connection(
                 alice,
                 validate_page_arguments(
-                    RawPageArgs::from_i32(Some(10), Some(&cursor), None, None),
+                    RawPageArgs::from_i32(Some(10), Some(cursor.as_str()), None, None),
                     20,
                     100,
                 )
@@ -708,7 +642,7 @@ mod tests {
             .list_active_sessions_connection(
                 bob,
                 validate_page_arguments(
-                    RawPageArgs::from_i32(Some(10), Some(&cursor), None, None),
+                    RawPageArgs::from_i32(Some(10), Some(cursor.as_str()), None, None),
                     20,
                     100,
                 )
@@ -718,7 +652,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             cross_user_err.code(),
-            GraphqlErrorCode::InvalidCursor as u32
+            crate::error::codes::graphql::GraphqlErrorCode::InvalidCursor as u32
         );
     }
 
@@ -733,18 +667,15 @@ mod tests {
             last_after: Mutex::new(None),
         });
         let service = SessionService::new(repo).with_data_protector(protector.clone());
+        let forged_bytes = forge_envelope_bytes(
+            &json_filter_fingerprint(&user_oid),
+            SessionSortKey {
+                last_active_at: Utc::now(),
+                id: 0,
+            },
+        );
         let forged = protector
-            .protect(
-                super::SESSION_CURSOR_PURPOSE,
-                serde_json::to_vec(&super::SessionCursorPayload {
-                    version: super::SESSION_CURSOR_VERSION,
-                    user_oid,
-                    last_active_at_micros: 1_800_000_000_000_000,
-                    id: 0,
-                })
-                .unwrap()
-                .as_slice(),
-            )
+            .protect(cursor_kind::Session::PURPOSE, &forged_bytes)
             .await
             .unwrap();
 
@@ -760,6 +691,9 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(err.code(), GraphqlErrorCode::InvalidCursor as u32);
+        assert_eq!(
+            err.code(),
+            crate::error::codes::graphql::GraphqlErrorCode::InvalidCursor as u32
+        );
     }
 }

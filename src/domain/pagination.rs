@@ -1,10 +1,377 @@
-//! Shared Relay-style keyset pagination primitives and boundary validation.
+//! Shared Relay-style keyset pagination primitives, strong sort keys, and
+//! central registry of typed cursor kinds.
+
+use std::{
+    fmt::{self, Debug, Formatter},
+    marker::PhantomData,
+};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use uuid::Uuid;
+
+use crate::auth::repository::SessionSortKey;
 
 /// Default Relay connection page size when neither `first` nor `last` is supplied.
 pub const DEFAULT_PAGE_SIZE: usize = 20;
 
 /// Maximum Relay connection page size accepted across GraphQL and application queries.
 pub const MAX_PAGE_SIZE: usize = 100;
+
+/// Unique tie-breaker persisted alongside a primary keyset column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tie {
+    Id(i64),
+    Oid(Uuid),
+}
+
+/// Unified keyset sort key for standard timestamp/text ordered Relay queries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SortKey {
+    Timestamp {
+        #[serde(with = "chrono::serde::ts_microseconds")]
+        at: DateTime<Utc>,
+        tie: Tie,
+    },
+    Text {
+        value: String,
+        tie: Tie,
+    },
+}
+
+impl SortKey {
+    #[must_use]
+    pub const fn created_at_id(at: DateTime<Utc>, id: i64) -> Self {
+        Self::Timestamp {
+            at,
+            tie: Tie::Id(id),
+        }
+    }
+
+    #[must_use]
+    pub fn created_at_oid(at: DateTime<Utc>, oid: impl Into<Uuid>) -> Self {
+        Self::Timestamp {
+            at,
+            tie: Tie::Oid(oid.into()),
+        }
+    }
+
+    #[must_use]
+    pub fn text_id(value: impl Into<String>, id: i64) -> Self {
+        Self::Text {
+            value: value.into(),
+            tie: Tie::Id(id),
+        }
+    }
+
+    #[must_use]
+    pub fn text_oid(value: impl Into<String>, oid: impl Into<Uuid>) -> Self {
+        Self::Text {
+            value: value.into(),
+            tie: Tie::Oid(oid.into()),
+        }
+    }
+}
+
+/// Keyset position combining a UTC microsecond timestamp and a UUID tie-breaker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimestampOidKey {
+    #[serde(with = "chrono::serde::ts_microseconds")]
+    pub at: DateTime<Utc>,
+    pub oid: Uuid,
+}
+
+/// Keyset position plus snapshot anchor for stable time-windowed audit queries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditCursorKey {
+    #[serde(with = "chrono::serde::ts_microseconds")]
+    pub occurred_at: DateTime<Utc>,
+    pub id: i64,
+    #[serde(with = "chrono::serde::ts_microseconds")]
+    pub snapshot_at: DateTime<Utc>,
+}
+
+/// Registry contract for every paginated collection that issues opaque Relay cursors.
+///
+/// Each kind carries an AEAD domain-separation `PURPOSE` string (`"cursor:<slug>"`)
+/// and a strongly-typed serializable `Key`, so cursors minted for one collection
+/// cannot decode as another even at runtime.
+pub trait CursorKind: 'static {
+    const NAME: &'static str;
+    const PURPOSE: &'static str;
+    type Key: Serialize + DeserializeOwned + Send + Sync;
+
+    fn validate_key(_key: &Self::Key) -> bool {
+        true
+    }
+}
+
+/// Central registry of all paginated cursor kinds across the service.
+pub mod cursor_kind {
+    use super::*;
+
+    macro_rules! cursor_kinds {
+        (
+            $(
+                $name:ident => ($slug:literal, $key:ty $(, validate: $validate:expr)?)
+            ),* $(,)?
+        ) => {
+            #[cfg(test)]
+            pub const ALL_PURPOSES: &[(&str, &str)] = &[
+                $((stringify!($name), concat!("cursor:", $slug))),*
+            ];
+
+            $(
+                #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+                pub struct $name;
+
+                impl CursorKind for $name {
+                    const NAME: &'static str = stringify!($name);
+                    const PURPOSE: &'static str = concat!("cursor:", $slug);
+                    type Key = $key;
+                    $(
+                        fn validate_key(key: &Self::Key) -> bool {
+                            let predicate: fn(&Self::Key) -> bool = $validate;
+                            predicate(key)
+                        }
+                    )?
+                }
+            )*
+        };
+    }
+
+    cursor_kinds! {
+        Resource => ("resource", SortKey),
+        Scope => ("scope", SortKey),
+        Role => ("role", SortKey),
+        UserRole => ("user_role", SortKey),
+        UserRoleGrant => ("user_role_grant", SortKey),
+        EffectivePermission => ("effective_permission", SortKey),
+        ClientScope => ("client_scope", SortKey),
+        Client => ("client", SortKey),
+        Group => ("group", SortKey),
+        GroupMembership => ("group_membership", SortKey),
+        GroupRole => ("group_role", SortKey),
+        AccountGroup => ("account_group", SortKey),
+        AccountRole => ("account_role", SortKey),
+        AccountPermission => ("account_permission", SortKey),
+        User => ("user", SortKey),
+        Key => ("key", TimestampOidKey),
+        Session => ("session", SessionSortKey, validate: |key: &SessionSortKey| key.id > 0),
+        AuditEvent => ("audit", AuditCursorKey),
+    }
+}
+
+/// Which cursor boundary is being applied in SQL keyset comparisons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorComparison {
+    After,
+    Before,
+}
+
+/// Opaque protected cursor token tagged with its [`CursorKind`].
+pub struct Cursor<K> {
+    token: String,
+    marker: PhantomData<fn() -> K>,
+}
+
+impl<K> Clone for Cursor<K> {
+    fn clone(&self) -> Self {
+        Self {
+            token: self.token.clone(),
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<K> PartialEq for Cursor<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.token == other.token
+    }
+}
+
+impl<K> Eq for Cursor<K> {}
+
+impl<K: CursorKind> Debug for Cursor<K> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("Cursor")
+            .field(&K::NAME)
+            .field(&"[redacted]")
+            .finish()
+    }
+}
+
+impl<K> Cursor<K> {
+    #[must_use]
+    pub fn from_token(token: String) -> Self {
+        Self {
+            token,
+            marker: PhantomData,
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.token
+    }
+
+    #[must_use]
+    pub fn into_token(self) -> String {
+        self.token
+    }
+}
+
+impl<K> AsRef<str> for Cursor<K> {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl<K> From<Cursor<K>> for String {
+    fn from(cursor: Cursor<K>) -> Self {
+        cursor.token
+    }
+}
+
+/// Unvalidated Relay pagination input carried from transport adapters to services.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageInput {
+    pub first: Option<u32>,
+    pub after: Option<String>,
+    pub last: Option<u32>,
+    pub before: Option<String>,
+}
+
+impl PageInput {
+    #[must_use]
+    pub fn as_raw(&self) -> RawPageArgs<'_> {
+        RawPageArgs::from_u32(
+            self.first,
+            self.after.as_deref(),
+            self.last,
+            self.before.as_deref(),
+        )
+    }
+}
+
+/// Decoded keyset window passed from an application service to a repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageWindow<K = SortKey> {
+    pub direction: PageDirection,
+    pub after: Option<K>,
+    pub before: Option<K>,
+    pub limit: usize,
+}
+
+impl<K> PageWindow<K> {
+    #[must_use]
+    pub fn map_keys<U>(self, mut f: impl FnMut(K) -> U) -> PageWindow<U> {
+        PageWindow {
+            direction: self.direction,
+            after: self.after.map(&mut f),
+            before: self.before.map(f),
+            limit: self.limit,
+        }
+    }
+
+    #[must_use]
+    pub const fn order_is_descending(&self, default_descending: bool) -> bool {
+        self.direction.order_is_descending(default_descending)
+    }
+}
+
+/// One page item paired with its keyset position or protected Relay cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageItem<T, C = SortKey> {
+    pub item: T,
+    pub cursor: C,
+}
+
+/// Relay-style keyset page carrying items and bidirectional boundary flags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page<T, C = SortKey> {
+    pub items: Vec<PageItem<T, C>>,
+    pub has_previous_page: bool,
+    pub has_next_page: bool,
+}
+
+impl<T, C> Page<T, C> {
+    /// Empty page with both boundary flags cleared.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            items: Vec::new(),
+            has_previous_page: false,
+            has_next_page: false,
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Truncate an over-fetched (`limit + 1`) vector, reverse on backward paging,
+    /// and compute accurate Relay edge flags.
+    #[must_use]
+    pub fn from_fetched(
+        direction: PageDirection,
+        fetched: Vec<PageItem<T, C>>,
+        limit: usize,
+        after_present: bool,
+        before_present: bool,
+    ) -> Self {
+        let (items, has_previous_page, has_next_page) =
+            finalize_keyset_page(direction, fetched, limit, after_present, before_present);
+        Self {
+            items,
+            has_previous_page,
+            has_next_page,
+        }
+    }
+
+    /// Map each item value while preserving its cursor.
+    #[must_use]
+    pub fn map_items<U>(self, mut f: impl FnMut(T) -> U) -> Page<U, C> {
+        Page {
+            items: self
+                .items
+                .into_iter()
+                .map(|entry| PageItem {
+                    item: f(entry.item),
+                    cursor: entry.cursor,
+                })
+                .collect(),
+            has_previous_page: self.has_previous_page,
+            has_next_page: self.has_next_page,
+        }
+    }
+
+    /// Map each cursor value while preserving its item.
+    #[must_use]
+    pub fn map_cursors<C2>(self, mut f: impl FnMut(C) -> C2) -> Page<T, C2> {
+        Page {
+            items: self
+                .items
+                .into_iter()
+                .map(|entry| PageItem {
+                    item: entry.item,
+                    cursor: f(entry.cursor),
+                })
+                .collect(),
+            has_previous_page: self.has_previous_page,
+            has_next_page: self.has_next_page,
+        }
+    }
+}
+
+/// Repository page paired with a snapshot parent version for CAS checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionedPage<P, V = Uuid> {
+    pub page: P,
+    pub user_version: V,
+}
 
 /// Traversal direction for a Relay keyset query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,5 +668,28 @@ mod tests {
         assert_eq!(backward_items, vec![2, 3]);
         assert!(prev);
         assert!(next);
+    }
+
+    #[test]
+    fn cursor_kind_purposes_are_unique_and_valid() {
+        let mut seen = std::collections::HashSet::new();
+        for &(name, purpose) in cursor_kind::ALL_PURPOSES {
+            assert!(!name.is_empty());
+            let slug = purpose
+                .strip_prefix("cursor:")
+                .expect("purpose must start with cursor:");
+            assert!(
+                !slug.is_empty()
+                    && slug
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+                "invalid cursor purpose slug for {name}: {purpose}"
+            );
+            assert!(
+                seen.insert(purpose),
+                "duplicate cursor purpose `{purpose}` for {name}"
+            );
+        }
+        assert_eq!(cursor_kind::ALL_PURPOSES.len(), 18);
     }
 }

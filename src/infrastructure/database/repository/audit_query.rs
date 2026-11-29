@@ -100,7 +100,7 @@ async fn list(
     }
 
     let order = if descending { Order::Desc } else { Order::Asc };
-    let limit = u64::try_from(query.limit.saturating_add(1)).map_err(|_| corrupt())?;
+    let limit = super::shared::page_fetch_limit_u64(query.limit).map_err(storage)?;
     let models = AuditEntity::find()
         .filter(condition)
         .order_by(AuditColumn::OccurredAt, order.clone())
@@ -336,12 +336,12 @@ fn parse_uuid_or_global_id(raw: &str) -> Option<Uuid> {
 }
 
 fn to_record(model: AuditModel) -> Result<AuditEventRecord, AuditQueryRepositoryError> {
-    let sort_key = AuditEventSortKey {
+    let cursor = AuditEventSortKey {
         occurred_at: model.occurred_at.with_timezone(&Utc),
         id: model.id,
     };
-    let event = to_domain(model)?;
-    Ok(AuditEventRecord { event, sort_key })
+    let item = to_domain(model)?;
+    Ok(AuditEventRecord { item, cursor })
 }
 
 fn to_domain(model: AuditModel) -> Result<AuditEvent, AuditQueryRepositoryError> {

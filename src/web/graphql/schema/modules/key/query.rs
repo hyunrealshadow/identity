@@ -1,17 +1,14 @@
-use async_graphql::{
-    Context, Object, Result,
-    connection::{Connection, Edge},
-};
+use async_graphql::{Context, Object, Result};
 use identity_application::{
     authorization::ManagementTarget, key::management::ManagedKeyPageRequest,
 };
-use identity_domain::authorization::ManagementScope;
+use identity_domain::{authorization::ManagementScope, pagination::cursor_kind};
 
 use super::types::{KeyFilter, KeyNode, SigningKeyAlgorithm};
 use crate::graphql::schema::{
     access::access,
     authorization::request_context,
-    connection::{self, ConnectionTotal, OpaqueCursor, page_args},
+    connection::{PageConnectionExt, TotalConnection, page_args},
     error::app_error,
     management_guard::ManagementGuard,
 };
@@ -48,7 +45,7 @@ impl KeyQuery {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> Result<Connection<OpaqueCursor, KeyNode, ConnectionTotal>> {
+    ) -> Result<TotalConnection<cursor_kind::Key, KeyNode>> {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         let filter = filter.unwrap_or_default().into_application();
@@ -56,33 +53,12 @@ impl KeyQuery {
         let result = service
             .list(ManagedKeyPageRequest {
                 filter: filter.clone(),
-                first: page.first,
-                after: page.after,
-                last: page.last,
-                before: page.before,
+                page,
             })
             .await
             .map_err(|error| app_error(ctx, error))?;
-        let additional = connection::connection_total(ctx, async {
-            service
-                .count(filter)
-                .await
-                .map_err(|error| app_error(ctx, error))
-        })
-        .await?;
-        let mut connection = Connection::with_additional_fields(
-            result.has_previous_page,
-            result.has_next_page,
-            additional,
-        );
-        connection
-            .edges
-            .extend(result.items.into_iter().map(|item| {
-                Edge::new(
-                    OpaqueCursor::from_backend(item.cursor),
-                    KeyNode::new(item.view),
-                )
-            }));
-        Ok(connection)
+        result
+            .into_total_connection(ctx, service.count(filter), KeyNode::new)
+            .await
     }
 }

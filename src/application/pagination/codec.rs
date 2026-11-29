@@ -1,16 +1,30 @@
-//! Shared application-layer Relay pagination, fingerprinting, and protected cursor helpers.
-
 use std::fmt::{self, Write as _};
 
-use serde::{Serialize, de::DeserializeOwned};
+use identity_domain::{data_protection::DataProtectionError, pagination::Cursor};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use crate::data_protection::DataProtector;
-use identity_domain::data_protection::DataProtectionError;
-pub use identity_domain::pagination::{
-    DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PageDirection, PaginationError, RawPageArgs, ValidatedPage,
-    finalize_keyset_page, validate_page_arguments,
-};
+use super::policy::{CursorPolicy, invalid_cursor_error, map_decode_error};
+use crate::{data_protection::DataProtector, error::AppError};
+
+const CURSOR_VERSION: u8 = 1;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CursorEnvelope<Key> {
+    v: u8,
+    scope: String,
+    key: Key,
+}
+
+#[cfg(test)]
+pub(crate) fn forge_envelope_bytes<Key: Serialize>(scope: &str, key: Key) -> Vec<u8> {
+    serde_json::to_vec(&CursorEnvelope {
+        v: CURSOR_VERSION,
+        scope: scope.to_owned(),
+        key,
+    })
+    .expect("test envelope should serialize")
+}
 
 /// Failures produced when protecting or decoding structured application cursors.
 #[derive(Debug)]
@@ -116,91 +130,41 @@ pub async fn unprotect_json_cursor<T: DeserializeOwned>(
     serde_json::from_slice(&bytes).map_err(CursorCodecError::Deserialize)
 }
 
-#[cfg(test)]
-mod tests {
-    use async_trait::async_trait;
-    use serde::{Deserialize, Serialize};
+/// Seal a batch of typed sort keys into protected [`Cursor<K>`] tokens bound
+/// to `K::PURPOSE` and `scope_fingerprint`.
+pub async fn encode_cursors<K: CursorPolicy>(
+    protector: &dyn DataProtector,
+    scope_fingerprint: &str,
+    keys: &[&K::Key],
+) -> Result<Vec<Cursor<K>>, AppError> {
+    let envelopes = keys
+        .iter()
+        .map(|key| CursorEnvelope {
+            v: CURSOR_VERSION,
+            scope: scope_fingerprint.to_owned(),
+            key: *key,
+        })
+        .collect::<Vec<_>>();
+    let tokens = protect_json_cursors(protector, K::PURPOSE, &envelopes)
+        .await
+        .map_err(AppError::internal)?;
+    Ok(tokens.into_iter().map(Cursor::from_token).collect())
+}
 
-    use super::*;
-
-    struct PrefixProtector;
-
-    #[async_trait]
-    impl DataProtector for PrefixProtector {
-        async fn protect(
-            &self,
-            purpose: &str,
-            plaintext: &[u8],
-        ) -> Result<String, DataProtectionError> {
-            let body = std::str::from_utf8(plaintext).unwrap();
-            Ok(format!("{purpose}:{body}"))
-        }
-
-        async fn unprotect(
-            &self,
-            purpose: &str,
-            token: &str,
-        ) -> Result<Vec<u8>, DataProtectionError> {
-            let prefix = format!("{purpose}:");
-            let rest = token
-                .strip_prefix(&prefix)
-                .ok_or(DataProtectionError::InvalidProtectedPayload)?;
-            Ok(rest.as_bytes().to_vec())
-        }
+/// Decrypt, verify, and unpack a protected [`Cursor`] token for kind `K`.
+pub async fn decode_cursor<K: CursorPolicy>(
+    protector: &dyn DataProtector,
+    scope_fingerprint: &str,
+    token: &str,
+) -> Result<K::Key, AppError> {
+    let envelope: CursorEnvelope<K::Key> = unprotect_json_cursor(protector, K::PURPOSE, token)
+        .await
+        .map_err(|error| map_decode_error(K::ERRORS, error))?;
+    if envelope.v != CURSOR_VERSION
+        || envelope.scope != scope_fingerprint
+        || !K::validate_key(&envelope.key)
+    {
+        return Err(invalid_cursor_error(K::ERRORS));
     }
-
-    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-    struct SampleCursor {
-        filter: String,
-        id: i64,
-    }
-
-    #[test]
-    fn cursor_fingerprint_is_deterministic_and_sensitive_to_changes() {
-        let a = cursor_fingerprint(&("alpha", 1_u8)).unwrap();
-        let b = cursor_fingerprint(&("alpha", 1_u8)).unwrap();
-        let c = cursor_fingerprint(&("alpha", 2_u8)).unwrap();
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        assert_eq!(a.len(), 64);
-    }
-
-    #[tokio::test]
-    async fn protect_and_unprotect_json_cursors_batch_round_trips() {
-        let protector = PrefixProtector;
-        let payloads = vec![
-            SampleCursor {
-                filter: "f1".to_owned(),
-                id: 10,
-            },
-            SampleCursor {
-                filter: "f1".to_owned(),
-                id: 20,
-            },
-        ];
-
-        assert!(
-            protect_json_cursors::<SampleCursor>(&protector, "cursor:test", &[])
-                .await
-                .unwrap()
-                .is_empty()
-        );
-
-        let tokens = protect_json_cursors(&protector, "cursor:test", &payloads)
-            .await
-            .unwrap();
-        assert_eq!(tokens.len(), 2);
-
-        let first: SampleCursor = unprotect_json_cursor(&protector, "cursor:test", &tokens[0])
-            .await
-            .unwrap();
-        assert_eq!(first, payloads[0]);
-
-        let wrong_purpose =
-            unprotect_json_cursor::<SampleCursor>(&protector, "cursor:other", &tokens[1]).await;
-        assert!(matches!(wrong_purpose, Err(CursorCodecError::Unprotect(_))));
-
-        let empty = unprotect_json_cursor::<SampleCursor>(&protector, "cursor:test", "   ").await;
-        assert!(matches!(empty, Err(CursorCodecError::EmptyToken)));
-    }
+    Ok(envelope.key)
 }

@@ -169,40 +169,60 @@ pub(super) fn record_from_model(
 }
 
 pub(super) fn cursor_condition(
-    cursor: &UserSortKey,
+    cursor: &SortKey,
     comparison: CursorComparison,
     order: ManagementUserOrder,
 ) -> Condition {
     use identity_application::user::management::UserOrder;
     match (cursor, order) {
-        (UserSortKey::CreatedAt { created_at, id }, UserOrder::CreatedAtAsc) => {
-            created_at_condition(UserColumn::CreatedAt, *created_at, *id, comparison, true)
-        }
-        (UserSortKey::CreatedAt { created_at, id }, UserOrder::CreatedAtDesc) => {
-            created_at_condition(UserColumn::CreatedAt, *created_at, *id, comparison, false)
-        }
         (
-            UserSortKey::Username {
-                name_normalized,
-                id,
+            SortKey::Timestamp {
+                at,
+                tie: Tie::Id(id),
             },
-            UserOrder::UsernameAsc,
-        ) => name_condition(
-            UserColumn::NameNormalized,
-            name_normalized,
+            UserOrder::CreatedAtAsc,
+        ) => column_cursor_condition(
+            UserColumn::CreatedAt,
+            at.fixed_offset(),
             *id,
             comparison,
             true,
         ),
         (
-            UserSortKey::Username {
-                name_normalized,
-                id,
+            SortKey::Timestamp {
+                at,
+                tie: Tie::Id(id),
+            },
+            UserOrder::CreatedAtDesc,
+        ) => column_cursor_condition(
+            UserColumn::CreatedAt,
+            at.fixed_offset(),
+            *id,
+            comparison,
+            false,
+        ),
+        (
+            SortKey::Text {
+                value,
+                tie: Tie::Id(id),
+            },
+            UserOrder::UsernameAsc,
+        ) => column_cursor_condition(
+            UserColumn::NameNormalized,
+            value.clone(),
+            *id,
+            comparison,
+            true,
+        ),
+        (
+            SortKey::Text {
+                value,
+                tie: Tie::Id(id),
             },
             UserOrder::UsernameDesc,
-        ) => name_condition(
+        ) => column_cursor_condition(
             UserColumn::NameNormalized,
-            name_normalized,
+            value.clone(),
             *id,
             comparison,
             false,
@@ -211,75 +231,26 @@ pub(super) fn cursor_condition(
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CursorComparison {
-    After,
-    Before,
-}
-
-pub(super) fn created_at_condition(
+fn column_cursor_condition<V: Clone + Into<sea_orm::Value>>(
     column: user::Column,
-    created_at: chrono::DateTime<Utc>,
+    value: V,
     id: i64,
     comparison: CursorComparison,
     ascending: bool,
 ) -> Condition {
-    let value = created_at.fixed_offset();
-    match comparison {
-        CursorComparison::After if ascending => Condition::any().add(column.gt(value)).add(
+    let forward = matches!(comparison, CursorComparison::After) == ascending;
+    if forward {
+        Condition::any().add(column.gt(value.clone())).add(
             Condition::all()
                 .add(column.eq(value))
                 .add(UserColumn::Id.gt(id)),
-        ),
-        CursorComparison::After => Condition::any().add(column.lt(value)).add(
+        )
+    } else {
+        Condition::any().add(column.lt(value.clone())).add(
             Condition::all()
                 .add(column.eq(value))
                 .add(UserColumn::Id.lt(id)),
-        ),
-        CursorComparison::Before if ascending => Condition::any().add(column.lt(value)).add(
-            Condition::all()
-                .add(column.eq(value))
-                .add(UserColumn::Id.lt(id)),
-        ),
-        CursorComparison::Before => Condition::any().add(column.gt(value)).add(
-            Condition::all()
-                .add(column.eq(value))
-                .add(UserColumn::Id.gt(id)),
-        ),
-    }
-}
-
-pub(super) fn name_condition(
-    column: user::Column,
-    name_normalized: &str,
-    id: i64,
-    comparison: CursorComparison,
-    ascending: bool,
-) -> Condition {
-    let value = name_normalized.to_owned();
-    match comparison {
-        CursorComparison::After if ascending => Condition::any().add(column.gt(value.clone())).add(
-            Condition::all()
-                .add(column.eq(value))
-                .add(UserColumn::Id.gt(id)),
-        ),
-        CursorComparison::After => Condition::any().add(column.lt(value.clone())).add(
-            Condition::all()
-                .add(column.eq(value))
-                .add(UserColumn::Id.lt(id)),
-        ),
-        CursorComparison::Before if ascending => {
-            Condition::any().add(column.lt(value.clone())).add(
-                Condition::all()
-                    .add(column.eq(value))
-                    .add(UserColumn::Id.lt(id)),
-            )
-        }
-        CursorComparison::Before => Condition::any().add(column.gt(value.clone())).add(
-            Condition::all()
-                .add(column.eq(value))
-                .add(UserColumn::Id.gt(id)),
-        ),
+        )
     }
 }
 

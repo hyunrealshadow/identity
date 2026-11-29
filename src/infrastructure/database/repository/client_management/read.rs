@@ -3,15 +3,15 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use identity_application::{
-    client::{
-        ClientCredentialRecord, ClientFilter, ClientManagementRepositoryError, ClientOrder,
-        ClientPageData, ClientPageEntry, ClientPlatform, ClientProtocolSettings, ClientQuery,
-        ClientRecord,
-    },
-    rbac::cursor::{RbacPageDirection, RbacSortKey, RbacTie},
+use identity_application::client::{
+    ClientCredentialRecord, ClientFilter, ClientManagementRepositoryError, ClientOrder,
+    ClientPlatform, ClientProtocolSettings, ClientQuery, ClientRecord,
 };
-use identity_domain::{client::model::ClientOid, openid_connect::OpenIdConnectCredentialType};
+use identity_domain::{
+    client::model::ClientOid,
+    openid_connect::OpenIdConnectCredentialType,
+    pagination::{Page, PageDirection, PageItem, SortKey},
+};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
 };
@@ -35,10 +35,8 @@ use crate::database::{
     },
     repository::{
         openid_connect::mapping::{decode_client_text, to_metadata, to_platform},
-        rbac_management::support::{
-            Binds, CursorComparison, escape_like, keyset_condition, order_is_descending, page_flags,
-        },
         shared::decode_nonnullable_expiry,
+        sql_support::{Binds, escape_like, page_flags, push_keyset_window},
     },
 };
 
@@ -248,29 +246,22 @@ pub(super) async fn count<C: ConnectionTrait>(
 pub(super) async fn list<C: ConnectionTrait>(
     db: &C,
     query: ClientQuery,
-) -> Result<ClientPageData, ClientManagementRepositoryError> {
-    let ascending = !query.order.is_descending();
-    let descending = order_is_descending(query.order.is_descending(), query.direction);
+) -> Result<Page<ClientRecord>, ClientManagementRepositoryError> {
     let column = match query.order {
         ClientOrder::CreatedAtAsc | ClientOrder::CreatedAtDesc => "c.created_at",
         ClientOrder::NameAsc | ClientOrder::NameDesc => "c.name",
     };
     let mut binds = Binds::new();
     let mut conditions = filter_conditions(&query.filter, &mut binds);
-    for (key, comparison) in [
-        (&query.after, CursorComparison::After),
-        (&query.before, CursorComparison::Before),
-    ] {
-        if let Some(key) = key {
-            conditions.push(keyset_condition(
-                column, "c.id", key, comparison, ascending, &mut binds,
-            ));
-        }
-    }
-    let direction = if descending { "DESC" } else { "ASC" };
-    let limit = binds.push(
-        crate::database::repository::shared::page_fetch_limit_i64(query.limit).map_err(storage)?,
-    );
+    let (direction, limit) = push_keyset_window(
+        column,
+        "c.id",
+        &query.window,
+        query.order.is_descending(),
+        &mut conditions,
+        &mut binds,
+    )
+    .map_err(storage)?;
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -283,13 +274,13 @@ pub(super) async fn list<C: ConnectionTrait>(
         ))
         .await
         .map_err(storage)?;
-    let has_more = rows.len() > query.limit;
+    let has_more = rows.len() > query.window.limit;
     let mut ids = rows
         .iter()
-        .take(query.limit)
+        .take(query.window.limit)
         .map(|row| row.try_get::<i64>("", "id").map_err(storage))
         .collect::<Result<Vec<_>, _>>()?;
-    if query.direction == RbacPageDirection::Backward {
+    if query.window.direction == PageDirection::Backward {
         ids.reverse();
     }
     let mut models = ClientEntity::find()
@@ -306,32 +297,27 @@ pub(super) async fn list<C: ConnectionTrait>(
         .collect::<Result<Vec<_>, _>>()?;
     let keys = ordered
         .iter()
-        .map(|model| {
-            let tie = RbacTie::Id(model.id);
-            match query.order {
-                ClientOrder::CreatedAtAsc | ClientOrder::CreatedAtDesc => RbacSortKey::CreatedAt {
-                    created_at: model.created_at.with_timezone(&Utc),
-                    tie,
-                },
-                ClientOrder::NameAsc | ClientOrder::NameDesc => RbacSortKey::Text {
-                    value: model.name.clone(),
-                    tie,
-                },
+        .map(|model| match query.order {
+            ClientOrder::CreatedAtAsc | ClientOrder::CreatedAtDesc => {
+                SortKey::created_at_id(model.created_at.with_timezone(&Utc), model.id)
+            }
+            ClientOrder::NameAsc | ClientOrder::NameDesc => {
+                SortKey::text_id(model.name.clone(), model.id)
             }
         })
         .collect::<Vec<_>>();
     let records = load_records(db, ordered).await?;
     let (has_previous_page, has_next_page) = page_flags(
-        query.direction,
+        query.window.direction,
         has_more,
-        query.after.is_some(),
-        query.before.is_some(),
+        query.window.after.is_some(),
+        query.window.before.is_some(),
     );
-    Ok(ClientPageData {
+    Ok(Page {
         items: records
             .into_iter()
             .zip(keys)
-            .map(|(record, sort_key)| ClientPageEntry { sort_key, record })
+            .map(|(item, cursor)| PageItem { cursor, item })
             .collect(),
         has_previous_page,
         has_next_page,

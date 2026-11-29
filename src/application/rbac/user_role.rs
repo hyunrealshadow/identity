@@ -10,6 +10,8 @@ use identity_domain::{
 };
 use uuid::Uuid;
 
+use crate::pagination::{Cursor, Page, PageInput, PageItem, VersionedPage, cursor_kind};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectivePermissionSourceRecord {
     pub user_role_oid: UserRoleOid,
@@ -115,25 +117,13 @@ pub struct EffectivePermissionPageRequest {
     /// `None` lists permissions from every source.
     pub source: Option<AuthorizationSource>,
     pub order: EffectivePermissionOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct EffectivePermissionPageItem {
-    pub record: EffectivePermissionRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct EffectivePermissionPage {
-    pub items: Vec<EffectivePermissionPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-    pub user_version: Uuid,
-}
+pub type EffectivePermissionPageItem =
+    PageItem<EffectivePermissionRecord, Cursor<cursor_kind::EffectivePermission>>;
+pub type EffectivePermissionPage =
+    VersionedPage<Page<EffectivePermissionRecord, Cursor<cursor_kind::EffectivePermission>>, Uuid>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserRoleRecord {
@@ -188,10 +178,7 @@ pub struct UserRolePageRequest {
     pub source: Option<AuthorizationSource>,
     pub enabled: Option<bool>,
     pub order: UserRoleOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,41 +186,15 @@ pub struct RoleUserPageRequest {
     pub role_oid: RoleOid,
     pub enabled: Option<bool>,
     pub order: UserRoleOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct UserRolePageItem {
-    pub record: UserRoleRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct UserRoleGrantPageItem {
-    pub grant: UserRoleGrant,
-    pub cursor: String,
-}
-
-/// One page of a single user's roles and the user's current version.
-#[derive(Debug, Clone)]
-pub struct UserRoleGrantPage {
-    pub items: Vec<UserRoleGrantPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-    pub user_version: Uuid,
-}
-
-#[derive(Debug, Clone)]
-pub struct UserRolePage {
-    pub items: Vec<UserRolePageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-    /// Always `None` for `list_role_users`, which can span several users.
-    pub user_version: Option<Uuid>,
-}
+pub type UserRolePageItem = PageItem<UserRoleRecord, Cursor<cursor_kind::UserRole>>;
+pub type UserRoleGrantPageItem = PageItem<UserRoleGrant, Cursor<cursor_kind::UserRoleGrant>>;
+pub type UserRoleGrantPage =
+    VersionedPage<Page<UserRoleGrant, Cursor<cursor_kind::UserRoleGrant>>, Uuid>;
+pub type UserRolePage =
+    VersionedPage<Page<UserRoleRecord, Cursor<cursor_kind::UserRole>>, Option<Uuid>>;
 
 #[derive(Debug, Clone)]
 pub struct AssignUserRolesCommand {
@@ -304,24 +265,11 @@ pub struct AccountRolePageRequest {
     pub user_oid: UserOid,
     pub source: Option<AuthorizationSource>,
     pub order: UserRoleOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct AccountRolePageItem {
-    pub grant: AccountRoleGrant,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct AccountRolePage {
-    pub items: Vec<AccountRolePageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type AccountRolePageItem = PageItem<AccountRoleGrant, Cursor<cursor_kind::AccountRole>>;
+pub type AccountRolePage = Page<AccountRoleGrant, Cursor<cursor_kind::AccountRole>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountPermissionRecord {
@@ -346,24 +294,13 @@ pub struct AccountPermissionPageRequest {
     pub resource_oid: Option<ResourceOid>,
     pub source: Option<AuthorizationSource>,
     pub order: EffectivePermissionOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct AccountPermissionPageItem {
-    pub record: AccountPermissionRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct AccountPermissionPage {
-    pub items: Vec<AccountPermissionPageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type AccountPermissionPageItem =
+    PageItem<AccountPermissionRecord, Cursor<cursor_kind::AccountPermission>>;
+pub type AccountPermissionPage =
+    Page<AccountPermissionRecord, Cursor<cursor_kind::AccountPermission>>;
 
 #[cfg(test)]
 mod tests {
@@ -372,7 +309,7 @@ mod tests {
     use super::{RoleUserPageRequest, UserRoleOrder, UserRolePageRequest};
     use crate::{
         domain::{rbac::RoleOid, user::UserOid},
-        rbac::cursor::{CURSOR_KIND_USER_ROLE, filter_fingerprint},
+        pagination::{PageInput, json_filter_fingerprint},
     };
 
     fn user_request(user_oid: UserOid, enabled: Option<bool>) -> UserRolePageRequest {
@@ -381,10 +318,10 @@ mod tests {
             source: None,
             enabled,
             order: UserRoleOrder::CreatedAtDesc,
-            first: Some(20),
-            after: None,
-            last: None,
-            before: None,
+            page: PageInput {
+                first: Some(20),
+                ..Default::default()
+            },
         }
     }
 
@@ -393,10 +330,10 @@ mod tests {
             role_oid,
             enabled,
             order: UserRoleOrder::CreatedAtDesc,
-            first: Some(20),
-            after: None,
-            last: None,
-            before: None,
+            page: PageInput {
+                first: Some(20),
+                ..Default::default()
+            },
         }
     }
 
@@ -408,21 +345,20 @@ mod tests {
         let role_page = role_request(role_oid, None);
         let order = UserRoleOrder::CreatedAtDesc;
 
-        let user_fingerprint = filter_fingerprint(
-            CURSOR_KIND_USER_ROLE,
+        let user_fingerprint = json_filter_fingerprint(&(
             order.as_u8(),
-            &(Some(user_page.user_oid), None::<RoleOid>, user_page.enabled),
-        );
-        let role_fingerprint = filter_fingerprint(
-            CURSOR_KIND_USER_ROLE,
+            Some(user_page.user_oid),
+            None::<RoleOid>,
+            user_page.enabled,
+        ));
+        let role_fingerprint = json_filter_fingerprint(&(
             order.as_u8(),
-            &(None::<UserOid>, Some(role_page.role_oid), role_page.enabled),
-        );
-        let user_disabled_fingerprint = filter_fingerprint(
-            CURSOR_KIND_USER_ROLE,
-            order.as_u8(),
-            &(Some(user_oid), None::<RoleOid>, Some(false)),
-        );
+            None::<UserOid>,
+            Some(role_page.role_oid),
+            role_page.enabled,
+        ));
+        let user_disabled_fingerprint =
+            json_filter_fingerprint(&(order.as_u8(), Some(user_oid), None::<RoleOid>, Some(false)));
 
         assert_ne!(user_fingerprint, role_fingerprint);
         assert_ne!(user_fingerprint, user_disabled_fingerprint);

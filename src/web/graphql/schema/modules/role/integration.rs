@@ -10,10 +10,10 @@ use identity_application::{
         UserRoleMutationResult, UserRolePage, UserRolePageRequest,
     },
 };
-use identity_domain::rbac::RoleOid;
+use identity_domain::{pagination::PageInput, rbac::RoleOid};
 
 use super::super::resource::support::request_authority;
-use crate::graphql::schema::{RequestContext, connection::PageArgs};
+use crate::graphql::schema::RequestContext;
 
 pub(crate) async fn find_role(
     request: &RequestContext,
@@ -31,7 +31,7 @@ pub(crate) async fn list_roles(
     request: &RequestContext,
     filter: RoleFilter,
     order: ApplicationOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<RolePage, AppError> {
     request
         .state
@@ -40,10 +40,7 @@ pub(crate) async fn list_roles(
         .list_roles(RolePageRequest {
             filter,
             order,
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         })
         .await
 }

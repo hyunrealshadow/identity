@@ -11,10 +11,10 @@ use identity_application::{
         UpdateGroupCommand,
     },
 };
-use identity_domain::rbac::GroupOid;
+use identity_domain::{pagination::PageInput, rbac::GroupOid};
 
 use super::super::resource::support::request_authority;
-use crate::graphql::schema::{RequestContext, connection::PageArgs};
+use crate::graphql::schema::RequestContext;
 
 pub(crate) async fn find_group(
     request: &RequestContext,
@@ -44,7 +44,7 @@ pub(crate) async fn list_groups(
     request: &RequestContext,
     filter: GroupFilter,
     order: ApplicationGroupOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<GroupPage, AppError> {
     request
         .state
@@ -53,10 +53,7 @@ pub(crate) async fn list_groups(
         .list_groups(GroupPageRequest {
             filter,
             order,
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         })
         .await
 }

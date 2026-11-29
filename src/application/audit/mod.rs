@@ -1,7 +1,6 @@
-//! Application service and cursor codecs for querying security audit logs.
+//! Application service for querying security audit logs.
 
 pub mod context;
-pub mod cursor;
 pub mod service;
 
 pub use context::{

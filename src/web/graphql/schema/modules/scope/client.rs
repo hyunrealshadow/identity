@@ -1,13 +1,14 @@
 use crate::graphql::schema::access::access;
-use async_graphql::{
-    Context, ID, InputObject, Object, Result,
-    connection::{CursorType, PageInfo},
-};
+use async_graphql::{Context, ID, InputObject, Object, Result, connection::CursorType};
 use identity_application::{
     authorization::ManagementTarget,
     rbac::{ClientScopeAssignment, ScopeOid, SetClientScopesCommand},
 };
-use identity_domain::{authorization::ManagementScope, client::model::ClientOid};
+use identity_domain::{
+    authorization::ManagementScope,
+    client::model::ClientOid,
+    pagination::{PageInput, cursor_kind},
+};
 use uuid::Uuid;
 
 use super::{
@@ -21,7 +22,7 @@ use super::{
 use crate::graphql::schema::{
     RequestContext,
     authorization::request_context,
-    connection::{self, OpaqueCursor, PageArgs},
+    connection::{self, OpaqueCursor, define_connection},
     error::app_error,
     management_guard::ManagementGuard,
 };
@@ -32,7 +33,7 @@ pub(crate) async fn load_client_scopes(
     request: &RequestContext,
     client_oid: ClientOid,
     order: ScopeOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<ClientScopeConnection> {
     let page = integration::list_client_scopes(request, client_oid, order.into(), page)
         .await
@@ -47,63 +48,24 @@ pub(crate) async fn load_client_scopes(
             .map_err(|error| app_error(ctx, error))
     })
     .await?;
-    Ok(ClientScopeConnection {
-        edges: page
-            .items
-            .into_iter()
-            .map(|item| ClientScopeEdge {
-                cursor: OpaqueCursor::from_backend(item.cursor),
+    Ok(ClientScopeConnection::from_page_edges(
+        page,
+        additional.total_count,
+        |cursor, item| {
+            Some(ClientScopeEdge {
+                cursor,
                 client_granted: item.client_granted,
-                node: ScopeNode::new(item.record),
+                node: ScopeNode::new(item.scope),
             })
-            .collect(),
-        has_previous_page: page.has_previous_page,
-        has_next_page: page.has_next_page,
-        total_count: additional.total_count,
-    })
+        },
+    ))
 }
 
-/// Scopes assigned to one client. Charged like `ScopeConnection`.
-pub(crate) struct ClientScopeConnection {
-    edges: Vec<ClientScopeEdge>,
-    has_previous_page: bool,
-    has_next_page: bool,
-    total_count: u64,
-}
-
-#[Object]
-impl ClientScopeConnection {
-    /// Information to aid in pagination.
-    #[graphql(complexity = 0)]
-    async fn page_info(&self) -> PageInfo {
-        PageInfo {
-            has_previous_page: self.has_previous_page,
-            has_next_page: self.has_next_page,
-            start_cursor: self.edges.first().map(|edge| edge.cursor.encode_cursor()),
-            end_cursor: self.edges.last().map(|edge| edge.cursor.encode_cursor()),
-        }
-    }
-
-    /// A list of edges.
-    #[graphql(complexity = "child_complexity")]
-    async fn edges(&self) -> &[ClientScopeEdge] {
-        &self.edges
-    }
-
-    /// A list of nodes.
-    #[graphql(complexity = "child_complexity")]
-    async fn nodes(&self) -> Vec<&ScopeNode> {
-        self.edges.iter().map(|edge| &edge.node).collect()
-    }
-
-    #[graphql(complexity = 0)]
-    async fn total_count(&self) -> u64 {
-        self.total_count
-    }
-}
+// Scopes assigned to one client. Charged like `ScopeConnection`.
+define_connection!(flat documented pub(crate) struct ClientScopeConnection, ClientScopeEdge, ScopeNode);
 
 pub(crate) struct ClientScopeEdge {
-    cursor: OpaqueCursor,
+    cursor: OpaqueCursor<cursor_kind::ClientScope>,
     client_granted: bool,
     node: ScopeNode,
 }

@@ -12,14 +12,14 @@ mod support;
 
 use async_trait::async_trait;
 use identity_application::rbac::{
-    AccountGroupPageEntry, AccountGroupQuery, AddGroupMemberTransaction, CreateGroupTransaction,
+    AccountGroupQuery, AccountGroupRecord, AddGroupMemberTransaction, CreateGroupTransaction,
     DeleteGroupResult, DeleteGroupTransaction, GroupFilter, GroupManagementRepository,
-    GroupManagementRepositoryError, GroupMembershipMutationResult, GroupMembershipPageEntry,
-    GroupMembershipQuery, GroupPageData, GroupPageEntry, GroupQuery, GroupRecord,
-    GroupRoleMutationResult, GroupRolePageEntry, GroupRoleQuery, GroupStateTransaction,
-    RemoveGroupMemberTransaction, SetGroupRolesTransaction, UpdateGroupTransaction,
+    GroupManagementRepositoryError, GroupMembershipMutationResult, GroupMembershipQuery,
+    GroupMembershipRecord, GroupQuery, GroupRecord, GroupRoleMutationResult, GroupRoleQuery,
+    GroupRoleRecord, GroupStateTransaction, RemoveGroupMemberTransaction, SetGroupRolesTransaction,
+    UpdateGroupTransaction,
 };
-use identity_domain::{rbac::GroupOid, user::UserOid};
+use identity_domain::{pagination::Page, rbac::GroupOid, user::UserOid};
 use sea_orm::DatabaseConnection;
 
 pub struct GroupManagementRepositoryImpl {
@@ -45,7 +45,7 @@ impl GroupManagementRepository for GroupManagementRepositoryImpl {
     async fn list_groups(
         &self,
         query: GroupQuery,
-    ) -> Result<GroupPageData<GroupPageEntry>, GroupManagementRepositoryError> {
+    ) -> Result<Page<GroupRecord>, GroupManagementRepositoryError> {
         self.group_list(query).await
     }
 
@@ -73,21 +73,21 @@ impl GroupManagementRepository for GroupManagementRepositoryImpl {
     async fn list_account_groups(
         &self,
         query: AccountGroupQuery,
-    ) -> Result<GroupPageData<AccountGroupPageEntry>, GroupManagementRepositoryError> {
+    ) -> Result<Page<AccountGroupRecord>, GroupManagementRepositoryError> {
         self.account_group_list(query).await
     }
 
     async fn list_group_memberships(
         &self,
         query: GroupMembershipQuery,
-    ) -> Result<GroupPageData<GroupMembershipPageEntry>, GroupManagementRepositoryError> {
+    ) -> Result<Page<GroupMembershipRecord>, GroupManagementRepositoryError> {
         self.membership_list(query).await
     }
 
     async fn list_group_roles(
         &self,
         query: GroupRoleQuery,
-    ) -> Result<GroupPageData<GroupRolePageEntry>, GroupManagementRepositoryError> {
+    ) -> Result<Page<GroupRoleRecord>, GroupManagementRepositoryError> {
         self.role_list(query).await
     }
 

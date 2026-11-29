@@ -4,7 +4,6 @@
 //! `identity_application::user::management::{...}` without depending on the
 //! internal file layout.
 
-mod cursor;
 pub mod model;
 pub mod repository;
 pub mod service;
@@ -18,9 +17,8 @@ pub use model::{
 pub use repository::{
     CreateUserTransaction, RevokeUserSessionsTransaction, SendUserInvitationTransaction,
     UpdateUserTransaction, UserIdentifierValue, UserInvitationOutcome,
-    UserManagementMutationOutcome, UserManagementPageData, UserManagementPageEntry,
-    UserManagementQuery, UserManagementRepository, UserManagementRepositoryError,
-    UserPageDirection, UserSortKey, UserStateTransaction,
+    UserManagementMutationOutcome, UserManagementPageData, UserManagementQuery,
+    UserManagementRepository, UserManagementRepositoryError, UserStateTransaction,
 };
 pub use service::{
     DEFAULT_PAGE_SIZE, MAX_CLIENT_MUTATION_ID_LENGTH, MAX_EMAIL_FILTER_LENGTH, MAX_PAGE_SIZE,

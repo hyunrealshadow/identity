@@ -6,7 +6,7 @@ use super::{
     model::{AuditEvent, AuditEventOid, AuditEventOrder, AuditEventSortKey},
     query::AuditQueryExpr,
 };
-use crate::pagination::PageDirection;
+use crate::pagination::{Page, PageDirection, PageItem};
 
 /// Cursor traversal direction for Relay pagination.
 pub type AuditEventPageDirection = PageDirection;
@@ -22,19 +22,10 @@ pub struct AuditEventQuery {
 }
 
 /// Internal repository page item bundling a domain audit event with its keyset sort key.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AuditEventRecord {
-    pub event: AuditEvent,
-    pub sort_key: AuditEventSortKey,
-}
+pub type AuditEventRecord = PageItem<AuditEvent, AuditEventSortKey>;
 
 /// Repository page result preserving bidirectional cursor edge flags.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AuditEventPage {
-    pub items: Vec<AuditEventRecord>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type AuditEventPage = Page<AuditEvent, AuditEventSortKey>;
 
 /// Infrastructure-agnostic errors for reading security audit events.
 #[derive(Debug, thiserror::Error)]

@@ -6,6 +6,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::model::{ScopeDescription, ScopeOid};
+use crate::pagination::{Cursor, Page, PageInput, PageItem, cursor_kind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopeRecord {
@@ -85,24 +86,11 @@ impl ScopeOrder {
 pub struct ScopePageRequest {
     pub filter: ScopeFilter,
     pub order: ScopeOrder,
-    pub first: Option<u32>,
-    pub after: Option<String>,
-    pub last: Option<u32>,
-    pub before: Option<String>,
+    pub page: PageInput,
 }
 
-#[derive(Debug, Clone)]
-pub struct ScopePageItem {
-    pub record: ScopeRecord,
-    pub cursor: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ScopePage {
-    pub items: Vec<ScopePageItem>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type ScopePageItem = PageItem<ScopeRecord, Cursor<cursor_kind::Scope>>;
+pub type ScopePage = Page<ScopeRecord, Cursor<cursor_kind::Scope>>;
 
 #[derive(Debug, Clone)]
 pub struct CreateScopeCommand {

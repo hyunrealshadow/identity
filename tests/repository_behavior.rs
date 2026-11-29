@@ -8,7 +8,7 @@ use common::isolated;
 
 use chrono::{Duration, Utc};
 use identity_application::{
-    rbac::{RbacManagementRepository, RoleFilter, RoleOrder, RoleQuery, cursor::RbacPageDirection},
+    rbac::{RbacManagementRepository, RoleFilter, RoleOrder, RoleQuery},
     setting::{AppSettings, DynamicRegistrationSettings, OpenIdConnectSettings, SettingChanges},
 };
 use identity_domain::{
@@ -21,6 +21,7 @@ use identity_domain::{
         DeviceConsumeOutcome, DeviceRequestStatus, PreparedAuthorizationRecord,
     },
     openid_connect::{OpenIdConnectCredentialRepository, OpenIdConnectCredentialType},
+    pagination::{PageDirection, PageWindow},
     user::{
         MfaMethod,
         repository::{UserIdentifierUpdate, UserProfilePatch},
@@ -233,13 +234,16 @@ async fn postgres_role_membership_filters_before_pagination() {
             if matching { sql(&db, &format!("INSERT INTO role_permission(oid,role_id,scope_id) VALUES('{}',{id},1)",Uuid::new_v4())).await; }
         }
         let repo = RbacManagementRepositoryImpl::new(db);
-        let query = |after| RoleQuery { filter: RoleFilter { scope_oid:Some(scope.into()),..Default::default() }, order:RoleOrder::NameAsc,
-            direction:RbacPageDirection::Forward,after,before:None,limit:1 };
+        let query = |after| RoleQuery {
+            filter: RoleFilter { scope_oid: Some(scope.into()), ..Default::default() },
+            order: RoleOrder::NameAsc,
+            window: PageWindow { direction: PageDirection::Forward, after, before: None, limit: 1 },
+        };
         let first = repo.list_roles(query(None)).await.unwrap();
-        assert_eq!(first.items.iter().map(|r|r.record.name.as_str()).collect::<Vec<_>>(), ["B match"]);
+        assert_eq!(first.items.iter().map(|r| r.item.name.as_str()).collect::<Vec<_>>(), ["B match"]);
         assert!(first.has_next_page);
-        let next = repo.list_roles(query(Some(first.items[0].sort_key.clone()))).await.unwrap();
-        assert_eq!(next.items.iter().map(|r|r.record.name.as_str()).collect::<Vec<_>>(), ["D match"]);
+        let next = repo.list_roles(query(Some(first.items[0].cursor.clone()))).await.unwrap();
+        assert_eq!(next.items.iter().map(|r| r.item.name.as_str()).collect::<Vec<_>>(), ["D match"]);
         assert!(!next.has_next_page);
     }).await;
 }
@@ -259,13 +263,13 @@ async fn postgres_session_lifecycle_and_tied_cursor_round_trip() {
         }
         let repo=SessionRepositoryImpl::new(db.clone());
         let first=repo.list_active_page_by_user_oid(owner,None,None,2,SessionPageDirection::Forward).await.unwrap();
-        assert_eq!(first.items.iter().map(|v|Uuid::from(v.session.oid)).collect::<Vec<_>>(), [oids[2],oids[1]]);
+        assert_eq!(first.items.iter().map(|v|Uuid::from(v.item.oid)).collect::<Vec<_>>(), [oids[2],oids[1]]);
         assert!(first.has_next_page);assert!(!first.has_previous_page);
-        let next=repo.list_active_page_by_user_oid(owner,Some(first.items[1].sort_key),None,2,SessionPageDirection::Forward).await.unwrap();
-        assert_eq!(next.items.iter().map(|v|Uuid::from(v.session.oid)).collect::<Vec<_>>(), [oids[0]]);
+        let next=repo.list_active_page_by_user_oid(owner,Some(first.items[1].cursor),None,2,SessionPageDirection::Forward).await.unwrap();
+        assert_eq!(next.items.iter().map(|v|Uuid::from(v.item.oid)).collect::<Vec<_>>(), [oids[0]]);
         assert!(!next.has_next_page);assert!(next.has_previous_page);
-        let back=repo.list_active_page_by_user_oid(owner,None,Some(next.items[0].sort_key),2,SessionPageDirection::Backward).await.unwrap();
-        assert_eq!(back.items.iter().map(|v|v.session.oid).collect::<Vec<_>>(),first.items.iter().map(|v|v.session.oid).collect::<Vec<_>>());
+        let back=repo.list_active_page_by_user_oid(owner,None,Some(next.items[0].cursor),2,SessionPageDirection::Backward).await.unwrap();
+        assert_eq!(back.items.iter().map(|v|v.item.oid).collect::<Vec<_>>(),first.items.iter().map(|v|v.item.oid).collect::<Vec<_>>());
         assert!(!back.has_previous_page);assert!(back.has_next_page);
         for (oid, expected) in oids[..6].iter().zip([true,true,true,false,false,false]) {
             assert_eq!(repo.touch_active_by_oid(SessionOid(*oid)).await.unwrap(),expected);
@@ -386,9 +390,33 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
         let rbac = RbacManagementRepositoryImpl::new(db.clone());
         let role_filter = RoleFilter { scope_oid: Some(read.into()), ..Default::default() };
         assert_eq!(rbac.count_roles(role_filter.clone()).await.unwrap(), 2);
-        let first = rbac.list_roles(RoleQuery { filter:role_filter.clone(),order:RoleOrder::NameAsc,direction:RbacPageDirection::Forward,after:None,before:None,limit:1 }).await.unwrap();
+        let first = rbac
+            .list_roles(RoleQuery {
+                filter: role_filter.clone(),
+                order: RoleOrder::NameAsc,
+                window: PageWindow {
+                    direction: PageDirection::Forward,
+                    after: None,
+                    before: None,
+                    limit: 1,
+                },
+            })
+            .await
+            .unwrap();
         assert_eq!(first.items.len(), 1);
-        let next = rbac.list_roles(RoleQuery { filter:role_filter.clone(),order:RoleOrder::NameAsc,direction:RbacPageDirection::Forward,after:Some(first.items[0].sort_key.clone()),before:None,limit:1 }).await.unwrap();
+        let next = rbac
+            .list_roles(RoleQuery {
+                filter: role_filter.clone(),
+                order: RoleOrder::NameAsc,
+                window: PageWindow {
+                    direction: PageDirection::Forward,
+                    after: Some(first.items[0].cursor.clone()),
+                    before: None,
+                    limit: 1,
+                },
+            })
+            .await
+            .unwrap();
         assert_eq!(next.items.len(), 1);
         assert_eq!(rbac.count_roles(role_filter).await.unwrap(), 2);
         assert_eq!(rbac.count_roles(RoleFilter { enabled:Some(true),..Default::default() }).await.unwrap(), 1);
@@ -405,9 +433,9 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
             };
             let scopes = rbac.list_scopes(ScopeQuery {
                 filter: filter.clone(), order: ScopeOrder::CodeAsc,
-                direction: RbacPageDirection::Forward, after: None, before: None, limit: 100,
+                window: PageWindow { direction: PageDirection::Forward, after: None, before: None, limit: 100 },
             }).await.unwrap();
-            assert_eq!(scopes.items.iter().map(|item| item.record.code.as_str()).collect::<Vec<_>>(), expected);
+            assert_eq!(scopes.items.iter().map(|item| item.item.code.as_str()).collect::<Vec<_>>(), expected);
             assert_eq!(rbac.count_scopes(filter).await.unwrap(), expected.len() as u64);
         }
 

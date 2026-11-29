@@ -9,6 +9,7 @@ use std::error::Error as StdError;
 
 use crate::{
     authorization::ManagementAuthorizationError,
+    pagination::{Page, PageWindow},
     user::{
         Password,
         invitation::{InvitationIssue, UserInvitationStatus},
@@ -31,39 +32,16 @@ pub struct UserIdentifierValue {
     pub normalized: String,
 }
 
-/// One keyset sort key. The variant matches the requested [`UserOrder`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UserSortKey {
-    CreatedAt { created_at: DateTime<Utc>, id: i64 },
-    Username { name_normalized: String, id: i64 },
-}
-
-pub type UserPageDirection = crate::pagination::PageDirection;
-
 /// Normalized query consumed by the repository. Filters are already trimmed,
 /// lower-cased and length-checked.
 #[derive(Debug, Clone)]
 pub struct UserManagementQuery {
     pub filter: UserFilter,
     pub order: UserOrder,
-    pub direction: UserPageDirection,
-    pub after: Option<UserSortKey>,
-    pub before: Option<UserSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
-#[derive(Debug, Clone)]
-pub struct UserManagementPageEntry {
-    pub sort_key: UserSortKey,
-    pub record: UserManagementRecord,
-}
-
-#[derive(Debug, Clone)]
-pub struct UserManagementPageData {
-    pub items: Vec<UserManagementPageEntry>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
+pub type UserManagementPageData = Page<UserManagementRecord>;
 
 /// Fully prepared create. The application service has already normalized
 /// identifiers, validated the password and produced the stored hash. Exactly

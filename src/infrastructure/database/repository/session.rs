@@ -12,6 +12,7 @@ use identity_domain::{
         },
     },
     client_authorization::ClientAuthorizationType,
+    pagination::CursorComparison,
 };
 use sea_orm::TransactionTrait;
 use sea_orm::{
@@ -153,11 +154,11 @@ impl SessionRepositoryImpl {
             .filter_map(|(session, user)| user.map(|user| (session, user)))
             .map(|(session, user)| {
                 Ok(SessionPageItem {
-                    sort_key: SessionSortKey {
+                    cursor: SessionSortKey {
                         last_active_at: session.last_active_at.with_timezone(&Utc),
                         id: session.id,
                     },
-                    session: session_to_domain(session, user.oid)?,
+                    item: session_to_domain(session, user.oid)?,
                 })
             })
             .collect::<Result<Vec<_>, SessionRepositoryError>>()?;
@@ -202,12 +203,6 @@ fn build_session_page(
         has_previous_page,
         has_next_page,
     }
-}
-
-#[derive(Clone, Copy)]
-enum CursorComparison {
-    After,
-    Before,
 }
 
 fn session_cursor_condition(cursor: SessionSortKey, comparison: CursorComparison) -> Condition {
@@ -794,7 +789,7 @@ mod tests {
         assert_eq!(
             page.items
                 .iter()
-                .map(|item| Uuid::from(item.session.oid))
+                .map(|item| Uuid::from(item.item.oid))
                 .collect::<Vec<_>>(),
             vec![second_oid, first_oid]
         );
@@ -845,13 +840,13 @@ mod tests {
     }
 
     fn page_item(id: i64, oid: Uuid) -> SessionPageItem {
-        let session = domain_session(oid);
+        let item = domain_session(oid);
         SessionPageItem {
-            sort_key: SessionSortKey {
-                last_active_at: session.last_active_at.unwrap(),
+            cursor: SessionSortKey {
+                last_active_at: item.last_active_at.unwrap(),
                 id,
             },
-            session,
+            item,
         }
     }
 }

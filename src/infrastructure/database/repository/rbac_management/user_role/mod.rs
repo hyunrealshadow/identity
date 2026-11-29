@@ -5,15 +5,13 @@ use identity_domain::audit::{AuditField, AuditRef, AuditTargetKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 use identity_application::rbac::{
-    AccountPermissionPageEntry, AccountPermissionQuery, AccountPermissionRecord, AccountRoleGrant,
-    AccountRolePageEntry, AccountRoleQuery, AssignUserRolesTransaction, AuthorizationSource,
-    EffectiveGroupPermissionSourceRecord, EffectivePermissionPageData,
-    EffectivePermissionPageEntry, EffectivePermissionQuery, EffectivePermissionRecord,
+    AccountPermissionQuery, AccountPermissionRecord, AccountRoleGrant, AccountRoleQuery,
+    AssignUserRolesTransaction, AuthorizationSource, EffectiveGroupPermissionSourceRecord,
+    EffectivePermissionPageData, EffectivePermissionQuery, EffectivePermissionRecord,
     EffectivePermissionSourceRecord, InheritedUserRoleRecord, RbacEntityKind,
-    RbacManagementRepositoryError, RbacPageData, RevokeUserRolesTransaction, UserRoleGrant,
-    UserRoleGrantPageData, UserRoleGrantPageEntry, UserRoleGrantQuery, UserRoleMutationResult,
-    UserRolePageData, UserRolePageEntry, UserRoleQuery, UserRoleRecord,
-    cursor::{RbacPageDirection, RbacSortKey, RbacTie},
+    RbacManagementRepositoryError, RevokeUserRolesTransaction, UserRoleGrant,
+    UserRoleGrantPageData, UserRoleGrantQuery, UserRoleMutationResult, UserRolePageData,
+    UserRoleQuery, UserRoleRecord,
 };
 use identity_domain::{
     authorization::{ActorPrincipal, ManagementScope},
@@ -37,8 +35,8 @@ use super::{
     authority::{recheck_authority, user_id_by_oid},
     delegation,
     support::{
-        Binds, CursorComparison, corrupt, keyset_condition, not_found, order_is_descending,
-        page_flags, parse_localized_metadata, storage, utc,
+        Binds, Page, PageDirection, PageItem, SortKey, VersionedPage, corrupt, finalize_rows,
+        not_found, page_flags, parse_localized_metadata, push_keyset_window, storage, utc,
     },
 };
 

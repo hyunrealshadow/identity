@@ -58,7 +58,7 @@ pub(super) fn validate_email_field(value: &str) -> Result<(String, String), AppE
     }
 }
 
-pub(super) fn normalize_filter(filter: UserFilter) -> Result<NormalizedFilter, AppError> {
+pub(super) fn normalize_filter(filter: UserFilter) -> Result<UserFilter, AppError> {
     let query = normalize_filter_text(filter.query, "query", MAX_QUERY_FILTER_LENGTH)?;
     let username = normalize_filter_text(filter.username, "username", MAX_USERNAME_FILTER_LENGTH)?;
     let email = normalize_filter_text(filter.email, "email", MAX_EMAIL_FILTER_LENGTH)?;
@@ -70,7 +70,7 @@ pub(super) fn normalize_filter(filter: UserFilter) -> Result<NormalizedFilter, A
                 .with_field("created_from"),
         );
     }
-    Ok(NormalizedFilter {
+    Ok(UserFilter {
         query,
         username,
         email,

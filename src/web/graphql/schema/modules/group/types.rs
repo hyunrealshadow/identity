@@ -1,7 +1,5 @@
 use crate::graphql::schema::access::access;
-use async_graphql::{
-    Context, Enum, ID, InputObject, Object, Result as GraphqlResult, connection::EmptyFields,
-};
+use async_graphql::{Context, Enum, ID, InputObject, Object, Result as GraphqlResult};
 use chrono::{DateTime, Utc};
 use identity_application::{
     authorization::ManagementTarget,
@@ -27,12 +25,9 @@ use super::super::{
 };
 use crate::graphql::schema::{
     authorization::request_context,
-    connection::page_args,
+    connection::{define_connection, page_args},
     management_guard::ManagementGuard,
-    modules::relation::{
-        GroupMemberConnectionName, GroupMemberEdgeName, GroupRoleConnectionName, GroupRoleEdgeName,
-        RelationConnection,
-    },
+    modules::relation::RelationFacts,
 };
 
 use super::{
@@ -50,13 +45,21 @@ pub(crate) fn group_user_global_id(oid: UserOid) -> ID {
     ID(GlobalId::<UserGlobalId>::new(oid.0).encode())
 }
 
-/// `Group.members`: user nodes with the membership facts on each edge.
-pub(crate) type GroupMemberConnection =
-    RelationConnection<UserNode, EmptyFields, GroupMemberConnectionName, GroupMemberEdgeName>;
+define_connection!(
+    /// `Group.members`: user nodes with the membership facts on each edge.
+    named pub(crate) type GroupMemberConnection (GroupMemberConnectionName, GroupMemberEdgeName) =
+        "GroupMember" => identity_domain::pagination::cursor_kind::GroupMembership,
+        UserNode,
+        edge: RelationFacts;
+);
 
-/// `Group.roles`: role nodes with the group-role facts on each edge.
-pub(crate) type GroupRoleConnection =
-    RelationConnection<RoleNode, EmptyFields, GroupRoleConnectionName, GroupRoleEdgeName>;
+define_connection!(
+    /// `Group.roles`: role nodes with the group-role facts on each edge.
+    named pub(crate) type GroupRoleConnection (GroupRoleConnectionName, GroupRoleEdgeName) =
+        "GroupRole" => identity_domain::pagination::cursor_kind::GroupRole,
+        RoleNode,
+        edge: RelationFacts;
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 pub(crate) enum GroupOrder {

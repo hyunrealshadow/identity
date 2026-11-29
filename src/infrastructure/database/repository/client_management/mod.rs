@@ -9,11 +9,11 @@ use async_trait::async_trait;
 use identity_application::client::{
     AddClientCredentialTransaction, ClientCredentialRecord, ClientCredentialResult,
     ClientCredentialRevokeResult, ClientFilter, ClientManagementRepository,
-    ClientManagementRepositoryError, ClientPageData, ClientQuery, ClientRecord, ClientSecretResult,
+    ClientManagementRepositoryError, ClientQuery, ClientRecord, ClientSecretResult,
     ClientStateTransaction, CreateClientSecretTransaction, CreateClientTransaction,
     RevokeClientCredentialTransaction, UpdateClientTransaction,
 };
-use identity_domain::client::model::ClientOid;
+use identity_domain::{client::model::ClientOid, pagination::Page};
 use sea_orm::DatabaseConnection;
 
 pub struct ClientManagementRepositoryImpl {
@@ -41,7 +41,7 @@ impl ClientManagementRepository for ClientManagementRepositoryImpl {
     async fn list_clients(
         &self,
         query: ClientQuery,
-    ) -> Result<ClientPageData, ClientManagementRepositoryError> {
+    ) -> Result<Page<ClientRecord>, ClientManagementRepositoryError> {
         read::list(&self.db, query).await
     }
 

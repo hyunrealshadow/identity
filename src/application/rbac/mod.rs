@@ -7,7 +7,6 @@
 //! instance management permissions.
 
 pub mod client;
-pub mod cursor;
 pub mod group;
 pub mod group_repository;
 pub mod model;
@@ -21,7 +20,7 @@ pub mod user_role;
 
 pub use client::{
     ClientScopeAssignment, ClientScopePage, ClientScopePageItem, ClientScopePageRequest,
-    ClientScopeSetResult, SetClientScopesCommand,
+    ClientScopeRecord, ClientScopeSetResult, SetClientScopesCommand,
 };
 pub use group::{
     AccountGroupPage, AccountGroupPageItem, AccountGroupPageRequest, AccountGroupRecord,
@@ -34,26 +33,23 @@ pub use group::{
     MAX_GROUP_ROLES, RemoveGroupMemberCommand, SetGroupRolesCommand, UpdateGroupCommand,
 };
 pub use group_repository::{
-    AccountGroupPageEntry, AccountGroupQuery, AddGroupMemberTransaction, CreateGroupTransaction,
-    DeleteGroupTransaction, GroupEntityKind, GroupManagementRepository,
-    GroupManagementRepositoryError, GroupMembershipPageEntry, GroupMembershipQuery, GroupPageData,
-    GroupPageEntry, GroupQuery, GroupRolePageEntry, GroupRoleQuery, GroupStateTransaction,
+    AccountGroupQuery, AddGroupMemberTransaction, CreateGroupTransaction, DeleteGroupTransaction,
+    GroupEntityKind, GroupManagementRepository, GroupManagementRepositoryError,
+    GroupMembershipQuery, GroupQuery, GroupRoleQuery, GroupStateTransaction,
     RemoveGroupMemberTransaction, SetGroupRolesTransaction, SharedGroupManagementRepository,
     UpdateGroupTransaction,
 };
 pub use model::{RbacManagementAuthority, ScopeDescription, ScopeOid};
 pub use repository::{
-    AccountPermissionPageEntry, AccountPermissionQuery, AccountRolePageEntry, AccountRoleQuery,
-    AssignUserRolesTransaction, ClientScopePageEntry, ClientScopeQuery, CreateResourceTransaction,
-    CreateRoleTransaction, CreateScopeTransaction, EffectivePermissionPageData,
-    EffectivePermissionPageEntry, EffectivePermissionQuery, RbacDuplicateKind, RbacEntityKind,
-    RbacManagementRepository, RbacManagementRepositoryError, RbacPageData, RbacProtectedKind,
-    ResourcePageEntry, ResourceQuery, ResourceStateTransaction, RevokeUserRolesTransaction,
-    RolePageEntry, RoleQuery, RoleStateTransaction, ScopePageEntry, ScopeQuery,
-    ScopeStateTransaction, SetClientScopesTransaction, SetRolePermissionsTransaction,
+    AccountPermissionQuery, AccountRoleQuery, AssignUserRolesTransaction, ClientScopeQuery,
+    CreateResourceTransaction, CreateRoleTransaction, CreateScopeTransaction,
+    EffectivePermissionPageData, EffectivePermissionQuery, RbacDuplicateKind, RbacEntityKind,
+    RbacManagementRepository, RbacManagementRepositoryError, RbacProtectedKind, ResourceQuery,
+    ResourceStateTransaction, RevokeUserRolesTransaction, RoleQuery, RoleStateTransaction,
+    ScopeQuery, ScopeStateTransaction, SetClientScopesTransaction, SetRolePermissionsTransaction,
     SharedRbacManagementRepository, UpdateResourceTransaction, UpdateRoleTransaction,
-    UpdateScopeTransaction, UserRoleGrantPageData, UserRoleGrantPageEntry, UserRoleGrantQuery,
-    UserRolePageData, UserRolePageEntry, UserRoleQuery,
+    UpdateScopeTransaction, UserRoleGrantPageData, UserRoleGrantQuery, UserRolePageData,
+    UserRoleQuery,
 };
 pub use resource::{
     ApiResourceRecord, CreateResourceCommand, ResourceFilter, ResourceOrder, ResourcePage,

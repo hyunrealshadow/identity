@@ -13,7 +13,7 @@ use identity_application::{
         },
         rotation::KeyRotationMaterialGenerator,
     },
-    rbac::{RbacManagementAuthority, cursor::RbacPageDirection},
+    rbac::RbacManagementAuthority,
     setting::{
         EmailDeliverySettings, EmailSecret, SettingChanges, SignInSettings, SmtpAuthentication,
         management::{
@@ -382,15 +382,21 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
                     statuses: vec![ManagedKeyStatus::Active],
                 },
                 now,
-                direction: RbacPageDirection::Forward,
-                after: None,
-                before: None,
-                limit: 10,
+                window: identity_domain::pagination::PageWindow {
+                    direction: identity_domain::pagination::PageDirection::Forward,
+                    after: None,
+                    before: None,
+                    limit: 10,
+                },
             })
             .await
             .unwrap();
         assert_eq!(
-            active.items.iter().map(|key| key.oid).collect::<Vec<_>>(),
+            active
+                .items
+                .iter()
+                .map(|entry| entry.item.oid)
+                .collect::<Vec<_>>(),
             [rotated.successor.oid]
         );
 

@@ -1,8 +1,5 @@
 use crate::graphql::schema::access::access;
-use async_graphql::{
-    Context, Guard, ID, Object, Result,
-    connection::{Connection, Edge},
-};
+use async_graphql::{Context, Guard, ID, Object, Result, connection::EmptyFields};
 use identity_application::{
     authorization::ManagementTarget,
     rbac::{
@@ -11,7 +8,11 @@ use identity_application::{
         GroupRolePageRequest,
     },
 };
-use identity_domain::{authorization::ManagementScope, rbac::GroupOid};
+use identity_domain::{
+    authorization::ManagementScope,
+    pagination::{PageInput, cursor_kind},
+    rbac::GroupOid,
+};
 
 use super::{
     integration,
@@ -24,7 +25,7 @@ use super::{
 use crate::graphql::schema::{
     RequestContext,
     authorization::request_context,
-    connection::{self, ConnectionTotal, OpaqueCursor, PageArgs, page_args},
+    connection::{PageConnectionExt, TotalConnection, page_args},
     error::app_error,
     management_guard::ManagementGuard,
     modules::{
@@ -68,7 +69,7 @@ impl GroupQuery {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> Result<Connection<OpaqueCursor, GroupNode, ConnectionTotal>> {
+    ) -> Result<TotalConnection<cursor_kind::Group, GroupNode>> {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         load_group_connection(
@@ -87,8 +88,8 @@ pub(crate) async fn load_group_connection(
     request: &RequestContext,
     filter: GroupFilter,
     order: GroupOrder,
-    page: PageArgs,
-) -> Result<Connection<OpaqueCursor, GroupNode, ConnectionTotal>> {
+    page: PageInput,
+) -> Result<TotalConnection<cursor_kind::Group, GroupNode>> {
     ensure_relationship_read_guards(ctx, &filter).await?;
     let filter = filter.into_application(ctx)?;
     let page = integration::list_groups(
@@ -99,25 +100,16 @@ pub(crate) async fn load_group_connection(
     )
     .await
     .map_err(|error| app_error(ctx, error))?;
-    let additional = connection::connection_total(ctx, async {
+    page.into_total_connection(
+        ctx,
         request
             .state
             .services()
             .group_management()
-            .count_groups(filter)
-            .await
-            .map_err(|error| app_error(ctx, error))
-    })
-    .await?;
-    let mut connection =
-        Connection::with_additional_fields(page.has_previous_page, page.has_next_page, additional);
-    connection.edges.extend(page.items.into_iter().map(|item| {
-        Edge::new(
-            OpaqueCursor::from_backend(item.cursor),
-            GroupNode::new(item.record),
-        )
-    }));
-    Ok(connection)
+            .count_groups(filter),
+        GroupNode::new,
+    )
+    .await
 }
 
 /// A group list filter that reveals membership or role-assignment relations needs
@@ -150,7 +142,7 @@ pub(crate) async fn load_group_members(
     group_oid: GroupOid,
     filter: GroupMembershipFilterInput,
     order: GroupMembershipOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<GroupMemberConnection> {
     let filter = filter.into_application(ctx)?;
     let page = integration::list_group_memberships(
@@ -159,40 +151,32 @@ pub(crate) async fn load_group_members(
         GroupMembershipPageRequest {
             filter,
             order: ApplicationMembershipOrder::from(order),
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         },
     )
     .await
     .map_err(|error| app_error(ctx, error))?;
     let users = user_integration::find_users(
         request,
-        page.items.iter().map(|item| item.record.user_oid).collect(),
+        page.items.iter().map(|edge| edge.item.user_oid).collect(),
     )
     .await
     .map_err(|error| app_error(ctx, error))?;
     let mut users = index_by(users, |user| user.oid.0);
-    let mut connection = GroupMemberConnection::new(page.has_previous_page, page.has_next_page);
-    for item in page.items {
-        if let Some(user) = users.remove(&item.record.user_oid.0) {
-            let record = item.record;
-            connection.edges.push(Edge::with_additional_fields(
-                OpaqueCursor::from_backend(item.cursor),
-                UserNode::managed(user),
-                RelationFacts {
-                    granted_by_user_oid: record.granted_by_user_oid,
-                    reason: record.reason,
-                    enabled: record.enabled,
-                    revoked_at: record.revoked_at,
-                    created_at: record.created_at,
-                    updated_at: record.updated_at,
-                },
-            ));
-        }
-    }
-    Ok(connection)
+    Ok(page.into_edge_connection(EmptyFields, |record| {
+        let user = users.remove(&record.user_oid.0)?;
+        Some((
+            UserNode::managed(user),
+            RelationFacts {
+                granted_by_user_oid: record.granted_by_user_oid,
+                reason: record.reason,
+                enabled: record.enabled,
+                revoked_at: record.revoked_at,
+                created_at: record.created_at,
+                updated_at: record.updated_at,
+            },
+        ))
+    }))
 }
 
 pub(crate) async fn load_group_roles(
@@ -201,7 +185,7 @@ pub(crate) async fn load_group_roles(
     group_oid: GroupOid,
     filter: GroupRoleFilterInput,
     order: GroupRoleOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<GroupRoleConnection> {
     let filter = filter.into_application(ctx)?;
     let page = integration::list_group_roles(
@@ -210,38 +194,30 @@ pub(crate) async fn load_group_roles(
         GroupRolePageRequest {
             filter,
             order: ApplicationRoleOrder::from(order),
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         },
     )
     .await
     .map_err(|error| app_error(ctx, error))?;
     let roles = role_integration::find_roles(
         request,
-        page.items.iter().map(|item| item.record.role_oid).collect(),
+        page.items.iter().map(|edge| edge.item.role_oid).collect(),
     )
     .await
     .map_err(|error| app_error(ctx, error))?;
     let mut roles = index_by(roles, |role| role.oid.0);
-    let mut connection = GroupRoleConnection::new(page.has_previous_page, page.has_next_page);
-    for item in page.items {
-        if let Some(role) = roles.remove(&item.record.role_oid.0) {
-            let record = item.record;
-            connection.edges.push(Edge::with_additional_fields(
-                OpaqueCursor::from_backend(item.cursor),
-                RoleNode::new(role),
-                RelationFacts {
-                    granted_by_user_oid: record.granted_by_user_oid,
-                    reason: record.reason,
-                    enabled: record.enabled,
-                    revoked_at: record.revoked_at,
-                    created_at: record.created_at,
-                    updated_at: record.updated_at,
-                },
-            ));
-        }
-    }
-    Ok(connection)
+    Ok(page.into_edge_connection(EmptyFields, |record| {
+        let role = roles.remove(&record.role_oid.0)?;
+        Some((
+            RoleNode::new(role),
+            RelationFacts {
+                granted_by_user_oid: record.granted_by_user_oid,
+                reason: record.reason,
+                enabled: record.enabled,
+                revoked_at: record.revoked_at,
+                created_at: record.created_at,
+                updated_at: record.updated_at,
+            },
+        ))
+    }))
 }

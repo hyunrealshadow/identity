@@ -9,10 +9,10 @@ use identity_application::{
         ScopeRecord, ScopeStateCommand, SetClientScopesCommand, UpdateScopeCommand,
     },
 };
-use identity_domain::client::model::ClientOid;
+use identity_domain::{client::model::ClientOid, pagination::PageInput};
 
 use super::super::resource::support::request_authority;
-use crate::graphql::schema::{RequestContext, connection::PageArgs};
+use crate::graphql::schema::RequestContext;
 
 pub(crate) async fn find_scope(
     request: &RequestContext,
@@ -30,7 +30,7 @@ pub(crate) async fn list_scopes(
     request: &RequestContext,
     filter: ScopeFilter,
     order: ApplicationScopeOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<ScopePage, AppError> {
     request
         .state
@@ -39,10 +39,7 @@ pub(crate) async fn list_scopes(
         .list_scopes(ScopePageRequest {
             filter,
             order,
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         })
         .await
 }
@@ -103,7 +100,7 @@ pub(crate) async fn list_client_scopes(
     request: &RequestContext,
     client_oid: ClientOid,
     order: ApplicationScopeOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<ClientScopePage, AppError> {
     request
         .state
@@ -112,10 +109,7 @@ pub(crate) async fn list_client_scopes(
         .list_client_scopes(ClientScopePageRequest {
             client_oid,
             order,
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         })
         .await
 }

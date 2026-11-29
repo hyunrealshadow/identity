@@ -5,10 +5,9 @@ use identity_domain::audit::{AuditChanges, AuditField};
 use std::collections::BTreeSet;
 
 use identity_application::rbac::{
-    CreateRoleTransaction, RbacEntityKind, RbacManagementRepositoryError, RbacPageData,
-    RbacProtectedKind, RoleFilter, RoleOrder, RolePageEntry, RoleQuery, RoleRecord,
-    RoleStateTransaction, SetRolePermissionsTransaction, UpdateRoleTransaction,
-    cursor::{RbacPageDirection, RbacSortKey, RbacTie},
+    CreateRoleTransaction, RbacEntityKind, RbacManagementRepositoryError, RbacProtectedKind,
+    RoleFilter, RoleOrder, RoleQuery, RoleRecord, RoleStateTransaction,
+    SetRolePermissionsTransaction, UpdateRoleTransaction,
 };
 use identity_domain::{
     authorization::ManagementScope,
@@ -24,8 +23,8 @@ use super::{
     authority::recheck_authority,
     delegation,
     support::{
-        Binds, CursorComparison, corrupt, escape_like, keyset_condition, metadata_json, not_found,
-        order_is_descending, page_flags, parse_localized_metadata, storage, utc,
+        Binds, Page, PageItem, SortKey, corrupt, escape_like, finalize_rows, metadata_json,
+        not_found, parse_localized_metadata, push_keyset_window, storage, utc,
     },
 };
 
@@ -224,40 +223,22 @@ impl RbacManagementRepositoryImpl {
     pub(crate) async fn role_list(
         &self,
         query: RoleQuery,
-    ) -> Result<RbacPageData<RolePageEntry>, RbacManagementRepositoryError> {
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
+    ) -> Result<Page<RoleRecord>, RbacManagementRepositoryError> {
         let column = match query.order {
             RoleOrder::CreatedAtAsc | RoleOrder::CreatedAtDesc => "r.created_at",
             RoleOrder::NameAsc | RoleOrder::NameDesc => "r.name",
         };
         let mut binds = Binds::new();
         let mut conditions = role_filter_conditions(&query.filter, &mut binds);
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                column,
-                "r.id",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                column,
-                "r.id",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            column,
+            "r.id",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "{ROLE_SELECT} WHERE {where_sql} \
@@ -272,39 +253,16 @@ impl RbacManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
+        finalize_rows(&query.window, rows, |row| {
             let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let record = role_from_row(&row)?;
-            let tie = RbacTie::Id(id);
-            let sort_key = match query.order {
-                RoleOrder::CreatedAtAsc | RoleOrder::CreatedAtDesc => RbacSortKey::CreatedAt {
-                    created_at: record.created_at,
-                    tie,
-                },
-                RoleOrder::NameAsc | RoleOrder::NameDesc => RbacSortKey::Text {
-                    value: record.name.clone(),
-                    tie,
-                },
+            let item = role_from_row(&row)?;
+            let cursor = match query.order {
+                RoleOrder::CreatedAtAsc | RoleOrder::CreatedAtDesc => {
+                    SortKey::created_at_id(item.created_at, id)
+                }
+                RoleOrder::NameAsc | RoleOrder::NameDesc => SortKey::text_id(item.name.clone(), id),
             };
-            items.push(RolePageEntry { sort_key, record });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
-        Ok(RbacPageData {
-            items,
-            has_previous_page,
-            has_next_page,
+            Ok(PageItem { cursor, item })
         })
     }
 

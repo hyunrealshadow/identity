@@ -1,16 +1,16 @@
-use crate::graphql::cursor::OpaqueCursor;
 use crate::graphql::schema::access::access;
-use async_graphql::{
-    Context, Object, Result,
-    connection::{Connection, Edge},
+use async_graphql::{Context, Object, Result};
+use identity_domain::{
+    auth::SessionOid,
+    openid_connect::ApiScope,
+    pagination::{MAX_PAGE_SIZE, cursor_kind},
 };
-use identity_domain::{auth::SessionOid, openid_connect::ApiScope, pagination::MAX_PAGE_SIZE};
 use uuid::Uuid;
 
 use super::types::SessionNode;
 use crate::graphql::schema::{
     authorization::{ScopeGuard, UserPrincipalGuard, request_context},
-    connection::validate_page_with_max,
+    connection::{PageConnectionExt, PagedConnection, validate_page_with_max},
     error::app_error,
 };
 
@@ -31,7 +31,7 @@ impl SessionQuery {
         before: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] first: Option<i32>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
-    ) -> Result<Connection<OpaqueCursor, SessionNode>> {
+    ) -> Result<PagedConnection<cursor_kind::Session, SessionNode>> {
         let request = request_context(ctx)?;
         let current_session_oid = request.claims.session_oid;
         let user_oid = Uuid::from(request.user_oid()?);
@@ -58,7 +58,7 @@ pub(crate) async fn session_connection(
     before: Option<String>,
     first: Option<i32>,
     last: Option<i32>,
-) -> Result<Connection<OpaqueCursor, SessionNode>> {
+) -> Result<PagedConnection<cursor_kind::Session, SessionNode>> {
     let request = request_context(ctx)?;
     let max_page_size = ctx.data_opt::<usize>().copied().unwrap_or(MAX_PAGE_SIZE);
     let validated = validate_page_with_max(
@@ -78,12 +78,5 @@ pub(crate) async fn session_connection(
         .await
         .map_err(|error| app_error(ctx, error))?;
 
-    let mut connection = Connection::new(page.has_previous_page, page.has_next_page);
-    connection.edges.extend(page.edges.into_iter().map(|edge| {
-        Edge::new(
-            OpaqueCursor::from_backend(edge.cursor),
-            SessionNode::new(edge.session, current_session_oid),
-        )
-    }));
-    Ok(connection)
+    Ok(page.into_connection(|session| SessionNode::new(session, current_session_oid)))
 }

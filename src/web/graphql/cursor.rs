@@ -1,6 +1,10 @@
-use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use std::{
+    fmt::{Debug, Display, Formatter, Result as FmtResult},
+    marker::PhantomData,
+};
 
 use async_graphql::connection::CursorType;
+use identity_domain::pagination::{Cursor, CursorKind};
 
 const MAX_PROTECTED_CURSOR_LENGTH: usize = 512;
 
@@ -17,22 +21,28 @@ pub fn validate_cursor_token(value: &str) -> Result<(), InvalidCursor> {
     Ok(())
 }
 
-/// Opaque, application-protected GraphQL connection cursor.
+/// Opaque, application-protected GraphQL connection cursor bound to a [`CursorKind`].
 ///
 /// The application service owns cryptographic protection and binds the token
 /// to its normalized filter and order; this adapter validates opaque token syntax
 /// without exposing raw contents in debug output.
 #[derive(Clone, PartialEq, Eq)]
-pub struct OpaqueCursor(String);
+pub struct OpaqueCursor<K: CursorKind>(String, PhantomData<fn() -> K>);
 
-impl OpaqueCursor {
+impl<K: CursorKind> OpaqueCursor<K> {
     #[must_use]
-    pub fn from_backend(token: String) -> Self {
-        Self(token)
+    pub fn from_cursor(cursor: Cursor<K>) -> Self {
+        Self(cursor.into_token(), PhantomData)
     }
 }
 
-impl Debug for OpaqueCursor {
+impl<K: CursorKind> From<Cursor<K>> for OpaqueCursor<K> {
+    fn from(cursor: Cursor<K>) -> Self {
+        Self::from_cursor(cursor)
+    }
+}
+
+impl<K: CursorKind> Debug for OpaqueCursor<K> {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter
             .debug_tuple("OpaqueCursor")
@@ -41,12 +51,12 @@ impl Debug for OpaqueCursor {
     }
 }
 
-impl CursorType for OpaqueCursor {
+impl<K: CursorKind> CursorType for OpaqueCursor<K> {
     type Error = InvalidCursor;
 
     fn decode_cursor(value: &str) -> Result<Self, Self::Error> {
         validate_cursor_token(value)?;
-        Ok(Self(value.to_owned()))
+        Ok(Self(value.to_owned(), PhantomData))
     }
 
     fn encode_cursor(&self) -> String {
@@ -68,16 +78,18 @@ impl std::error::Error for InvalidCursor {}
 #[cfg(test)]
 mod tests {
     use async_graphql::connection::CursorType as _;
+    use identity_domain::pagination::{Cursor, cursor_kind};
 
     use super::OpaqueCursor;
 
     #[test]
     fn opaque_cursor_preserves_backend_token_and_redacts_debug() {
         let token = "Abc-123_xyz".to_owned();
-        let cursor = OpaqueCursor::from_backend(token.clone());
+        let cursor =
+            OpaqueCursor::from_cursor(Cursor::<cursor_kind::Scope>::from_token(token.clone()));
         assert_eq!(cursor.encode_cursor(), token);
         assert_eq!(
-            OpaqueCursor::decode_cursor(&token)
+            OpaqueCursor::<cursor_kind::Scope>::decode_cursor(&token)
                 .expect("valid token")
                 .encode_cursor(),
             token
@@ -88,8 +100,8 @@ mod tests {
     #[test]
     fn opaque_cursor_rejects_invalid_token_syntax() {
         for bad in ["", "not/a/cursor", &"a".repeat(513)] {
-            assert!(OpaqueCursor::decode_cursor(bad).is_err());
+            assert!(OpaqueCursor::<cursor_kind::Scope>::decode_cursor(bad).is_err());
         }
-        assert!(OpaqueCursor::decode_cursor("valid-token_123").is_ok());
+        assert!(OpaqueCursor::<cursor_kind::Scope>::decode_cursor("valid-token_123").is_ok());
     }
 }

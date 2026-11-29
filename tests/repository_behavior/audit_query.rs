@@ -90,9 +90,10 @@ fn count(query: &str) -> AuditEventCountRequest {
 
 fn oids(result: &identity_application::audit::AuditEventPageResult) -> Vec<Uuid> {
     result
+        .page
         .items
         .iter()
-        .map(|item| item.event.oid.as_uuid())
+        .map(|item| item.item.oid.as_uuid())
         .collect()
 }
 
@@ -219,33 +220,33 @@ async fn postgres_audit_query_supports_lucene_time_zones_enums_and_frozen_cursor
         };
         let p1 = service.list_events(range.clone()).await.unwrap();
         assert_eq!(oids(&p1), vec![e1_oid, e2_oid]);
-        assert!(!p1.has_previous_page);
-        assert!(p1.has_next_page);
+        assert!(!p1.page.has_previous_page);
+        assert!(p1.page.has_next_page);
 
         let p2 = service
             .list_events(AuditEventPageRequest {
-                after: Some(p1.items[1].cursor.clone()),
+                after: Some(p1.page.items[1].cursor.clone().into()),
                 ..range.clone()
             })
             .await
             .unwrap();
         assert_eq!(oids(&p2), vec![e3_oid, e4_oid]);
-        assert!(p2.has_previous_page);
-        assert!(!p2.has_next_page);
+        assert!(p2.page.has_previous_page);
+        assert!(!p2.page.has_next_page);
         assert_eq!(p1.snapshot_at.timestamp_micros(), p2.snapshot_at.timestamp_micros());
 
         let back_to_p1 = service
             .list_events(AuditEventPageRequest {
                 first: None,
                 last: Some(2),
-                before: Some(p2.items[0].cursor.clone()),
+                before: Some(p2.page.items[0].cursor.clone().into()),
                 ..range.clone()
             })
             .await
             .unwrap();
         assert_eq!(oids(&back_to_p1), vec![e1_oid, e2_oid]);
-        assert!(!back_to_p1.has_previous_page);
-        assert!(back_to_p1.has_next_page);
+        assert!(!back_to_p1.page.has_previous_page);
+        assert!(back_to_p1.page.has_next_page);
 
         // A cursor cannot move to another query or time zone.
         for other in [
@@ -254,7 +255,7 @@ async fn postgres_audit_query_supports_lucene_time_zones_enums_and_frozen_cursor
         ] {
             let mismatch = service
                 .list_events(AuditEventPageRequest {
-                    after: Some(p1.items[1].cursor.clone()),
+                    after: Some(p1.page.items[1].cursor.clone().into()),
                     ..other
                 })
                 .await
@@ -340,7 +341,7 @@ async fn postgres_audit_writer_snapshots_labels_and_request_context_inside_the_t
         let repo = AuditQueryRepositoryImpl::new(db.clone());
         let service = AuditQueryService::new(Arc::new(repo), Arc::new(PassthroughTestProtector));
         let result = service.list_events(page(&format!("target:{role_oid}"))).await.unwrap();
-        let event = &result.items[0].event;
+        let event = &result.page.items[0].item;
         assert_eq!(event.category, AuditCategory::Management);
         assert_eq!(event.actor.label.as_deref(), Some("operator"));
         assert_eq!(event.target.as_ref().and_then(|target| target.label.as_deref()), Some("Auditors"));
@@ -413,8 +414,8 @@ async fn postgres_token_replay_names_the_presenting_client_and_the_token_owner()
             Arc::new(PassthroughTestProtector),
         );
         let result = service.list_events(page("action:token_replay")).await.unwrap();
-        assert_eq!(result.items.len(), 1);
-        let event = &result.items[0].event;
+        assert_eq!(result.page.items.len(), 1);
+        let event = &result.page.items[0].item;
         assert_eq!(event.outcome, AuditOutcome::Failure);
         assert_eq!(event.actor.kind, AuditActorKind::Client);
         assert_eq!(event.actor.label.as_deref(), Some("Replay App"));
@@ -475,8 +476,8 @@ async fn postgres_identifier_rejection_is_audited_without_keeping_the_identifier
             .list_events(page("action:sign_in AND failureReason:unknown_account"))
             .await
             .unwrap();
-        assert_eq!(result.items.len(), 1);
-        let event = &result.items[0].event;
+        assert_eq!(result.page.items.len(), 1);
+        let event = &result.page.items[0].item;
         assert_eq!(event.outcome, AuditOutcome::Failure);
         assert_eq!(event.actor.kind, AuditActorKind::Anonymous);
         assert!(event.target.is_none());

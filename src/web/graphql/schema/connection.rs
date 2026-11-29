@@ -1,14 +1,21 @@
 use std::future::Future;
 
-use async_graphql::{Context, Result, SimpleObject};
-use identity_application::error::codes::graphql;
+use async_graphql::{
+    Context, ObjectType, OutputType, Result, SimpleObject,
+    connection::{Connection, ConnectionNameType, Edge, EdgeNameType, EmptyFields},
+};
+use identity_application::error::{AppError, codes::graphql};
 use identity_domain::pagination::{
-    DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PaginationError, RawPageArgs, ValidatedPage,
-    validate_page_arguments,
+    Cursor, CursorKind, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, PageInput, PaginationError,
+    RawPageArgs, ValidatedPage, validate_page_arguments,
 };
 
 use super::error::app_error;
 pub(crate) use crate::graphql::cursor::OpaqueCursor;
+
+pub(crate) type PagedConnection<K, Node, Fields = EmptyFields> =
+    Connection<OpaqueCursor<K>, Node, Fields>;
+pub(crate) type TotalConnection<K, Node> = PagedConnection<K, Node, ConnectionTotal>;
 
 /// Full cardinality of an already-authorized collection after filtering.
 /// Page cursors and limits do not change this value.
@@ -29,14 +36,372 @@ pub(crate) async fn connection_total(
     Ok(ConnectionTotal { total_count })
 }
 
-/// Validated Relay pagination arguments forwarded from GraphQL resolvers to application services.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct PageArgs {
-    pub(crate) first: Option<u32>,
-    pub(crate) after: Option<String>,
-    pub(crate) last: Option<u32>,
-    pub(crate) before: Option<String>,
+/// Extension trait converting a typed application [`Page`] into an
+/// `async-graphql` connection, matching HotChocolate's `page.ToConnection()`
+/// ergonomics.
+pub(crate) trait PageConnectionExt<T, K: CursorKind>: Sized {
+    fn into_connection<Node: OutputType>(
+        self,
+        map: impl FnMut(T) -> Node,
+    ) -> PagedConnection<K, Node>;
+
+    fn into_connection_with<Node: OutputType, Fields: ObjectType>(
+        self,
+        fields: Fields,
+        map: impl FnMut(T) -> Node,
+    ) -> PagedConnection<K, Node, Fields>;
+
+    fn into_total_connection<Node: OutputType>(
+        self,
+        ctx: &Context<'_>,
+        count: impl Future<Output = std::result::Result<u64, AppError>> + Send,
+        map: impl FnMut(T) -> Node + Send,
+    ) -> impl Future<Output = Result<TotalConnection<K, Node>>> + Send;
+
+    fn into_edge_connection<Node, Fields, EdgeFields, Name, EdgeName>(
+        self,
+        fields: Fields,
+        map: impl FnMut(T) -> Option<(Node, EdgeFields)>,
+    ) -> Connection<OpaqueCursor<K>, Node, Fields, EdgeFields, Name, EdgeName>
+    where
+        Node: OutputType,
+        Fields: ObjectType,
+        EdgeFields: ObjectType,
+        Name: ConnectionNameType,
+        EdgeName: EdgeNameType;
 }
+
+impl<T: Send, K: CursorKind> PageConnectionExt<T, K> for Page<T, Cursor<K>> {
+    fn into_connection<Node: OutputType>(
+        self,
+        map: impl FnMut(T) -> Node,
+    ) -> PagedConnection<K, Node> {
+        self.into_connection_with(EmptyFields, map)
+    }
+
+    fn into_connection_with<Node: OutputType, Fields: ObjectType>(
+        self,
+        fields: Fields,
+        mut map: impl FnMut(T) -> Node,
+    ) -> PagedConnection<K, Node, Fields> {
+        let mut connection =
+            Connection::with_additional_fields(self.has_previous_page, self.has_next_page, fields);
+        connection.edges.extend(
+            self.items
+                .into_iter()
+                .map(|item| Edge::new(OpaqueCursor::from_cursor(item.cursor), map(item.item))),
+        );
+        connection
+    }
+
+    async fn into_total_connection<Node: OutputType>(
+        self,
+        ctx: &Context<'_>,
+        count: impl Future<Output = std::result::Result<u64, AppError>> + Send,
+        map: impl FnMut(T) -> Node + Send,
+    ) -> Result<TotalConnection<K, Node>> {
+        let total = connection_total(ctx, async {
+            count.await.map_err(|error| app_error(ctx, error))
+        })
+        .await?;
+        Ok(self.into_connection_with(total, map))
+    }
+
+    fn into_edge_connection<Node, Fields, EdgeFields, Name, EdgeName>(
+        self,
+        fields: Fields,
+        mut map: impl FnMut(T) -> Option<(Node, EdgeFields)>,
+    ) -> Connection<OpaqueCursor<K>, Node, Fields, EdgeFields, Name, EdgeName>
+    where
+        Node: OutputType,
+        Fields: ObjectType,
+        EdgeFields: ObjectType,
+        Name: ConnectionNameType,
+        EdgeName: EdgeNameType,
+    {
+        let mut connection =
+            Connection::with_additional_fields(self.has_previous_page, self.has_next_page, fields);
+        connection
+            .edges
+            .extend(self.items.into_iter().filter_map(|item| {
+                let (node, edge_fields) = map(item.item)?;
+                Some(Edge::with_additional_fields(
+                    OpaqueCursor::from_cursor(item.cursor),
+                    node,
+                    edge_fields,
+                ))
+            }));
+        connection
+    }
+}
+
+macro_rules! define_connection {
+    (
+        @conn $conn_vis:vis struct $conn:ident,
+        $edge:ident,
+        $node:ty,
+        [$($page_info_doc:meta)*],
+        [$($edges_doc:meta)*],
+        [$($nodes_doc:meta)*],
+        [$($total_count_attr:meta)*],
+        {$(
+            $(#[$extra_attr:meta])*
+            $extra_field:ident : $extra_ty:ty
+        ),*}
+    ) => {
+        $conn_vis struct $conn {
+            pub(crate) edges: Vec<$edge>,
+            pub(crate) has_previous_page: bool,
+            pub(crate) has_next_page: bool,
+            $($extra_field: $extra_ty,)*
+            pub(crate) total_count: u64,
+        }
+
+        impl $conn {
+            #[allow(dead_code)]
+            pub(crate) fn new(
+                has_previous_page: bool,
+                has_next_page: bool,
+                $($extra_field: $extra_ty,)*
+                total_count: u64,
+            ) -> Self {
+                Self {
+                    edges: Vec::new(),
+                    has_previous_page,
+                    has_next_page,
+                    $($extra_field,)*
+                    total_count,
+                }
+            }
+
+            #[allow(dead_code)]
+            pub(crate) fn from_page_edges<T, K: identity_domain::pagination::CursorKind>(
+                page: identity_domain::pagination::Page<T, identity_domain::pagination::Cursor<K>>,
+                $($extra_field: $extra_ty,)*
+                total_count: u64,
+                mut map: impl FnMut(crate::graphql::cursor::OpaqueCursor<K>, T) -> Option<$edge>,
+            ) -> Self {
+                let mut connection = Self::new(
+                    page.has_previous_page,
+                    page.has_next_page,
+                    $($extra_field,)*
+                    total_count,
+                );
+                connection.edges.extend(page.items.into_iter().filter_map(|item| {
+                    map(crate::graphql::cursor::OpaqueCursor::from_cursor(item.cursor), item.item)
+                }));
+                connection
+            }
+
+            #[allow(dead_code)]
+            pub(crate) fn from_page<T, K: identity_domain::pagination::CursorKind>(
+                page: identity_domain::pagination::Page<T, identity_domain::pagination::Cursor<K>>,
+                $($extra_field: $extra_ty,)*
+                total_count: u64,
+                mut map: impl FnMut(T) -> $node,
+            ) -> Self
+            where
+                $edge: From<(crate::graphql::cursor::OpaqueCursor<K>, $node)>,
+            {
+                Self::from_page_edges(
+                    page,
+                    $($extra_field,)*
+                    total_count,
+                    |cursor, item| Some($edge::from((cursor, map(item)))),
+                )
+            }
+        }
+
+        #[async_graphql::Object]
+        impl $conn {
+            $(#[$page_info_doc])*
+            #[graphql(complexity = 0)]
+            async fn page_info(&self) -> async_graphql::connection::PageInfo {
+                use async_graphql::connection::CursorType as _;
+                async_graphql::connection::PageInfo {
+                    has_previous_page: self.has_previous_page,
+                    has_next_page: self.has_next_page,
+                    start_cursor: self.edges.first().map(|edge| edge.cursor.encode_cursor()),
+                    end_cursor: self.edges.last().map(|edge| edge.cursor.encode_cursor()),
+                }
+            }
+
+            $(#[$edges_doc])*
+            #[graphql(complexity = "child_complexity")]
+            async fn edges(&self) -> &[$edge] {
+                &self.edges
+            }
+
+            $(#[$nodes_doc])*
+            #[graphql(complexity = "child_complexity")]
+            async fn nodes(&self) -> Vec<&$node> {
+                self.edges.iter().map(|edge| &edge.node).collect()
+            }
+
+            $(
+                $(#[$extra_attr])*
+                async fn $extra_field(&self) -> $extra_ty {
+                    self.$extra_field
+                }
+            )*
+
+            $(#[$total_count_attr])*
+            async fn total_count(&self) -> u64 {
+                self.total_count
+            }
+        }
+    };
+    ($(#[$meta:meta])* named $vis:vis type $conn:ident ($conn_name:ident, $edge_name:ident) = $prefix:literal => $kind:ty, $node:ty, edge: $edge_fields:ty $(;)?) => {
+        define_connection!(
+            $(#[$meta])*
+            named $vis type $conn ($conn_name, $edge_name) = $prefix => $kind,
+            $node,
+            fields: async_graphql::connection::EmptyFields,
+            edge: $edge_fields;
+        );
+    };
+    ($(#[$meta:meta])* named $vis:vis type $conn:ident ($conn_name:ident, $edge_name:ident) = $prefix:literal => $kind:ty, $node:ty, fields: $fields:ty, edge: $edge_fields:ty $(;)?) => {
+        $vis struct $conn_name;
+
+        impl async_graphql::connection::ConnectionNameType for $conn_name {
+            fn type_name<T: async_graphql::OutputType>() -> String {
+                concat!($prefix, "Connection").to_string()
+            }
+        }
+
+        $vis struct $edge_name;
+
+        impl async_graphql::connection::EdgeNameType for $edge_name {
+            fn type_name<T: async_graphql::OutputType>() -> String {
+                concat!($prefix, "Edge").to_string()
+            }
+        }
+
+        $(#[$meta])*
+        $vis type $conn = async_graphql::connection::Connection<
+            crate::graphql::cursor::OpaqueCursor<$kind>,
+            $node,
+            $fields,
+            $edge_fields,
+            $conn_name,
+            $edge_name,
+        >;
+    };
+    (flat $conn_vis:vis struct $conn:ident, $edge:ident, $node:ty) => {
+        define_connection!(
+            @conn $conn_vis struct $conn,
+            $edge,
+            $node,
+            [],
+            [],
+            [],
+            [graphql(complexity = 0)],
+            {}
+        );
+    };
+    (
+        flat $conn_vis:vis struct $conn:ident,
+        $edge:ident,
+        $node:ty,
+        total_attrs: [$($total_count_attr:meta)*],
+        fields: {$(
+            $(#[$extra_attr:meta])*
+            $extra_field:ident : $extra_ty:ty
+        ),* $(,)?}
+    ) => {
+        define_connection!(
+            @conn $conn_vis struct $conn,
+            $edge,
+            $node,
+            [],
+            [],
+            [],
+            [$($total_count_attr)*],
+            {$(
+                $(#[$extra_attr])*
+                $extra_field : $extra_ty
+            ),*}
+        );
+    };
+    (flat documented $conn_vis:vis struct $conn:ident, $edge:ident, $node:ty) => {
+        define_connection!(
+            @conn
+            $conn_vis struct $conn,
+            $edge,
+            $node,
+            [doc = "Information to aid in pagination."],
+            [doc = "A list of edges."],
+            [doc = "A list of nodes."],
+            [graphql(complexity = 0)],
+            {}
+        );
+    };
+    (simple_edge documented $edge_vis:vis struct $edge:ident, $kind:ty, $node:ty) => {
+        $edge_vis struct $edge {
+            cursor: crate::graphql::cursor::OpaqueCursor<$kind>,
+            node: $node,
+        }
+
+        impl $edge {
+            pub(crate) fn new(
+                cursor: crate::graphql::cursor::OpaqueCursor<$kind>,
+                node: $node,
+            ) -> Self {
+                Self { cursor, node }
+            }
+        }
+
+        impl From<(crate::graphql::cursor::OpaqueCursor<$kind>, $node)> for $edge {
+            fn from((cursor, node): (crate::graphql::cursor::OpaqueCursor<$kind>, $node)) -> Self {
+                Self::new(cursor, node)
+            }
+        }
+
+        #[async_graphql::Object]
+        impl $edge {
+            /// The item at the end of the edge
+            #[graphql(complexity = "child_complexity")]
+            async fn node(&self) -> &$node {
+                &self.node
+            }
+
+            /// A cursor for use in pagination
+            #[graphql(complexity = 0)]
+            async fn cursor(&self) -> String {
+                use async_graphql::connection::CursorType as _;
+                self.cursor.encode_cursor()
+            }
+        }
+    };
+    (simple_edge $edge_vis:vis struct $edge:ident, $kind:ty, $node:ty) => {
+        $edge_vis struct $edge {
+            cursor: crate::graphql::cursor::OpaqueCursor<$kind>,
+            node: $node,
+        }
+
+        impl From<(crate::graphql::cursor::OpaqueCursor<$kind>, $node)> for $edge {
+            fn from((cursor, node): (crate::graphql::cursor::OpaqueCursor<$kind>, $node)) -> Self {
+                Self { cursor, node }
+            }
+        }
+
+        #[async_graphql::Object]
+        impl $edge {
+            #[graphql(complexity = 0)]
+            async fn cursor(&self) -> String {
+                use async_graphql::connection::CursorType as _;
+                self.cursor.encode_cursor()
+            }
+
+            #[graphql(complexity = "child_complexity")]
+            async fn node(&self) -> &$node {
+                &self.node
+            }
+        }
+    };
+}
+
+pub(crate) use define_connection;
 
 /// Validate Relay connection arguments consistently across every GraphQL connection field.
 pub(crate) fn page_args(
@@ -45,7 +410,7 @@ pub(crate) fn page_args(
     after: Option<String>,
     last: Option<i32>,
     before: Option<String>,
-) -> Result<PageArgs> {
+) -> Result<PageInput> {
     let max_page_size = ctx.data_opt::<usize>().copied().unwrap_or(MAX_PAGE_SIZE);
     validate_page_with_max(
         ctx,
@@ -55,7 +420,7 @@ pub(crate) fn page_args(
         before.as_deref(),
         max_page_size,
     )?;
-    Ok(PageArgs {
+    Ok(PageInput {
         first: first.map(|value| value as u32),
         after,
         last: last.map(|value| value as u32),

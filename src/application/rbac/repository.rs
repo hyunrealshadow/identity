@@ -12,7 +12,10 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::authorization::ManagementAuthorizationError;
+use crate::{
+    authorization::ManagementAuthorizationError,
+    pagination::{Page, PageWindow, VersionedPage},
+};
 use identity_domain::{
     client::model::ClientOid,
     rbac::{LocalizedMetadata, LocalizedText, ResourceOid, RoleOid},
@@ -20,8 +23,7 @@ use identity_domain::{
 };
 
 use super::{
-    client::{ClientScopeAssignment, ClientScopeSetResult},
-    cursor::{RbacPageDirection, RbacSortKey},
+    client::{ClientScopeAssignment, ClientScopeRecord, ClientScopeSetResult},
     model::{RbacManagementAuthority, ScopeDescription, ScopeOid},
     resource::{ApiResourceRecord, ResourceFilter, ResourceOrder},
     role::{RoleFilter, RoleOrder, RoleRecord},
@@ -33,76 +35,8 @@ use super::{
     },
 };
 
-#[derive(Debug, Clone)]
-pub struct RbacPageData<T> {
-    pub items: Vec<T>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct ResourcePageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: ApiResourceRecord,
-}
-
-#[derive(Debug, Clone)]
-pub struct ScopePageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: ScopeRecord,
-}
-
-#[derive(Debug, Clone)]
-pub struct ClientScopePageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: ScopeRecord,
-    pub client_granted: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct RolePageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: RoleRecord,
-}
-
-#[derive(Debug, Clone)]
-pub struct UserRolePageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: UserRoleRecord,
-}
-
-#[derive(Debug, Clone)]
-pub struct EffectivePermissionPageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: EffectivePermissionRecord,
-}
-
-/// One consistent binding page plus optional single-user version.
-///
-/// `user_version` is `Some` for a user-filtered page (including an empty page)
-/// and `None` for a role-filtered page spanning several users.
-#[derive(Debug, Clone)]
-pub struct UserRolePageData {
-    pub items: Vec<UserRolePageEntry>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-    pub user_version: Option<Uuid>,
-}
-
-#[derive(Debug, Clone)]
-pub struct UserRoleGrantPageEntry {
-    pub sort_key: RbacSortKey,
-    pub grant: UserRoleGrant,
-}
-
-/// One consistent page of a single user's roles and that user's version.
-#[derive(Debug, Clone)]
-pub struct UserRoleGrantPageData {
-    pub items: Vec<UserRoleGrantPageEntry>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-    pub user_version: Uuid,
-}
+pub type UserRolePageData = VersionedPage<Page<UserRoleRecord>, Option<Uuid>>;
+pub type UserRoleGrantPageData = VersionedPage<Page<UserRoleGrant>, Uuid>;
 
 /// A single user's roles. Direct rows follow `enabled`; inherited rows are
 /// always active and are omitted when `enabled` is `Some(false)`. Ordered by
@@ -113,41 +47,17 @@ pub struct UserRoleGrantQuery {
     pub source: Option<AuthorizationSource>,
     pub enabled: Option<bool>,
     pub order: UserRoleOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
-#[derive(Debug, Clone)]
-pub struct EffectivePermissionPageData {
-    pub items: Vec<EffectivePermissionPageEntry>,
-    pub has_previous_page: bool,
-    pub has_next_page: bool,
-    pub user_version: Uuid,
-}
-
-#[derive(Debug, Clone)]
-pub struct AccountRolePageEntry {
-    pub sort_key: RbacSortKey,
-    pub grant: AccountRoleGrant,
-}
+pub type EffectivePermissionPageData = VersionedPage<Page<EffectivePermissionRecord>, Uuid>;
 
 #[derive(Debug, Clone)]
 pub struct AccountRoleQuery {
     pub user_oid: UserOid,
     pub source: Option<AuthorizationSource>,
     pub order: UserRoleOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
-}
-
-#[derive(Debug, Clone)]
-pub struct AccountPermissionPageEntry {
-    pub sort_key: RbacSortKey,
-    pub record: AccountPermissionRecord,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
@@ -156,40 +66,28 @@ pub struct AccountPermissionQuery {
     pub resource_oid: Option<ResourceOid>,
     pub source: Option<AuthorizationSource>,
     pub order: EffectivePermissionOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
 pub struct ResourceQuery {
     pub filter: ResourceFilter,
     pub order: ResourceOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
 pub struct ScopeQuery {
     pub filter: ScopeFilter,
     pub order: ScopeOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
 pub struct RoleQuery {
     pub filter: RoleFilter,
     pub order: RoleOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
@@ -198,10 +96,7 @@ pub struct UserRoleQuery {
     pub role_oid: Option<RoleOid>,
     pub enabled: Option<bool>,
     pub order: UserRoleOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
@@ -212,20 +107,14 @@ pub struct EffectivePermissionQuery {
     /// through that source are listed.
     pub source: Option<AuthorizationSource>,
     pub order: EffectivePermissionOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Debug, Clone)]
 pub struct ClientScopeQuery {
     pub client_oid: ClientOid,
     pub order: ScopeOrder,
-    pub direction: RbacPageDirection,
-    pub after: Option<RbacSortKey>,
-    pub before: Option<RbacSortKey>,
-    pub limit: usize,
+    pub window: PageWindow,
 }
 
 #[derive(Clone)]
@@ -430,7 +319,7 @@ pub trait RbacManagementRepository: Send + Sync {
     async fn list_resources(
         &self,
         query: ResourceQuery,
-    ) -> Result<RbacPageData<ResourcePageEntry>, RbacManagementRepositoryError>;
+    ) -> Result<Page<ApiResourceRecord>, RbacManagementRepositoryError>;
 
     async fn find_resource(
         &self,
@@ -456,7 +345,7 @@ pub trait RbacManagementRepository: Send + Sync {
     async fn list_scopes(
         &self,
         query: ScopeQuery,
-    ) -> Result<RbacPageData<ScopePageEntry>, RbacManagementRepositoryError>;
+    ) -> Result<Page<ScopeRecord>, RbacManagementRepositoryError>;
 
     async fn find_scope(
         &self,
@@ -482,7 +371,7 @@ pub trait RbacManagementRepository: Send + Sync {
     async fn list_roles(
         &self,
         query: RoleQuery,
-    ) -> Result<RbacPageData<RolePageEntry>, RbacManagementRepositoryError>;
+    ) -> Result<Page<RoleRecord>, RbacManagementRepositoryError>;
 
     async fn find_role(
         &self,
@@ -562,7 +451,7 @@ pub trait RbacManagementRepository: Send + Sync {
     async fn list_account_roles(
         &self,
         query: AccountRoleQuery,
-    ) -> Result<RbacPageData<AccountRolePageEntry>, RbacManagementRepositoryError>;
+    ) -> Result<Page<AccountRoleGrant>, RbacManagementRepositoryError>;
 
     async fn count_account_permissions(
         &self,
@@ -574,7 +463,7 @@ pub trait RbacManagementRepository: Send + Sync {
     async fn list_account_permissions(
         &self,
         query: AccountPermissionQuery,
-    ) -> Result<RbacPageData<AccountPermissionPageEntry>, RbacManagementRepositoryError>;
+    ) -> Result<Page<AccountPermissionRecord>, RbacManagementRepositoryError>;
 
     async fn assign_user_roles(
         &self,
@@ -589,7 +478,7 @@ pub trait RbacManagementRepository: Send + Sync {
     async fn list_client_scopes(
         &self,
         query: ClientScopeQuery,
-    ) -> Result<RbacPageData<ClientScopePageEntry>, RbacManagementRepositoryError>;
+    ) -> Result<Page<ClientScopeRecord>, RbacManagementRepositoryError>;
 
     async fn set_client_scopes(
         &self,

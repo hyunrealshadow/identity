@@ -3,7 +3,6 @@ use std::result::Result as StdResult;
 use crate::graphql::schema::access::access;
 use async_graphql::{
     Context, Enum, ID, InputObject, MaybeUndefined, Object, Result as GraphqlResult,
-    connection::Connection,
 };
 use chrono::{DateTime, Utc};
 use identity_domain::global_id::GlobalId;
@@ -29,7 +28,7 @@ use super::super::{
 };
 use crate::graphql::schema::{
     authorization::request_context,
-    connection::{self, ConnectionTotal, OpaqueCursor},
+    connection::{self, PagedConnection, TotalConnection},
     management_guard::ManagementGuard,
 };
 use identity_application::authorization::ManagementTarget;
@@ -117,7 +116,8 @@ impl UserNode {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> GraphqlResult<Connection<OpaqueCursor, GroupNode, ConnectionTotal>> {
+    ) -> GraphqlResult<TotalConnection<identity_domain::pagination::cursor_kind::Group, GroupNode>>
+    {
         let mut filter = filter.unwrap_or_default();
         filter.user_id = Some(self.id.clone());
         let page = connection::page_args(ctx, first, after, last, before)?;
@@ -406,7 +406,9 @@ impl UserNode {
         before: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] first: Option<i32>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
-    ) -> GraphqlResult<Connection<OpaqueCursor, SessionNode>> {
+    ) -> GraphqlResult<
+        PagedConnection<identity_domain::pagination::cursor_kind::Session, SessionNode>,
+    > {
         self.ensure_management_metadata(ctx).await?;
         session_connection(
             ctx,

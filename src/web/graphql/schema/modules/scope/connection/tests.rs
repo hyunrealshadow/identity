@@ -1,5 +1,5 @@
 use super::*;
-use crate::graphql::schema::limits::QueryLimits;
+use crate::graphql::schema::{connection::OpaqueCursor, limits::QueryLimits};
 use async_graphql::Value;
 use async_graphql::{EmptyMutation, EmptySubscription, Object, Schema};
 use chrono::Utc;
@@ -7,6 +7,7 @@ use identity_application::error::{
     code::AppErrorCode, codes::graphql_transport::GraphqlTransportErrorCode,
 };
 use identity_application::rbac::{ScopeDescription, ScopeOid, ScopeRecord};
+use identity_domain::pagination::Cursor;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -25,7 +26,7 @@ impl Query {
         let mut connection = ScopeConnection::new(false, true, 150);
         for index in 0..first {
             connection.edges.push(ScopeEdge::new(
-                OpaqueCursor::from_backend(format!("cursor-{index}")),
+                OpaqueCursor::from_cursor(Cursor::from_token(format!("cursor-{index}"))),
                 ScopeNode::new(ScopeRecord {
                     oid: ScopeOid(Uuid::new_v4()),
                     resource_oid: None,

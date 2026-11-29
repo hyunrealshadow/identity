@@ -12,10 +12,10 @@ use identity_application::{
         UpdateResourceCommand,
     },
 };
-use identity_domain::rbac::ResourceOid;
+use identity_domain::{pagination::PageInput, rbac::ResourceOid};
 
 use super::support::request_authority;
-use crate::graphql::schema::{RequestContext, connection::PageArgs};
+use crate::graphql::schema::RequestContext;
 
 pub(crate) async fn find_resource(
     request: &RequestContext,
@@ -33,7 +33,7 @@ pub(crate) async fn list_resources(
     request: &RequestContext,
     filter: ResourceFilter,
     order: ApplicationOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<ResourcePage, AppError> {
     request
         .state
@@ -42,10 +42,7 @@ pub(crate) async fn list_resources(
         .list_resources(ResourcePageRequest {
             filter,
             order,
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         })
         .await
 }

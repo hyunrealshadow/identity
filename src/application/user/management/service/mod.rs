@@ -35,18 +35,16 @@ use crate::{
         codes::{account, authorization, user_management},
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
-    pagination::{PaginationError, RawPageArgs, validate_page_arguments},
+    pagination::{cursor_kind, paginate},
     setting::{EmailPolicySettings, PasswordSettings, Setting},
     user::invitation::{
         InvitationDelivery, Invitee, UserInvitationRepository, UserInvitationStatus,
     },
     user::management::{
-        cursor::{NormalizedFilter, decode_cursor, encode_cursors},
         model::{
             CreateUserCommand, RevokeUserSessionsCommand, SendUserInvitationCommand,
             UpdateUserCommand, UserFilter, UserManagementAuthority, UserManagementPage,
-            UserManagementPageItem, UserPageRequest, UserPasswordResetResult, UserStateCommand,
-            domain_profile_patch,
+            UserPageRequest, UserPasswordResetResult, UserStateCommand, domain_profile_patch,
         },
         repository::{
             CreateUserTransaction, RevokeUserSessionsTransaction, SendUserInvitationTransaction,
@@ -225,14 +223,9 @@ impl UserManagementService {
     /// Count the full normalized directory filter, without page boundaries.
     #[tracing::instrument(skip_all, name = "user.management.count")]
     pub async fn count_users(&self, filter: UserFilter) -> Result<u64, AppError> {
-        let (_, query) = self
-            .prepare_query(UserPageRequest {
-                filter,
-                ..Default::default()
-            })
-            .await?;
+        let filter = normalize_filter(filter)?;
         self.repository
-            .count_users(query.filter)
+            .count_users(filter)
             .await
             .map_err(map_repository_error)
     }
@@ -277,34 +270,24 @@ impl UserManagementService {
         &self,
         request: UserPageRequest,
     ) -> Result<UserManagementPage, AppError> {
+        let filter = normalize_filter(request.filter)?;
         let order = request.order;
-        let (filter, query) = self.prepare_query(request).await?;
-        let data = self
-            .repository
-            .list_users(query)
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors =
-            encode_cursors(self.data_protector.as_ref(), &filter, order, &sort_keys).await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| UserManagementPageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(UserManagementPage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
+        paginate::<cursor_kind::User, _, _, _, _>(
+            self.data_protector.as_ref(),
+            (order.as_u8(), filter),
+            request.page,
+            |(_, filter), window| async move {
+                self.repository
+                    .list_users(UserManagementQuery {
+                        filter,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
+            },
+        )
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "user.management.create")]
@@ -480,56 +463,6 @@ impl UserManagementService {
         let result = self.unlock_user_inner(authority, command).await;
         self.emit_mutation("user.management.unlock", &result);
         result
-    }
-
-    async fn prepare_query(
-        &self,
-        request: UserPageRequest,
-    ) -> Result<(NormalizedFilter, UserManagementQuery), AppError> {
-        let validated = validate_page_arguments(
-            RawPageArgs::from_u32(
-                request.first,
-                request.after.as_deref(),
-                request.last,
-                request.before.as_deref(),
-            ),
-            DEFAULT_PAGE_SIZE as usize,
-            MAX_PAGE_SIZE as usize,
-        )
-        .map_err(|error| match error {
-            PaginationError::ConflictingArguments { .. } => {
-                user_management::error::PageArgumentsConflict.into_error()
-            }
-            PaginationError::InvalidPageSize { field, max } => {
-                user_management::error::PageSizeInvalid::new(max).with_field(field)
-            }
-        })?;
-        let filter = normalize_filter(request.filter)?;
-
-        let after = match validated.after {
-            Some(token) => Some(
-                decode_cursor(self.data_protector.as_ref(), &filter, request.order, token).await?,
-            ),
-            None => None,
-        };
-        let before = match validated.before {
-            Some(token) => Some(
-                decode_cursor(self.data_protector.as_ref(), &filter, request.order, token).await?,
-            ),
-            None => None,
-        };
-
-        Ok((
-            filter.clone(),
-            UserManagementQuery {
-                filter: UserFilter::from(&filter),
-                order: request.order,
-                direction: validated.direction,
-                after,
-                before,
-                limit: validated.limit,
-            },
-        ))
     }
 
     async fn create_user_inner(

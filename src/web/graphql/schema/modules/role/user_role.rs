@@ -1,7 +1,7 @@
 use crate::graphql::schema::access::access;
 use async_graphql::{
     Context, Enum, Guard, GuardExt, ID, InputObject, Object, Result as GraphqlResult,
-    connection::{Edge, EmptyFields},
+    connection::EmptyFields,
 };
 use identity_application::{
     authorization::ManagementTarget,
@@ -17,6 +17,7 @@ use identity_domain::global_id::GlobalId;
 use identity_domain::{
     authorization::ManagementScope,
     openid_connect::ApiScope,
+    pagination::{PageInput, cursor_kind},
     rbac::{GroupOid, RoleOid},
     user::UserOid,
 };
@@ -36,31 +37,31 @@ use super::{
 use crate::graphql::schema::{
     RequestContext,
     authorization::{ScopeGuard, UserPrincipalGuard, request_context},
-    connection::{OpaqueCursor, PageArgs},
+    connection::{PageConnectionExt, define_connection},
     error::app_error,
     management_guard::ManagementGuard,
     modules::{
-        relation::{
-            RelationConnection, RelationFacts, RoleUserConnectionName, RoleUserEdgeName,
-            UserRoleConnectionName, UserRoleEdgeName, UserVersionFields, index_by,
-        },
+        relation::{RelationFacts, UserVersionFields, index_by},
         user::integration as user_integration,
     },
 };
 
-/// `User.roles`: role nodes with the source of each role on its edge.
-pub(crate) type UserRoleConnection = async_graphql::connection::Connection<
-    OpaqueCursor,
-    RoleNode,
-    UserVersionFields,
-    UserRoleFacts,
-    UserRoleConnectionName,
-    UserRoleEdgeName,
->;
+define_connection!(
+    /// `User.roles`: role nodes with the source of each role on its edge.
+    named pub(crate) type UserRoleConnection (UserRoleConnectionName, UserRoleEdgeName) =
+        "UserRole" => cursor_kind::UserRoleGrant,
+        RoleNode,
+        fields: UserVersionFields,
+        edge: UserRoleFacts;
+);
 
-/// `Role.users`: user nodes with the role assignment facts on each edge.
-pub(crate) type RoleUserConnection =
-    RelationConnection<UserNode, EmptyFields, RoleUserConnectionName, RoleUserEdgeName>;
+define_connection!(
+    /// `Role.users`: user nodes with the role assignment facts on each edge.
+    named pub(crate) type RoleUserConnection (RoleUserConnectionName, RoleUserEdgeName) =
+        "RoleUser" => cursor_kind::UserRole,
+        UserNode,
+        edge: RelationFacts;
+);
 
 fn user_global_id(oid: UserOid) -> ID {
     ID(GlobalId::<UserGlobalId>::new(oid.0).encode())
@@ -272,7 +273,7 @@ pub(crate) async fn load_user_roles(
     source: Option<AuthorizationSource>,
     enabled: Option<bool>,
     order: UserRoleOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> GraphqlResult<UserRoleConnection> {
     if source != Some(AuthorizationSource::Direct) {
         ensure_group_source_read(ctx).await?;
@@ -284,61 +285,50 @@ pub(crate) async fn load_user_roles(
             source: source.map(Into::into),
             enabled,
             order: order.into(),
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         },
     )
     .await
     .map_err(|error| app_error(ctx, error))?;
     let roles = integration::find_roles(
         request,
-        page.items
+        page.page
+            .items
             .iter()
-            .map(|item| item.grant.role_oid())
+            .map(|edge| edge.item.role_oid())
             .collect(),
     )
     .await
     .map_err(|error| app_error(ctx, error))?;
     let roles = index_by(roles, |role| role.oid.0);
-    let mut connection = UserRoleConnection::with_additional_fields(
-        page.has_previous_page,
-        page.has_next_page,
+    Ok(page.page.into_edge_connection(
         UserVersionFields {
             user_version: page.user_version,
         },
-    );
-    for item in page.items {
-        let Some(role) = roles.get(&item.grant.role_oid().0) else {
-            continue;
-        };
-        let fields = match &item.grant {
-            UserRoleGrant::Direct(record) => UserRoleFacts {
-                facts: facts(record),
-                source: AuthorizationSource::Direct,
-                group_oid: None,
-            },
-            UserRoleGrant::Group(record) => UserRoleFacts {
-                facts: RelationFacts {
-                    granted_by_user_oid: None,
-                    reason: String::new(),
-                    enabled: true,
-                    revoked_at: None,
-                    created_at: record.created_at,
-                    updated_at: None,
+        |grant| {
+            let role = roles.get(&grant.role_oid().0)?;
+            let fields = match &grant {
+                UserRoleGrant::Direct(record) => UserRoleFacts {
+                    facts: facts(record),
+                    source: AuthorizationSource::Direct,
+                    group_oid: None,
                 },
-                source: AuthorizationSource::Group,
-                group_oid: Some(record.group_oid),
-            },
-        };
-        connection.edges.push(Edge::with_additional_fields(
-            OpaqueCursor::from_backend(item.cursor),
-            RoleNode::new(role.clone()),
-            fields,
-        ));
-    }
-    Ok(connection)
+                UserRoleGrant::Group(record) => UserRoleFacts {
+                    facts: RelationFacts {
+                        granted_by_user_oid: None,
+                        reason: String::new(),
+                        enabled: true,
+                        revoked_at: None,
+                        created_at: record.created_at,
+                        updated_at: None,
+                    },
+                    source: AuthorizationSource::Group,
+                    group_oid: Some(record.group_oid),
+                },
+            };
+            Some((RoleNode::new(role.clone()), fields))
+        },
+    ))
 }
 
 /// One page of a role's user assignments, with each user loaded in a single
@@ -349,7 +339,7 @@ pub(crate) async fn load_role_users(
     role_oid: RoleOid,
     enabled: Option<bool>,
     order: UserRoleOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> GraphqlResult<RoleUserConnection> {
     let page: UserRolePage = integration::list_role_users(
         request,
@@ -357,32 +347,26 @@ pub(crate) async fn load_role_users(
             role_oid,
             enabled,
             order: order.into(),
-            first: page.first,
-            after: page.after,
-            last: page.last,
-            before: page.before,
+            page,
         },
     )
     .await
     .map_err(|error| app_error(ctx, error))?;
     let users = user_integration::find_users(
         request,
-        page.items.iter().map(|item| item.record.user_oid).collect(),
+        page.page
+            .items
+            .iter()
+            .map(|edge| edge.item.user_oid)
+            .collect(),
     )
     .await
     .map_err(|error| app_error(ctx, error))?;
     let mut users = index_by(users, |user| user.oid.0);
-    let mut connection = RoleUserConnection::new(page.has_previous_page, page.has_next_page);
-    for item in page.items {
-        if let Some(user) = users.remove(&item.record.user_oid.0) {
-            connection.edges.push(Edge::with_additional_fields(
-                OpaqueCursor::from_backend(item.cursor),
-                UserNode::managed(user),
-                facts(&item.record),
-            ));
-        }
-    }
-    Ok(connection)
+    Ok(page.page.into_edge_connection(EmptyFields, |record| {
+        let user = users.remove(&record.user_oid.0)?;
+        Some((UserNode::managed(user), facts(&record)))
+    }))
 }
 
 pub(crate) struct EffectivePermissionSourceNode {

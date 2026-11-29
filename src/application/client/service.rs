@@ -27,11 +27,11 @@ use super::{
     model::{
         AddClientJwksUriCommand, AddClientPublicKeyCommand, ClientAdvancedSettings,
         ClientCredentialRecord, ClientCredentialResult, ClientCredentialRevokeResult, ClientFilter,
-        ClientPage, ClientPageItem, ClientPageRequest, ClientPlatform, ClientProtocolSettings,
-        ClientRecord, ClientSecretResult, ClientStateCommand, CreateClientCommand,
-        CreateClientSecretCommand, MANAGEABLE_GRANT_TYPES, MAX_CLIENT_DESCRIPTION_LENGTH,
-        MAX_CLIENT_NAME_LENGTH, MAX_PUBLIC_KEY_LIFETIME_DAYS, MAX_QUERY_FILTER_LENGTH,
-        MAX_REDIRECT_URIS, MAX_SECRET_LIFETIME_DAYS, MAX_URI_LENGTH, MIN_PUBLIC_KEY_LIFETIME_DAYS,
+        ClientPage, ClientPageRequest, ClientPlatform, ClientProtocolSettings, ClientRecord,
+        ClientSecretResult, ClientStateCommand, CreateClientCommand, CreateClientSecretCommand,
+        MANAGEABLE_GRANT_TYPES, MAX_CLIENT_DESCRIPTION_LENGTH, MAX_CLIENT_NAME_LENGTH,
+        MAX_PUBLIC_KEY_LIFETIME_DAYS, MAX_QUERY_FILTER_LENGTH, MAX_REDIRECT_URIS,
+        MAX_SECRET_LIFETIME_DAYS, MAX_URI_LENGTH, MIN_PUBLIC_KEY_LIFETIME_DAYS,
         MIN_SECRET_LIFETIME_DAYS, RevokeClientCredentialCommand, UpdateClientCommand,
     },
     public_key::{ClientPublicKeyReader, PublicKeyError, PublicKeyMaterial},
@@ -56,10 +56,8 @@ use crate::{
         DEFAULT_REMOTE_DOCUMENT_MAX_BYTES, RemoteDocumentFetcher,
         UnconfiguredRemoteDocumentFetcher, validate_https_public_url,
     },
-    rbac::{
-        RbacManagementAuthority,
-        cursor::{CURSOR_KIND_CLIENT, PageArguments, encode_cursors, prepare_page},
-    },
+    pagination::{cursor_kind, paginate},
+    rbac::RbacManagementAuthority,
     setting::runtime::RefreshableSetting,
 };
 
@@ -176,58 +174,22 @@ impl ClientManagementService {
     pub async fn list_clients(&self, request: ClientPageRequest) -> Result<ClientPage, AppError> {
         let filter = normalize_filter(request.filter)?;
         let order = request.order;
-        let prepared = prepare_page(
+        paginate::<cursor_kind::Client, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_CLIENT,
-            order.as_u8(),
-            &filter,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (order.as_u8(), filter),
+            request.page,
+            |(_, filter), window| async move {
+                self.repository
+                    .list_clients(ClientQuery {
+                        filter,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_clients(ClientQuery {
-                filter,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_CLIENT,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| ClientPageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(ClientPage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "client.credentials.list")]

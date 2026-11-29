@@ -1,18 +1,15 @@
 use std::collections::{HashMap, HashSet};
 
-use async_graphql::{
-    Context, Guard, ID, Object, Result,
-    connection::{Connection, Edge},
-};
+use async_graphql::{Context, Guard, ID, Object, Result};
 use identity_application::{authorization::ManagementTarget, client::ClientRecord};
 use identity_domain::{
+    audit as domain,
     authorization::ManagementScope,
     client::model::ClientOid,
+    pagination::cursor_kind,
     user::{User, UserOid},
 };
 use uuid::Uuid;
-
-use identity_domain::audit as domain;
 
 use super::{
     integration,
@@ -21,7 +18,7 @@ use super::{
 use crate::graphql::schema::{
     access::access,
     authorization::request_context,
-    connection::{self, ConnectionTotal, OpaqueCursor, page_args},
+    connection::{PageConnectionExt, TotalConnection, page_args},
     error::app_error,
     management_guard::ManagementGuard,
     modules::{client, user},
@@ -61,7 +58,7 @@ impl AuditQuery {
         after: Option<String>,
         #[graphql(validator(minimum = 1, maximum = 100))] last: Option<i32>,
         before: Option<String>,
-    ) -> Result<Connection<OpaqueCursor, AuditEventNode, ConnectionTotal>> {
+    ) -> Result<TotalConnection<cursor_kind::AuditEvent, AuditEventNode>> {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         let order = order_by.unwrap_or_else(AuditEventOrder::default_order);
@@ -70,14 +67,6 @@ impl AuditQuery {
             integration::list_events(request, query.clone(), time_zone.clone(), order, page)
                 .await
                 .map_err(|error| app_error(ctx, error))?;
-
-        let snapshot_at = result.snapshot_at;
-        let additional = connection::connection_total(ctx, async {
-            integration::count_events(request, query, time_zone, snapshot_at)
-                .await
-                .map_err(|error| app_error(ctx, error))
-        })
-        .await?;
 
         let want_users = connection_selects_actor(ctx, "user")
             && ManagementGuard::new(ManagementScope::UsersRead, ManagementTarget::instance())
@@ -92,10 +81,11 @@ impl AuditQuery {
 
         let preloaded_users: HashMap<Uuid, User> = if want_users {
             let user_oids = result
+                .page
                 .items
                 .iter()
-                .filter(|item| item.event.actor.kind == domain::AuditActorKind::User)
-                .filter_map(|item| item.event.actor.oid)
+                .filter(|edge| edge.item.actor.kind == domain::AuditActorKind::User)
+                .filter_map(|edge| edge.item.actor.oid)
                 .collect::<HashSet<_>>()
                 .into_iter()
                 .map(UserOid)
@@ -116,10 +106,11 @@ impl AuditQuery {
 
         let preloaded_clients: HashMap<Uuid, ClientRecord> = if want_clients {
             let client_oids: Vec<ClientOid> = result
+                .page
                 .items
                 .iter()
-                .filter(|item| item.event.actor.kind == domain::AuditActorKind::Client)
-                .filter_map(|item| item.event.actor.oid)
+                .filter(|edge| edge.item.actor.kind == domain::AuditActorKind::Client)
+                .filter_map(|edge| edge.item.actor.oid)
                 .collect::<HashSet<_>>()
                 .into_iter()
                 .collect();
@@ -137,33 +128,31 @@ impl AuditQuery {
             HashMap::new()
         };
 
-        let mut connection = Connection::with_additional_fields(
-            result.has_previous_page,
-            result.has_next_page,
-            additional,
-        );
-        connection
-            .edges
-            .extend(result.items.into_iter().map(|item| {
-                let actor = &item.event.actor;
-                let preloaded = PreloadedActor {
-                    user: actor
-                        .oid
-                        .filter(|_| actor.kind == domain::AuditActorKind::User)
-                        .and_then(|oid| preloaded_users.get(&oid).cloned()),
-                    user_loaded: want_users,
-                    client: actor
-                        .oid
-                        .filter(|_| actor.kind == domain::AuditActorKind::Client)
-                        .and_then(|oid| preloaded_clients.get(&oid).cloned()),
-                    client_loaded: want_clients,
-                };
-                Edge::new(
-                    OpaqueCursor::from_backend(item.cursor),
-                    AuditEventNode::with_preloaded_actor(item.event, preloaded),
-                )
-            }));
-        Ok(connection)
+        let snapshot_at = result.snapshot_at;
+        result
+            .page
+            .into_total_connection(
+                ctx,
+                integration::count_events(request, query, time_zone, snapshot_at),
+                |event| {
+                    let preloaded = PreloadedActor {
+                        user: event
+                            .actor
+                            .oid
+                            .filter(|_| event.actor.kind == domain::AuditActorKind::User)
+                            .and_then(|oid| preloaded_users.get(&oid).cloned()),
+                        user_loaded: want_users,
+                        client: event
+                            .actor
+                            .oid
+                            .filter(|_| event.actor.kind == domain::AuditActorKind::Client)
+                            .and_then(|oid| preloaded_clients.get(&oid).cloned()),
+                        client_loaded: want_clients,
+                    };
+                    AuditEventNode::with_preloaded_actor(event, preloaded)
+                },
+            )
+            .await
     }
 }
 

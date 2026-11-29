@@ -10,9 +10,8 @@ use std::collections::BTreeSet;
 
 use identity_application::rbac::{
     CreateScopeTransaction, RbacDuplicateKind, RbacEntityKind, RbacManagementRepositoryError,
-    RbacPageData, RbacProtectedKind, ScopeDescription, ScopeFilter, ScopeOid, ScopeOrder,
-    ScopePageEntry, ScopeQuery, ScopeRecord, ScopeStateTransaction, UpdateScopeTransaction,
-    cursor::{RbacPageDirection, RbacSortKey, RbacTie},
+    RbacProtectedKind, ScopeDescription, ScopeFilter, ScopeOid, ScopeOrder, ScopeQuery,
+    ScopeRecord, ScopeStateTransaction, UpdateScopeTransaction,
 };
 use identity_domain::{
     authorization::ManagementScope,
@@ -29,9 +28,9 @@ use super::{
     authority::recheck_authority,
     delegation,
     support::{
-        Binds, CursorComparison, corrupt, escape_like, keyset_condition, not_found,
-        order_is_descending, page_flags, parse_localized_metadata, scope_descriptions, storage,
-        utc, withdraw_users_affected_by_scope,
+        Binds, Page, PageItem, SortKey, corrupt, escape_like, finalize_rows, not_found,
+        parse_localized_metadata, push_keyset_window, scope_descriptions, storage, utc,
+        withdraw_users_affected_by_scope,
     },
 };
 
@@ -201,40 +200,22 @@ impl RbacManagementRepositoryImpl {
     pub(crate) async fn scope_list(
         &self,
         query: ScopeQuery,
-    ) -> Result<RbacPageData<ScopePageEntry>, RbacManagementRepositoryError> {
-        let descending = order_is_descending(query.order.is_descending(), query.direction);
-        let ascending = !query.order.is_descending();
+    ) -> Result<Page<ScopeRecord>, RbacManagementRepositoryError> {
         let column = match query.order {
             ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => "s.created_at",
             ScopeOrder::CodeAsc | ScopeOrder::CodeDesc => "s.code",
         };
         let mut binds = Binds::new();
         let mut conditions = scope_filter_conditions(&query.filter, &mut binds);
-        if let Some(after) = &query.after {
-            conditions.push(keyset_condition(
-                column,
-                "s.id",
-                after,
-                CursorComparison::After,
-                ascending,
-                &mut binds,
-            ));
-        }
-        if let Some(before) = &query.before {
-            conditions.push(keyset_condition(
-                column,
-                "s.id",
-                before,
-                CursorComparison::Before,
-                ascending,
-                &mut binds,
-            ));
-        }
-        let direction_sql = if descending { "DESC" } else { "ASC" };
-        let limit_placeholder = binds.push(
-            crate::database::repository::shared::page_fetch_limit_i64(query.limit)
-                .map_err(storage)?,
-        );
+        let (direction_sql, limit_placeholder) = push_keyset_window(
+            column,
+            "s.id",
+            &query.window,
+            query.order.is_descending(),
+            &mut conditions,
+            &mut binds,
+        )
+        .map_err(storage)?;
         let where_sql = conditions.join(" AND ");
         let sql = format!(
             "{SCOPE_SELECT} WHERE {where_sql} \
@@ -249,39 +230,18 @@ impl RbacManagementRepositoryImpl {
             ))
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.limit;
-        let mut rows = rows;
-        rows.truncate(query.limit);
-        if query.direction == RbacPageDirection::Backward {
-            rows.reverse();
-        }
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
-            let record = scope_from_row(&row)?;
+        finalize_rows(&query.window, rows, |row| {
+            let item = scope_from_row(&row)?;
             let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let tie = RbacTie::Id(id);
-            let sort_key = match query.order {
-                ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => RbacSortKey::CreatedAt {
-                    created_at: record.created_at,
-                    tie,
-                },
-                ScopeOrder::CodeAsc | ScopeOrder::CodeDesc => RbacSortKey::Text {
-                    value: record.code.clone(),
-                    tie,
-                },
+            let cursor = match query.order {
+                ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => {
+                    SortKey::created_at_id(item.created_at, id)
+                }
+                ScopeOrder::CodeAsc | ScopeOrder::CodeDesc => {
+                    SortKey::text_id(item.code.clone(), id)
+                }
             };
-            items.push(ScopePageEntry { sort_key, record });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.direction,
-            has_more,
-            query.after.is_some(),
-            query.before.is_some(),
-        );
-        Ok(RbacPageData {
-            items,
-            has_previous_page,
-            has_next_page,
+            Ok(PageItem { cursor, item })
         })
     }
 

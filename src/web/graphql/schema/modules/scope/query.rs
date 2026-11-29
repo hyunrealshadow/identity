@@ -1,17 +1,17 @@
 use crate::graphql::schema::access::access;
 use async_graphql::{Context, ID, Object, Result};
 use identity_application::authorization::ManagementTarget;
-use identity_domain::authorization::ManagementScope;
+use identity_domain::{authorization::ManagementScope, pagination::PageInput};
 
 use super::{
-    connection::{ScopeConnection, ScopeEdge},
+    connection::ScopeConnection,
     integration,
     types::{ScopeFilter, ScopeNode, ScopeOrder, decode_scope_oid},
 };
 use crate::graphql::schema::{
     RequestContext,
     authorization::request_context,
-    connection::{self, OpaqueCursor, PageArgs, page_args},
+    connection::{self, page_args},
     error::app_error,
     management_guard::ManagementGuard,
 };
@@ -68,7 +68,7 @@ pub(crate) async fn load_scope_connection(
     request: &RequestContext,
     filter: ScopeFilter,
     order: ScopeOrder,
-    page: PageArgs,
+    page: PageInput,
 ) -> Result<ScopeConnection> {
     let filter = filter.into_application(ctx)?;
     let page = integration::list_scopes(request, filter.clone(), order.into(), page)
@@ -84,16 +84,9 @@ pub(crate) async fn load_scope_connection(
             .map_err(|error| app_error(ctx, error))
     })
     .await?;
-    let mut connection = ScopeConnection::new(
-        page.has_previous_page,
-        page.has_next_page,
+    Ok(ScopeConnection::from_page(
+        page,
         additional.total_count,
-    );
-    connection.edges.extend(page.items.into_iter().map(|item| {
-        ScopeEdge::new(
-            OpaqueCursor::from_backend(item.cursor),
-            ScopeNode::new(item.record),
-        )
-    }));
-    Ok(connection)
+        ScopeNode::new,
+    ))
 }

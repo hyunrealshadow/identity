@@ -24,14 +24,13 @@ use crate::{
         codes::{authorization, group as group_codes},
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
+    pagination::{cursor_kind, paginate},
     rbac::{
-        cursor::{CURSOR_KIND_ACCOUNT_GROUP, PageArguments, encode_cursors, prepare_page},
         group::{
-            AccountGroupPage, AccountGroupPageItem, AccountGroupPageRequest, AddGroupMemberCommand,
-            CreateGroupCommand, DeleteGroupCommand, DeleteGroupResult, GroupFilter,
-            GroupMembershipMutationResult, GroupMembershipPage, GroupMembershipPageItem,
-            GroupMembershipPageRequest, GroupPage, GroupPageItem, GroupPageRequest, GroupRecord,
-            GroupRoleMutationResult, GroupRolePage, GroupRolePageItem, GroupRolePageRequest,
+            AccountGroupPage, AccountGroupPageRequest, AddGroupMemberCommand, CreateGroupCommand,
+            DeleteGroupCommand, DeleteGroupResult, GroupFilter, GroupMembershipMutationResult,
+            GroupMembershipPage, GroupMembershipPageRequest, GroupPage, GroupPageRequest,
+            GroupRecord, GroupRoleMutationResult, GroupRolePage, GroupRolePageRequest,
             GroupStateCommand, MAX_GROUP_ROLES, RemoveGroupMemberCommand, SetGroupRolesCommand,
             UpdateGroupCommand,
         },
@@ -45,10 +44,6 @@ use crate::{
         model::{MAX_QUERY_FILTER_LENGTH, RbacManagementAuthority, dedupe_batch_lookups},
     },
 };
-
-const CURSOR_KIND_GROUP: u8 = 9;
-const CURSOR_KIND_GROUP_MEMBERSHIP: u8 = 10;
-const CURSOR_KIND_GROUP_ROLE: u8 = 11;
 
 pub struct GroupManagementService {
     repository: Arc<dyn GroupManagementRepository>,
@@ -112,58 +107,23 @@ impl GroupManagementService {
         request: AccountGroupPageRequest,
     ) -> Result<AccountGroupPage, AppError> {
         let order = request.order;
-        let prepared = prepare_page(
+        let user_oid = request.user_oid;
+        paginate::<cursor_kind::AccountGroup, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_ACCOUNT_GROUP,
-            order.as_u8(),
-            &request.user_oid,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (order.as_u8(), user_oid),
+            request.page,
+            |_, window| async move {
+                self.repository
+                    .list_account_groups(AccountGroupQuery {
+                        user_oid,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_account_groups(AccountGroupQuery {
-                user_oid: request.user_oid,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_ACCOUNT_GROUP,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| AccountGroupPageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(AccountGroupPage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "rbac.group.count")]
@@ -178,58 +138,22 @@ impl GroupManagementService {
     pub async fn list_groups(&self, request: GroupPageRequest) -> Result<GroupPage, AppError> {
         let filter = normalize_group_filter(request.filter)?;
         let order = request.order;
-        let prepared = prepare_page(
+        paginate::<cursor_kind::Group, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_GROUP,
-            order.as_u8(),
-            &filter,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (order.as_u8(), filter),
+            request.page,
+            |(_, filter), window| async move {
+                self.repository
+                    .list_groups(GroupQuery {
+                        filter,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_groups(GroupQuery {
-                filter,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_GROUP,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| GroupPageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(GroupPage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "rbac.group.memberships.list")]
@@ -239,60 +163,24 @@ impl GroupManagementService {
         request: GroupMembershipPageRequest,
     ) -> Result<GroupMembershipPage, AppError> {
         let order = request.order;
-        let fingerprint = (group_oid, &request.filter);
-        let prepared = prepare_page(
+        let filter = request.filter;
+        paginate::<cursor_kind::GroupMembership, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_GROUP_MEMBERSHIP,
-            order.as_u8(),
-            &fingerprint,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (order.as_u8(), group_oid, filter),
+            request.page,
+            |(_, _, filter), window| async move {
+                self.repository
+                    .list_group_memberships(GroupMembershipQuery {
+                        group_oid,
+                        filter,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_group_memberships(GroupMembershipQuery {
-                group_oid,
-                filter: request.filter,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_GROUP_MEMBERSHIP,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| GroupMembershipPageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(GroupMembershipPage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
+        .await
     }
 
     #[tracing::instrument(skip_all, name = "rbac.group.roles.list")]
@@ -302,60 +190,24 @@ impl GroupManagementService {
         request: GroupRolePageRequest,
     ) -> Result<GroupRolePage, AppError> {
         let order = request.order;
-        let fingerprint = (group_oid, &request.filter);
-        let prepared = prepare_page(
+        let filter = request.filter;
+        paginate::<cursor_kind::GroupRole, _, _, _, _>(
             self.data_protector.as_ref(),
-            CURSOR_KIND_GROUP_ROLE,
-            order.as_u8(),
-            &fingerprint,
-            PageArguments {
-                first: request.first,
-                after: request.after,
-                last: request.last,
-                before: request.before,
+            (order.as_u8(), group_oid, filter),
+            request.page,
+            |(_, _, filter), window| async move {
+                self.repository
+                    .list_group_roles(GroupRoleQuery {
+                        group_oid,
+                        filter,
+                        order,
+                        window,
+                    })
+                    .await
+                    .map_err(map_repository_error)
             },
         )
-        .await?;
-        let data = self
-            .repository
-            .list_group_roles(GroupRoleQuery {
-                group_oid,
-                filter: request.filter,
-                order,
-                direction: prepared.direction,
-                after: prepared.after,
-                before: prepared.before,
-                limit: prepared.limit,
-            })
-            .await
-            .map_err(map_repository_error)?;
-        let sort_keys = data
-            .items
-            .iter()
-            .map(|entry| &entry.sort_key)
-            .collect::<Vec<_>>();
-        let cursors = encode_cursors(
-            self.data_protector.as_ref(),
-            CURSOR_KIND_GROUP_ROLE,
-            order.as_u8(),
-            &prepared.filter_fingerprint,
-            &sort_keys,
-        )
-        .await?;
-        let items = data
-            .items
-            .into_iter()
-            .zip(cursors)
-            .map(|(entry, cursor)| GroupRolePageItem {
-                record: entry.record,
-                cursor,
-            })
-            .collect();
-        Ok(GroupRolePage {
-            items,
-            has_previous_page: data.has_previous_page,
-            has_next_page: data.has_next_page,
-        })
+        .await
     }
 
     // ------------------------------------------------------------------

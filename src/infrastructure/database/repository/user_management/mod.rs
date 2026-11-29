@@ -21,14 +21,15 @@ use identity_application::{
     user::management::{
         CreateUserTransaction, SendUserInvitationTransaction, UpdateUserTransaction, UserFilter,
         UserInvitationOutcome, UserManagementAuthority, UserManagementMutationOutcome,
-        UserManagementPageData, UserManagementPageEntry, UserManagementQuery,
-        UserManagementRepository, UserManagementRepositoryError, UserOrder as ManagementUserOrder,
-        UserSortKey, UserStateTransaction, repository::RevokeUserSessionsTransaction,
+        UserManagementPageData, UserManagementQuery, UserManagementRepository,
+        UserManagementRepositoryError, UserOrder as ManagementUserOrder, UserStateTransaction,
+        repository::RevokeUserSessionsTransaction,
     },
 };
 use identity_domain::audit::{AuditAction, AuditField, AuditRecord};
 use identity_domain::{
     authorization::{ActorPrincipal, ManagementScope, policy_fingerprint},
+    pagination::{CursorComparison, Page, PageItem, SortKey, Tie, finalize_keyset_page},
     user::{RequiredAction, UserManagementRecord, UserOid, repository::UserRepositoryError},
 };
 use sea_orm::{
@@ -169,14 +170,14 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         query: UserManagementQuery,
     ) -> Result<UserManagementPageData, UserManagementRepositoryError> {
         let mut select = filtered_users(&query.filter);
-        if let Some(after) = &query.after {
+        if let Some(after) = &query.window.after {
             select = select.filter(cursor_condition(
                 after,
                 CursorComparison::After,
                 query.order,
             ));
         }
-        if let Some(before) = &query.before {
+        if let Some(before) = &query.window.before {
             select = select.filter(cursor_condition(
                 before,
                 CursorComparison::Before,
@@ -185,7 +186,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         }
 
         let descending = query
-            .direction
+            .window
             .order_is_descending(query.order.is_descending());
         let (created_order, id_order, name_order) = if descending {
             (Order::Desc, Order::Desc, Order::Desc)
@@ -200,44 +201,38 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                 .order_by(UserColumn::NameNormalized, name_order)
                 .order_by(UserColumn::Id, id_order),
         };
-        let fetch_limit = crate::database::repository::shared::page_fetch_limit_u64(query.limit)
-            .map_err(storage)?;
+        let fetch_limit =
+            crate::database::repository::shared::page_fetch_limit_u64(query.window.limit)
+                .map_err(storage)?;
         let rows = select
             .limit(fetch_limit)
             .all(&self.db)
             .await
             .map_err(storage)?;
-        let (rows, has_previous_page, has_next_page) =
-            identity_domain::pagination::finalize_keyset_page(
-                query.direction,
-                rows,
-                query.limit,
-                query.after.is_some(),
-                query.before.is_some(),
-            );
+        let (rows, has_previous_page, has_next_page) = finalize_keyset_page(
+            query.window.direction,
+            rows,
+            query.window.limit,
+            query.window.after.is_some(),
+            query.window.before.is_some(),
+        );
 
         let mut items = Vec::with_capacity(rows.len());
         for model in rows {
-            let sort_key = match query.order {
+            let cursor = match query.order {
                 ManagementUserOrder::CreatedAtAsc | ManagementUserOrder::CreatedAtDesc => {
-                    UserSortKey::CreatedAt {
-                        created_at: model.created_at.with_timezone(&Utc),
-                        id: model.id,
-                    }
+                    SortKey::created_at_id(model.created_at.with_timezone(&Utc), model.id)
                 }
                 ManagementUserOrder::UsernameAsc | ManagementUserOrder::UsernameDesc => {
-                    UserSortKey::Username {
-                        name_normalized: model.name_normalized.clone(),
-                        id: model.id,
-                    }
+                    SortKey::text_id(model.name_normalized.clone(), model.id)
                 }
             };
             let user = to_domain(model).map_err(map_domain_user)?;
-            let record = UserManagementRecord::new(user);
-            items.push(UserManagementPageEntry { sort_key, record });
+            let item = UserManagementRecord::new(user);
+            items.push(PageItem { cursor, item });
         }
 
-        Ok(UserManagementPageData {
+        Ok(Page {
             items,
             has_previous_page,
             has_next_page,

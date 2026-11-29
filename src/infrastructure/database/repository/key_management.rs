@@ -16,11 +16,12 @@ use identity_application::{
         KeyRotationResult, ManagedKeyFilter, ManagedKeyPageData, ManagedKeyQuery, ManagedKeyRecord,
         ManagedKeyStatus, ManagedKeyUse, RevokeKeyTransaction, RotateKeyTransaction,
     },
-    rbac::{RbacManagementRepositoryError, cursor::RbacPageDirection},
+    rbac::RbacManagementRepositoryError,
 };
 use identity_domain::{
     authorization::ManagementScope,
     key::{JwkAlgorithm, Key, KeyData, KeyOid, KeyType, SymmetricKeyAlgorithm},
+    pagination::{Page, PageDirection, PageItem, TimestampOidKey, finalize_keyset_page},
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
@@ -269,12 +270,12 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
         query: ManagedKeyQuery,
     ) -> Result<ManagedKeyPageData, KeyManagementRepositoryError> {
         let mut select = KeyEntity::find().filter(filter_condition(&query.filter, query.now));
-        let backward = query.direction == RbacPageDirection::Backward;
-        if let Some((created_at, oid)) = query.after {
-            select = select.filter(position_condition(created_at, oid, true));
+        let backward = query.window.direction == PageDirection::Backward;
+        if let Some(after) = query.window.after {
+            select = select.filter(position_condition(after.at, after.oid, true));
         }
-        if let Some((created_at, oid)) = query.before {
-            select = select.filter(position_condition(created_at, oid, false));
+        if let Some(before) = query.window.before {
+            select = select.filter(position_condition(before.at, before.oid, false));
         }
         select = if backward {
             select
@@ -285,23 +286,28 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
                 .order_by_desc(KeyColumn::CreatedAt)
                 .order_by_desc(KeyColumn::Oid)
         };
-        let mut models = select
-            .limit(query.limit as u64 + 1)
-            .all(&self.db)
-            .await
-            .map_err(storage)?;
-        let has_more = models.len() > query.limit;
-        models.truncate(query.limit);
-        if backward {
-            models.reverse();
-        }
-        let (has_previous_page, has_next_page) = if backward {
-            (has_more, query.before.is_some())
-        } else {
-            (query.after.is_some(), has_more)
-        };
-        Ok(ManagedKeyPageData {
-            items: records(&self.db, models).await?,
+        let limit = super::shared::page_fetch_limit_u64(query.window.limit).map_err(storage)?;
+        let models = select.limit(limit).all(&self.db).await.map_err(storage)?;
+        let (models, has_previous_page, has_next_page) = finalize_keyset_page(
+            query.window.direction,
+            models,
+            query.window.limit,
+            query.window.after.is_some(),
+            query.window.before.is_some(),
+        );
+        let items = records(&self.db, models)
+            .await?
+            .into_iter()
+            .map(|item| PageItem {
+                cursor: TimestampOidKey {
+                    at: item.created_at,
+                    oid: Uuid::from(item.oid),
+                },
+                item,
+            })
+            .collect();
+        Ok(Page {
+            items,
             has_previous_page,
             has_next_page,
         })
