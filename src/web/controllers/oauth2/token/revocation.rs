@@ -1,6 +1,6 @@
 use http::StatusCode;
 use identity_application::openid_connect::token::TokenRevocationParams;
-use salvo::{Depot, Request, Response, handler, handler::HoopedHandler};
+use salvo::{Depot, Request, Response, handler, handler::HoopedHandler, http::ResBody};
 
 use super::{
     super::pipeline::{Endpoint, Extract, RequireState, take},
@@ -38,6 +38,9 @@ async fn revoke(depot: &mut Depot) -> Result<AppResponse, RevocationWebError> {
 
     let mut response = Response::new();
     response.status_code(StatusCode::OK);
+    // RFC 7009 leaves the body empty; an explicit empty body tells the server
+    // that nothing is missing.
+    response.body(ResBody::Once(Default::default()));
     insert_no_store_headers(&mut response);
     Ok(AppResponse(response))
 }
