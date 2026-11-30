@@ -1,10 +1,10 @@
 //! Instance settings management: reading and editing the instance-wide
 //! settings an operator may change at runtime.
 //!
-//! Settings are grouped into sections. Each editable section is one write unit
-//! with its own optimistic-lock `version`: a UUID derived from the section's
-//! stored values, so any successful change replaces it and a stale editor is
-//! rejected. Public addresses and installation facts are read-only here; they
+//! Editable settings are arranged in groups, distinct from the storage sections
+//! they are bound from. Each group is written as a whole with its own
+//! optimistic-lock `version`: a UUID derived from its stored values, so any
+//! successful change replaces it and a stale editor is rejected. Public addresses and installation facts are read-only here; they
 //! are deployment configuration, not runtime preferences.
 //!
 //! The entry guard established the management scope when the request started.
@@ -54,9 +54,9 @@ use crate::{
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
 };
 
-/// One editable group of instance settings, written and versioned as a unit.
+/// One editable group of instance settings, written and versioned as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstanceSettingSection {
+pub enum EditableSettingGroup {
     Protocol,
     Authentication,
     Session,
@@ -68,7 +68,7 @@ pub enum InstanceSettingSection {
     EmailTemplate(EmailTemplateKind),
 }
 
-impl InstanceSettingSection {
+impl EditableSettingGroup {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -103,13 +103,13 @@ impl InstanceSettingSection {
         }
     }
 
-    /// Stable audit target identity of this section.
+    /// Stable audit target identity of this group.
     #[must_use]
     pub fn audit_target_oid(self) -> Uuid {
         deterministic_oid(&format!("instance-setting-section:{}", self.as_str()))
     }
 
-    /// The optimistic-lock version of this section in `state`.
+    /// The optimistic-lock version of this group in `state`.
     #[must_use]
     pub fn version(self, state: &InstanceSettingsState) -> Uuid {
         match self {
@@ -123,7 +123,7 @@ impl InstanceSettingSection {
     }
 
     /// Builds the semantic audit record comparing `before` and `after` for this
-    /// section, redacting delivery secrets and hashing email template bodies.
+    /// group, redacting delivery secrets and hashing email template bodies.
     #[must_use]
     pub fn audit_record(
         self,
@@ -178,14 +178,14 @@ impl InstanceSettingSection {
     }
 }
 
-/// A UUID determined by the section's stored values: identical values give the
+/// A UUID determined by the group's stored values: identical values give the
 /// same version, and any change gives another one.
-fn content_version<T: Serialize>(section: InstanceSettingSection, value: &T) -> Uuid {
-    let encoded = serde_json::to_string(&(section.as_str(), value)).unwrap_or_default();
+fn content_version<T: Serialize>(group: EditableSettingGroup, value: &T) -> Uuid {
+    let encoded = serde_json::to_string(&(group.as_str(), value)).unwrap_or_default();
     deterministic_oid(&format!("instance-setting-version:{encoded}"))
 }
 
-/// The password and sign-in settings edited as one section.
+/// The password and sign-in settings edited as one group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AuthenticationSettings {
     pub password: PasswordSettings,
@@ -231,16 +231,16 @@ pub struct GeneralSettingsView {
     pub initialized_at: Option<DateTime<Utc>>,
 }
 
-/// One editable section as stored, with its optimistic-lock version.
+/// One editable group as stored, with its optimistic-lock version.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SettingSectionView<T> {
+pub struct EditableSettingsView<T> {
     pub settings: T,
     pub version: Uuid,
 }
 
-/// Replaces one editable section with `settings`.
+/// Replaces one editable group with `settings`.
 #[derive(Debug, Clone)]
-pub struct UpdateSettingSectionCommand<T> {
+pub struct UpdateSettingsCommand<T> {
     pub settings: T,
     pub expected_version: Uuid,
     pub client_mutation_id: Option<String>,
@@ -249,9 +249,9 @@ pub struct UpdateSettingSectionCommand<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceSettingsView {
     pub general: GeneralSettingsView,
-    pub protocol: SettingSectionView<OpenIdConnectSettings>,
-    pub authentication: SettingSectionView<AuthenticationSettings>,
-    pub session: SettingSectionView<SessionSettings>,
+    pub protocol: EditableSettingsView<OpenIdConnectSettings>,
+    pub authentication: EditableSettingsView<AuthenticationSettings>,
+    pub session: EditableSettingsView<SessionSettings>,
     pub email: EmailSettingsView,
 }
 
@@ -264,17 +264,17 @@ impl From<&InstanceSettingsState> for InstanceSettingsView {
                 console_url: state.app.console_domain.clone(),
                 initialized_at: state.installation.initialized_at,
             },
-            protocol: SettingSectionView {
+            protocol: EditableSettingsView {
                 settings: state.openid_connect.clone(),
-                version: InstanceSettingSection::Protocol.version(state),
+                version: EditableSettingGroup::Protocol.version(state),
             },
-            authentication: SettingSectionView {
+            authentication: EditableSettingsView {
                 settings: state.authentication.clone(),
-                version: InstanceSettingSection::Authentication.version(state),
+                version: EditableSettingGroup::Authentication.version(state),
             },
-            session: SettingSectionView {
+            session: EditableSettingsView {
                 settings: state.session,
-                version: InstanceSettingSection::Session.version(state),
+                version: EditableSettingGroup::Session.version(state),
             },
             email: EmailSettingsView::from(state),
         }
@@ -306,24 +306,24 @@ pub type InstanceSettingUpdatePreparer = Box<
 /// build the semantic `audit_record`.
 pub struct UpdateInstanceSettingsTransaction {
     pub authority: ManagementAuthority,
-    pub section: InstanceSettingSection,
+    pub group: EditableSettingGroup,
     pub prepare: InstanceSettingUpdatePreparer,
 }
 
 impl UpdateInstanceSettingsTransaction {
     #[must_use]
-    pub fn for_section(
+    pub fn for_group(
         authority: ManagementAuthority,
-        section: InstanceSettingSection,
+        group: EditableSettingGroup,
         expected_version: Uuid,
         build: SettingChangesBuilder,
     ) -> Self {
         Self {
             authority,
-            section,
+            group,
             prepare: Box::new(move |snapshot| {
                 let current = InstanceSettingsState::from(snapshot);
-                let current_version = section.version(&current);
+                let current_version = group.version(&current);
                 if current_version != expected_version {
                     return Err(InstanceSettingRepositoryError::VersionConflict {
                         current_version,
@@ -331,7 +331,7 @@ impl UpdateInstanceSettingsTransaction {
                 }
                 let changes = build(&current).map_err(InstanceSettingRepositoryError::Invalid)?;
                 let next = InstanceSettingsState::from(&snapshot.with_changes(&changes));
-                let audit_record = section.audit_record(&current, &next);
+                let audit_record = group.audit_record(&current, &next);
                 Ok(PreparedInstanceSettingUpdate {
                     changes,
                     audit_record,
@@ -351,7 +351,7 @@ pub enum InstanceSettingRepositoryError {
     AuditFailed(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("no recoverable authorization administrator would remain")]
     LastRecoverableAdministrator,
-    #[error("settings section version conflict")]
+    #[error("settings group version conflict")]
     VersionConflict { current_version: Uuid },
     #[error("invalid settings change")]
     Invalid(#[source] AppError),
@@ -418,7 +418,7 @@ impl InstanceSettingService {
     pub async fn update_protocol(
         &self,
         authority: &ManagementAuthority,
-        command: UpdateSettingSectionCommand<OpenIdConnectSettings>,
+        command: UpdateSettingsCommand<OpenIdConnectSettings>,
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -428,14 +428,14 @@ impl InstanceSettingService {
                 move |_: &InstanceSettingsState| Ok(SettingChanges::default().set_section(&next)?);
             self.write(
                 authority,
-                InstanceSettingSection::Protocol,
+                EditableSettingGroup::Protocol,
                 command.expected_version,
                 Box::new(build),
             )
             .await
         }
         .await;
-        self.emit(InstanceSettingSection::Protocol, &result);
+        self.emit(EditableSettingGroup::Protocol, &result);
         result
     }
 
@@ -443,7 +443,7 @@ impl InstanceSettingService {
     pub async fn update_authentication(
         &self,
         authority: &ManagementAuthority,
-        command: UpdateSettingSectionCommand<AuthenticationSettings>,
+        command: UpdateSettingsCommand<AuthenticationSettings>,
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -484,14 +484,14 @@ impl InstanceSettingService {
             };
             self.write(
                 authority,
-                InstanceSettingSection::Authentication,
+                EditableSettingGroup::Authentication,
                 command.expected_version,
                 Box::new(build),
             )
             .await
         }
         .await;
-        self.emit(InstanceSettingSection::Authentication, &result);
+        self.emit(EditableSettingGroup::Authentication, &result);
         result
     }
 
@@ -499,7 +499,7 @@ impl InstanceSettingService {
     pub async fn update_session(
         &self,
         authority: &ManagementAuthority,
-        command: UpdateSettingSectionCommand<SessionSettings>,
+        command: UpdateSettingsCommand<SessionSettings>,
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -509,29 +509,29 @@ impl InstanceSettingService {
                 move |_: &InstanceSettingsState| Ok(SettingChanges::default().set_section(&next)?);
             self.write(
                 authority,
-                InstanceSettingSection::Session,
+                EditableSettingGroup::Session,
                 command.expected_version,
                 Box::new(build),
             )
             .await
         }
         .await;
-        self.emit(InstanceSettingSection::Session, &result);
+        self.emit(EditableSettingGroup::Session, &result);
         result
     }
 
     pub(super) async fn write(
         &self,
         authority: &ManagementAuthority,
-        section: InstanceSettingSection,
+        group: EditableSettingGroup,
         expected_version: Uuid,
         build: SettingChangesBuilder,
     ) -> Result<InstanceSettingsView, AppError> {
         let snapshot = self
             .repository
-            .update(UpdateInstanceSettingsTransaction::for_section(
+            .update(UpdateInstanceSettingsTransaction::for_group(
                 authority.clone(),
-                section,
+                group,
                 expected_version,
                 build,
             ))
@@ -548,11 +548,11 @@ impl InstanceSettingService {
 
     pub(super) fn emit(
         &self,
-        section: InstanceSettingSection,
+        group: EditableSettingGroup,
         result: &Result<InstanceSettingsView, AppError>,
     ) {
-        let mut event = BusinessEvent::business(section.audit_action().into())
-            .attribute("section", EventValue::Text(section.as_str().to_owned()));
+        let mut event = BusinessEvent::business(group.audit_action().into())
+            .attribute("group", EventValue::Text(group.as_str().to_owned()));
         match result {
             Ok(_) => event = event.outcome("success"),
             Err(error) => {
@@ -630,9 +630,9 @@ mod tests {
         let mut session_changed = before.clone();
         session_changed.session.lifetime_hours = 48;
 
-        let protocol = InstanceSettingSection::Protocol;
-        let authentication = InstanceSettingSection::Authentication;
-        let session = InstanceSettingSection::Session;
+        let protocol = EditableSettingGroup::Protocol;
+        let authentication = EditableSettingGroup::Authentication;
+        let session = EditableSettingGroup::Session;
         assert_ne!(
             protocol.version(&before),
             protocol.version(&protocol_changed)
@@ -669,7 +669,7 @@ mod tests {
 
     struct StubSettingRepository {
         snapshot: std::sync::Mutex<SettingsSnapshot>,
-        recorded: std::sync::Mutex<Vec<(InstanceSettingSection, Vec<(String, serde_json::Value)>)>>,
+        recorded: std::sync::Mutex<Vec<(EditableSettingGroup, Vec<(String, serde_json::Value)>)>>,
     }
 
     impl StubSettingRepository {
@@ -698,7 +698,7 @@ mod tests {
             self.recorded
                 .lock()
                 .unwrap()
-                .push((transaction.section, pairs));
+                .push((transaction.group, pairs));
             Ok(guard.clone())
         }
     }
@@ -740,7 +740,7 @@ mod tests {
     #[tokio::test]
     async fn update_session_persists_values_rotates_version_and_rejects_out_of_range() {
         let initial = state();
-        let expected_version = InstanceSettingSection::Session.version(&initial);
+        let expected_version = EditableSettingGroup::Session.version(&initial);
         let repo = Arc::new(StubSettingRepository::new(initial));
         let service = InstanceSettingService::new(repo.clone(), Arc::new(NoopRuntimeSettings));
         let authority = test_authority();
@@ -755,7 +755,7 @@ mod tests {
             let err = service
                 .update_session(
                     &authority,
-                    UpdateSettingSectionCommand {
+                    UpdateSettingsCommand {
                         settings: SessionSettings {
                             lifetime_hours: hours,
                             elevated_authentication_lifetime_minutes: elevated,
@@ -778,7 +778,7 @@ mod tests {
         let updated = service
             .update_session(
                 &authority,
-                UpdateSettingSectionCommand {
+                UpdateSettingsCommand {
                     settings: SessionSettings {
                         lifetime_hours: 72,
                         elevated_authentication_lifetime_minutes: 30,
@@ -799,13 +799,13 @@ mod tests {
         assert_ne!(updated.session.version, expected_version);
         let recorded = repo.recorded.lock().unwrap();
         assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].0, InstanceSettingSection::Session);
+        assert_eq!(recorded[0].0, EditableSettingGroup::Session);
     }
 
     #[tokio::test]
     async fn update_protocol_persists_token_lifetimes_and_rejects_out_of_range() {
         let initial = state();
-        let expected_version = InstanceSettingSection::Protocol.version(&initial);
+        let expected_version = EditableSettingGroup::Protocol.version(&initial);
         let repo = Arc::new(StubSettingRepository::new(initial));
         let service = InstanceSettingService::new(repo, Arc::new(NoopRuntimeSettings));
         let authority = test_authority();
@@ -820,7 +820,7 @@ mod tests {
             let err = service
                 .update_protocol(
                     &authority,
-                    UpdateSettingSectionCommand {
+                    UpdateSettingsCommand {
                         settings: OpenIdConnectSettings {
                             tokens: TokenLifetimeSettings {
                                 access_token_lifetime_seconds: access,
@@ -842,7 +842,7 @@ mod tests {
         let updated = service
             .update_protocol(
                 &authority,
-                UpdateSettingSectionCommand {
+                UpdateSettingsCommand {
                     settings: OpenIdConnectSettings {
                         oauth_version: OAuthProtocolVersion::V2_1,
                         pushed_authorization: PushedAuthorizationSettings {
@@ -885,7 +885,7 @@ mod tests {
     #[tokio::test]
     async fn update_authentication_persists_lockout_and_min_length_and_rejects_out_of_range() {
         let initial = state();
-        let expected_version = InstanceSettingSection::Authentication.version(&initial);
+        let expected_version = EditableSettingGroup::Authentication.version(&initial);
         let initial_password = initial.authentication.password.clone();
         let repo = Arc::new(StubSettingRepository::new(initial));
         let service = InstanceSettingService::new(repo, Arc::new(NoopRuntimeSettings));
@@ -900,7 +900,7 @@ mod tests {
             let err = service
                 .update_authentication(
                     &authority,
-                    UpdateSettingSectionCommand {
+                    UpdateSettingsCommand {
                         settings: AuthenticationSettings {
                             password: PasswordSettings {
                                 min_length,
@@ -924,7 +924,7 @@ mod tests {
         let updated = service
             .update_authentication(
                 &authority,
-                UpdateSettingSectionCommand {
+                UpdateSettingsCommand {
                     settings: AuthenticationSettings {
                         password: PasswordSettings {
                             max_age_days: 90,
@@ -955,7 +955,7 @@ mod tests {
     #[tokio::test]
     async fn update_email_policy_persists_values_rotates_version_and_rejects_out_of_range() {
         let initial = state();
-        let expected_version = InstanceSettingSection::EmailPolicy.version(&initial);
+        let expected_version = EditableSettingGroup::EmailPolicy.version(&initial);
         let repo = Arc::new(StubSettingRepository::new(initial));
         let service = InstanceSettingService::new(repo.clone(), Arc::new(NoopRuntimeSettings));
         let authority = test_authority();
@@ -963,7 +963,7 @@ mod tests {
         let err = service
             .update_email_policy(
                 &authority,
-                UpdateSettingSectionCommand {
+                UpdateSettingsCommand {
                     settings: EmailPolicySettings {
                         sign_in_code_lifetime_minutes: 0,
                         ..EmailPolicySettings::default()
@@ -997,7 +997,7 @@ mod tests {
         let updated = service
             .update_email_policy(
                 &authority,
-                UpdateSettingSectionCommand {
+                UpdateSettingsCommand {
                     settings,
                     expected_version,
                     client_mutation_id: Some("email-policy-1".to_owned()),
@@ -1009,7 +1009,7 @@ mod tests {
         assert_ne!(updated.email.policy.version, expected_version);
         let recorded = repo.recorded.lock().unwrap();
         assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].0, InstanceSettingSection::EmailPolicy);
+        assert_eq!(recorded[0].0, EditableSettingGroup::EmailPolicy);
     }
 
     #[test]
@@ -1026,7 +1026,7 @@ mod tests {
             password: EmailSecret::new("super-secret-smtp-password".to_owned()),
         };
 
-        let record = InstanceSettingSection::Email.audit_record(&before, &after);
+        let record = EditableSettingGroup::Email.audit_record(&before, &after);
         let serialized = serde_json::to_string(&record.changes).unwrap();
         assert!(serialized.contains("smtp.example.test"), "{serialized}");
         assert!(serialized.contains("[redacted]"), "{serialized}");

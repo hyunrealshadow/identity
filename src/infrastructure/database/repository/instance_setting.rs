@@ -71,14 +71,14 @@ impl InstanceSettingRepository for InstanceSettingRepositoryImpl {
         Ok(load_raw_and_snapshot(&self.db, &self.registry).await?.1)
     }
 
-    #[tracing::instrument(skip_all, name = "db.transaction", fields(db.system = "postgresql", db.operation = "update_instance_settings", setting.section = transaction.section.as_str()))]
+    #[tracing::instrument(skip_all, name = "db.transaction", fields(db.system = "postgresql", db.operation = "update_instance_settings", setting.group = transaction.group.as_str()))]
     async fn update(
         &self,
         transaction: UpdateInstanceSettingsTransaction,
     ) -> Result<SettingsSnapshot, InstanceSettingRepositoryError> {
         let UpdateInstanceSettingsTransaction {
             authority,
-            section: _,
+            group: _,
             prepare,
         } = transaction;
         let txn = self.db.begin().await.map_err(storage)?;

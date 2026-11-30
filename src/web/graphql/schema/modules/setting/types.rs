@@ -12,13 +12,13 @@ use identity_application::{
             ARGON2_TIME_COST_RANGE, AUTHORIZATION_CODE_LIFETIME_RANGE,
             AuthenticationSettings as AppAuthenticationSettings,
             DEVICE_AUTHORIZATION_LIFETIME_RANGE, DEVICE_POLLING_INTERVAL_RANGE,
-            ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE, GeneralSettingsView,
-            ID_TOKEN_LIFETIME_RANGE, InstanceSettingsView, LOCKOUT_DURATION_MINUTES_RANGE,
-            LOGIN_LIFETIME_MINUTES_RANGE, MAX_FAILED_ATTEMPTS_RANGE, PASSWORD_HISTORY_COUNT_RANGE,
-            PASSWORD_MAX_AGE_DAYS_RANGE, PASSWORD_MIN_LENGTH_RANGE,
-            PUSHED_AUTHORIZATION_LIFETIME_RANGE, RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE,
-            REFRESH_TOKEN_LIFETIME_DAYS_RANGE, SESSION_LIFETIME_HOURS_RANGE, SettingRange,
-            SettingSectionView, UpdateSettingSectionCommand,
+            ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE, EditableSettingsView,
+            GeneralSettingsView, ID_TOKEN_LIFETIME_RANGE, InstanceSettingsView,
+            LOCKOUT_DURATION_MINUTES_RANGE, LOGIN_LIFETIME_MINUTES_RANGE,
+            MAX_FAILED_ATTEMPTS_RANGE, PASSWORD_HISTORY_COUNT_RANGE, PASSWORD_MAX_AGE_DAYS_RANGE,
+            PASSWORD_MIN_LENGTH_RANGE, PUSHED_AUTHORIZATION_LIFETIME_RANGE,
+            RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE, REFRESH_TOKEN_LIFETIME_DAYS_RANGE,
+            SESSION_LIFETIME_HOURS_RANGE, SettingRange, UpdateSettingsCommand,
         },
     },
 };
@@ -104,11 +104,11 @@ fn int(value: i64) -> i32 {
 }
 
 pub(crate) struct ProtocolSettings {
-    view: SettingSectionView<OpenIdConnectSettings>,
+    view: EditableSettingsView<OpenIdConnectSettings>,
 }
 
-impl From<&SettingSectionView<OpenIdConnectSettings>> for ProtocolSettings {
-    fn from(view: &SettingSectionView<OpenIdConnectSettings>) -> Self {
+impl From<&EditableSettingsView<OpenIdConnectSettings>> for ProtocolSettings {
+    fn from(view: &EditableSettingsView<OpenIdConnectSettings>) -> Self {
         Self { view: view.clone() }
     }
 }
@@ -203,11 +203,11 @@ impl ProtocolSettings {
 }
 
 pub(crate) struct AuthenticationSettings {
-    view: SettingSectionView<AppAuthenticationSettings>,
+    view: EditableSettingsView<AppAuthenticationSettings>,
 }
 
-impl From<&SettingSectionView<AppAuthenticationSettings>> for AuthenticationSettings {
-    fn from(view: &SettingSectionView<AppAuthenticationSettings>) -> Self {
+impl From<&EditableSettingsView<AppAuthenticationSettings>> for AuthenticationSettings {
+    fn from(view: &EditableSettingsView<AppAuthenticationSettings>) -> Self {
         Self { view: view.clone() }
     }
 }
@@ -342,11 +342,11 @@ impl PasswordHashing {
 }
 
 pub(crate) struct SessionSettings {
-    view: SettingSectionView<AppSessionSettings>,
+    view: EditableSettingsView<AppSessionSettings>,
 }
 
-impl From<&SettingSectionView<AppSessionSettings>> for SessionSettings {
-    fn from(view: &SettingSectionView<AppSessionSettings>) -> Self {
+impl From<&EditableSettingsView<AppSessionSettings>> for SessionSettings {
+    fn from(view: &EditableSettingsView<AppSessionSettings>) -> Self {
         Self { view: view.clone() }
     }
 }
@@ -409,8 +409,8 @@ pub(crate) struct UpdateProtocolSettingsInput {
 }
 
 impl UpdateProtocolSettingsInput {
-    pub(super) fn into_command(self) -> UpdateSettingSectionCommand<OpenIdConnectSettings> {
-        UpdateSettingSectionCommand {
+    pub(super) fn into_command(self) -> UpdateSettingsCommand<OpenIdConnectSettings> {
+        UpdateSettingsCommand {
             settings: OpenIdConnectSettings {
                 oauth_version: self.oauth_version.into(),
                 pushed_authorization: PushedAuthorizationSettings {
@@ -468,9 +468,9 @@ pub(crate) struct UpdateAuthenticationSettingsInput {
 }
 
 impl UpdateAuthenticationSettingsInput {
-    pub(super) fn into_command(self) -> UpdateSettingSectionCommand<AppAuthenticationSettings> {
+    pub(super) fn into_command(self) -> UpdateSettingsCommand<AppAuthenticationSettings> {
         let hashing = self.password_hashing;
-        UpdateSettingSectionCommand {
+        UpdateSettingsCommand {
             settings: AppAuthenticationSettings {
                 password: PasswordSettings {
                     hash_options: HashOptions::argon2id(
@@ -510,8 +510,8 @@ pub(crate) struct UpdateSessionSettingsInput {
 }
 
 impl UpdateSessionSettingsInput {
-    pub(super) fn into_command(self) -> UpdateSettingSectionCommand<AppSessionSettings> {
-        UpdateSettingSectionCommand {
+    pub(super) fn into_command(self) -> UpdateSettingsCommand<AppSessionSettings> {
+        UpdateSettingsCommand {
             settings: AppSessionSettings {
                 lifetime_hours: self.session_lifetime_hours,
                 elevated_authentication_lifetime_minutes: self

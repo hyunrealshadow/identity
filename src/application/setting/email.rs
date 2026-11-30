@@ -1,6 +1,6 @@
 //! Email delivery and email template management.
 //!
-//! Delivery is one versioned section; each template kind is another, holding
+//! Delivery is one versioned group; each template kind is another, holding
 //! every locale of that kind. Secrets are never returned by management views
 //! and are redacted in the audit log; leaving a secret out of an update keeps
 //! the stored one while the method stays the same.
@@ -26,9 +26,9 @@ use super::{
     SettingChanges, SettingSection, SmtpAuthentication, SmtpSecurity, Xoauth2Grant,
     Xoauth2Settings,
     management::{
-        InstanceSettingSection, InstanceSettingService, InstanceSettingsState,
-        InstanceSettingsView, SettingSectionView, UpdateSettingSectionCommand,
-        map_repository_error, validate_client_mutation_id,
+        EditableSettingGroup, EditableSettingsView, InstanceSettingService, InstanceSettingsState,
+        InstanceSettingsView, UpdateSettingsCommand, map_repository_error,
+        validate_client_mutation_id,
     },
 };
 use crate::{
@@ -145,7 +145,7 @@ pub struct EmailTemplateView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailSettingsView {
     pub delivery: EmailDeliveryView,
-    pub policy: SettingSectionView<EmailPolicySettings>,
+    pub policy: EditableSettingsView<EmailPolicySettings>,
     pub templates: Vec<EmailTemplateView>,
 }
 
@@ -162,11 +162,11 @@ impl From<&InstanceSettingsState> for EmailSettingsView {
                 sender_name: delivery.sender_name.clone(),
                 authentication: EmailAuthenticationView::from(&delivery.authentication),
                 configured: delivery.is_configured(),
-                version: InstanceSettingSection::Email.version(state),
+                version: EditableSettingGroup::Email.version(state),
             },
-            policy: SettingSectionView {
+            policy: EditableSettingsView {
                 settings: state.email_policy,
-                version: InstanceSettingSection::EmailPolicy.version(state),
+                version: EditableSettingGroup::EmailPolicy.version(state),
             },
             templates: EmailTemplateKind::iter()
                 .map(|kind| {
@@ -178,7 +178,7 @@ impl From<&InstanceSettingsState> for EmailSettingsView {
                         customized,
                         template,
                         built_in: built_in_template(kind),
-                        version: InstanceSettingSection::EmailTemplate(kind).version(state),
+                        version: EditableSettingGroup::EmailTemplate(kind).version(state),
                     }
                 })
                 .collect(),
@@ -566,14 +566,14 @@ impl InstanceSettingService {
             };
             self.write(
                 authority,
-                InstanceSettingSection::Email,
+                EditableSettingGroup::Email,
                 command.expected_version,
                 Box::new(build),
             )
             .await
         }
         .await;
-        self.emit(InstanceSettingSection::Email, &result);
+        self.emit(EditableSettingGroup::Email, &result);
         result
     }
 
@@ -581,7 +581,7 @@ impl InstanceSettingService {
     pub async fn update_email_policy(
         &self,
         authority: &ManagementAuthority,
-        command: UpdateSettingSectionCommand<EmailPolicySettings>,
+        command: UpdateSettingsCommand<EmailPolicySettings>,
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -591,14 +591,14 @@ impl InstanceSettingService {
                 move |_: &InstanceSettingsState| Ok(SettingChanges::default().set_section(&next)?);
             self.write(
                 authority,
-                InstanceSettingSection::EmailPolicy,
+                EditableSettingGroup::EmailPolicy,
                 command.expected_version,
                 Box::new(build),
             )
             .await
         }
         .await;
-        self.emit(InstanceSettingSection::EmailPolicy, &result);
+        self.emit(EditableSettingGroup::EmailPolicy, &result);
         result
     }
 
@@ -608,7 +608,7 @@ impl InstanceSettingService {
         authority: &ManagementAuthority,
         command: UpdateEmailTemplateCommand,
     ) -> Result<InstanceSettingsView, AppError> {
-        let section = InstanceSettingSection::EmailTemplate(command.kind);
+        let group = EditableSettingGroup::EmailTemplate(command.kind);
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
             let renderer = Arc::clone(&self.email_dependencies()?.renderer);
@@ -625,16 +625,11 @@ impl InstanceSettingService {
                 };
                 Ok(SettingChanges::default().set_section(&EmailTemplatesSettings(templates))?)
             };
-            self.write(
-                authority,
-                section,
-                command.expected_version,
-                Box::new(build),
-            )
-            .await
+            self.write(authority, group, command.expected_version, Box::new(build))
+                .await
         }
         .await;
-        self.emit(section, &result);
+        self.emit(group, &result);
         result
     }
 

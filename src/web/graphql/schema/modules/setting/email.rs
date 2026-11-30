@@ -22,7 +22,7 @@ use identity_application::{
             EmailDeliveryView, EmailSettingsView, EmailTemplateDraft, EmailTemplateView,
             SMTP_PORT_RANGE,
         },
-        management::{SettingSectionView, UpdateSettingSectionCommand},
+        management::{EditableSettingsView, UpdateSettingsCommand},
     },
 };
 use uuid::Uuid;
@@ -183,7 +183,7 @@ impl EmailDeliverySettings {
 }
 
 pub(crate) struct EmailPolicySettings {
-    view: SettingSectionView<AppEmailPolicySettings>,
+    view: EditableSettingsView<AppEmailPolicySettings>,
 }
 
 #[Object]
@@ -283,8 +283,8 @@ pub(crate) struct UpdateEmailPolicySettingsInput {
 }
 
 impl UpdateEmailPolicySettingsInput {
-    pub(super) fn into_command(self) -> UpdateSettingSectionCommand<AppEmailPolicySettings> {
-        UpdateSettingSectionCommand {
+    pub(super) fn into_command(self) -> UpdateSettingsCommand<AppEmailPolicySettings> {
+        UpdateSettingsCommand {
             settings: AppEmailPolicySettings {
                 sign_in_code_lifetime_minutes: self.sign_in_code_lifetime_minutes,
                 password_reset_lifetime_minutes: self.password_reset_lifetime_minutes,

@@ -17,7 +17,7 @@ use identity_application::{
     setting::{
         EmailDeliverySettings, EmailSecret, SettingChanges, SignInSettings, SmtpAuthentication,
         management::{
-            InstanceSettingRepository, InstanceSettingRepositoryError, InstanceSettingSection,
+            EditableSettingGroup, InstanceSettingRepository, InstanceSettingRepositoryError,
             InstanceSettingsState, UpdateInstanceSettingsTransaction,
         },
     },
@@ -70,9 +70,9 @@ fn enable_registration(
     authority: &ManagementAuthority,
     expected_version: Uuid,
 ) -> UpdateInstanceSettingsTransaction {
-    UpdateInstanceSettingsTransaction::for_section(
+    UpdateInstanceSettingsTransaction::for_group(
         authority.clone(),
-        InstanceSettingSection::Protocol,
+        EditableSettingGroup::Protocol,
         expected_version,
         Box::new(|state| {
             let mut next = state.openid_connect.clone();
@@ -93,32 +93,32 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
         let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
-        let section = InstanceSettingSection::Protocol;
+        let group = EditableSettingGroup::Protocol;
         let before = load_state(&repo).await;
         assert!(!before.openid_connect.dynamic_registration.enabled);
-        let version = section.version(&before);
+        let version = group.version(&before);
 
         // Settings writes are human-only: a machine principal holding the
         // scope row is rejected and nothing changes.
         let robot = machine(&db, &[ManagementScope::SettingsWrite]).await;
         let denied = repo.update(enable_registration(&robot, version)).await.unwrap_err();
         assert!(matches!(denied, InstanceSettingRepositoryError::Authorization(_)), "{denied:?}");
-        assert_eq!(section.version(&load_state(&repo).await), version);
+        assert_eq!(group.version(&load_state(&repo).await), version);
 
         let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
         let after = InstanceSettingsState::from(
             &repo.update(enable_registration(&owner, version)).await.unwrap(),
         );
         assert!(after.openid_connect.dynamic_registration.enabled);
-        let next = section.version(&after);
+        let next = group.version(&after);
         assert_ne!(next, version);
-        // Untouched sections keep their version.
+        // Untouched groups keep their version.
         assert_eq!(
-            InstanceSettingSection::Authentication.version(&after),
-            InstanceSettingSection::Authentication.version(&before)
+            EditableSettingGroup::Authentication.version(&after),
+            EditableSettingGroup::Authentication.version(&before)
         );
         assert_eq!(load_state(&repo).await, after);
-        assert_eq!(audit_count(&db, AuditAction::SettingProtocolUpdate, section.audit_target_oid()).await, 1);
+        assert_eq!(audit_count(&db, AuditAction::SettingProtocolUpdate, group.audit_target_oid()).await, 1);
 
         // A stale editor loses: no write and no audit record.
         let stale = repo.update(enable_registration(&owner, version)).await.unwrap_err();
@@ -126,7 +126,7 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
             stale,
             InstanceSettingRepositoryError::VersionConflict { current_version } if current_version == next
         ));
-        assert_eq!(audit_count(&db, AuditAction::SettingProtocolUpdate, section.audit_target_oid()).await, 1);
+        assert_eq!(audit_count(&db, AuditAction::SettingProtocolUpdate, group.audit_target_oid()).await, 1);
     })
     .await;
 }
@@ -138,17 +138,17 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
         let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
-        let section = InstanceSettingSection::Authentication;
+        let group = EditableSettingGroup::Authentication;
         let before = load_state(&repo).await;
         assert!(before.authentication.sign_in.identifier_enumeration_allowed);
 
         let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
         let after = InstanceSettingsState::from(
             &repo
-                .update(UpdateInstanceSettingsTransaction::for_section(
+                .update(UpdateInstanceSettingsTransaction::for_group(
                     owner,
-                    section,
-                    section.version(&before),
+                    group,
+                    group.version(&before),
                     Box::new(|_| {
                         Ok(SettingChanges::default().set_section_field(
                             &SignInSettings {
@@ -164,10 +164,10 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
         );
         assert!(!after.authentication.sign_in.identifier_enumeration_allowed);
         assert_eq!(load_state(&repo).await, after);
-        assert_ne!(section.version(&after), section.version(&before));
+        assert_ne!(group.version(&after), group.version(&before));
         assert_eq!(
-            InstanceSettingSection::Protocol.version(&after),
-            InstanceSettingSection::Protocol.version(&before)
+            EditableSettingGroup::Protocol.version(&after),
+            EditableSettingGroup::Protocol.version(&before)
         );
 
         let changes: serde_json::Value = db
@@ -176,7 +176,7 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
                 "SELECT changes FROM audit WHERE action=$1 AND target_oid=$2",
                 [
                     AuditAction::SettingAuthenticationUpdate.to_string().into(),
-                    section.audit_target_oid().into(),
+                    group.audit_target_oid().into(),
                 ],
             ))
             .await
@@ -197,17 +197,17 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
         let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
-        let section = InstanceSettingSection::Email;
+        let group = EditableSettingGroup::Email;
         let before = load_state(&repo).await;
         assert!(!before.email_delivery.is_configured());
 
         let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
         let after = InstanceSettingsState::from(
             &repo
-                .update(UpdateInstanceSettingsTransaction::for_section(
+                .update(UpdateInstanceSettingsTransaction::for_group(
                     owner.clone(),
-                    section,
-                    section.version(&before),
+                    group,
+                    group.version(&before),
                     Box::new(|_| {
                         Ok(
                             SettingChanges::default().set_section(&EmailDeliverySettings {
@@ -228,10 +228,10 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
         );
         assert!(after.email_delivery.is_configured());
         assert_eq!(load_state(&repo).await, after);
-        assert_ne!(section.version(&after), section.version(&before));
+        assert_ne!(group.version(&after), group.version(&before));
         for other in [
-            InstanceSettingSection::Authentication,
-            InstanceSettingSection::Protocol,
+            EditableSettingGroup::Authentication,
+            EditableSettingGroup::Protocol,
         ] {
             assert_eq!(other.version(&after), other.version(&before));
         }
@@ -242,7 +242,7 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
                 "SELECT changes FROM audit WHERE action=$1 AND target_oid=$2",
                 [
                     AuditAction::SettingEmailUpdate.to_string().into(),
-                    section.audit_target_oid().into(),
+                    group.audit_target_oid().into(),
                 ],
             ))
             .await
@@ -256,10 +256,10 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
 
         // A stale editor loses without writing or auditing.
         let stale = repo
-            .update(UpdateInstanceSettingsTransaction::for_section(
+            .update(UpdateInstanceSettingsTransaction::for_group(
                 owner,
-                section,
-                section.version(&before),
+                group,
+                group.version(&before),
                 Box::new(|state| {
                     let mut next = state.email_delivery.clone();
                     next.enabled = false;
@@ -277,7 +277,7 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
             audit_count(
                 &db,
                 AuditAction::SettingEmailUpdate,
-                section.audit_target_oid()
+                group.audit_target_oid()
             )
             .await,
             1
