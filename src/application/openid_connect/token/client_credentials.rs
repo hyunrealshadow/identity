@@ -8,11 +8,12 @@ use identity_domain::{
     rbac::{BusinessAuthorizationSnapshot, STANDARD_OIDC_SCOPES},
 };
 
-use super::{exchange::issuance_result, signing::SignAccessTokenInput};
+use super::exchange::issuance_result;
 use crate::{
     domain::openid_connect::TokenEndpointAuthMethod,
     error::codes::token,
     observability::{BusinessEvent, EventValue},
+    openid_connect::signing::AccessTokenJwtInput,
 };
 
 use super::*;
@@ -192,9 +193,9 @@ impl TokenService {
             .attributes
             .push(("access_token_oid", EventValue::Text(record.oid.to_string())));
         let access_token = self
-            .sign_access_token(SignAccessTokenInput {
+            .sign_access_token(AccessTokenJwtInput {
                 resources: &resources,
-                token_id: &identity_domain::openid_connect::identifier::access_token_id(record.oid),
+                token_oid: record.oid,
                 key_id: &key_id,
                 private_key_pem: &private_key_pem,
                 alg,

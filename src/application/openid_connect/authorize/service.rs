@@ -1,6 +1,7 @@
 use crate::{
     domain::auth::repository::SessionRepository, error::codes::authorize,
-    observability::NoopEventSink,
+    key::runtime::RuntimeKeyRingProvider, observability::NoopEventSink,
+    openid_connect::signing::OidcTokenCrypto,
 };
 
 use super::*;
@@ -15,10 +16,8 @@ pub struct AuthorizeService {
     pub(super) client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
     pub(super) login_repo: Arc<dyn LoginRepository>,
     pub(super) user_repo: Arc<dyn UserRepository>,
-    pub(super) key_repo: Arc<dyn KeyRepository>,
-    pub(super) key_jwk_repo: Arc<dyn KeyJwkRepository>,
+    pub(super) crypto: OidcTokenCrypto,
     pub(super) provider_service: Arc<OpenIdProviderService>,
-    pub(super) signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub(super) remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
     pub(super) data_protector: Arc<dyn DataProtector>,
     pub(super) events: Arc<dyn EventSink>,
@@ -54,6 +53,12 @@ impl AuthorizeService {
     }
 
     pub fn new(deps: AuthorizeServiceDependencies) -> Self {
+        let crypto = OidcTokenCrypto::new(
+            deps.key_repo,
+            deps.key_jwk_repo,
+            deps.signing_algorithm_detector,
+        )
+        .with_credential_repo(Arc::clone(&deps.credential_repo));
         Self {
             scope_catalog: None,
             client_repo: deps.client_repo,
@@ -61,10 +66,8 @@ impl AuthorizeService {
             client_authorization_repo: deps.client_authorization_repo,
             login_repo: deps.login_repo,
             user_repo: deps.user_repo,
-            key_repo: deps.key_repo,
-            key_jwk_repo: deps.key_jwk_repo,
+            crypto,
             provider_service: deps.provider_service,
-            signing_algorithm_detector: deps.signing_algorithm_detector,
             remote_fetcher: deps.remote_fetcher,
             data_protector: deps.data_protector,
             events: Arc::new(NoopEventSink),
@@ -131,6 +134,12 @@ impl AuthorizeService {
     #[must_use]
     pub fn with_session_repo(mut self, session_repo: Arc<dyn SessionRepository>) -> Self {
         self.session_repo = Some(session_repo);
+        self
+    }
+
+    #[must_use]
+    pub fn with_runtime_key_ring(mut self, provider: Arc<dyn RuntimeKeyRingProvider>) -> Self {
+        self.crypto.runtime_key_ring = Some(provider);
         self
     }
 }

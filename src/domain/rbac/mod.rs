@@ -38,7 +38,7 @@ pub use ids::{
     RolePermissionOid, UserRoleOid,
 };
 pub use metadata::{
-    LANGUAGES, LocalizedMetadata, LocalizedText, LocalizedTextError,
+    LANGUAGES, LocalizedMetadata, LocalizedText, LocalizedTextError, MAX_LOCALE_LENGTH,
     MAX_LOCALIZED_DESCRIPTION_LENGTH, MAX_LOCALIZED_ENTRIES, MAX_LOCALIZED_NAME_LENGTH,
     canonicalize_locale, validate_locale as validate_metadata_locale,
 };

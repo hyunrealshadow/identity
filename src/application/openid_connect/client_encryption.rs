@@ -1,11 +1,59 @@
 use identity_domain::{
     client::model::ClientOid,
-    key::PublicJwk,
+    key::{JwaEncryptionAlgorithm, JweContentEncryption, PublicJwk},
     openid_connect::{
         OpenIdConnectCredentialData, OpenIdConnectCredentialRepository,
         OpenIdConnectCredentialRepositoryError, OpenIdConnectCredentialType,
     },
 };
+
+use super::jose::encrypt_compact_with_public_jwk_with_content_type;
+
+#[derive(Debug)]
+pub(super) enum ClientEncryptionError {
+    KeyLookup(OpenIdConnectCredentialRepositoryError),
+    KeyNotFound,
+    EncryptionFailed,
+}
+
+pub(super) async fn encrypt_for_client(
+    credential_repo: &dyn OpenIdConnectCredentialRepository,
+    client_oid: ClientOid,
+    payload: &[u8],
+    algorithms: &[JwaEncryptionAlgorithm],
+    content_encryptions: Option<&[JweContentEncryption]>,
+    content_type: Option<&str>,
+) -> Result<String, ClientEncryptionError> {
+    let default_content_encryption = [JweContentEncryption::A128CbcHs256];
+    let content_encryptions = content_encryptions.unwrap_or(&default_content_encryption);
+    let mut found_key = false;
+    for algorithm in algorithms {
+        let Some(public_jwk) =
+            select_client_encryption_jwk(credential_repo, client_oid, algorithm.as_str())
+                .await
+                .map_err(ClientEncryptionError::KeyLookup)?
+        else {
+            continue;
+        };
+        found_key = true;
+        for content_encryption in content_encryptions {
+            if let Ok(encrypted) = encrypt_compact_with_public_jwk_with_content_type(
+                payload,
+                &public_jwk,
+                algorithm.as_str(),
+                content_encryption.as_str(),
+                content_type,
+            ) {
+                return Ok(encrypted);
+            }
+        }
+    }
+    Err(if found_key {
+        ClientEncryptionError::EncryptionFailed
+    } else {
+        ClientEncryptionError::KeyNotFound
+    })
+}
 
 pub(super) async fn select_client_encryption_jwk(
     repository: &dyn OpenIdConnectCredentialRepository,

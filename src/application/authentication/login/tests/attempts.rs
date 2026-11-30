@@ -2,8 +2,9 @@ use super::*;
 
 #[tokio::test]
 async fn otp_rejects_when_attempt_limit_already_reached() {
+    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     let user = test_user();
-    let login = test_login(Uuid::from(user.oid), MAX_OTP_ATTEMPTS);
+    let login = test_login(Uuid::from(user.oid), max_attempts);
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
@@ -41,8 +42,9 @@ async fn otp_rejects_when_attempt_limit_already_reached() {
 
 #[tokio::test]
 async fn otp_invalid_code_returns_invalid_otp_before_limit() {
+    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     let user = test_user();
-    let login = test_login(Uuid::from(user.oid), MAX_OTP_ATTEMPTS - 2);
+    let login = test_login(Uuid::from(user.oid), max_attempts - 2);
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
@@ -79,14 +81,14 @@ async fn otp_invalid_code_returns_invalid_otp_before_limit() {
     assert_error_code(error, AuthErrorCode::InvalidOtp);
     assert_eq!(
         login_repo.state.lock().unwrap().logins[0].failed_attempts,
-        MAX_OTP_ATTEMPTS - 1
+        max_attempts - 1
     );
 }
 
 #[tokio::test]
 async fn otp_last_allowed_failure_returns_too_many_attempts() {
     let user = test_user();
-    let login = test_login(Uuid::from(user.oid), MAX_OTP_ATTEMPTS - 1);
+    let login = test_login(Uuid::from(user.oid), 2);
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
@@ -94,7 +96,11 @@ async fn otp_last_allowed_failure_returns_too_many_attempts() {
             ..Default::default()
         })),
     });
-    let (service, _) = otp_service(login_repo.clone(), user);
+    let (mut service, _) = otp_service(login_repo.clone(), user);
+    service.settings.sign_in = Setting::fixed(crate::setting::SignInSettings {
+        max_failed_attempts: 3,
+        ..Default::default()
+    });
 
     let error = service
         .challenge(
@@ -118,15 +124,16 @@ async fn otp_last_allowed_failure_returns_too_many_attempts() {
 
     assert_error_code(error, AuthErrorCode::TooManyAttempts);
     let state = login_repo.state.lock().unwrap();
-    assert_eq!(state.logins[0].failed_attempts, MAX_OTP_ATTEMPTS);
+    assert_eq!(state.logins[0].failed_attempts, 3);
     assert_eq!(state.update_status_calls[0].1, LoginStatus::FAILED);
 }
 
 #[tokio::test]
 async fn otp_failures_across_fresh_logins_lock_the_user() {
+    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     let user = test_user();
     let user_oid = Uuid::from(user.oid);
-    let logins: Vec<_> = (0..=MAX_FAILED_ATTEMPTS)
+    let logins: Vec<_> = (0..=max_attempts)
         .map(|_| test_login(user_oid, 0))
         .collect();
     let login_oids: Vec<_> = logins.iter().map(|login| login.oid).collect();
@@ -138,7 +145,7 @@ async fn otp_failures_across_fresh_logins_lock_the_user() {
     });
     let (service, user_state) = otp_service(login_repo, user);
 
-    for login_oid in &login_oids[..usize::try_from(MAX_FAILED_ATTEMPTS - 1).unwrap()] {
+    for login_oid in &login_oids[..usize::try_from(max_attempts - 1).unwrap()] {
         let error = service
             .challenge(
                 *login_oid,
@@ -165,7 +172,7 @@ async fn otp_failures_across_fresh_logins_lock_the_user() {
         assert_error_code(error, AuthErrorCode::InvalidOtp);
     }
 
-    let threshold_index = usize::try_from(MAX_FAILED_ATTEMPTS - 1).unwrap();
+    let threshold_index = usize::try_from(max_attempts - 1).unwrap();
     let error = service
         .challenge(
             login_oids[threshold_index],
@@ -188,7 +195,7 @@ async fn otp_failures_across_fresh_logins_lock_the_user() {
     assert_error_code(error, AuthErrorCode::TooManyAttempts);
     {
         let user = user_state.lock().unwrap();
-        assert_eq!(user.failed_attempts, MAX_FAILED_ATTEMPTS);
+        assert_eq!(user.failed_attempts, max_attempts);
         assert!(user.locked);
     }
 

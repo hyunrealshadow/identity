@@ -14,13 +14,11 @@ use crate::{
     key::asymmetric::AsymmetricKeyService,
     observability::EventValue,
     openid_connect::{
+        signing::{AccessTokenJwtInput, IdTokenJwtInput},
         tests::fixtures::{
             client::ConfiguredClientRepository, mocks::MockDeviceAuthorizationRepository,
         },
-        token::{
-            TokenType,
-            signing::{SignAccessTokenInput, SignIdTokenInput},
-        },
+        token::TokenType,
         user_info::UserInfoService,
     },
     setting::{AppSettings, InstallationSettings, OpenIdConnectSettings, Setting},
@@ -622,12 +620,13 @@ async fn exchange_authorization_code_rejects_reused_code() {
     };
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
     let key_repo = Arc::new(key_repo_with_keys(vec![key.clone()]));
+    let jwk_repo = Arc::new(jwk_repo_with_bindings(vec![binding]));
     let user = test_user(user_oid);
     let service = TokenService::new(TokenServiceDependencies {
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo.clone(),
         key_repo: key_repo.clone(),
-        key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
+        key_jwk_repo: jwk_repo.clone(),
         user_repo: Arc::new(InMemoryUserRepository { user: user.clone() }),
         client_repo: Arc::new(InMemoryClientRepository),
         credential_repo: Arc::new(cred_repo_with(vec![OpenIdConnectCredential {
@@ -733,7 +732,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
             key_repo,
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
-            None,
+            Some(jwk_repo),
         )),
         provider_service(),
     );
@@ -1090,8 +1089,8 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
             algorithm: JwaSigningAlgorithm::Rs256,
         }),
     );
-    service.key_repo = Arc::new(key_repo_with_keys(vec![default_ec_key, requested_rsa_key]));
-    service.key_jwk_repo = Arc::new(jwk_repo_with_bindings(vec![
+    service.crypto.key_repo = Arc::new(key_repo_with_keys(vec![default_ec_key, requested_rsa_key]));
+    service.crypto.key_jwk_repo = Arc::new(jwk_repo_with_bindings(vec![
         ec_binding,
         rsa_binding.clone(),
     ]));
@@ -1328,23 +1327,24 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
             .unwrap()
             .unwrap();
         let user = test_user(user_oid);
+        let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
+        let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+        let psid = Uuid::new_v4().to_string();
         let access_token = service
-            .sign_access_token(SignAccessTokenInput {
+            .sign_access_token(AccessTokenJwtInput {
                 resources: &[],
-                token_id: &identity_domain::openid_connect::identifier::access_token_id(
-                    access_record.oid,
-                ),
+                token_oid: access_record.oid,
                 key_id: &key_id,
                 private_key_pem: &private_key,
                 alg: alg.parse().unwrap(),
                 issuer: &issuer,
-                audience: &identity_domain::openid_connect::identifier::client_id(Uuid::nil()),
-                client_id: &identity_domain::openid_connect::identifier::client_id(Uuid::nil()),
-                subject: &identity_domain::openid_connect::identifier::user_subject(user_oid),
+                audience: &client_id,
+                client_id: &client_id,
+                subject: &subject,
                 principal: AccessTokenPrincipal::User,
                 client: &client,
                 user: Some(&user),
-                protected_session_id: Some(&Uuid::new_v4().to_string()),
+                protected_session_id: Some(&psid),
                 scope: "openid profile",
                 auth_time: None,
                 acr: None,
@@ -1352,22 +1352,30 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
             })
             .await
             .unwrap();
+        let standard_claims_scope =
+            crate::openid_connect::token::signing::id_token_standard_claims_scope(
+                &client,
+                "openid profile",
+            )
+            .unwrap();
         let id_token = service
-            .sign_id_token(SignIdTokenInput {
+            .sign_id_token(IdTokenJwtInput {
                 key_id: &key_id,
                 private_key_pem: &private_key,
                 alg: alg.parse().unwrap(),
                 issuer: &issuer,
-                audience: &identity_domain::openid_connect::identifier::client_id(Uuid::nil()),
+                audience: &client_id,
                 client: &client,
                 user: &user,
-                scope: "openid profile",
                 nonce: None,
                 auth_time: None,
                 acr: None,
                 amr: &["pwd".to_owned()],
                 access_token: Some(&access_token),
+                code: None,
                 protected_session_id: None,
+                standard_claims_scope: standard_claims_scope.as_ref(),
+                claims_request: None,
             })
             .await
             .unwrap();

@@ -14,20 +14,27 @@ use url::Url;
 use uuid::Uuid;
 use validator::ValidateEmail;
 
+pub use super::definitions::{
+    EMAIL_LOGIN_MAX_SENDS_RANGE, EMAIL_PASSWORD_RESET_LIFETIME_MINUTES_RANGE,
+    EMAIL_REGISTRATION_LIFETIME_MINUTES_RANGE, EMAIL_RESEND_INTERVAL_SECONDS_RANGE,
+    EMAIL_SIGN_IN_CODE_LIFETIME_MINUTES_RANGE, EMAIL_USER_INVITATION_LIFETIME_DAYS_RANGE,
+    EMAIL_VERIFICATION_LIFETIME_HOURS_RANGE, EMAIL_VERIFICATION_MAX_SENDS_RANGE,
+    EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE, SMTP_PORT_RANGE,
+};
 use super::{
     EmailDeliverySettings, EmailPolicySettings, EmailSecret, EmailTemplatesSettings,
-    SettingChanges, SmtpAuthentication, SmtpSecurity, Xoauth2Grant, Xoauth2Settings,
+    SettingChanges, SettingSection, SmtpAuthentication, SmtpSecurity, Xoauth2Grant,
+    Xoauth2Settings,
     management::{
         InstanceSettingSection, InstanceSettingService, InstanceSettingsState,
-        InstanceSettingsView, SettingRange, map_repository_error, validate_client_mutation_id,
+        InstanceSettingsView, map_repository_error, validate_client_mutation_id,
     },
 };
 use crate::{
     email::{
         EmailMessage, EmailSender, EmailTemplate, EmailTemplateContent, EmailTemplateKind,
         EmailTemplatePreviewScenario, EmailTemplateRenderError, EmailTemplateRenderer,
-        RenderedEmail, built_in_template, effective_template,
-        template::{MAX_BODY_LENGTH, MAX_SUBJECT_LENGTH, MAX_TEMPLATE_TRANSLATIONS},
+        RenderedEmail, built_in_template, effective_template, template::MAX_TEMPLATE_TRANSLATIONS,
     },
     error::{
         AppError,
@@ -37,24 +44,6 @@ use crate::{
     rbac::RbacManagementAuthority,
 };
 
-pub const SMTP_PORT_RANGE: SettingRange = SettingRange {
-    min: 1,
-    max: 65_535,
-};
-pub const EMAIL_SIGN_IN_CODE_LIFETIME_MINUTES_RANGE: SettingRange =
-    SettingRange { min: 1, max: 60 };
-pub const EMAIL_PASSWORD_RESET_LIFETIME_MINUTES_RANGE: SettingRange =
-    SettingRange { min: 5, max: 120 };
-pub const EMAIL_REGISTRATION_LIFETIME_MINUTES_RANGE: SettingRange =
-    SettingRange { min: 5, max: 120 };
-pub const EMAIL_VERIFICATION_LIFETIME_HOURS_RANGE: SettingRange = SettingRange { min: 1, max: 168 };
-pub const EMAIL_USER_INVITATION_LIFETIME_DAYS_RANGE: SettingRange =
-    SettingRange { min: 1, max: 30 };
-pub const EMAIL_RESEND_INTERVAL_SECONDS_RANGE: SettingRange = SettingRange { min: 15, max: 600 };
-pub const EMAIL_LOGIN_MAX_SENDS_RANGE: SettingRange = SettingRange { min: 1, max: 20 };
-pub const EMAIL_VERIFICATION_MAX_SENDS_RANGE: SettingRange = SettingRange { min: 1, max: 20 };
-pub const EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE: SettingRange =
-    SettingRange { min: 1, max: 168 };
 const MAX_HOST_LENGTH: usize = 253;
 const MAX_FIELD_LENGTH: usize = 2_048;
 const MAX_SECRET_LENGTH: usize = 8_192;
@@ -633,40 +622,6 @@ impl InstanceSettingService {
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
-            EMAIL_SIGN_IN_CODE_LIFETIME_MINUTES_RANGE.check(
-                i64::from(command.sign_in_code_lifetime_minutes),
-                "sign_in_code_lifetime_minutes",
-            )?;
-            EMAIL_PASSWORD_RESET_LIFETIME_MINUTES_RANGE.check(
-                i64::from(command.password_reset_lifetime_minutes),
-                "password_reset_lifetime_minutes",
-            )?;
-            EMAIL_REGISTRATION_LIFETIME_MINUTES_RANGE.check(
-                i64::from(command.registration_lifetime_minutes),
-                "registration_lifetime_minutes",
-            )?;
-            EMAIL_VERIFICATION_LIFETIME_HOURS_RANGE.check(
-                i64::from(command.email_verification_lifetime_hours),
-                "email_verification_lifetime_hours",
-            )?;
-            EMAIL_USER_INVITATION_LIFETIME_DAYS_RANGE.check(
-                i64::from(command.user_invitation_lifetime_days),
-                "user_invitation_lifetime_days",
-            )?;
-            EMAIL_RESEND_INTERVAL_SECONDS_RANGE.check(
-                i64::from(command.resend_interval_seconds),
-                "resend_interval_seconds",
-            )?;
-            EMAIL_LOGIN_MAX_SENDS_RANGE
-                .check(i64::from(command.login_max_sends), "login_max_sends")?;
-            EMAIL_VERIFICATION_MAX_SENDS_RANGE.check(
-                i64::from(command.verification_max_sends),
-                "verification_max_sends",
-            )?;
-            EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE.check(
-                i64::from(command.verification_send_window_hours),
-                "verification_send_window_hours",
-            )?;
             let next = EmailPolicySettings {
                 sign_in_code_lifetime_minutes: command.sign_in_code_lifetime_minutes,
                 password_reset_lifetime_minutes: command.password_reset_lifetime_minutes,
@@ -678,6 +633,7 @@ impl InstanceSettingService {
                 verification_max_sends: command.verification_max_sends,
                 verification_send_window_hours: command.verification_send_window_hours,
             };
+            next.validate()?;
             let build =
                 move |_: &InstanceSettingsState| Ok(SettingChanges::default().set_section(&next)?);
             self.write(
@@ -908,16 +864,13 @@ fn check_template(
     target: Option<&Value>,
     content: &EmailTemplateContent,
 ) -> Result<RenderedEmail, TemplateCheck> {
-    for (value, max, part) in [
-        (&content.subject, MAX_SUBJECT_LENGTH, "subject"),
-        (&content.html, MAX_BODY_LENGTH, "html"),
-    ] {
-        if value.chars().count() > max {
-            return Err(TemplateCheck {
-                error: instance::error::EmailTemplateTooLong::new(max).into(),
-                part,
-            });
-        }
+    if let Err((part, max)) = content.validate_bounds() {
+        return Err(TemplateCheck {
+            error: instance::error::EmailTemplateTooLong::new(max).into(),
+            part,
+        });
+    }
+    for (value, part) in [(&content.subject, "subject"), (&content.html, "html")] {
         if value.trim().is_empty() {
             return Err(TemplateCheck {
                 error: instance::error::EmailSettingRequired.into(),

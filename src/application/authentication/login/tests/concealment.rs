@@ -109,8 +109,9 @@ async fn an_existing_account_shows_nothing_before_the_password_succeeds() {
 
 #[tokio::test]
 async fn reaching_the_lock_threshold_is_not_disclosed() {
+    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     let flow = concealed(User {
-        failed_attempts: MAX_FAILED_ATTEMPTS - 1,
+        failed_attempts: max_attempts - 1,
         ..test_user()
     });
     flow.service.identify(flow.login_oid, "user").await.unwrap();
@@ -122,10 +123,11 @@ async fn reaching_the_lock_threshold_is_not_disclosed() {
 
 #[tokio::test]
 async fn a_locked_account_is_disclosed_only_after_its_correct_password() {
+    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     let flow = concealed(User {
         locked: true,
         locked_until: Some(Utc::now() + Duration::minutes(10)),
-        failed_attempts: MAX_FAILED_ATTEMPTS,
+        failed_attempts: max_attempts,
         ..test_user()
     });
     let user_oid = Uuid::from(flow.user.lock().unwrap().oid);
@@ -142,10 +144,7 @@ async fn a_locked_account_is_disclosed_only_after_its_correct_password() {
 
     let error = flow.password("wrong-password").await.unwrap_err();
     assert_error_code(error, AuthErrorCode::InvalidAccountOrPassword);
-    assert_eq!(
-        flow.user.lock().unwrap().failed_attempts,
-        MAX_FAILED_ATTEMPTS
-    );
+    assert_eq!(flow.user.lock().unwrap().failed_attempts, max_attempts);
 
     let error = flow.password("correct-password").await.unwrap_err();
     assert_error_code(error, AuthErrorCode::UserLocked);

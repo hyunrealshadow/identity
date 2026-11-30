@@ -414,7 +414,9 @@ mod tests {
         let cookie = session_cookie_without(
             &entries,
             SessionOid(first),
-            crate::domain::auth::SESSION_EXPIRY.as_secs(),
+            crate::application::setting::SessionSettings::default()
+                .session_lifetime()
+                .as_secs(),
         );
 
         assert!(!cookie.contains(&first.to_string()));

@@ -16,10 +16,13 @@ pub mod registration;
 pub mod remote;
 mod resource;
 pub mod session;
+mod signing;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod token;
+mod token_validation;
 pub mod user_info;
 
 pub use dto::UserInfoClaims;
+pub(crate) use signing::find_signing_binding_by_kid;
 pub use user_info::UserInfoService;

@@ -6,7 +6,7 @@ use identity_domain::{
     audit::AuditFailureReason,
     auth::{
         AMR_MFA, AMR_OTP, AMR_PASSWORD, AuthenticationContextClass, LoginFailureReason,
-        LoginStatus, MAX_FAILED_ATTEMPTS, MAX_OTP_ATTEMPTS, SessionStatus,
+        LoginStatus, SessionStatus,
         model::{ActiveSession, Login, Session, SessionOid},
         repository::{
             CreateSessionInput, LoginRepository, LoginRepositoryError, SessionPage,

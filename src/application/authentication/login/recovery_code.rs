@@ -6,9 +6,7 @@ use crate::{
     error::{AppError, codes::auth},
     user::model::{CredentialData, CredentialType, RecoveryCodeCredentialData},
 };
-use identity_domain::auth::{
-    AMR_MFA, AMR_RECOVERY_CODE, LoginFailureReason, MAX_OTP_ATTEMPTS, model::Login,
-};
+use identity_domain::auth::{AMR_MFA, AMR_RECOVERY_CODE, LoginFailureReason, model::Login};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
@@ -22,7 +20,8 @@ impl LoginService {
         if !can_challenge_second_factor(&login) {
             return Err(auth::error::InvalidLoginState.into());
         }
-        if login.failed_attempts >= MAX_OTP_ATTEMPTS {
+        let max_failed_attempts = self.max_failed_attempts();
+        if login.failed_attempts >= max_failed_attempts {
             self.fail_login_for_too_many_otp_attempts(login.oid).await;
             return Err(auth::error::TooManyAttempts.into());
         }
@@ -54,7 +53,6 @@ impl LoginService {
                 .login_repo
                 .increment_failed_attempts(login.oid, Some(LoginFailureReason::InvalidRecoveryCode))
                 .await?;
-            let max_failed_attempts = self.max_failed_attempts();
             let user_attempts = self
                 .user_repo
                 .increment_failed_attempts(
@@ -63,7 +61,7 @@ impl LoginService {
                     self.failed_attempt_lock_until(),
                 )
                 .await?;
-            if login_attempts >= MAX_OTP_ATTEMPTS || user_attempts >= max_failed_attempts {
+            if login_attempts >= max_failed_attempts || user_attempts >= max_failed_attempts {
                 self.fail_login_for_too_many_otp_attempts(login.oid).await;
                 return Err(auth::error::TooManyAttempts.into());
             }

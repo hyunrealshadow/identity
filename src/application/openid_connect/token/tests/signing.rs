@@ -207,7 +207,7 @@ pub(super) fn build_token_service_with_key(
     key: Key,
     user_oid: Uuid,
 ) -> TokenService {
-    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
+    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
     TokenService::new(TokenServiceDependencies {
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo,
@@ -245,7 +245,7 @@ pub(super) fn build_token_service_with_scoped_claims(
         KeyData::Asymmetric(data) => data.public_key.as_bytes().to_vec(),
         KeyData::Symmetric(_) => unreachable!("test signing key must be asymmetric"),
     };
-    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
+    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
     let user = test_user(user_oid);
     (
         TokenService::new(TokenServiceDependencies {
@@ -339,8 +339,8 @@ pub(super) async fn id_token_key_selection_uses_client_algorithm_and_published_b
     let user_oid = Uuid::new_v4();
     let mut service =
         fixtures::build_token_service(Arc::new(MockClientAuthorizationRepository::new()), user_oid);
-    service.key_repo = Arc::new(key_repo_with_keys(vec![rsa, ec]));
-    service.key_jwk_repo = Arc::new(jwk_repo_with_bindings(vec![
+    service.crypto.key_repo = Arc::new(key_repo_with_keys(vec![rsa, ec]));
+    service.crypto.key_jwk_repo = Arc::new(jwk_repo_with_bindings(vec![
         rsa_binding,
         ec_binding.clone(),
     ]));
@@ -394,7 +394,7 @@ pub(super) async fn require_auth_time_never_invents_an_authentication_timestamp(
 
     assert!(
         service
-            .sign_id_token(SignIdTokenInput {
+            .sign_id_token(crate::openid_connect::signing::IdTokenJwtInput {
                 key_id: "unused",
                 private_key_pem: "unused",
                 alg: "RS256".parse().unwrap(),
@@ -402,13 +402,15 @@ pub(super) async fn require_auth_time_never_invents_an_authentication_timestamp(
                 audience: "client",
                 client: &client,
                 user: &user,
-                scope: "openid",
                 nonce: None,
                 auth_time: None,
                 acr: None,
                 amr: &[],
                 access_token: None,
+                code: None,
                 protected_session_id: None,
+                standard_claims_scope: None,
+                claims_request: None,
             })
             .await
             .is_err()
@@ -425,11 +427,13 @@ pub(super) fn key_data_algorithm(key: &Key) -> String {
     }
 }
 
-pub(super) fn user_info_service_with_key(
+pub(super) fn user_info_service_with_provider(
     repo: Arc<MockClientAuthorizationRepository>,
     key: Key,
     user_oid: Uuid,
+    provider: Arc<OpenIdProviderService>,
 ) -> UserInfoService {
+    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
     UserInfoService::new(
         Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
@@ -441,10 +445,18 @@ pub(super) fn user_info_service_with_key(
             Arc::new(key_repo_with_keys(vec![key])),
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
-            None,
+            Some(Arc::new(jwk_repo_with_bindings(vec![binding]))),
         )),
-        provider_service(),
+        provider,
     )
+}
+
+pub(super) fn user_info_service_with_key(
+    repo: Arc<MockClientAuthorizationRepository>,
+    key: Key,
+    user_oid: Uuid,
+) -> UserInfoService {
+    user_info_service_with_provider(repo, key, user_oid, provider_service())
 }
 
 pub(super) fn test_user(user_oid: Uuid) -> User {
@@ -569,4 +581,133 @@ pub(super) fn key_jwk_binding_uses_okp_shape_for_eddsa_keys() {
     assert_eq!(jwk["alg"], json!("EdDSA"));
     assert_eq!(jwk["use"], json!("sig"));
     assert!(jwk.get("x").is_some());
+}
+
+#[tokio::test]
+async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
+    let user_oid = Uuid::new_v4();
+    let repo = Arc::new(fixtures::mock_client_auth_repo());
+    let key = key_for_algorithm("RS256");
+    let token_service = build_token_service_with_key(repo.clone(), key.clone(), user_oid);
+
+    let custom_provider = Arc::new(OpenIdProviderService::new(
+        crate::openid_connect::provider::OpenIdProviderSettings {
+            app: crate::setting::Setting::fixed(crate::setting::AppSettings {
+                domain: Some("https://identity.example.com".to_string()),
+                ..Default::default()
+            }),
+            installation: crate::setting::Setting::fixed(crate::setting::InstallationSettings {
+                initialized: true,
+                initialized_at: Some(Utc::now()),
+            }),
+            session: crate::setting::Setting::fixed(crate::setting::SessionSettings {
+                elevated_authentication_lifetime_minutes: 5,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    ));
+    let user_info = user_info_service_with_provider(
+        repo.clone(),
+        key.clone(),
+        user_oid,
+        custom_provider.clone(),
+    );
+
+    let private_key_pem = match &key.data {
+        KeyData::Asymmetric(data) => data.private_key.clone(),
+        KeyData::Symmetric(_) => panic!("expected asymmetric key"),
+    };
+    let issuer = custom_provider.issuer().unwrap();
+    let client = InMemoryClientRepository
+        .find_by_oid(Uuid::nil())
+        .await
+        .unwrap()
+        .unwrap();
+    let user = test_user(user_oid);
+    let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
+    let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+    let key_id = Uuid::from(key.oid).to_string();
+
+    let session_oid = identity_domain::auth::SessionOid::from(Uuid::new_v4());
+    let access_token_data = || {
+        ClientAuthorizationData::AccessToken(
+            identity_domain::client_authorization::AccessTokenData {
+                resources: Vec::new(),
+                scope: "openid profile".to_owned(),
+                user_oid: Some(user_oid.to_string()),
+                principal: identity_domain::client_authorization::AccessTokenPrincipal::User,
+                session_oid: Some(session_oid),
+                protected_session_id: None,
+                authorization_code_oid: None,
+                refresh_token_oid: None,
+                device_authorization_oid: None,
+                client_authentication_mode: None,
+                claims: None,
+                management: None,
+            },
+        )
+    };
+    let expired_at = Utc::now() + Duration::minutes(30);
+    let expired_record = repo
+        .create(Uuid::nil(), access_token_data(), expired_at)
+        .await
+        .unwrap();
+    let fresh_record = repo
+        .create(Uuid::nil(), access_token_data(), expired_at)
+        .await
+        .unwrap();
+
+    let amr = vec!["pwd".to_owned(), "otp".to_owned()];
+    let sign_for = |record_oid: Uuid, minutes_ago: i64| {
+        let auth_time = Some((Utc::now() - Duration::minutes(minutes_ago)).timestamp());
+        let (token_service, issuer, client_id, subject) =
+            (&token_service, &issuer, &client_id, &subject);
+        let (key_id, private_key_pem, client, user, amr) =
+            (&key_id, &private_key_pem, &client, &user, &amr);
+        async move {
+            token_service
+                .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
+                    resources: &[],
+                    token_oid: record_oid,
+                    key_id,
+                    private_key_pem,
+                    alg: JwaSigningAlgorithm::Rs256,
+                    issuer,
+                    audience: client_id,
+                    client_id,
+                    subject,
+                    principal: identity_domain::client_authorization::AccessTokenPrincipal::User,
+                    client,
+                    user: Some(user),
+                    protected_session_id: None,
+                    scope: "openid profile",
+                    auth_time,
+                    acr: Some(identity_domain::auth::AuthenticationContextClass::MultiFactor),
+                    amr,
+                })
+                .await
+                .unwrap()
+        }
+    };
+    let stale_elevated_token = sign_for(expired_record.oid, 10).await;
+    let fresh_elevated_token = sign_for(fresh_record.oid, 2).await;
+
+    let stale_claims = user_info
+        .validate_principal_access_token(&stale_elevated_token)
+        .await
+        .unwrap();
+    assert_eq!(
+        stale_claims.acr,
+        Some(identity_domain::auth::AuthenticationContextClass::SingleFactor)
+    );
+
+    let fresh_claims = user_info
+        .validate_principal_access_token(&fresh_elevated_token)
+        .await
+        .unwrap();
+    assert_eq!(
+        fresh_claims.acr,
+        Some(identity_domain::auth::AuthenticationContextClass::MultiFactor)
+    );
 }

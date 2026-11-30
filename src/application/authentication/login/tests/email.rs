@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use identity_domain::{
     auth::{
-        AMR_EMAIL, MAX_EMAIL_CODE_SENDS,
+        AMR_EMAIL,
         challenge::{
             AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
             ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
@@ -483,7 +483,9 @@ async fn a_resend_replaces_the_code_and_respects_the_interval_and_limit() {
         );
     }
 
-    for _ in 2..MAX_EMAIL_CODE_SENDS {
+    let max_sends =
+        i32::try_from(crate::setting::EmailPolicySettings::default().login_max_sends).unwrap();
+    for _ in 2..max_sends {
         flow.forget_last_send();
         flow.send().await.unwrap();
     }
@@ -497,9 +499,13 @@ async fn a_resend_replaces_the_code_and_respects_the_interval_and_limit() {
 #[tokio::test]
 async fn wrong_codes_end_the_login_after_the_attempt_limit() {
     let user = test_user();
-    let flow = email_flow(user.clone(), false, identified(&user));
+    let mut flow = email_flow(user.clone(), false, identified(&user));
+    let mut sign_in = *flow.service.settings.sign_in.current();
+    sign_in.max_failed_attempts = 3;
+    flow.service.settings.sign_in = Setting::fixed(sign_in);
+
     flow.send().await.unwrap();
-    for _ in 1..MAX_OTP_ATTEMPTS {
+    for _ in 0..2 {
         assert_error_code(
             flow.verify("000000").await.unwrap_err(),
             AuthErrorCode::InvalidOtp,
@@ -510,6 +516,7 @@ async fn wrong_codes_end_the_login_after_the_attempt_limit() {
         AuthErrorCode::TooManyAttempts,
     );
     assert_eq!(flow.login().status, LoginStatus::FAILED);
+    assert_eq!(flow.login().failed_attempts, 3);
 }
 
 #[tokio::test]

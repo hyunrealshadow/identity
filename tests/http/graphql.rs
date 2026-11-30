@@ -23,7 +23,7 @@ use identity_infrastructure::{
     crypto::key::AsymmetricKeyGeneratorImpl,
     database::entity::{
         client, client_authorization, client_openid_connect::Model as ClientOpenIdConnectModel,
-        client_openid_connect_platform::Model as ClientOpenIdConnectPlatformModel, key,
+        client_openid_connect_platform::Model as ClientOpenIdConnectPlatformModel, key, key_jwk,
         resource::Model as ResourceModel, session::Model as SessionModel, setting, user,
     },
     i18n::build_i18n,
@@ -787,6 +787,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
     let session_oid = Uuid::new_v4();
     let token_oid = Uuid::new_v4();
     let key_oid = Uuid::new_v4();
+    let key_jwk_oid = Uuid::new_v4();
     let key_data = AsymmetricKeyGeneratorImpl
         .generate(&AsymmetricKeySpec {
             algorithm: AsymmetricKeyAlgorithm::Rsa2048,
@@ -802,6 +803,22 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         revoked_at: None,
         rotated_from_oid: None,
         rotated_at: None,
+        created_at: now.into(),
+        updated_at: None,
+    };
+    let key_jwk_model = key_jwk::Model {
+        id: 1,
+        oid: key_jwk_oid,
+        key_oid,
+        algorithm: "RS256".to_owned(),
+        jwk: json!({
+            "kty": "RSA",
+            "use": "sig",
+            "alg": "RS256",
+            "kid": identity_domain::openid_connect::identifier::key_id(key_jwk_oid),
+            "n": "n",
+            "e": "AQAB",
+        }),
         created_at: now.into(),
         updated_at: None,
     };
@@ -906,9 +923,10 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         .append_query_results([Vec::<setting::Model>::new()])
         .append_query_results([Vec::<key::Model>::new()])
         .append_query_results([Vec::<key::Model>::new()])
-        // Bearer validation: live signing keys, the joined access-token/client
-        // row, the live client (metadata, platforms, exact assigned scopes),
-        // the human subject and its session.
+        // Bearer validation: active JWK binding lookup by kid + key lookup by
+        // oid, the joined access-token/client row, the live client (metadata,
+        // platforms, exact assigned scopes), the human subject and its session.
+        .append_query_results([vec![key_jwk_model]])
         .append_query_results([vec![key_model]])
         .append_query_results([[(access_token_model, client_model.clone())]])
         .append_query_results([[(client_model.clone(), Some(metadata))]])
@@ -992,7 +1010,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
     let config = options.config.clone();
     let token = access_token(
         &key_data.private_key,
-        key_oid,
+        key_jwk_oid,
         token_oid,
         user_oid,
         client_oid,

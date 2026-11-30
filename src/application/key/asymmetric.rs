@@ -110,6 +110,19 @@ impl AsymmetricKeyService {
         }
     }
 
+    pub async fn find_active_signing_key_by_kid(
+        &self,
+        kid: &str,
+        alg: JwaSigningAlgorithm,
+    ) -> Result<Option<Key>, AppError> {
+        let bindings = self.list_available_jwks().await?;
+        let Some(binding) = crate::openid_connect::find_signing_binding_by_kid(&bindings, kid, alg)
+        else {
+            return Ok(None);
+        };
+        Ok(self.repo.find_by_oid(binding.key_oid).await?)
+    }
+
     pub async fn generate_and_store(
         &self,
         input: GenerateAsymmetricKeyInput,

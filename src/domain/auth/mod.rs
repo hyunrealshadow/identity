@@ -1,4 +1,4 @@
-use std::{fmt, str::FromStr, time::Duration};
+use std::{fmt, str::FromStr};
 
 pub mod acr;
 pub mod challenge;
@@ -212,63 +212,6 @@ pub const AMR_PASSKEY: &str = "passkey";
 pub const AMR_EMAIL: &str = "urn:identity:amr:email";
 /// Private value because RFC 8176 does not register a recovery-code AMR.
 pub const AMR_RECOVERY_CODE: &str = "urn:identity:amr:recovery-code";
-
-// ─── Policy Constants ────────────────────────────────────────────────────────
-
-/// Maximum consecutive failed password attempts before locking.
-pub const MAX_FAILED_ATTEMPTS: i32 = 5;
-
-/// Maximum OTP attempts allowed per login flow before the flow is invalidated.
-pub const MAX_OTP_ATTEMPTS: i32 = MAX_FAILED_ATTEMPTS;
-
-/// Duration for which an account remains locked after exceeding the failure
-/// threshold.
-pub const LOCK_DURATION: Duration = Duration::from_secs(15 * 60);
-
-/// How long an emailed sign-in code and link stay valid. Sending one extends
-/// the login to at least this long from the moment it is sent.
-pub const EMAIL_CODE_TTL: Duration = Duration::from_secs(10 * 60);
-
-/// Minimum time between two sign-in emails for one login.
-pub const EMAIL_CODE_RESEND_INTERVAL: Duration = Duration::from_secs(60);
-
-/// Sign-in emails one login may send in total.
-pub const MAX_EMAIL_CODE_SENDS: i32 = 5;
-
-/// How often a login may email a sign-in code or link, a password reset
-/// link, or a registration link: each kind is counted over the whole login.
-pub const LOGIN_EMAIL_DELIVERY: challenge::DeliveryPolicy = challenge::DeliveryPolicy {
-    resend_interval: EMAIL_CODE_RESEND_INTERVAL,
-    max_sends: Some(MAX_EMAIL_CODE_SENDS),
-    window: None,
-};
-
-/// How long an emailed password reset link stays valid. Sending one extends
-/// the login to at least this long from the moment it is sent, and the resend
-/// interval and send limit of sign-in emails apply to it as well.
-pub const PASSWORD_RESET_TTL: Duration = Duration::from_secs(15 * 60);
-
-/// How long an emailed registration link stays valid. Like a reset link, it
-/// belongs to a login and keeps that login open at least this long.
-pub const REGISTRATION_LINK_TTL: Duration = Duration::from_secs(15 * 60);
-
-/// Duration after which a login flow expires (from `created_at`).
-pub const LOGIN_EXPIRY: Duration = Duration::from_secs(5 * 60);
-
-/// Duration for which a session remains valid.
-pub const SESSION_EXPIRY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-
-/// Duration for which a password authentication may authorize sensitive
-/// account operations without asking the user to authenticate again.
-pub const RECENT_AUTHENTICATION_TTL: Duration = Duration::from_secs(5 * 60);
-
-/// Duration for which a multi-factor authentication context remains valid
-/// within a session.
-///
-/// After this duration the session stays active but its class lapses to
-/// [`AuthenticationContextClass::SingleFactor`] and the caller must perform
-/// step-up authentication to regain a multi-factor class.
-pub const ELEVATED_AUTHENTICATION_TTL: Duration = Duration::from_secs(60 * 60); // 1 hour
 
 #[cfg(test)]
 mod tests {

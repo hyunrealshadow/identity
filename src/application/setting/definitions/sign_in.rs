@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::setting::SettingSection;
+use crate::setting::{SettingRange, SettingSection, SettingValidationError};
+
+pub const MAX_FAILED_ATTEMPTS_RANGE: SettingRange = SettingRange::new(3, 20);
+pub const LOCKOUT_DURATION_MINUTES_RANGE: SettingRange = SettingRange::new(1, 1_440);
 
 /// Instance-wide interactive sign-in, self-service recovery, and lockout rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,9 +45,37 @@ impl Default for SignInSettings {
     }
 }
 
+impl SignInSettings {
+    #[must_use]
+    pub const fn max_failed_attempts_limit(&self) -> i32 {
+        if self.max_failed_attempts > i32::MAX as u32 {
+            i32::MAX
+        } else if self.max_failed_attempts == 0 {
+            1
+        } else {
+            self.max_failed_attempts as i32
+        }
+    }
+
+    #[must_use]
+    pub const fn lockout_duration(&self) -> std::time::Duration {
+        std::time::Duration::from_secs((self.lockout_duration_minutes as u64) * 60)
+    }
+}
+
 impl SettingSection for SignInSettings {
     const PREFIX: &'static str = "auth.login";
     const OBJECT_FIELDS: &'static [&'static str] = &[];
+
+    fn validate(&self) -> Result<(), SettingValidationError> {
+        MAX_FAILED_ATTEMPTS_RANGE
+            .check(i64::from(self.max_failed_attempts), "max_failed_attempts")?;
+        LOCKOUT_DURATION_MINUTES_RANGE.check(
+            i64::from(self.lockout_duration_minutes),
+            "lockout_duration_minutes",
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -52,7 +83,7 @@ mod tests {
     use serde_json::json;
 
     use super::SignInSettings;
-    use crate::setting::SettingChanges;
+    use crate::setting::{SettingChanges, SettingSection};
 
     #[test]
     fn binds_every_sign_in_key() {
@@ -63,6 +94,7 @@ mod tests {
         assert!(!defaults.registration_enabled);
         assert_eq!(defaults.max_failed_attempts, 5);
         assert_eq!(defaults.lockout_duration_minutes, 15);
+        assert!(defaults.validate().is_ok());
 
         let mut entries = SettingChanges::default()
             .set_section(&defaults)

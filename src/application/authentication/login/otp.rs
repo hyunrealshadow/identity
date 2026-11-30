@@ -5,9 +5,7 @@ use crate::{
     error::{AppError, codes::auth},
     user::model::{CredentialData, CredentialType, OtpCredentialData},
 };
-use identity_domain::auth::{
-    AMR_MFA, AMR_OTP, LoginFailureReason, LoginStatus, MAX_OTP_ATTEMPTS, model::Login,
-};
+use identity_domain::auth::{AMR_MFA, AMR_OTP, LoginFailureReason, LoginStatus, model::Login};
 use tracing::error;
 use uuid::Uuid;
 
@@ -26,7 +24,8 @@ impl LoginService {
             return Err(auth::error::InvalidLoginState.into());
         }
 
-        if login.failed_attempts >= MAX_OTP_ATTEMPTS {
+        let max_failed_attempts = self.max_failed_attempts();
+        if login.failed_attempts >= max_failed_attempts {
             self.fail_login_for_too_many_otp_attempts(login.oid).await;
             return Err(auth::error::TooManyAttempts.into());
         }
@@ -74,7 +73,6 @@ impl LoginService {
                 .login_repo
                 .increment_failed_attempts(login.oid, Some(LoginFailureReason::InvalidOtp))
                 .await?;
-            let max_failed_attempts = self.max_failed_attempts();
             let user_attempts = self
                 .user_repo
                 .increment_failed_attempts(
@@ -84,7 +82,7 @@ impl LoginService {
                 )
                 .await?;
 
-            if login_attempts >= MAX_OTP_ATTEMPTS || user_attempts >= max_failed_attempts {
+            if login_attempts >= max_failed_attempts || user_attempts >= max_failed_attempts {
                 self.fail_login_for_too_many_otp_attempts(login.oid).await;
                 return Err(auth::error::TooManyAttempts.into());
             }

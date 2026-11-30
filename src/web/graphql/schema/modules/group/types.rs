@@ -13,13 +13,14 @@ use identity_application::{
 use identity_domain::global_id::GlobalId;
 use identity_domain::{
     authorization::ManagementScope,
-    rbac::{GroupOid, LocalizedText, RoleOid},
+    rbac::{GroupOid, RoleOid},
     user::UserOid,
 };
 use uuid::Uuid;
 
 use super::super::{
     account::{UserGlobalId, UserNode},
+    localized::{LocalizedTextInput, LocalizedTextNode},
     resource::support::{decode_oid, decode_oids},
     role::types::{RoleNode, decode_role_oid as decode_role_oid_from_id},
 };
@@ -169,48 +170,6 @@ impl GroupFilter {
     }
 }
 
-#[derive(Clone, InputObject)]
-pub(crate) struct LocalizedTextInput {
-    #[graphql(validator(chars_min_length = 1, chars_max_length = 35))]
-    pub locale: String,
-    #[graphql(validator(chars_max_length = 1024))]
-    pub value: String,
-}
-
-impl From<LocalizedTextInput> for LocalizedText {
-    fn from(input: LocalizedTextInput) -> Self {
-        Self {
-            locale: input.locale,
-            value: input.value,
-        }
-    }
-}
-
-pub(crate) struct LocalizedTextNode {
-    locale: String,
-    value: String,
-}
-
-impl From<LocalizedText> for LocalizedTextNode {
-    fn from(value: LocalizedText) -> Self {
-        Self {
-            locale: value.locale,
-            value: value.value,
-        }
-    }
-}
-
-#[Object(name = "LocalizedText")]
-impl LocalizedTextNode {
-    async fn locale(&self) -> &str {
-        &self.locale
-    }
-
-    async fn value(&self) -> &str {
-        &self.value
-    }
-}
-
 pub(crate) struct GroupNode {
     id: ID,
     record: GroupRecord,
@@ -244,21 +203,11 @@ impl GroupNode {
     }
 
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        self.record
-            .names
-            .iter()
-            .cloned()
-            .map(LocalizedTextNode::from)
-            .collect()
+        super::super::localized::nodes(&self.record.names)
     }
 
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        self.record
-            .descriptions
-            .iter()
-            .cloned()
-            .map(LocalizedTextNode::from)
-            .collect()
+        super::super::localized::nodes(&self.record.descriptions)
     }
 
     async fn enabled(&self) -> bool {

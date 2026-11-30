@@ -80,7 +80,7 @@ pub fn decode_section_from_values<T: SettingSection>(
     };
     section
         .validate()
-        .map_err(|error| SettingError::Validation(error.message().to_owned()))?;
+        .map_err(|error| SettingError::Validation(error.to_string()))?;
     Ok(section)
 }
 
@@ -166,7 +166,7 @@ impl SettingChanges {
     pub fn set_section<T: SettingSection>(mut self, section: &T) -> Result<Self, SettingError> {
         section
             .validate()
-            .map_err(|error| SettingError::Validation(error.message().to_owned()))?;
+            .map_err(|error| SettingError::Validation(error.to_string()))?;
         let value = to_value(section).map_err(SettingError::Serialize)?;
         for (key, value) in section_leaves::<T>(&value) {
             self.values.retain(|(existing, _)| existing != &key);
@@ -183,7 +183,7 @@ impl SettingChanges {
     ) -> Result<Self, SettingError> {
         section
             .validate()
-            .map_err(|error| SettingError::Validation(error.message().to_owned()))?;
+            .map_err(|error| SettingError::Validation(error.to_string()))?;
         let value = to_value(section).map_err(SettingError::Serialize)?;
         let key = if path.is_empty() && T::ROOT_VALUE {
             T::PREFIX.to_owned()

@@ -267,6 +267,20 @@ impl OpenIdProviderService {
         self.settings.oidc.value()
     }
 
+    pub fn access_token_ttl_seconds(&self) -> u64 {
+        self.openid_connect_settings()
+            .tokens
+            .access_token_lifetime_seconds
+            .max(1) as u64
+    }
+
+    pub fn id_token_ttl_seconds(&self) -> u64 {
+        self.openid_connect_settings()
+            .tokens
+            .id_token_lifetime_seconds
+            .max(1) as u64
+    }
+
     pub fn session_settings(&self) -> SessionSettings {
         self.settings.session.value()
     }

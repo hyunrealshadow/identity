@@ -548,8 +548,9 @@ pub(super) use super::session_security::lock_account_sessions;
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, Utc};
+    use identity_application::setting::SessionSettings;
     use identity_domain::auth::{
-        AMR_PASSWORD, AuthenticationContextClass, SESSION_EXPIRY, SessionOid, SessionStatus,
+        AMR_PASSWORD, AuthenticationContextClass, SessionOid, SessionStatus,
         model::Session,
         repository::{SessionRepository as _, SessionRepositoryError},
     };
@@ -652,7 +653,7 @@ mod tests {
             .into_connection();
         let repo = SessionRepositoryImpl::new(db);
         let started = Utc::now();
-        let lifetime = Duration::from_std(SESSION_EXPIRY).unwrap();
+        let lifetime = Duration::from_std(SessionSettings::default().session_lifetime()).unwrap();
         let renewed = repo
             .reauthenticate_by_oid(
                 oid,
@@ -689,7 +690,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let lifetime = Duration::from_std(SESSION_EXPIRY).unwrap();
+        let lifetime = Duration::from_std(SessionSettings::default().session_lifetime()).unwrap();
         assert!(
             timestamps
                 .iter()

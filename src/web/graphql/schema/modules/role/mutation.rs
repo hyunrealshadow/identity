@@ -84,9 +84,8 @@ impl RoleMutation {
             client_mutation_id,
         } = input;
         let role_oid = decode_role_oid(ctx, &id)?;
-        let names = names.map(|names| names.into_iter().map(Into::into).collect());
-        let descriptions =
-            descriptions.map(|descriptions| descriptions.into_iter().map(Into::into).collect());
+        let names = names.map(super::super::localized::from_inputs);
+        let descriptions = descriptions.map(super::super::localized::from_inputs);
         let reason = reason.trim().to_owned();
         let request = request_context(ctx)?;
         let record = integration::update_role(

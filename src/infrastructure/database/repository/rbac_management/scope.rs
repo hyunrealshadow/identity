@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use identity_application::rbac::{
     CreateScopeTransaction, RbacDuplicateKind, RbacEntityKind, RbacManagementRepositoryError,
-    RbacProtectedKind, ScopeDescription, ScopeFilter, ScopeOid, ScopeOrder, ScopeQuery,
-    ScopeRecord, ScopeStateTransaction, UpdateScopeTransaction,
+    RbacProtectedKind, ScopeFilter, ScopeOid, ScopeOrder, ScopeQuery, ScopeRecord,
+    ScopeStateTransaction, UpdateScopeTransaction,
 };
 use identity_domain::{
     authorization::ManagementScope,
@@ -29,7 +29,7 @@ use super::{
     delegation,
     support::{
         Binds, Page, PageItem, SortKey, corrupt, escape_like, finalize_rows, not_found,
-        parse_localized_metadata, push_keyset_window, scope_descriptions, storage, utc,
+        parse_localized_metadata, push_keyset_window, storage, utc,
         withdraw_users_affected_by_scope,
     },
 };
@@ -55,9 +55,9 @@ pub(crate) fn scope_from_row(
             .map(ResourceOid),
         code: row.try_get::<String>("", "code").map_err(storage)?,
         name: row.try_get::<String>("", "name").map_err(storage)?,
-        names: scope_descriptions(&metadata.names),
+        names: metadata.names,
         description: row.try_get::<String>("", "description").map_err(storage)?,
-        descriptions: scope_descriptions(&metadata.descriptions),
+        descriptions: metadata.descriptions,
         built_in: row.try_get::<bool>("", "built_in").map_err(storage)?,
         enabled: row.try_get::<bool>("", "enabled").map_err(storage)?,
         version: row.try_get::<Uuid>("", "version").map_err(storage)?,
@@ -104,17 +104,9 @@ async fn load_scope_locked(
 }
 
 fn scope_metadata(
-    names: Vec<ScopeDescription>,
-    descriptions: Vec<ScopeDescription>,
+    names: Vec<LocalizedText>,
+    descriptions: Vec<LocalizedText>,
 ) -> Result<LocalizedMetadata, RbacManagementRepositoryError> {
-    let names = names
-        .into_iter()
-        .map(|entry| LocalizedText::new(entry.locale, entry.value))
-        .collect();
-    let descriptions = descriptions
-        .into_iter()
-        .map(|entry| LocalizedText::new(entry.locale, entry.value))
-        .collect();
     LocalizedMetadata::canonicalize(names, descriptions).map_err(|_| corrupt())
 }
 

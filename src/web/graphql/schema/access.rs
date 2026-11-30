@@ -1,9 +1,8 @@
 //! Published field requirements. Client preflight is advisory; live authority,
 //! target ownership and transactional authorization remain server decisions.
 use async_graphql::{Enum, InputObject, TypeDirective};
-use identity_application::authorization::DEFAULT_RECENT_AAL2_TTL;
+use identity_application::{authorization::DEFAULT_RECENT_AAL2_TTL, setting::SessionSettings};
 use identity_domain::{
-    auth::{ELEVATED_AUTHENTICATION_TTL, RECENT_AUTHENTICATION_TTL},
     authorization::{HumanAuthenticationRequirement, ManagementScope},
     openid_connect::ApiScope,
 };
@@ -79,6 +78,7 @@ impl AccessPolicy {
     }
 
     pub(crate) fn recent(aal2: bool) -> Self {
+        let session = SessionSettings::default();
         Self {
             authentication: if aal2 {
                 AccessAuthentication::RecentAal2
@@ -87,9 +87,9 @@ impl AccessPolicy {
             },
             max_age: Some(
                 if aal2 {
-                    ELEVATED_AUTHENTICATION_TTL
+                    session.elevated_authentication_lifetime()
                 } else {
-                    RECENT_AUTHENTICATION_TTL
+                    session.recent_authentication_lifetime()
                 }
                 .as_secs() as i32,
             ),
@@ -99,10 +99,11 @@ impl AccessPolicy {
     }
 
     pub(crate) fn account_security() -> Self {
+        let session = SessionSettings::default();
         Self {
             authentication: AccessAuthentication::AccountSecurity,
-            max_age: Some(RECENT_AUTHENTICATION_TTL.as_secs() as i32),
-            elevated_max_age: Some(ELEVATED_AUTHENTICATION_TTL.as_secs() as i32),
+            max_age: Some(session.recent_authentication_lifetime().as_secs() as i32),
+            elevated_max_age: Some(session.elevated_authentication_lifetime().as_secs() as i32),
             user_only: true,
             runtime: true,
             ..Self::authenticated()

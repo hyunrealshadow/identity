@@ -142,6 +142,6 @@ fn passkey_requires_identifier_verified_and_unexpired_login() {
     login.expires_at = Utc::now() - Duration::seconds(1);
     assert!(login::validate_passkey_login(&login).is_err());
     login.expires_at = Utc::now() + Duration::minutes(1);
-    login.failed_attempts = MAX_FAILED_ATTEMPTS;
+    login.failed_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     assert!(login::validate_passkey_login(&login).is_err());
 }

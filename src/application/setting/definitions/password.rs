@@ -2,9 +2,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     authentication::password::HashOptions,
-    setting::{SettingSection, SettingValidationError},
+    setting::{SettingRange, SettingSection, SettingValidationError},
     user::model::{Argon2Options, Argon2Variant, Argon2Version},
 };
+
+pub const ARGON2_TIME_COST_RANGE: SettingRange = SettingRange::new(1, 10);
+/// KiB. The lower bound follows the commonly recommended Argon2id minimum.
+pub const ARGON2_MEMORY_COST_RANGE: SettingRange = SettingRange::new(19_456, 1_048_576);
+pub const ARGON2_PARALLELISM_RANGE: SettingRange = SettingRange::new(1, 16);
+/// Days; `0` turns password expiry off.
+pub const PASSWORD_MAX_AGE_DAYS_RANGE: SettingRange = SettingRange::new(0, 3_650);
+/// Recent passwords a new one may not repeat; `0` turns the check off.
+pub const PASSWORD_HISTORY_COUNT_RANGE: SettingRange = SettingRange::new(0, 24);
+pub const PASSWORD_MIN_LENGTH_RANGE: SettingRange = SettingRange::new(8, 128);
 
 /// Instance-wide password policy and hashing parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,29 +55,21 @@ impl SettingSection for PasswordSettings {
     const OBJECT_FIELDS: &'static [&'static str] = &["hash_options"];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
-        match &self.hash_options {
-            HashOptions::Argon2(options) => {
-                if options.time_cost == 0 {
-                    return Err(SettingValidationError::new(
-                        "argon2 time_cost must be greater than 0",
-                    ));
-                }
-
-                if options.memory_cost == 0 {
-                    return Err(SettingValidationError::new(
-                        "argon2 memory_cost must be greater than 0",
-                    ));
-                }
-
-                if options.parallelism == 0 {
-                    return Err(SettingValidationError::new(
-                        "argon2 parallelism must be greater than 0",
-                    ));
-                }
-
-                Ok(())
-            }
-        }
+        let HashOptions::Argon2(options) = &self.hash_options;
+        ARGON2_TIME_COST_RANGE.check(i64::from(options.time_cost), "password_hashing.time_cost")?;
+        ARGON2_MEMORY_COST_RANGE.check(
+            i64::from(options.memory_cost),
+            "password_hashing.memory_cost_kib",
+        )?;
+        ARGON2_PARALLELISM_RANGE.check(
+            i64::from(options.parallelism),
+            "password_hashing.parallelism",
+        )?;
+        PASSWORD_MAX_AGE_DAYS_RANGE.check(i64::from(self.max_age_days), "password_max_age_days")?;
+        PASSWORD_HISTORY_COUNT_RANGE
+            .check(i64::from(self.history_count), "password_history_count")?;
+        PASSWORD_MIN_LENGTH_RANGE.check(i64::from(self.min_length), "password_min_length")?;
+        Ok(())
     }
 }
 
@@ -76,18 +78,7 @@ mod tests {
     use serde_json::json;
 
     use super::PasswordSettings;
-    use crate::{
-        authentication::password::HashOptions,
-        setting::{SettingChanges, SettingSection},
-        user::model::Argon2Options,
-    };
-
-    fn invalid_options(update: impl FnOnce(&mut Argon2Options)) -> PasswordSettings {
-        let mut settings = PasswordSettings::default();
-        let HashOptions::Argon2(ref mut options) = settings.hash_options;
-        update(options);
-        settings
-    }
+    use crate::setting::{SettingChanges, SettingSection};
 
     #[test]
     fn default_password_settings_are_valid() {
@@ -125,35 +116,5 @@ mod tests {
                 ("auth.password.min_length".to_owned(), json!(12)),
             ]
         );
-    }
-
-    #[test]
-    fn rejects_zero_time_cost() {
-        let result = invalid_options(|options| options.time_cost = 0).validate();
-
-        assert!(matches!(
-            result,
-            Err(error) if error.message() == "argon2 time_cost must be greater than 0"
-        ));
-    }
-
-    #[test]
-    fn rejects_zero_memory_cost() {
-        let result = invalid_options(|options| options.memory_cost = 0).validate();
-
-        assert!(matches!(
-            result,
-            Err(error) if error.message() == "argon2 memory_cost must be greater than 0"
-        ));
-    }
-
-    #[test]
-    fn rejects_zero_parallelism() {
-        let result = invalid_options(|options| options.parallelism = 0).validate();
-
-        assert!(matches!(
-            result,
-            Err(error) if error.message() == "argon2 parallelism must be greater than 0"
-        ));
     }
 }

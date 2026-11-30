@@ -1,11 +1,11 @@
 //! Global scope catalog management types.
 
 use chrono::{DateTime, Utc};
-use identity_domain::rbac::{ResourceOid, RoleOid};
+use identity_domain::rbac::{LocalizedText, ResourceOid, RoleOid};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::model::{ScopeDescription, ScopeOid};
+use super::model::ScopeOid;
 use crate::pagination::{Cursor, Page, PageInput, PageItem, cursor_kind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,10 +17,10 @@ pub struct ScopeRecord {
     pub code: String,
     /// Independent fallback name.
     pub name: String,
-    pub names: Vec<ScopeDescription>,
+    pub names: Vec<LocalizedText>,
     /// Independent fallback description.
     pub description: String,
-    pub descriptions: Vec<ScopeDescription>,
+    pub descriptions: Vec<LocalizedText>,
     pub built_in: bool,
     pub enabled: bool,
     pub version: Uuid,
@@ -98,9 +98,9 @@ pub struct CreateScopeCommand {
     pub resource_oid: ResourceOid,
     pub code: String,
     pub name: String,
-    pub names: Vec<ScopeDescription>,
+    pub names: Vec<LocalizedText>,
     pub description: String,
-    pub descriptions: Vec<ScopeDescription>,
+    pub descriptions: Vec<LocalizedText>,
     pub reason: String,
     pub client_mutation_id: Option<String>,
 }
@@ -117,9 +117,9 @@ pub struct ScopeStateCommand {
 pub struct UpdateScopeCommand {
     pub scope_oid: ScopeOid,
     pub name: Option<String>,
-    pub names: Option<Vec<ScopeDescription>>,
+    pub names: Option<Vec<LocalizedText>>,
     pub description: Option<String>,
-    pub descriptions: Option<Vec<ScopeDescription>>,
+    pub descriptions: Option<Vec<LocalizedText>>,
     pub expected_version: Uuid,
     pub reason: String,
     pub client_mutation_id: Option<String>,

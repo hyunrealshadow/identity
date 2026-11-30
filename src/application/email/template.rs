@@ -16,6 +16,16 @@ pub const MAX_BODY_LENGTH: usize = 100_000;
 /// Translations one template may carry, as for other localized text.
 pub const MAX_TEMPLATE_TRANSLATIONS: usize = MAX_LOCALIZED_ENTRIES;
 
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum EmailTemplateStructureError {
+    #[error("too many template translations")]
+    TooManyTranslations,
+    #[error("email template is too long")]
+    ContentTooLong,
+    #[error("invalid email template locale `{locale}`")]
+    InvalidLocale { locale: String },
+}
+
 #[derive(
     Debug,
     Clone,
@@ -278,6 +288,18 @@ pub struct EmailTemplateContent {
     pub html: String,
 }
 
+impl EmailTemplateContent {
+    pub fn validate_bounds(&self) -> Result<(), (&'static str, usize)> {
+        if self.subject.chars().count() > MAX_SUBJECT_LENGTH {
+            return Err(("subject", MAX_SUBJECT_LENGTH));
+        }
+        if self.html.chars().count() > MAX_BODY_LENGTH {
+            return Err(("html", MAX_BODY_LENGTH));
+        }
+        Ok(())
+    }
+}
+
 /// One template: default content and its translations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmailTemplate {
@@ -288,6 +310,26 @@ pub struct EmailTemplate {
 }
 
 impl EmailTemplate {
+    pub fn validate_structure(&self) -> Result<(), EmailTemplateStructureError> {
+        if self.translations.len() > MAX_TEMPLATE_TRANSLATIONS {
+            return Err(EmailTemplateStructureError::TooManyTranslations);
+        }
+        self.default
+            .validate_bounds()
+            .map_err(|_| EmailTemplateStructureError::ContentTooLong)?;
+        for (locale, content) in &self.translations {
+            if canonicalize_locale(locale).as_deref() != Ok(locale.as_str()) {
+                return Err(EmailTemplateStructureError::InvalidLocale {
+                    locale: locale.clone(),
+                });
+            }
+            content
+                .validate_bounds()
+                .map_err(|_| EmailTemplateStructureError::ContentTooLong)?;
+        }
+        Ok(())
+    }
+
     /// The content for a reader who prefers `candidates`, most preferred
     /// first, and the language tag of the translation used. Each candidate is
     /// matched exactly, then by its language; the default content is used

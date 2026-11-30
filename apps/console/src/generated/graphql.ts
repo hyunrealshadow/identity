@@ -404,9 +404,9 @@ export type CreateScopeInput = {
   clientMutationId?: string | null | undefined;
   code: string;
   description?: string;
-  descriptions?: Array<ScopeDescriptionInput> | null | undefined;
+  descriptions?: Array<LocalizedTextInput> | null | undefined;
   name: string;
-  names?: Array<ScopeDescriptionInput>;
+  names?: Array<LocalizedTextInput>;
   reason?: string;
   /** Every custom scope is owned by an API resource. */
   resourceId: string | number;
@@ -719,11 +719,6 @@ export type RotateClientSecretInput = {
   reason?: string;
 };
 
-export type ScopeDescriptionInput = {
-  locale: string;
-  value: string;
-};
-
 export type ScopeFilter = {
   apiOnly?: boolean;
   builtIn?: boolean | null | undefined;
@@ -931,11 +926,11 @@ export type UpdateRoleInput = {
 export type UpdateScopeInput = {
   clientMutationId?: string | null | undefined;
   description?: string | null | undefined;
-  descriptions?: Array<ScopeDescriptionInput> | null | undefined;
+  descriptions?: Array<LocalizedTextInput> | null | undefined;
   expectedVersion: string;
   id: string | number;
   name?: string | null | undefined;
-  names?: Array<ScopeDescriptionInput> | null | undefined;
+  names?: Array<LocalizedTextInput> | null | undefined;
   reason?: string;
 };
 

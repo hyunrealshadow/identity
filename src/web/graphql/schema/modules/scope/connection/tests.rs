@@ -6,8 +6,8 @@ use chrono::Utc;
 use identity_application::error::{
     code::AppErrorCode, codes::graphql_transport::GraphqlTransportErrorCode,
 };
-use identity_application::rbac::{ScopeDescription, ScopeOid, ScopeRecord};
-use identity_domain::pagination::Cursor;
+use identity_application::rbac::{ScopeOid, ScopeRecord};
+use identity_domain::{pagination::Cursor, rbac::LocalizedText};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -32,7 +32,7 @@ impl Query {
                     resource_oid: None,
                     code: format!("item.{index}"),
                     name: "Read item".into(),
-                    names: vec![ScopeDescription {
+                    names: vec![LocalizedText {
                         locale: "en-US".into(),
                         value: "Read item".into(),
                     }],

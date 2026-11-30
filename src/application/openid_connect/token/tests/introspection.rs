@@ -8,8 +8,8 @@ use serde_json::json;
 use crate::{
     error::{code::AppErrorCode, codes::token::TokenErrorCode},
     openid_connect::{
-        jose::asymmetric_signer_from_pem,
-        token::{TokenRevocationParams, signing::SignAccessTokenInput},
+        jose::asymmetric_signer_from_pem, signing::AccessTokenJwtInput,
+        token::TokenRevocationParams,
     },
 };
 
@@ -56,7 +56,6 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
         .unwrap();
     let issuer = service.provider_service.issuer().unwrap();
     let (key_id, private_key_pem, alg) = service.load_signing_key().await.unwrap();
-    let token_id = identity_domain::openid_connect::identifier::access_token_id(record.oid);
     let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
     let client = service
         .client_repo
@@ -64,17 +63,18 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
         .await
         .unwrap()
         .unwrap();
+    let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
     let token = service
-        .sign_access_token(SignAccessTokenInput {
+        .sign_access_token(AccessTokenJwtInput {
             resources: &[],
-            token_id: &token_id,
+            token_oid: record.oid,
             key_id: &key_id,
             private_key_pem: &private_key_pem,
             alg,
             issuer: &issuer,
             audience: &client_id,
             client_id: &client_id,
-            subject: &identity_domain::openid_connect::identifier::user_subject(user_oid),
+            subject: &subject,
             principal: AccessTokenPrincipal::User,
             client: &client,
             user: None,
@@ -229,7 +229,6 @@ async fn machine_access_token_introspects_with_the_client_subject() {
         .unwrap();
     let issuer = service.provider_service.issuer().unwrap();
     let (key_id, private_key_pem, alg) = service.load_signing_key().await.unwrap();
-    let token_id = identity_domain::openid_connect::identifier::access_token_id(record.oid);
     let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
     let resources = vec!["urn:identity:graphql".to_owned()];
     let client = service
@@ -239,9 +238,9 @@ async fn machine_access_token_introspects_with_the_client_subject() {
         .unwrap()
         .unwrap();
     let token = service
-        .sign_access_token(SignAccessTokenInput {
+        .sign_access_token(AccessTokenJwtInput {
             resources: &resources,
-            token_id: &token_id,
+            token_oid: record.oid,
             key_id: &key_id,
             private_key_pem: &private_key_pem,
             alg,

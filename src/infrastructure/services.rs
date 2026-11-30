@@ -243,6 +243,7 @@ impl AppServices {
             remote_fetcher: Arc::clone(&remote_fetcher),
         })
         .with_scope_catalog(scope_catalog.clone())
+        .with_runtime_key_ring(settings.key_ring())
         .with_session_repo(Arc::new(SessionRepositoryImpl::new(db.clone())))
         .with_management_authority_repository(authorization.clone())
         .with_rbac_authorization_repository(rbac_authorization_repo.clone())
@@ -441,6 +442,7 @@ impl AppServices {
                 signing_algorithm_detector: signing_algorithm_detector.clone(),
                 backchannel_sender,
             })
+            .with_runtime_key_ring(settings.key_ring())
             .with_session_repo(Arc::new(SessionRepositoryImpl::new(db.clone())))
             .with_events(Arc::clone(&events)),
             user_info: UserInfoService::new(

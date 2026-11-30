@@ -13,7 +13,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{
-        AMR_EMAIL, LoginFailureReason, LoginStatus, MAX_OTP_ATTEMPTS,
+        AMR_EMAIL, LoginFailureReason, LoginStatus,
         challenge::{
             AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
             ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
@@ -332,7 +332,8 @@ impl LoginService {
         else {
             return Err(unsupported());
         };
-        if login.failed_attempts >= MAX_OTP_ATTEMPTS {
+        let max_failed_attempts = self.max_failed_attempts();
+        if login.failed_attempts >= max_failed_attempts {
             self.fail_login_for_too_many_otp_attempts(login.oid).await;
             return Err(auth::error::TooManyAttempts.into());
         }
@@ -405,7 +406,7 @@ impl LoginService {
         // conceals the account.
         let account_locked =
             login.concealed_identifier().is_none() && user_attempts >= max_failed_attempts;
-        if attempts >= MAX_OTP_ATTEMPTS || account_locked {
+        if attempts >= max_failed_attempts || account_locked {
             self.fail_login_for_too_many_otp_attempts(login.oid).await;
             return auth::error::TooManyAttempts.into();
         }

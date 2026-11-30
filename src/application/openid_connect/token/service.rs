@@ -1,4 +1,4 @@
-use crate::observability::NoopEventSink;
+use crate::{observability::NoopEventSink, openid_connect::signing::OidcTokenCrypto};
 
 use super::*;
 
@@ -8,15 +8,11 @@ pub struct TokenService {
     pub(super) client_authentication: Arc<ClientAuthenticator>,
     pub(super) device_repo: Arc<dyn DeviceAuthorizationRepository>,
     pub(super) client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
-    pub(super) key_repo: Arc<dyn KeyRepository>,
-    pub(super) key_jwk_repo: Arc<dyn KeyJwkRepository>,
     pub(super) user_repo: Arc<dyn UserRepository>,
     pub(super) client_repo: Arc<dyn OpenIdConnectClientRepository>,
-    pub(super) credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
     pub(super) provider_service: Arc<OpenIdProviderService>,
-    pub(super) signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub(super) data_protector: Arc<dyn DataProtector>,
-    pub(super) runtime_key_ring: Option<Arc<dyn RuntimeKeyRingProvider>>,
+    pub(super) crypto: OidcTokenCrypto,
     pub(super) session_repo: Option<Arc<dyn SessionRepository>>,
     pub(super) events: Arc<dyn EventSink>,
     pub(super) management_authority_repo: Option<Arc<dyn ManagementAuthorityRepository>>,
@@ -51,15 +47,16 @@ impl TokenService {
             client_authentication,
             device_repo: deps.device_repo,
             client_authorization_repo: deps.client_authorization_repo,
-            key_repo: deps.key_repo,
-            key_jwk_repo: deps.key_jwk_repo,
             user_repo: deps.user_repo,
             client_repo: deps.client_repo,
-            credential_repo: deps.credential_repo,
             provider_service: deps.provider_service,
-            signing_algorithm_detector: deps.signing_algorithm_detector,
             data_protector: deps.data_protector,
-            runtime_key_ring: None,
+            crypto: OidcTokenCrypto::new(
+                deps.key_repo,
+                deps.key_jwk_repo,
+                deps.signing_algorithm_detector,
+            )
+            .with_credential_repo(deps.credential_repo),
             session_repo: None,
             events: Arc::new(NoopEventSink),
             management_authority_repo: None,
@@ -99,7 +96,7 @@ impl TokenService {
         mut self,
         runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
     ) -> Self {
-        self.runtime_key_ring = Some(runtime_key_ring);
+        self.crypto = self.crypto.with_runtime_key_ring(runtime_key_ring);
         self
     }
 

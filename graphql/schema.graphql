@@ -1137,9 +1137,9 @@ input CreateScopeInput {
 	resourceId: ID!
 	code: String!
 	name: String!
-	names: [ScopeDescriptionInput!]! = []
+	names: [LocalizedTextInput!]! = []
 	description: String! = ""
-	descriptions: [ScopeDescriptionInput!]
+	descriptions: [LocalizedTextInput!]
 	reason: String! = ""
 	clientMutationId: String
 }
@@ -2751,9 +2751,9 @@ type Scope implements Node {
 	Independent fallback name.
 	"""
 	name: String!
-	names: [ScopeDescription!]!
+	names: [LocalizedText!]!
 	description: String!
-	descriptions: [ScopeDescription!]!
+	descriptions: [LocalizedText!]!
 	builtIn: Boolean!
 	enabled: Boolean!
 	version: UUID!
@@ -2777,16 +2777,6 @@ type ScopeConnection {
 	"""
 	nodes: [Scope!]!
 	totalCount: Int!
-}
-
-type ScopeDescription {
-	locale: String!
-	value: String!
-}
-
-input ScopeDescriptionInput {
-	locale: String!
-	value: String!
 }
 
 type ScopeEdge {
@@ -3208,9 +3198,9 @@ input UpdateRoleInput {
 input UpdateScopeInput {
 	id: ID!
 	name: String
-	names: [ScopeDescriptionInput!]
+	names: [LocalizedTextInput!]
 	description: String
-	descriptions: [ScopeDescriptionInput!]
+	descriptions: [LocalizedTextInput!]
 	expectedVersion: UUID!
 	reason: String! = ""
 	clientMutationId: String

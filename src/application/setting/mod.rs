@@ -8,7 +8,7 @@ pub mod management;
 pub mod runtime;
 
 pub use binding::{SettingChanges, SettingsSnapshot};
-pub use definition::{SettingRegistrar, SettingSection, SettingValidationError};
+pub use definition::{SettingRange, SettingRegistrar, SettingSection, SettingValidationError};
 pub use definitions::{
     AppSettings, DeviceAuthorizationSettings, DynamicRegistrationSettings, EmailDeliverySettings,
     EmailPolicySettings, EmailSecret, EmailTemplatesSettings, InstallationSettings,

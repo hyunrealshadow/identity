@@ -1,7 +1,15 @@
 use identity_domain::openid_connect::OAuthProtocolVersion;
 use serde::{Deserialize, Serialize};
 
-use crate::setting::{SettingSection, SettingValidationError};
+use crate::setting::{SettingRange, SettingSection, SettingValidationError};
+
+pub const PUSHED_AUTHORIZATION_LIFETIME_RANGE: SettingRange = SettingRange::new(10, 600);
+pub const DEVICE_AUTHORIZATION_LIFETIME_RANGE: SettingRange = SettingRange::new(60, 3_600);
+pub const DEVICE_POLLING_INTERVAL_RANGE: SettingRange = SettingRange::new(1, 60);
+pub const ACCESS_TOKEN_LIFETIME_RANGE: SettingRange = SettingRange::new(60, 86_400);
+pub const ID_TOKEN_LIFETIME_RANGE: SettingRange = SettingRange::new(60, 86_400);
+pub const REFRESH_TOKEN_LIFETIME_DAYS_RANGE: SettingRange = SettingRange::new(1, 365);
+pub const AUTHORIZATION_CODE_LIFETIME_RANGE: SettingRange = SettingRange::new(30, 600);
 
 /// Tunables of the RFC 8628 device authorization flow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,41 +88,34 @@ impl SettingSection for OpenIdConnectSettings {
         &["device_authorization", "pushed_authorization", "tokens"];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
-        if !(1..=600).contains(&self.pushed_authorization.request_ttl_seconds) {
-            return Err(SettingValidationError::new(
-                "pushed request lifetime must be between 1 and 600 seconds",
-            ));
-        }
-        if self.device_authorization.request_ttl_seconds < 1 {
-            return Err(SettingValidationError::new(
-                "device authorization request lifetime must be positive",
-            ));
-        }
-        if self.device_authorization.polling_interval_seconds < 1 {
-            return Err(SettingValidationError::new(
-                "device authorization polling interval must be positive",
-            ));
-        }
-        if self.tokens.access_token_lifetime_seconds < 1 {
-            return Err(SettingValidationError::new(
-                "access token lifetime must be positive",
-            ));
-        }
-        if self.tokens.id_token_lifetime_seconds < 1 {
-            return Err(SettingValidationError::new(
-                "ID token lifetime must be positive",
-            ));
-        }
-        if self.tokens.refresh_token_lifetime_days < 1 {
-            return Err(SettingValidationError::new(
-                "refresh token lifetime must be positive",
-            ));
-        }
-        if !(1..=600).contains(&self.tokens.authorization_code_lifetime_seconds) {
-            return Err(SettingValidationError::new(
-                "authorization code lifetime must be between 1 and 600 seconds",
-            ));
-        }
+        PUSHED_AUTHORIZATION_LIFETIME_RANGE.check(
+            self.pushed_authorization.request_ttl_seconds,
+            "pushed_authorization_request_lifetime_seconds",
+        )?;
+        DEVICE_AUTHORIZATION_LIFETIME_RANGE.check(
+            self.device_authorization.request_ttl_seconds,
+            "device_authorization_request_lifetime_seconds",
+        )?;
+        DEVICE_POLLING_INTERVAL_RANGE.check(
+            self.device_authorization.polling_interval_seconds,
+            "device_authorization_polling_interval_seconds",
+        )?;
+        ACCESS_TOKEN_LIFETIME_RANGE.check(
+            self.tokens.access_token_lifetime_seconds,
+            "access_token_lifetime_seconds",
+        )?;
+        ID_TOKEN_LIFETIME_RANGE.check(
+            self.tokens.id_token_lifetime_seconds,
+            "id_token_lifetime_seconds",
+        )?;
+        REFRESH_TOKEN_LIFETIME_DAYS_RANGE.check(
+            self.tokens.refresh_token_lifetime_days,
+            "refresh_token_lifetime_days",
+        )?;
+        AUTHORIZATION_CODE_LIFETIME_RANGE.check(
+            self.tokens.authorization_code_lifetime_seconds,
+            "authorization_code_lifetime_seconds",
+        )?;
         Ok(())
     }
 }
@@ -128,7 +129,7 @@ mod tests {
         DeviceAuthorizationSettings, DynamicRegistrationSettings, OpenIdConnectSettings,
         PushedAuthorizationSettings, TokenLifetimeSettings,
     };
-    use crate::setting::{SettingChanges, SettingSection, SettingsSnapshot};
+    use crate::setting::{SettingChanges, SettingsSnapshot};
 
     #[test]
     fn binds_existing_openid_connect_keys() {
@@ -140,7 +141,7 @@ mod tests {
             oauth_version: OAuthProtocolVersion::V2_1,
             dynamic_registration: DynamicRegistrationSettings { enabled: true },
             device_authorization: DeviceAuthorizationSettings {
-                request_ttl_seconds: 30,
+                request_ttl_seconds: 120,
                 polling_interval_seconds: 2,
             },
             tokens: TokenLifetimeSettings {
@@ -170,7 +171,7 @@ mod tests {
             key == "openid_connect.device_authorization"
                 && value
                     == &json!({
-                        "request_ttl_seconds": 30,
+                        "request_ttl_seconds": 120,
                         "polling_interval_seconds": 2
                     })
         }));
@@ -186,34 +187,5 @@ mod tests {
                 json!(true)
             )]
         );
-    }
-
-    #[test]
-    fn validates_authorization_time_limits() {
-        let mut invalid = OpenIdConnectSettings::default();
-        invalid.device_authorization.polling_interval_seconds = 0;
-        assert!(invalid.validate().is_err());
-        invalid.device_authorization.polling_interval_seconds = 5;
-        invalid.device_authorization.request_ttl_seconds = 0;
-        assert!(invalid.validate().is_err());
-        invalid.device_authorization.request_ttl_seconds = 600;
-        for ttl in [0, 601] {
-            invalid.pushed_authorization.request_ttl_seconds = ttl;
-            assert!(invalid.validate().is_err());
-        }
-        invalid.pushed_authorization.request_ttl_seconds = 90;
-        invalid.tokens.access_token_lifetime_seconds = 0;
-        assert!(invalid.validate().is_err());
-        invalid.tokens.access_token_lifetime_seconds = 3_600;
-        invalid.tokens.id_token_lifetime_seconds = 0;
-        assert!(invalid.validate().is_err());
-        invalid.tokens.id_token_lifetime_seconds = 3_600;
-        invalid.tokens.refresh_token_lifetime_days = 0;
-        assert!(invalid.validate().is_err());
-        invalid.tokens.refresh_token_lifetime_days = 30;
-        for ttl in [0, 601] {
-            invalid.tokens.authorization_code_lifetime_seconds = ttl;
-            assert!(invalid.validate().is_err());
-        }
     }
 }

@@ -5697,7 +5697,7 @@ export const schemaMetadata: SchemaMetadata = {
         },
         "descriptions": {
           "name": "descriptions",
-          "returnType": "ScopeDescription",
+          "returnType": "LocalizedText",
           "policies": []
         },
         "enabled": {
@@ -5717,7 +5717,7 @@ export const schemaMetadata: SchemaMetadata = {
         },
         "names": {
           "name": "names",
-          "returnType": "ScopeDescription",
+          "returnType": "LocalizedText",
           "policies": []
         },
         "resource": {
@@ -5788,23 +5788,6 @@ export const schemaMetadata: SchemaMetadata = {
         "totalCount": {
           "name": "totalCount",
           "returnType": "Int",
-          "policies": []
-        }
-      }
-    },
-    "ScopeDescription": {
-      "kind": "OBJECT",
-      "interfaces": [],
-      "possibleTypes": [],
-      "fields": {
-        "locale": {
-          "name": "locale",
-          "returnType": "String",
-          "policies": []
-        },
-        "value": {
-          "name": "value",
-          "returnType": "String",
           "policies": []
         }
       }

@@ -94,21 +94,11 @@ impl FromStr for ScopeOid {
     }
 }
 
-/// One localized scope name or description entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScopeDescription {
-    pub locale: String,
-    pub value: String,
-}
-
 pub(crate) const MAX_QUERY_FILTER_LENGTH: usize = 255;
-pub(crate) const MAX_DISPLAY_NAME_LENGTH: usize = 256;
-pub(crate) const MAX_DESCRIPTION_LENGTH: usize = 1_024;
 pub(crate) const MAX_ROLE_PERMISSIONS: usize = 1_000;
 pub(crate) const MAX_USER_ROLES: usize = 100;
 pub(crate) const MAX_BATCH_LOOKUPS: usize = 100;
 pub(crate) const MAX_SCOPE_ASSIGNMENTS: usize = 1_000;
-pub(crate) const MAX_DESCRIPTION_LOCALES: usize = 20;
 
 /// Deduplicate a page-bounded batch lookup and reject oversized input.
 pub(crate) fn dedupe_batch_lookups<T: Ord>(

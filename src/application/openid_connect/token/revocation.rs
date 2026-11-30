@@ -9,13 +9,10 @@ use crate::{
         client_authorization::{
             ClientAuthenticationMode, ClientAuthorizationData, ClientAuthorizationType,
         },
-        key::{JwaSigningAlgorithm, JwkAlgorithm, KeyData},
         openid_connect::{
-            OpenIdConnectClientMetadata, TokenEndpointAuthMethod,
-            model::claim::{JwtClaimNames, JwtTokenType},
+            OpenIdConnectClientMetadata, TokenEndpointAuthMethod, model::claim::JwtClaimNames,
         },
     },
-    openid_connect::jose::asymmetric_verifier_from_pem,
 };
 
 impl TokenService {
@@ -234,64 +231,29 @@ impl TokenService {
         &self,
         token: &str,
     ) -> Result<Option<jwt::JwtPayload>, AppError> {
-        let Ok(header) = jwt::decode_header(token) else {
-            return Ok(None);
-        };
-        let Some(alg) = header
-            .claim(JwtClaimNames::ALG)
-            .and_then(|value| value.as_str())
-            .and_then(|value| value.parse::<JwaSigningAlgorithm>().ok())
+        let Some((alg, kid)) =
+            crate::openid_connect::token_validation::decode_access_token_header_kid_alg(token)
         else {
             return Ok(None);
         };
-        let Some(kid) = header
-            .claim(JwtClaimNames::KID)
-            .and_then(|value| value.as_str())
-            .and_then(|value| {
-                identity_domain::openid_connect::identifier::parse_key_id(value).ok()
-            })
-        else {
-            return Ok(None);
+        let key = match self.crypto.find_active_signing_key_by_kid(&kid, alg).await {
+            Ok(key) => key,
+            Err(crate::openid_connect::signing::SigningKeyLookupError::NoSigningKey) => None,
+            Err(other) => return Err(token::error::KeyListFailed::map_source()(other)),
         };
-        let bindings = self
-            .key_jwk_repo
-            .list_active()
-            .await
-            .map_err(token::error::KeyListFailed::map_source())?;
-        let Some(binding) = bindings.iter().find(|binding| {
-            Uuid::from(binding.oid) == kid && binding.algorithm == JwkAlgorithm::Signing(alg)
-        }) else {
-            return Ok(None);
-        };
-        let key = self
-            .key_repo
-            .find_by_oid(binding.key_oid)
-            .await
-            .map_err(token::error::KeyListFailed::map_source())?;
         let Some(key) = key else {
             return Ok(None);
         };
-        let KeyData::Asymmetric(data) = key.data else {
-            return Ok(None);
-        };
-        let Ok(verifier) = asymmetric_verifier_from_pem(alg.as_str(), data.public_key.as_bytes())
-        else {
-            return Ok(None);
-        };
-        let Ok((payload, verified_header)) = jwt::decode_with_verifier(token, verifier.as_ref())
-        else {
-            return Ok(None);
-        };
-        if !matches!(
-            verified_header
-                .claim(JwtClaimNames::TYP)
-                .and_then(|value| value.as_str()),
-            Some(JwtTokenType::ACCESS_TOKEN | JwtTokenType::ACCESS_TOKEN_FULL)
-        ) || payload.issuer() != Some(self.provider_service.issuer()?.as_str())
-        {
-            return Ok(None);
-        }
-        Ok(Some(payload))
+        let issuer = self.provider_service.issuer()?;
+        Ok(
+            crate::openid_connect::token_validation::verify_jwt_with_key_and_expected_issuer(
+                token,
+                &key,
+                alg,
+                issuer.as_str(),
+            )
+            .map(|(payload, _)| payload),
+        )
     }
 }
 

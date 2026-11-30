@@ -27,7 +27,6 @@ use crate::{
 use chrono::{DateTime, Utc};
 use identity_domain::auth::{
     AMR_MFA, AMR_OTP, AuthenticationContextClass, LoginFailureReason, LoginStatus,
-    MAX_OTP_ATTEMPTS,
     challenge::{
         AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
         ChallengePurpose,
@@ -169,7 +168,8 @@ impl LoginService {
         let (login, user) = self
             .enrollment_login(login_oid, CredentialType::Otp)
             .await?;
-        if login.failed_attempts >= MAX_OTP_ATTEMPTS {
+        let max_failed_attempts = self.max_failed_attempts();
+        if login.failed_attempts >= max_failed_attempts {
             self.fail_login_for_too_many_otp_attempts(login.oid).await;
             return Err(auth::error::TooManyAttempts.into());
         }
@@ -192,7 +192,7 @@ impl LoginService {
                         .login_repo
                         .increment_failed_attempts(login.oid, Some(LoginFailureReason::InvalidOtp))
                         .await?;
-                    if attempts >= MAX_OTP_ATTEMPTS {
+                    if attempts >= max_failed_attempts {
                         self.fail_login_for_too_many_otp_attempts(login.oid).await;
                         return Err(auth::error::TooManyAttempts.into());
                     }

@@ -20,8 +20,9 @@ use identity_domain::{
 use super::super::{
     group::{
         integration as group_integration,
-        types::{GroupOrder, LocalizedTextNode, group_global_id},
+        types::{GroupOrder, group_global_id},
     },
+    localized::LocalizedTextNode,
     relation::index_by,
     resource::{
         support::decode_oid,
@@ -76,22 +77,12 @@ impl AccountGroupNode {
 
     #[graphql(complexity = 0)]
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        self.record
-            .names
-            .iter()
-            .cloned()
-            .map(LocalizedTextNode::from)
-            .collect()
+        super::super::localized::nodes(&self.record.names)
     }
 
     #[graphql(complexity = 0)]
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        self.record
-            .descriptions
-            .iter()
-            .cloned()
-            .map(LocalizedTextNode::from)
-            .collect()
+        super::super::localized::nodes(&self.record.descriptions)
     }
 
     #[graphql(complexity = 0)]
@@ -160,22 +151,12 @@ impl AccountRoleNode {
 
     #[graphql(complexity = 0)]
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        self.record
-            .names
-            .iter()
-            .cloned()
-            .map(LocalizedTextNode::from)
-            .collect()
+        super::super::localized::nodes(&self.record.names)
     }
 
     #[graphql(complexity = 0)]
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        self.record
-            .descriptions
-            .iter()
-            .cloned()
-            .map(LocalizedTextNode::from)
-            .collect()
+        super::super::localized::nodes(&self.record.descriptions)
     }
 
     #[graphql(complexity = 0)]
@@ -323,12 +304,7 @@ impl AccountPermissionNode {
 
     #[graphql(complexity = 0)]
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        self.record
-            .names
-            .iter()
-            .cloned()
-            .map(LocalizedTextNode::from)
-            .collect()
+        super::super::localized::nodes(&self.record.names)
     }
 
     #[graphql(complexity = 0)]
@@ -338,12 +314,7 @@ impl AccountPermissionNode {
 
     #[graphql(complexity = 0)]
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        self.record
-            .descriptions
-            .iter()
-            .cloned()
-            .map(LocalizedTextNode::from)
-            .collect()
+        super::super::localized::nodes(&self.record.descriptions)
     }
 
     #[graphql(complexity = 0)]

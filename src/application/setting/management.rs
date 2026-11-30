@@ -24,7 +24,7 @@ use uuid::Uuid;
 use super::{
     AppSettings, EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSettings,
     InstallationSettings, OpenIdConnectSettings, PasswordSettings, SessionSettings, SettingChanges,
-    SettingsSnapshot, SignInSettings,
+    SettingSection, SettingsSnapshot, SignInSettings,
     email::{
         EmailManagementDependencies, EmailSettingsView, email_delivery_audit_values,
         email_delivery_secrets_changed, email_template_audit_values,
@@ -46,49 +46,17 @@ use crate::{
 
 pub use crate::authorization::MAX_CLIENT_MUTATION_ID_LENGTH;
 
-/// Inclusive bounds an operator may choose for one numeric setting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SettingRange {
-    pub min: i64,
-    pub max: i64,
-}
-
-impl SettingRange {
-    const fn new(min: i64, max: i64) -> Self {
-        Self { min, max }
-    }
-
-    pub(crate) fn check(self, value: i64, field: &'static str) -> Result<(), AppError> {
-        if (self.min..=self.max).contains(&value) {
-            return Ok(());
-        }
-        Err(instance::error::SettingOutOfRange::new(self.min, self.max).with_field(field))
-    }
-}
-
-pub const PUSHED_AUTHORIZATION_LIFETIME_RANGE: SettingRange = SettingRange::new(10, 600);
-pub const DEVICE_AUTHORIZATION_LIFETIME_RANGE: SettingRange = SettingRange::new(60, 3_600);
-pub const DEVICE_POLLING_INTERVAL_RANGE: SettingRange = SettingRange::new(1, 60);
-pub const ACCESS_TOKEN_LIFETIME_RANGE: SettingRange = SettingRange::new(60, 86_400);
-pub const ID_TOKEN_LIFETIME_RANGE: SettingRange = SettingRange::new(60, 86_400);
-pub const REFRESH_TOKEN_LIFETIME_DAYS_RANGE: SettingRange = SettingRange::new(1, 365);
-pub const AUTHORIZATION_CODE_LIFETIME_RANGE: SettingRange = SettingRange::new(30, 600);
-pub const ARGON2_TIME_COST_RANGE: SettingRange = SettingRange::new(1, 10);
-/// KiB. The lower bound follows the commonly recommended Argon2id minimum.
-pub const ARGON2_MEMORY_COST_RANGE: SettingRange = SettingRange::new(19_456, 1_048_576);
-pub const ARGON2_PARALLELISM_RANGE: SettingRange = SettingRange::new(1, 16);
-/// Days; `0` turns password expiry off.
-pub const PASSWORD_MAX_AGE_DAYS_RANGE: SettingRange = SettingRange::new(0, 3_650);
-/// Recent passwords a new one may not repeat; `0` turns the check off.
-pub const PASSWORD_HISTORY_COUNT_RANGE: SettingRange = SettingRange::new(0, 24);
-pub const MAX_FAILED_ATTEMPTS_RANGE: SettingRange = SettingRange::new(3, 20);
-pub const LOCKOUT_DURATION_MINUTES_RANGE: SettingRange = SettingRange::new(1, 1_440);
-pub const PASSWORD_MIN_LENGTH_RANGE: SettingRange = SettingRange::new(8, 128);
-pub const SESSION_LIFETIME_HOURS_RANGE: SettingRange = SettingRange::new(1, 2_160);
-pub const ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE: SettingRange =
-    SettingRange::new(5, 1_440);
-pub const RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE: SettingRange = SettingRange::new(1, 60);
-pub const LOGIN_LIFETIME_MINUTES_RANGE: SettingRange = SettingRange::new(1, 60);
+pub use super::definitions::{
+    ACCESS_TOKEN_LIFETIME_RANGE, ARGON2_MEMORY_COST_RANGE, ARGON2_PARALLELISM_RANGE,
+    ARGON2_TIME_COST_RANGE, AUTHORIZATION_CODE_LIFETIME_RANGE, DEVICE_AUTHORIZATION_LIFETIME_RANGE,
+    DEVICE_POLLING_INTERVAL_RANGE, ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE,
+    ID_TOKEN_LIFETIME_RANGE, LOCKOUT_DURATION_MINUTES_RANGE, LOGIN_LIFETIME_MINUTES_RANGE,
+    MAX_FAILED_ATTEMPTS_RANGE, PASSWORD_HISTORY_COUNT_RANGE, PASSWORD_MAX_AGE_DAYS_RANGE,
+    PASSWORD_MIN_LENGTH_RANGE, PUSHED_AUTHORIZATION_LIFETIME_RANGE,
+    RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE, REFRESH_TOKEN_LIFETIME_DAYS_RANGE,
+    SESSION_LIFETIME_HOURS_RANGE,
+};
+pub use crate::setting::SettingRange;
 
 /// One editable group of instance settings, written and versioned as a unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -602,34 +570,29 @@ impl InstanceSettingService {
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
-            PUSHED_AUTHORIZATION_LIFETIME_RANGE.check(
-                command.pushed_authorization_request_lifetime_seconds,
-                "pushed_authorization_request_lifetime_seconds",
-            )?;
-            DEVICE_AUTHORIZATION_LIFETIME_RANGE.check(
-                command.device_authorization_request_lifetime_seconds,
-                "device_authorization_request_lifetime_seconds",
-            )?;
-            DEVICE_POLLING_INTERVAL_RANGE.check(
-                command.device_authorization_polling_interval_seconds,
-                "device_authorization_polling_interval_seconds",
-            )?;
-            ACCESS_TOKEN_LIFETIME_RANGE.check(
-                command.access_token_lifetime_seconds,
-                "access_token_lifetime_seconds",
-            )?;
-            ID_TOKEN_LIFETIME_RANGE.check(
-                command.id_token_lifetime_seconds,
-                "id_token_lifetime_seconds",
-            )?;
-            REFRESH_TOKEN_LIFETIME_DAYS_RANGE.check(
-                command.refresh_token_lifetime_days,
-                "refresh_token_lifetime_days",
-            )?;
-            AUTHORIZATION_CODE_LIFETIME_RANGE.check(
-                command.authorization_code_lifetime_seconds,
-                "authorization_code_lifetime_seconds",
-            )?;
+            OpenIdConnectSettings {
+                oauth_version: command.oauth_version,
+                pushed_authorization: crate::setting::PushedAuthorizationSettings {
+                    require_pushed_authorization_requests: command
+                        .require_pushed_authorization_requests,
+                    request_ttl_seconds: command.pushed_authorization_request_lifetime_seconds,
+                },
+                device_authorization: crate::setting::DeviceAuthorizationSettings {
+                    request_ttl_seconds: command.device_authorization_request_lifetime_seconds,
+                    polling_interval_seconds: command.device_authorization_polling_interval_seconds,
+                },
+                dynamic_registration: crate::setting::DynamicRegistrationSettings {
+                    enabled: command.dynamic_registration_enabled,
+                },
+                tokens: crate::setting::TokenLifetimeSettings {
+                    access_token_lifetime_seconds: command.access_token_lifetime_seconds,
+                    id_token_lifetime_seconds: command.id_token_lifetime_seconds,
+                    refresh_token_lifetime_days: command.refresh_token_lifetime_days,
+                    authorization_code_lifetime_seconds: command
+                        .authorization_code_lifetime_seconds,
+                },
+            }
+            .validate()?;
             let build = move |state: &InstanceSettingsState| {
                 let mut next = state.openid_connect.clone();
                 next.oauth_version = command.oauth_version;
@@ -672,45 +635,14 @@ impl InstanceSettingService {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
             let hashing = &command.password_hashing;
-            ARGON2_TIME_COST_RANGE
-                .check(i64::from(hashing.time_cost), "password_hashing.time_cost")?;
-            ARGON2_MEMORY_COST_RANGE.check(
-                i64::from(hashing.memory_cost_kib),
-                "password_hashing.memory_cost_kib",
-            )?;
-            ARGON2_PARALLELISM_RANGE.check(
-                i64::from(hashing.parallelism),
-                "password_hashing.parallelism",
-            )?;
-            let options = HashOptions::Argon2(Argon2Options {
-                variant: Argon2Variant::Argon2id,
-                version: Argon2Version::Argon2013,
-                time_cost: hashing.time_cost,
-                memory_cost: hashing.memory_cost_kib,
-                parallelism: hashing.parallelism,
-            });
-            PASSWORD_MAX_AGE_DAYS_RANGE.check(
-                i64::from(command.password_max_age_days),
-                "password_max_age_days",
-            )?;
-            PASSWORD_HISTORY_COUNT_RANGE.check(
-                i64::from(command.password_history_count),
-                "password_history_count",
-            )?;
-            PASSWORD_MIN_LENGTH_RANGE.check(
-                i64::from(command.password_min_length),
-                "password_min_length",
-            )?;
-            MAX_FAILED_ATTEMPTS_RANGE.check(
-                i64::from(command.max_failed_attempts),
-                "max_failed_attempts",
-            )?;
-            LOCKOUT_DURATION_MINUTES_RANGE.check(
-                i64::from(command.lockout_duration_minutes),
-                "lockout_duration_minutes",
-            )?;
             let next_password = PasswordSettings {
-                hash_options: options,
+                hash_options: HashOptions::Argon2(Argon2Options {
+                    variant: Argon2Variant::Argon2id,
+                    version: Argon2Version::Argon2013,
+                    time_cost: hashing.time_cost,
+                    memory_cost: hashing.memory_cost_kib,
+                    parallelism: hashing.parallelism,
+                }),
                 breached_check_enabled: command.breached_password_check_enabled,
                 max_age_days: command.password_max_age_days,
                 history_count: command.password_history_count,
@@ -724,6 +656,8 @@ impl InstanceSettingService {
                 max_failed_attempts: command.max_failed_attempts,
                 lockout_duration_minutes: command.lockout_duration_minutes,
             };
+            next_password.validate()?;
+            next_sign_in.validate()?;
             let build = move |state: &InstanceSettingsState| {
                 // Turning email sign-in on needs a way to send it. Once on,
                 // it stays saved if delivery is later turned off; it is then
@@ -774,22 +708,6 @@ impl InstanceSettingService {
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
-            SESSION_LIFETIME_HOURS_RANGE.check(
-                i64::from(command.session_lifetime_hours),
-                "session_lifetime_hours",
-            )?;
-            ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE.check(
-                i64::from(command.elevated_authentication_lifetime_minutes),
-                "elevated_authentication_lifetime_minutes",
-            )?;
-            RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE.check(
-                i64::from(command.recent_authentication_lifetime_minutes),
-                "recent_authentication_lifetime_minutes",
-            )?;
-            LOGIN_LIFETIME_MINUTES_RANGE.check(
-                i64::from(command.login_lifetime_minutes),
-                "login_lifetime_minutes",
-            )?;
             let next = SessionSettings {
                 lifetime_hours: command.session_lifetime_hours,
                 elevated_authentication_lifetime_minutes: command
@@ -798,6 +716,7 @@ impl InstanceSettingService {
                     .recent_authentication_lifetime_minutes,
                 login_lifetime_minutes: command.login_lifetime_minutes,
             };
+            next.validate()?;
             let build =
                 move |_: &InstanceSettingsState| Ok(SettingChanges::default().set_section(&next)?);
             self.write(
@@ -932,19 +851,6 @@ mod tests {
         );
         assert_ne!(session.version(&before), session.version(&session_changed));
         assert_eq!(protocol.version(&before), protocol.version(&state()));
-    }
-
-    #[test]
-    fn out_of_range_values_name_their_field_and_bounds() {
-        let error = DEVICE_POLLING_INTERVAL_RANGE
-            .check(0, "device_authorization_polling_interval_seconds")
-            .unwrap_err();
-        assert_eq!(
-            error.code(),
-            crate::error::codes::instance::InstanceErrorCode::SettingOutOfRange as u32
-        );
-        assert!(DEVICE_POLLING_INTERVAL_RANGE.check(60, "field").is_ok());
-        assert!(DEVICE_POLLING_INTERVAL_RANGE.check(61, "field").is_err());
     }
 
     fn snapshot_from_state(state: &InstanceSettingsState) -> SettingsSnapshot {

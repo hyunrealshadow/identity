@@ -19,7 +19,7 @@ use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     audit::AuditFailureReason,
     auth::{
-        AuthenticationContextClass, LOCK_DURATION, LoginStatus, MAX_FAILED_ATTEMPTS, SessionOid,
+        AuthenticationContextClass, LoginStatus, SessionOid,
         model::{Login, Session},
         repository::{LoginRepository, SessionRepository},
     },
@@ -549,17 +549,13 @@ fn combine_amr(login: &Login, additional: &[&str], expect_first_factor: bool) ->
 
 impl LoginService {
     pub(super) fn max_failed_attempts(&self) -> i32 {
-        let max_attempts = self.settings.sign_in.current().max_failed_attempts;
-        i32::try_from(max_attempts)
-            .unwrap_or(MAX_FAILED_ATTEMPTS)
-            .max(1)
+        self.settings.sign_in.current().max_failed_attempts_limit()
     }
 
     pub(super) fn failed_attempt_lock_until(&self) -> DateTime<Utc> {
-        let minutes = self.settings.sign_in.current().lockout_duration_minutes;
-        let lock_duration = Duration::try_minutes(i64::from(minutes)).unwrap_or_else(|| {
-            Duration::from_std(LOCK_DURATION).unwrap_or_else(|_| Duration::seconds(900))
-        });
+        let sign_in = self.settings.sign_in.current();
+        let lock_duration = Duration::from_std(sign_in.lockout_duration())
+            .unwrap_or_else(|_| Duration::seconds(900));
         Utc::now() + lock_duration
     }
 
@@ -599,7 +595,7 @@ fn validate_passkey_login_with_limit(
 
 #[cfg(test)]
 pub(crate) fn validate_passkey_login(login: &Login) -> Result<(), AppError> {
-    validate_passkey_login_with_limit(login, MAX_FAILED_ATTEMPTS)
+    validate_passkey_login_with_limit(login, SignInSettings::default().max_failed_attempts_limit())
 }
 
 /// The user's ordering preference selects a valid path; it never bypasses a factor.

@@ -3,10 +3,7 @@ use async_graphql::{Context, Enum, ID, InputObject, Object, Result as GraphqlRes
 use chrono::{DateTime, Utc};
 use identity_application::{
     authorization::ManagementTarget,
-    rbac::{
-        ScopeDescription, ScopeFilter as ApplicationFilter, ScopeOid, ScopeOrder as RbacScopeOrder,
-        ScopeRecord,
-    },
+    rbac::{ScopeFilter as ApplicationFilter, ScopeOid, ScopeOrder as RbacScopeOrder, ScopeRecord},
 };
 use identity_domain::global_id::GlobalId;
 use identity_domain::{
@@ -16,6 +13,7 @@ use identity_domain::{
 use uuid::Uuid;
 
 use super::super::{
+    localized::{LocalizedTextInput, LocalizedTextNode},
     resource::{
         integration,
         support::decode_oid,
@@ -110,31 +108,6 @@ impl ScopeFilter {
     }
 }
 
-pub(crate) struct ScopeDescriptionNode {
-    locale: String,
-    value: String,
-}
-
-impl From<ScopeDescription> for ScopeDescriptionNode {
-    fn from(description: ScopeDescription) -> Self {
-        Self {
-            locale: description.locale,
-            value: description.value,
-        }
-    }
-}
-
-#[Object(name = "ScopeDescription")]
-impl ScopeDescriptionNode {
-    async fn locale(&self) -> &str {
-        &self.locale
-    }
-
-    async fn value(&self) -> &str {
-        &self.value
-    }
-}
-
 pub(crate) struct ScopeNode {
     id: ID,
     record: ScopeRecord,
@@ -175,13 +148,8 @@ impl ScopeNode {
     }
 
     #[graphql(complexity = 0)]
-    async fn names(&self) -> Vec<ScopeDescriptionNode> {
-        self.record
-            .names
-            .iter()
-            .cloned()
-            .map(ScopeDescriptionNode::from)
-            .collect()
+    async fn names(&self) -> Vec<LocalizedTextNode> {
+        super::super::localized::nodes(&self.record.names)
     }
 
     #[graphql(complexity = 0)]
@@ -190,13 +158,8 @@ impl ScopeNode {
     }
 
     #[graphql(complexity = 0)]
-    async fn descriptions(&self) -> Vec<ScopeDescriptionNode> {
-        self.record
-            .descriptions
-            .iter()
-            .cloned()
-            .map(ScopeDescriptionNode::from)
-            .collect()
+    async fn descriptions(&self) -> Vec<LocalizedTextNode> {
+        super::super::localized::nodes(&self.record.descriptions)
     }
 
     #[graphql(complexity = 0)]
@@ -269,23 +232,6 @@ impl ScopeNode {
 }
 
 #[derive(Clone, InputObject)]
-pub(crate) struct ScopeDescriptionInput {
-    #[graphql(validator(chars_min_length = 1, chars_max_length = 35))]
-    pub locale: String,
-    #[graphql(validator(chars_max_length = 1024))]
-    pub value: String,
-}
-
-impl From<ScopeDescriptionInput> for ScopeDescription {
-    fn from(description: ScopeDescriptionInput) -> Self {
-        Self {
-            locale: description.locale,
-            value: description.value,
-        }
-    }
-}
-
-#[derive(Clone, InputObject)]
 pub(crate) struct CreateScopeInput {
     /// Every custom scope is owned by an API resource.
     pub resource_id: ID,
@@ -294,11 +240,11 @@ pub(crate) struct CreateScopeInput {
     #[graphql(validator(chars_min_length = 1, chars_max_length = 256))]
     pub name: String,
     #[graphql(default, validator(max_items = 20))]
-    pub names: Vec<ScopeDescriptionInput>,
+    pub names: Vec<LocalizedTextInput>,
     #[graphql(default, validator(chars_max_length = 1024))]
     pub description: String,
     #[graphql(validator(max_items = 20))]
-    pub descriptions: Option<Vec<ScopeDescriptionInput>>,
+    pub descriptions: Option<Vec<LocalizedTextInput>>,
     #[graphql(default, validator(chars_max_length = 1000))]
     pub reason: String,
     #[graphql(validator(chars_max_length = 255))]
@@ -321,11 +267,11 @@ pub(crate) struct UpdateScopeInput {
     #[graphql(validator(chars_min_length = 1, chars_max_length = 256))]
     pub name: Option<String>,
     #[graphql(validator(max_items = 20))]
-    pub names: Option<Vec<ScopeDescriptionInput>>,
+    pub names: Option<Vec<LocalizedTextInput>>,
     #[graphql(validator(chars_max_length = 1024))]
     pub description: Option<String>,
     #[graphql(validator(max_items = 20))]
-    pub descriptions: Option<Vec<ScopeDescriptionInput>>,
+    pub descriptions: Option<Vec<LocalizedTextInput>>,
     pub expected_version: Uuid,
     #[graphql(default, validator(chars_max_length = 1000))]
     pub reason: String,

@@ -29,9 +29,8 @@ use crate::{
     rbac::{
         client::{ClientScopePageRequest, ClientScopeSetResult, SetClientScopesCommand},
         model::{
-            MAX_DESCRIPTION_LENGTH, MAX_DESCRIPTION_LOCALES, MAX_DISPLAY_NAME_LENGTH,
             MAX_QUERY_FILTER_LENGTH, MAX_ROLE_PERMISSIONS, MAX_USER_ROLES, RbacManagementAuthority,
-            ScopeDescription, ScopeOid, dedupe_batch_lookups,
+            ScopeOid, dedupe_batch_lookups,
         },
         repository::{
             AccountPermissionQuery, AccountRoleQuery, AssignUserRolesTransaction, ClientScopeQuery,
@@ -144,9 +143,9 @@ fn validate_client_mutation_id(value: Option<&str>) -> Result<(), AppError> {
 
 fn validate_resource_name(value: &str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.is_empty() || value.chars().count() > MAX_DISPLAY_NAME_LENGTH {
+    if value.is_empty() || value.chars().count() > rbac::MAX_LOCALIZED_NAME_LENGTH {
         return Err(rbac_codes::error::InvalidResourceName::new()
-            .max(MAX_DISPLAY_NAME_LENGTH)
+            .max(rbac::MAX_LOCALIZED_NAME_LENGTH)
             .with_field("name"));
     }
     Ok(value.to_owned())
@@ -154,58 +153,54 @@ fn validate_resource_name(value: &str) -> Result<String, AppError> {
 
 fn validate_scope_name(value: &str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.is_empty() || value.chars().count() > MAX_DISPLAY_NAME_LENGTH {
+    if value.is_empty() || value.chars().count() > rbac::MAX_LOCALIZED_NAME_LENGTH {
         return Err(rbac_codes::error::InvalidScopeDescription::new()
-            .max(MAX_DISPLAY_NAME_LENGTH)
+            .max(rbac::MAX_LOCALIZED_NAME_LENGTH)
             .with_field("name"));
     }
     Ok(value.to_owned())
 }
 
-fn validate_scope_names(names: Vec<ScopeDescription>) -> Result<Vec<ScopeDescription>, AppError> {
-    if names.len() > MAX_DESCRIPTION_LOCALES {
-        return Err(
-            rbac_codes::error::InvalidCollectionSize::new(MAX_DESCRIPTION_LOCALES)
-                .with_field("names"),
-        );
-    }
-    let mut seen = BTreeSet::new();
-    let mut result = Vec::with_capacity(names.len());
-    for name in names {
-        let locale = rbac::canonicalize_locale(&name.locale).map_err(|_| {
+fn map_scope_localized_error(
+    error: LocalizedTextError,
+    locale_field: &'static str,
+    value_field: &'static str,
+) -> AppError {
+    match error {
+        LocalizedTextError::InvalidLocale { .. } => {
             rbac_codes::error::InvalidDescriptionLocale::new()
-                .max(35)
-                .with_field("names.locale")
-        })?;
-        if !seen.insert(locale.clone()) {
-            return Err(rbac_codes::error::InvalidLocalizedMetadata::new()
+                .max(rbac::MAX_LOCALE_LENGTH)
+                .with_field(locale_field)
+        }
+        LocalizedTextError::DuplicateLocale { locale } => {
+            rbac_codes::error::InvalidLocalizedMetadata::new()
                 .locale(locale)
-                .with_field("names.locale"));
+                .with_field(locale_field)
         }
-        let value = name.value.trim();
-        if value.is_empty() {
-            return Err(rbac_codes::error::InvalidLocalizedMetadata::new()
-                .field("names")
-                .with_field("names.value"));
+        LocalizedTextError::EmptyName { .. } => rbac_codes::error::InvalidLocalizedMetadata::new()
+            .field(value_field.split('.').next().unwrap_or(value_field))
+            .with_field(value_field),
+        LocalizedTextError::TextTooLong { max, .. } => {
+            rbac_codes::error::InvalidScopeDescription::new()
+                .max(max)
+                .with_field(value_field)
         }
-        if value.chars().count() > MAX_DISPLAY_NAME_LENGTH {
-            return Err(rbac_codes::error::InvalidScopeDescription::new()
-                .max(MAX_DISPLAY_NAME_LENGTH)
-                .with_field("names.value"));
+        LocalizedTextError::TooManyEntries { field, max } => {
+            rbac_codes::error::InvalidCollectionSize::new(max).with_field(field)
         }
-        result.push(ScopeDescription {
-            locale,
-            value: value.to_owned(),
-        });
     }
-    Ok(result)
+}
+
+fn validate_scope_names(names: Vec<LocalizedText>) -> Result<Vec<LocalizedText>, AppError> {
+    LocalizedMetadata::canonicalize_names(names)
+        .map_err(|error| map_scope_localized_error(error, "names.locale", "names.value"))
 }
 
 fn validate_scope_description(value: &str, field: &'static str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.chars().count() > MAX_DESCRIPTION_LENGTH {
+    if value.chars().count() > rbac::MAX_LOCALIZED_DESCRIPTION_LENGTH {
         return Err(rbac_codes::error::InvalidScopeDescription::new()
-            .max(MAX_DESCRIPTION_LENGTH)
+            .max(rbac::MAX_LOCALIZED_DESCRIPTION_LENGTH)
             .with_field(field));
     }
     Ok(value.to_owned())
@@ -213,7 +208,7 @@ fn validate_scope_description(value: &str, field: &'static str) -> Result<String
 
 fn validate_role_description(value: &str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.chars().count() > MAX_DESCRIPTION_LENGTH {
+    if value.chars().count() > rbac::MAX_LOCALIZED_DESCRIPTION_LENGTH {
         return Err(rbac_codes::error::ValidationFailed::new().with_field("description"));
     }
     Ok(value.to_owned())
@@ -231,33 +226,17 @@ fn canonicalize_role_descriptions(
     LocalizedMetadata::canonicalize_descriptions(descriptions).map_err(map_localized_metadata_error)
 }
 
-fn validate_descriptions(
-    descriptions: Vec<ScopeDescription>,
-) -> Result<Vec<ScopeDescription>, AppError> {
-    if descriptions.len() > MAX_DESCRIPTION_LOCALES {
-        return Err(
-            rbac_codes::error::InvalidCollectionSize::new(MAX_DESCRIPTION_LOCALES)
-                .with_field("descriptions"),
-        );
-    }
-    let mut result = Vec::with_capacity(descriptions.len());
-    for description in descriptions {
-        let locale = rbac::canonicalize_locale(&description.locale).map_err(|_| {
-            rbac_codes::error::InvalidDescriptionLocale::new()
-                .max(35)
-                .with_field("descriptions.locale")
-        })?;
-        let value = validate_scope_description(&description.value, "descriptions.value")?;
-        result.push(ScopeDescription { locale, value });
-    }
-    Ok(result)
+fn validate_descriptions(descriptions: Vec<LocalizedText>) -> Result<Vec<LocalizedText>, AppError> {
+    LocalizedMetadata::canonicalize_descriptions(descriptions).map_err(|error| {
+        map_scope_localized_error(error, "descriptions.locale", "descriptions.value")
+    })
 }
 
 fn validate_role_name(value: &str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.is_empty() || value.chars().count() > MAX_DISPLAY_NAME_LENGTH {
+    if value.is_empty() || value.chars().count() > rbac::MAX_LOCALIZED_NAME_LENGTH {
         return Err(rbac_codes::error::InvalidRoleName::new()
-            .max(MAX_DISPLAY_NAME_LENGTH)
+            .max(rbac::MAX_LOCALIZED_NAME_LENGTH)
             .with_field("name"));
     }
     Ok(value.to_owned())
@@ -500,5 +479,26 @@ fn protected_error(kind: RbacProtectedKind) -> AppError {
         RbacProtectedKind::BuiltInGroup => rbac_codes::error::BuiltInDefinitionProtected::new()
             .kind("group")
             .into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_descriptions;
+    use crate::error::{code::AppErrorCode, codes::rbac::RbacErrorCode};
+    use identity_domain::rbac::LocalizedText;
+
+    #[test]
+    fn scope_descriptions_reject_duplicate_canonical_locales() {
+        let error = validate_descriptions(vec![
+            LocalizedText::new("zh-CN", "读取权限"),
+            LocalizedText::new("zh_cn", "重复描述"),
+        ])
+        .unwrap_err();
+        assert_eq!(error.code(), RbacErrorCode::InvalidLocalizedMetadata.code());
+        assert_eq!(
+            error.validation().unwrap().fields()[0].field(),
+            "descriptions.locale"
+        );
     }
 }

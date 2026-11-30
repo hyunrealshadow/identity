@@ -2,7 +2,13 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::setting::{SettingSection, SettingValidationError};
+use crate::setting::{SettingRange, SettingSection, SettingValidationError};
+
+pub const SESSION_LIFETIME_HOURS_RANGE: SettingRange = SettingRange::new(1, 2_160);
+pub const ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE: SettingRange =
+    SettingRange::new(5, 1_440);
+pub const RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE: SettingRange = SettingRange::new(1, 60);
+pub const LOGIN_LIFETIME_MINUTES_RANGE: SettingRange = SettingRange::new(1, 60);
 
 /// Instance-wide session lifetimes, login interaction timeout, and recent
 /// authentication freshness windows.
@@ -57,26 +63,20 @@ impl SettingSection for SessionSettings {
     const OBJECT_FIELDS: &'static [&'static str] = &[];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
-        if self.lifetime_hours == 0 {
-            return Err(SettingValidationError::new(
-                "session lifetime must be at least 1 hour",
-            ));
-        }
-        if self.elevated_authentication_lifetime_minutes == 0 {
-            return Err(SettingValidationError::new(
-                "elevated authentication lifetime must be at least 1 minute",
-            ));
-        }
-        if self.recent_authentication_lifetime_minutes == 0 {
-            return Err(SettingValidationError::new(
-                "recent authentication lifetime must be at least 1 minute",
-            ));
-        }
-        if self.login_lifetime_minutes == 0 {
-            return Err(SettingValidationError::new(
-                "login lifetime must be at least 1 minute",
-            ));
-        }
+        SESSION_LIFETIME_HOURS_RANGE
+            .check(i64::from(self.lifetime_hours), "session_lifetime_hours")?;
+        ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE.check(
+            i64::from(self.elevated_authentication_lifetime_minutes),
+            "elevated_authentication_lifetime_minutes",
+        )?;
+        RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE.check(
+            i64::from(self.recent_authentication_lifetime_minutes),
+            "recent_authentication_lifetime_minutes",
+        )?;
+        LOGIN_LIFETIME_MINUTES_RANGE.check(
+            i64::from(self.login_lifetime_minutes),
+            "login_lifetime_minutes",
+        )?;
         Ok(())
     }
 }
@@ -109,13 +109,14 @@ mod tests {
     }
 
     #[test]
-    fn binds_session_section_keys_and_validates_positive_values() {
+    fn binds_session_section_keys() {
         let settings = SessionSettings {
             lifetime_hours: 24,
             elevated_authentication_lifetime_minutes: 30,
             recent_authentication_lifetime_minutes: 10,
             login_lifetime_minutes: 15,
         };
+        assert!(settings.validate().is_ok());
         let snapshot = SettingsSnapshot::default().with_section(&settings);
         assert_eq!(snapshot.section::<SessionSettings>(), settings);
 
@@ -125,26 +126,5 @@ mod tests {
             .into_iter()
             .collect();
         assert!(changes.contains(&("auth.session.lifetime_hours".to_owned(), json!(24))));
-
-        for invalid in [
-            SessionSettings {
-                lifetime_hours: 0,
-                ..settings
-            },
-            SessionSettings {
-                elevated_authentication_lifetime_minutes: 0,
-                ..settings
-            },
-            SessionSettings {
-                recent_authentication_lifetime_minutes: 0,
-                ..settings
-            },
-            SessionSettings {
-                login_lifetime_minutes: 0,
-                ..settings
-            },
-        ] {
-            assert!(invalid.validate().is_err());
-        }
     }
 }

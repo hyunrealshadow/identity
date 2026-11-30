@@ -1053,9 +1053,11 @@ async fn concealed_identifier_binding_persists_without_an_account_and_resets() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn email_code_admission_is_atomic_and_independent_of_the_account() {
-    use identity_application::auth::challenge::ChallengeRepository;
+    use identity_application::{
+        auth::challenge::ChallengeRepository, setting::EmailPolicySettings,
+    };
     use identity_domain::auth::{
-        AMR_EMAIL, LOGIN_EMAIL_DELIVERY, MAX_EMAIL_CODE_SENDS,
+        AMR_EMAIL,
         challenge::{
             ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengePurpose,
             DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
@@ -1110,11 +1112,13 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
             method: ChallengeMethod::EmailOtp,
             purpose: ChallengePurpose::Authentication,
         };
+        let policy = EmailPolicySettings::default().login_delivery_policy();
+        let max_sends = policy.max_sends.expect("login delivery policy has max sends");
         let make_request =
             |now: chrono::DateTime<Utc>, code_expires_at: chrono::DateTime<Utc>| {
             DeliveryChallengeRequest {
                 now,
-                policy: LOGIN_EMAIL_DELIVERY,
+                policy,
                 code_expires_at,
                 required_login_status: Some(LoginStatus::IDENTIFIER_VERIFIED),
                 verifier: None,
@@ -1182,7 +1186,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
 
         // After the interval, sends continue until the limit.
         let mut later = now;
-        for expected_count in 2..=MAX_EMAIL_CODE_SENDS {
+        for expected_count in 2..=max_sends {
             later += ChronoDuration::minutes(2);
             match challenges
                 .admit_delivery(
@@ -1215,7 +1219,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
         // once, the refused and over-limit sends never.
         assert_eq!(
             common::queued_emails(&db).await,
-            i64::from(MAX_EMAIL_CODE_SENDS)
+            i64::from(max_sends)
         );
 
         // Satisfied AMR and unverified challenge verifiers are cleared on identity reset,
@@ -1247,7 +1251,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
             .await
             .unwrap()
             .expect("delivery rate-limit state kept across account switch");
-        assert_eq!(status.send_count, MAX_EMAIL_CODE_SENDS);
+        assert_eq!(status.send_count, max_sends);
         logins
             .bind_concealed_identifier(login.oid, "another@example.test", None)
             .await
@@ -1298,7 +1302,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
                     switch_ctx,
                     DeliveryChallengeRequest {
                         now: switch_now,
-                        policy: LOGIN_EMAIL_DELIVERY,
+                        policy,
                         code_expires_at: switch_now + ChronoDuration::minutes(10),
                         required_login_status: Some(LoginStatus::IDENTIFIER_VERIFIED),
                         verifier: Some(serde_json::json!({ "code": "123456" })),

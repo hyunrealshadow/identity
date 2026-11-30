@@ -1,69 +1,35 @@
-use std::time::{Duration, SystemTime};
-
-use identity_domain::{
-    auth::AuthenticationContextClass,
-    key::{JwaSigningAlgorithm, JwsAlgorithm},
-    openid_connect::{ClaimsRequest, model::claim::JwtTokenType},
-    user::User,
-};
-use josekit::{
-    jws::{JwsHeader, JwsSigner},
-    jwt,
-    jwt::JwtPayload,
-};
-use serde_json::json;
-use uuid::Uuid;
+use identity_domain::key::{JwaSigningAlgorithm, JwsAlgorithm};
 
 use crate::{
     error::codes::authorize,
     openid_connect::{
-        client_encryption::select_client_encryption_jwk,
-        dto::scoped_standard_claims,
-        jose::{
-            asymmetric_signer_from_pem, encrypt_compact_with_public_jwk_with_content_type,
-            front_channel_hash,
+        client_encryption::ClientEncryptionError,
+        signing::{
+            AccessTokenJwtInput, IdTokenJwtInput, JwtSigningError, SigningKeyLookupError,
+            sign_access_token_jwt, sign_id_token_jwt,
         },
     },
 };
 
 use super::*;
 
-pub(super) struct SignImplicitIdTokenInput<'a> {
-    pub key_id: &'a str,
-    pub private_key_pem: &'a str,
-    pub alg: JwsAlgorithm,
-    pub issuer: &'a Url,
-    pub audience: &'a str,
-    pub user: &'a User,
-    pub client: &'a OpenIdConnectClient,
-    pub nonce: &'a str,
-    pub auth_time: i64,
-    pub acr: Option<AuthenticationContextClass>,
-    pub amr: &'a [String],
-    pub access_token: Option<&'a str>,
-    pub code: Option<&'a str>,
-    pub protected_session_id: Option<&'a str>,
-    pub scope: &'a ScopeSet,
-    pub claims_request: Option<&'a ClaimsRequest>,
+fn map_signing_key_error(error: SigningKeyLookupError) -> AppError {
+    match error {
+        SigningKeyLookupError::NoSigningKey => authorize::error::StoreCodeFailed.into_error(),
+        other => authorize::error::LoadRequestFailed::map_source()(other),
+    }
 }
 
-pub(super) struct SignImplicitAccessTokenInput<'a> {
-    pub resources: &'a [String],
-    pub key_id: &'a str,
-    pub private_key_pem: &'a str,
-    pub alg: JwaSigningAlgorithm,
-    pub issuer: &'a Url,
-    pub audience: &'a str,
-    pub client_id: &'a str,
-    /// Public subject identifier (`sub`) of the user.
-    pub user_oid: &'a str,
-    pub protected_session_id: &'a str,
-    pub scope: &'a str,
-    /// `jti`: the access token's Global ID.
-    pub token_id: &'a str,
-    pub auth_time: i64,
-    pub acr: Option<AuthenticationContextClass>,
-    pub amr: &'a [String],
+fn map_jwt_sign_error(error: JwtSigningError) -> AppError {
+    match error {
+        JwtSigningError::Join(source) => AppError::internal(source),
+        JwtSigningError::ClientCredentialsDisallowed
+        | JwtSigningError::RequireAuthTimeMissing
+        | JwtSigningError::UnsupportedAlgorithm => {
+            authorize::error::SerializeCodeFailed.into_error()
+        }
+        other => authorize::error::SerializeCodeFailed::map_source()(other),
+    }
 }
 
 impl AuthorizeService {
@@ -71,263 +37,37 @@ impl AuthorizeService {
         &self,
         requested: Option<&[JwsAlgorithm]>,
     ) -> Result<(String, String, JwsAlgorithm), AppError> {
-        let Some(requested) = requested else {
-            return self.load_id_token_signing_key_single(None).await;
-        };
-        for algorithm in requested {
-            match self
-                .load_id_token_signing_key_single(Some(*algorithm))
-                .await
-            {
-                Ok(key) => return Ok(key),
-                Err(error)
-                    if error.code() == authorize::error::StoreCodeFailed.into_error().code() => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err(authorize::error::StoreCodeFailed.into_error())
-    }
-
-    async fn load_id_token_signing_key_single(
-        &self,
-        requested: Option<JwsAlgorithm>,
-    ) -> Result<(String, String, JwsAlgorithm), AppError> {
-        match requested {
-            Some(JwsAlgorithm::Asymmetric(alg)) => {
-                let keys = self
-                    .key_repo
-                    .list_active_asymmetric()
-                    .await
-                    .map_err(authorize::error::LoadRequestFailed::map_source())?;
-                for key in keys {
-                    let KeyData::Asymmetric(data) = &key.data else {
-                        continue;
-                    };
-                    if asymmetric_signer_from_pem(alg.as_str(), data.private_key.as_bytes())
-                        .is_err()
-                    {
-                        continue;
-                    }
-                    if let Some(binding) = self
-                        .key_jwk_repo
-                        .find_active_by_key_oid_and_algorithm(key.oid, alg)
-                        .await
-                        .map_err(authorize::error::LoadRequestFailed::map_source())?
-                    {
-                        return Ok((
-                            identity_domain::openid_connect::identifier::key_id(binding.oid),
-                            data.private_key.clone(),
-                            JwsAlgorithm::Asymmetric(alg),
-                        ));
-                    }
-                }
-                Err(authorize::error::StoreCodeFailed.into_error())
-            }
-            Some(JwsAlgorithm::None) if cfg!(feature = "allow-none-alg") => {
-                Ok((String::new(), String::new(), JwsAlgorithm::None))
-            }
-            Some(_) => Err(authorize::error::StoreCodeFailed.into_error()),
-            None => {
-                let (key_id, private_key, alg) = self.load_signing_key_impl().await?;
-                Ok((key_id, private_key, JwsAlgorithm::Asymmetric(alg)))
-            }
-        }
+        self.crypto
+            .load_configured_signing_key(requested)
+            .await
+            .map_err(map_signing_key_error)
     }
 
     pub(super) async fn load_signing_key_impl(
         &self,
     ) -> Result<(String, String, JwaSigningAlgorithm), AppError> {
-        let keys = self
-            .key_repo
-            .list_active_asymmetric()
+        self.crypto
+            .load_default_signing_key()
             .await
-            .map_err(authorize::error::LoadRequestFailed::map_source())?;
-
-        for key in keys {
-            if let KeyData::Asymmetric(data) = &key.data {
-                // A key signs only with the algorithms it publishes a binding for.
-                let mut found = None;
-                for alg in self.signing_algorithm_detector.detect(&key) {
-                    if let Some(binding) = self
-                        .key_jwk_repo
-                        .find_active_by_key_oid_and_algorithm(key.oid, alg)
-                        .await
-                        .map_err(authorize::error::LoadRequestFailed::map_source())?
-                    {
-                        found = Some((alg, binding));
-                        break;
-                    }
-                }
-                let Some((alg, binding)) = found else {
-                    continue;
-                };
-
-                return Ok((
-                    identity_domain::openid_connect::identifier::key_id(binding.oid),
-                    data.private_key.clone(),
-                    alg,
-                ));
-            }
-        }
-
-        Err(authorize::error::StoreCodeFailed.into_error())
+            .map_err(map_signing_key_error)
     }
 
-    pub(super) fn sign_implicit_id_token(
+    pub(super) async fn sign_id_token(
         &self,
-        input: SignImplicitIdTokenInput<'_>,
+        input: IdTokenJwtInput<'_>,
     ) -> Result<String, AppError> {
-        let mut header = JwsHeader::new();
-        header.set_token_type("JWT");
-        header.set_key_id(input.key_id);
-
-        let mut payload = JwtPayload::new();
-        let now = SystemTime::now();
-        payload.set_issuer(input.issuer.as_str());
-        payload.set_subject(
-            input
-                .client
-                .subject_identifier(Uuid::from(input.user.oid), input.issuer),
-        );
-        payload.set_audience(vec![input.audience]);
-        payload.set_issued_at(&now);
-        let ttl_seconds = self
-            .provider_service
-            .openid_connect_settings()
-            .tokens
-            .id_token_lifetime_seconds
-            .max(1) as u64;
-        payload.set_expires_at(&(now + Duration::from_secs(ttl_seconds)));
-        payload
-            .set_claim(JwtClaimNames::AZP, Some(json!(input.audience)))
-            .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        payload
-            .set_claim(JwtClaimNames::AMR, Some(json!(input.amr)))
-            .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-
-        payload
-            .set_claim(JwtClaimNames::NONCE, Some(json!(input.nonce)))
-            .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        payload
-            .set_claim(JwtClaimNames::AUTH_TIME, Some(json!(input.auth_time)))
-            .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-
-        if let Some(acr) = input.acr {
-            payload
-                .set_claim(JwtClaimNames::ACR, Some(json!(acr.as_str())))
-                .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        }
-        if let Some(access_token) = input.access_token {
-            let at_hash = front_channel_hash(access_token, input.alg.as_str())
-                .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-            payload
-                .set_claim(JwtClaimNames::AT_HASH, Some(json!(at_hash)))
-                .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        }
-        if let Some(code) = input.code {
-            let c_hash = front_channel_hash(code, input.alg.as_str())
-                .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-            payload
-                .set_claim(JwtClaimNames::C_HASH, Some(json!(c_hash)))
-                .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        }
-        if let Some(protected_session_id) = input.protected_session_id {
-            payload
-                .set_claim(JwtClaimNames::SID, Some(json!(protected_session_id)))
-                .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        }
-
-        let id_token_scope = if input.access_token.is_some() || input.code.is_some() {
-            ScopeSet::parse("openid").expect("openid is a supported scope")
-        } else {
-            input.scope.clone()
-        };
-        let standard_claims = scoped_standard_claims(
-            input.user,
-            &id_token_scope,
-            input.claims_request,
-            input.issuer.as_str(),
-        );
-        for (name, value) in standard_claims {
-            payload
-                .set_claim(&name, Some(value))
-                .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        }
-
-        if input.alg == JwsAlgorithm::None {
-            #[cfg(feature = "allow-none-alg")]
-            return Self::sign_unsigned_implicit_id_token(&header, &payload);
-
-            #[cfg(not(feature = "allow-none-alg"))]
-            return Err(authorize::error::SerializeCodeFailed.into_error());
-        }
-
-        let JwsAlgorithm::Asymmetric(algorithm) = input.alg else {
-            return Err(authorize::error::SerializeCodeFailed.into_error());
-        };
-        let signer: Box<dyn JwsSigner> = build_signer_for_alg(input.private_key_pem, algorithm)?;
-        jwt::encode_with_signer(&payload, &header, &*signer)
-            .map_err(authorize::error::SerializeCodeFailed::map_source())
+        sign_id_token_jwt(input, self.provider_service.id_token_ttl_seconds())
+            .await
+            .map_err(map_jwt_sign_error)
     }
 
-    #[cfg(feature = "allow-none-alg")]
-    fn sign_unsigned_implicit_id_token(
-        header: &JwsHeader,
-        payload: &JwtPayload,
-    ) -> Result<String, AppError> {
-        jwt::encode_unsecured(payload, header)
-            .map_err(authorize::error::SerializeCodeFailed::map_source())
-    }
-
-    pub(super) fn sign_implicit_access_token(
+    pub(super) async fn sign_access_token(
         &self,
-        input: SignImplicitAccessTokenInput<'_>,
+        input: AccessTokenJwtInput<'_>,
     ) -> Result<String, AppError> {
-        let mut header = JwsHeader::new();
-        header.set_token_type(JwtTokenType::ACCESS_TOKEN);
-        header.set_key_id(input.key_id);
-
-        let mut payload = JwtPayload::new();
-        let now = SystemTime::now();
-        payload.set_issuer(input.issuer.as_str());
-        payload.set_subject(input.user_oid);
-        payload.set_audience(if input.resources.is_empty() {
-            vec![input.audience]
-        } else {
-            input.resources.iter().map(String::as_str).collect()
-        });
-        payload.set_issued_at(&now);
-        let ttl_seconds = self
-            .provider_service
-            .openid_connect_settings()
-            .tokens
-            .access_token_lifetime_seconds
-            .max(1) as u64;
-        payload.set_expires_at(&(now + Duration::from_secs(ttl_seconds)));
-        payload.set_jwt_id(input.token_id);
-        payload
-            .set_claim(JwtClaimNames::CLIENT_ID, Some(json!(input.client_id)))
-            .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        payload
-            .set_claim(JwtClaimNames::SCOPE, Some(json!(input.scope)))
-            .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        payload
-            .set_claim(JwtClaimNames::SID, Some(json!(input.protected_session_id)))
-            .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        payload
-            .set_claim(JwtClaimNames::AUTH_TIME, Some(json!(input.auth_time)))
-            .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        if let Some(acr) = input.acr {
-            payload
-                .set_claim(JwtClaimNames::ACR, Some(json!(acr.as_str())))
-                .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        }
-        payload
-            .set_claim(JwtClaimNames::AMR, Some(json!(input.amr)))
-            .map_err(authorize::error::SerializeCodeFailed::map_source())?;
-        let signer: Box<dyn JwsSigner> = build_signer_for_alg(input.private_key_pem, input.alg)?;
-        jwt::encode_with_signer(&payload, &header, &*signer)
-            .map_err(authorize::error::SerializeCodeFailed::map_source())
+        sign_access_token_jwt(input, self.provider_service.access_token_ttl_seconds())
+            .await
+            .map_err(map_jwt_sign_error)
     }
 
     pub(super) async fn encrypt_id_token_for_client(
@@ -335,56 +75,19 @@ impl AuthorizeService {
         signed_jwt: &str,
         client: &OpenIdConnectClient,
     ) -> Result<String, AppError> {
-        let Some(algorithms) = client
-            .metadata()
-            .id_token_encrypted_response_algs
-            .as_deref()
-        else {
-            return Ok(signed_jwt.to_owned());
-        };
-        let default_content_encryption = [JweContentEncryption::A128CbcHs256];
-        let content_encryptions = client
-            .metadata()
-            .id_token_encrypted_response_encs
-            .as_deref()
-            .unwrap_or(&default_content_encryption);
-        let mut found_key = false;
-        for algorithm in algorithms {
-            let Some(public_jwk) = select_client_encryption_jwk(
-                &*self.credential_repo,
-                client.client().oid,
-                algorithm.as_str(),
-            )
+        self.crypto
+            .encrypt_id_token(signed_jwt, client)
             .await
-            .map_err(authorize::error::EncryptionKeyNotFound::map_source())?
-            else {
-                continue;
-            };
-            found_key = true;
-            for content_encryption in content_encryptions {
-                if let Ok(encrypted) = encrypt_compact_with_public_jwk_with_content_type(
-                    signed_jwt.as_bytes(),
-                    &public_jwk,
-                    algorithm.as_str(),
-                    content_encryption.as_str(),
-                    Some("JWT"),
-                ) {
-                    return Ok(encrypted);
+            .map_err(|error| match error {
+                ClientEncryptionError::KeyLookup(source) => {
+                    authorize::error::EncryptionKeyNotFound::map_source()(source)
                 }
-            }
-        }
-        Err(if found_key {
-            authorize::error::EncryptionFailed.into_error()
-        } else {
-            authorize::error::EncryptionKeyNotFound.into_error()
-        })
+                ClientEncryptionError::KeyNotFound => {
+                    authorize::error::EncryptionKeyNotFound.into_error()
+                }
+                ClientEncryptionError::EncryptionFailed => {
+                    authorize::error::EncryptionFailed.into_error()
+                }
+            })
     }
-}
-
-fn build_signer_for_alg(
-    private_key_pem: &str,
-    alg: JwaSigningAlgorithm,
-) -> Result<Box<dyn JwsSigner>, AppError> {
-    asymmetric_signer_from_pem(alg.as_str(), private_key_pem.as_bytes())
-        .map_err(authorize::error::SerializeCodeFailed::map_source())
 }

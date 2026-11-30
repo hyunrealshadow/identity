@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use super::{
     super::{
-        group::types::{LocalizedTextInput, LocalizedTextNode},
+        localized::{LocalizedTextInput, LocalizedTextNode},
         resource::support::decode_oid,
         scope::{
             client::{ClientScopeConnection, load_client_scopes},
@@ -352,16 +352,11 @@ impl ClientNode {
     }
 
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        self.record.names.iter().cloned().map(Into::into).collect()
+        super::super::localized::nodes(&self.record.names)
     }
 
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        self.record
-            .descriptions
-            .iter()
-            .cloned()
-            .map(Into::into)
-            .collect()
+        super::super::localized::nodes(&self.record.descriptions)
     }
 
     async fn built_in(&self) -> bool {

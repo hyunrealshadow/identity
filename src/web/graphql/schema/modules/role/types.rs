@@ -12,9 +12,9 @@ use uuid::Uuid;
 use super::super::{
     group::{
         query,
-        types::{GroupFilter, GroupNode, GroupOrder, LocalizedTextInput, LocalizedTextNode},
+        types::{GroupFilter, GroupNode, GroupOrder},
     },
-    localized,
+    localized::{self, LocalizedTextInput, LocalizedTextNode},
     resource::support::{decode_oid, decode_oids},
     role::user_role::{RoleUserConnection, UserRoleOrder, load_role_users},
     scope::{

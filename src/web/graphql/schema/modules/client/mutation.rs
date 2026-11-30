@@ -44,8 +44,8 @@ impl ClientMutation {
             CreateClientCommand {
                 name: input.name,
                 description: input.description,
-                names: input.names.into_iter().map(Into::into).collect(),
-                descriptions: input.descriptions.into_iter().map(Into::into).collect(),
+                names: super::super::localized::from_inputs(input.names),
+                descriptions: super::super::localized::from_inputs(input.descriptions),
                 settings: input.settings.into(),
                 reason: input.reason,
                 client_mutation_id: input.client_mutation_id,
@@ -76,12 +76,8 @@ impl ClientMutation {
                 expected_version: input.expected_version,
                 name: input.name,
                 description: input.description,
-                names: input
-                    .names
-                    .map(|names| names.into_iter().map(Into::into).collect()),
-                descriptions: input
-                    .descriptions
-                    .map(|descriptions| descriptions.into_iter().map(Into::into).collect()),
+                names: input.names.map(super::super::localized::from_inputs),
+                descriptions: input.descriptions.map(super::super::localized::from_inputs),
                 settings: input.settings.map(Into::into),
                 advanced: input.advanced_settings.map(Into::into),
                 reason: input.reason,

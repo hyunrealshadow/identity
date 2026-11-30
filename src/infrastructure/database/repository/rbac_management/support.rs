@@ -1,7 +1,7 @@
 //! Shared SQL, mapping and keyset helpers for unified RBAC management.
 
-use identity_application::rbac::{RbacEntityKind, RbacManagementRepositoryError, ScopeDescription};
-use identity_domain::rbac::{LocalizedMetadata, LocalizedText};
+use identity_application::rbac::{RbacEntityKind, RbacManagementRepositoryError};
+use identity_domain::rbac::LocalizedMetadata;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
@@ -9,12 +9,13 @@ use uuid::Uuid;
 pub(crate) use super::super::sql_support::{
     Binds, escape_like, finalize_rows, page_flags, push_keyset_window, utc,
 };
+pub(crate) use identity_domain::pagination::{
+    Page, PageDirection, PageItem, SortKey, VersionedPage,
+};
+
 use super::super::{
     authorization_lifecycle,
     localized::{self, LocalizedJsonError},
-};
-pub(crate) use identity_domain::pagination::{
-    Page, PageDirection, PageItem, SortKey, VersionedPage,
 };
 
 pub(crate) fn storage(error: DbErr) -> RbacManagementRepositoryError {
@@ -53,16 +54,6 @@ pub(crate) fn parse_localized_metadata(
 /// `(names, descriptions, scalar name, scalar description)`.
 pub(crate) fn metadata_json(metadata: &LocalizedMetadata) -> (JsonValue, JsonValue) {
     localized::encode_metadata(metadata)
-}
-
-pub(crate) fn scope_descriptions(entries: &[LocalizedText]) -> Vec<ScopeDescription> {
-    entries
-        .iter()
-        .map(|entry| ScopeDescription {
-            locale: entry.locale.clone(),
-            value: entry.value.clone(),
-        })
-        .collect()
 }
 
 /// Permanently withdraw users whose effective authority includes a scope.

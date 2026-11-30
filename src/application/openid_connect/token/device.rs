@@ -17,7 +17,7 @@ use tracing::{Span, field::display};
 
 use super::{
     exchange::{issuance_result, resolve_client_id},
-    signing::{SignAccessTokenInput, SignIdTokenInput},
+    signing::id_token_standard_claims_scope,
 };
 use crate::{
     domain::{
@@ -30,6 +30,7 @@ use crate::{
     error::codes::token,
     observability::{BusinessEvent, EventValue},
     openid_connect::resource::ResourceSelection,
+    openid_connect::signing::{AccessTokenJwtInput, IdTokenJwtInput},
 };
 
 use super::*;
@@ -308,19 +309,18 @@ impl TokenService {
         };
 
         let access_token_oid = Uuid::new_v4();
+        let subject = identity_domain::openid_connect::identifier::user_subject(user.oid);
         let access_token = self
-            .sign_access_token(SignAccessTokenInput {
+            .sign_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,
-                token_id: &identity_domain::openid_connect::identifier::access_token_id(
-                    access_token_oid,
-                ),
+                token_oid: access_token_oid,
                 key_id: &signing_key_id,
                 private_key_pem: &signing_key_pem,
                 alg: signing_alg,
                 issuer: &issuer,
                 audience: access_token_audience,
                 client_id,
-                subject: &identity_domain::openid_connect::identifier::user_subject(user.oid),
+                subject: &subject,
                 principal: AccessTokenPrincipal::User,
                 client,
                 user: Some(user),
@@ -335,8 +335,10 @@ impl TokenService {
 
         let id_token = if scope.contains_openid() {
             let (id_key_id, id_key_pem, id_token_alg) = &configured_signing_key;
+            let raw_scope = scope.to_scope_string();
+            let standard_claims_scope = id_token_standard_claims_scope(client, &raw_scope)?;
             let signed = self
-                .sign_id_token(SignIdTokenInput {
+                .sign_id_token(IdTokenJwtInput {
                     key_id: id_key_id,
                     private_key_pem: id_key_pem,
                     alg: *id_token_alg,
@@ -344,13 +346,15 @@ impl TokenService {
                     audience: client_id,
                     client,
                     user,
-                    scope: &scope.to_scope_string(),
                     nonce: None,
                     auth_time: approval.auth_time,
                     acr: approval.acr,
                     amr: &approval.amr,
                     access_token: Some(&access_token),
+                    code: None,
                     protected_session_id: None,
+                    standard_claims_scope: standard_claims_scope.as_ref(),
+                    claims_request: None,
                 })
                 .await?;
             Some(self.encrypt_token_for_client(&signed, client).await?)

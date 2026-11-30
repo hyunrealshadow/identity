@@ -27,7 +27,7 @@ impl LoginService {
     ///
     /// # OTP flow
     /// The login must enter `mfa_required` after its first factor is established
-    /// by a password or an existing session. Up to [`identity_domain::auth::MAX_OTP_ATTEMPTS`] invalid codes are allowed
+    /// by a password or an existing session. Up to the configured maximum failed attempts of invalid codes are allowed
     /// per login flow; further attempts return [`AuthErrorCode::TooManyAttempts`]
     /// and invalidate the login. Creates or refreshes the bound session with
     /// `acr = AuthenticationContextClass::MultiFactor` and an internal expiry on success.

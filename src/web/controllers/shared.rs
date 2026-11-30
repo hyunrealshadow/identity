@@ -602,7 +602,9 @@ mod tests {
     fn build_session_cookie_is_always_secure_and_cross_site() {
         let cookie = build_session_cookie_from_protected_ids(
             &[Uuid::nil().to_string()],
-            crate::domain::auth::SESSION_EXPIRY.as_secs(),
+            crate::application::setting::SessionSettings::default()
+                .session_lifetime()
+                .as_secs(),
         );
 
         assert!(cookie.starts_with("sessions="));

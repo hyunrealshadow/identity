@@ -292,7 +292,8 @@ async fn rejected_enrollment_codes_fail_the_login_at_the_limit() {
     service.mfa_enrollment(login.oid, "issuer").await.unwrap();
 
     let mut last = None;
-    for _ in 0..MAX_OTP_ATTEMPTS {
+    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
+    for _ in 0..max_attempts {
         last = Some(
             service
                 .confirm_mfa_enrollment(login.oid, "000000", SessionContext::default())

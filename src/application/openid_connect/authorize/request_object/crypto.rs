@@ -139,6 +139,7 @@ impl AuthorizeService {
 
         let keys = if let Some(kid) = header.key_id() {
             let bindings = self
+                .crypto
                 .key_jwk_repo
                 .list_active()
                 .await
@@ -147,14 +148,16 @@ impl AuthorizeService {
                 .into_iter()
                 .find(|binding| binding.jwk.key_id() == Some(kid))
                 .ok_or_else(|| authorize::error::RequestObjectEncryptionUnsupported.into_error())?;
-            self.key_repo
+            self.crypto
+                .key_repo
                 .find_by_oid(binding.key_oid)
                 .await
                 .map_err(authorize::error::LoadRequestFailed::map_source())?
                 .into_iter()
                 .collect()
         } else {
-            self.key_repo
+            self.crypto
+                .key_repo
                 .list_active_asymmetric()
                 .await
                 .map_err(authorize::error::LoadRequestFailed::map_source())?

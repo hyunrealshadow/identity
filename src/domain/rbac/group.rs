@@ -11,23 +11,20 @@
 //! that holds the relevant group permission and stays within its delegation
 //! ceiling.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 
 use crate::{
     authorization::ids::AuthorizationVersion,
     rbac::{
         ids::{GroupMembershipOid, GroupOid, GroupRoleOid, RoleOid},
-        metadata::{LocalizedMetadata, LocalizedText, canonicalize_locale},
+        metadata::{
+            LocalizedMetadata, LocalizedText, LocalizedTextError, MAX_LOCALIZED_DESCRIPTION_LENGTH,
+            MAX_LOCALIZED_NAME_LENGTH, canonicalize_locale,
+        },
     },
     user::UserOid,
 };
 
-pub const MAX_GROUP_NAME_LENGTH: usize = 256;
-pub const MAX_GROUP_DESCRIPTION_LENGTH: usize = 1_024;
-pub const MAX_GROUP_LOCALE_LENGTH: usize = 35;
-pub const MAX_GROUP_TEXT_ENTRIES: usize = 20;
 pub const MAX_GROUP_REASON_LENGTH: usize = 1_000;
 
 /// Independent default text and optional translations; no default locale is stored.
@@ -303,48 +300,27 @@ pub fn validate_group_metadata(metadata: &LocalizedMetadata) -> Result<(), Group
 }
 
 pub fn validate_group_names(entries: &[LocalizedText]) -> Result<(), GroupValidationError> {
-    validate_text_entries(
-        entries,
-        MAX_GROUP_NAME_LENGTH,
-        GroupValidationError::InvalidName,
-        true,
-    )
+    LocalizedMetadata::validate_names(entries)
+        .map_err(|error| map_localized_error(error, GroupValidationError::InvalidName))
 }
 
 pub fn validate_group_descriptions(entries: &[LocalizedText]) -> Result<(), GroupValidationError> {
-    validate_text_entries(
-        entries,
-        MAX_GROUP_DESCRIPTION_LENGTH,
-        GroupValidationError::InvalidDescription,
-        false,
-    )
+    LocalizedMetadata::validate_descriptions(entries)
+        .map_err(|error| map_localized_error(error, GroupValidationError::InvalidDescription))
 }
 
-fn validate_text_entries(
-    entries: &[LocalizedText],
-    max_value_length: usize,
+fn map_localized_error(
+    error: LocalizedTextError,
     invalid_value: GroupValidationError,
-    name_required: bool,
-) -> Result<(), GroupValidationError> {
-    if entries.len() > MAX_GROUP_TEXT_ENTRIES {
-        return Err(GroupValidationError::TooManyEntries);
-    }
-    let mut seen = BTreeSet::new();
-    for entry in entries {
-        let canonical =
-            canonicalize_locale(&entry.locale).map_err(|_| GroupValidationError::InvalidLocale)?;
-        if !seen.insert(canonical) {
-            return Err(GroupValidationError::DuplicateLocale);
-        }
-        let value = entry.value.trim();
-        if name_required && value.is_empty() {
-            return Err(invalid_value);
-        }
-        if value.chars().count() > max_value_length {
-            return Err(invalid_value);
+) -> GroupValidationError {
+    match error {
+        LocalizedTextError::InvalidLocale { .. } => GroupValidationError::InvalidLocale,
+        LocalizedTextError::DuplicateLocale { .. } => GroupValidationError::DuplicateLocale,
+        LocalizedTextError::TooManyEntries { .. } => GroupValidationError::TooManyEntries,
+        LocalizedTextError::EmptyName { .. } | LocalizedTextError::TextTooLong { .. } => {
+            invalid_value
         }
     }
-    Ok(())
 }
 
 pub fn validate_locale(value: &str) -> Result<(), GroupValidationError> {
@@ -360,10 +336,10 @@ pub fn validate_group_default(value: &str, name: bool) -> Result<String, GroupVa
         return Err(GroupValidationError::NameRequired);
     }
     let (max, error) = if name {
-        (MAX_GROUP_NAME_LENGTH, GroupValidationError::InvalidName)
+        (MAX_LOCALIZED_NAME_LENGTH, GroupValidationError::InvalidName)
     } else {
         (
-            MAX_GROUP_DESCRIPTION_LENGTH,
+            MAX_LOCALIZED_DESCRIPTION_LENGTH,
             GroupValidationError::InvalidDescription,
         )
     };

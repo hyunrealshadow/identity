@@ -5,7 +5,7 @@ use identity_domain::client_authorization::{
 
 use crate::{
     error::{code::AppErrorCode, codes::token::TokenErrorCode},
-    openid_connect::token::{TokenRevocationParams, signing::SignAccessTokenInput},
+    openid_connect::{signing::AccessTokenJwtInput, token::TokenRevocationParams},
 };
 
 use super::*;
@@ -207,7 +207,6 @@ async fn signed_access_token_revokes_only_its_record() {
         .unwrap();
     let issuer = service.provider_service.issuer().unwrap();
     let (key_id, private_key_pem, alg) = service.load_signing_key().await.unwrap();
-    let token_id = identity_domain::openid_connect::identifier::access_token_id(record.oid);
     let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
     let client = service
         .client_repo
@@ -215,17 +214,18 @@ async fn signed_access_token_revokes_only_its_record() {
         .await
         .unwrap()
         .unwrap();
+    let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
     let token = service
-        .sign_access_token(SignAccessTokenInput {
+        .sign_access_token(AccessTokenJwtInput {
             resources: &[],
-            token_id: &token_id,
+            token_oid: record.oid,
             key_id: &key_id,
             private_key_pem: &private_key_pem,
             alg,
             issuer: &issuer,
             audience: &client_id,
             client_id: &client_id,
-            subject: &identity_domain::openid_connect::identifier::user_subject(user_oid),
+            subject: &subject,
             principal: AccessTokenPrincipal::User,
             client: &client,
             user: None,

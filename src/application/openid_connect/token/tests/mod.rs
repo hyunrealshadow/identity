@@ -36,8 +36,7 @@ use self::fixtures::{
 };
 use super::{
     AuthorizationCodeGrantParams, ClientCredentialsGrantParams, DeviceCodeGrantParams,
-    RefreshTokenGrantParams, TokenService, TokenServiceDependencies, signing::SignIdTokenInput,
-    verify_pkce,
+    RefreshTokenGrantParams, TokenService, TokenServiceDependencies, verify_pkce,
 };
 use crate::{
     application::{

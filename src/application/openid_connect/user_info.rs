@@ -6,19 +6,13 @@ use std::{
 use chrono::Utc;
 use identity_domain::{
     auth::AuthenticationContextClass,
-    key::{JwaSigningAlgorithm, JweContentEncryption, JwkAlgorithm, JwsAlgorithm, Key},
-    openid_connect::resource,
+    key::{JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm},
 };
-use josekit::{
-    jws::{JwsHeader, JwsSigner},
-    jwt,
-    jwt::JwtPayload,
-};
+use josekit::{jws::JwsHeader, jwt, jwt::JwtPayload};
 use serde_json::{from_value, to_string, to_value};
 use tracing::Span;
 use uuid::Uuid;
 
-use super::client_encryption::select_client_encryption_jwk;
 use crate::{
     application::{
         error::{
@@ -26,17 +20,10 @@ use crate::{
             codes::{common, openid_connect},
         },
         key::asymmetric::AsymmetricKeyService,
-        openid_connect::{
-            dto::UserInfoClaims,
-            jose::{
-                asymmetric_signer_from_pem, asymmetric_verifier_from_pem,
-                encrypt_compact_with_public_jwk_with_content_type,
-            },
-            provider::OpenIdProviderService,
-        },
+        openid_connect::{dto::UserInfoClaims, provider::OpenIdProviderService},
     },
     domain::{
-        auth::{SessionOid, SessionStatus, repository::SessionRepository},
+        auth::{SessionOid, repository::SessionRepository},
         authorization::ManagementAuthorityRepository,
         client_authorization::{
             AccessTokenPrincipal, BusinessAuthorizationSnapshotData, ClientAuthorizationData,
@@ -46,15 +33,10 @@ use crate::{
         key::KeyData,
         openid_connect::{
             ClaimsRequest, OpenIdConnectClientRepository, OpenIdConnectCredentialRepository,
-            ScopeSet,
-            model::claim::{JwtClaimNames, JwtTokenType},
+            ScopeSet, model::claim::JwtClaimNames,
         },
         rbac::RbacAuthorizationRepository,
         user::{UserOid, repository::UserRepository},
-    },
-    openid_connect::{
-        management::{ManagementLivePorts, validate_management_authorization},
-        rbac as shared,
     },
 };
 
@@ -170,31 +152,6 @@ impl UserInfoService {
         self
     }
 
-    /// Fails with `invalid_token` when the relation is revoked, expired, or
-    /// unknown; a service without a device repository skips the check.
-    async fn ensure_device_authorization_active(
-        &self,
-        device_authorization_oid: Uuid,
-    ) -> Result<(), AppError> {
-        let Some(device_repo) = &self.device_repo else {
-            return Ok(());
-        };
-
-        let relation = device_repo
-            .find_device_authorization_by_oid(device_authorization_oid)
-            .await
-            .map_err(openid_connect::error::InvalidToken::map_source())?;
-        let now = Utc::now();
-        let active = relation
-            .is_some_and(|relation| relation.revoked_at.is_none() && relation.expires_at > now);
-
-        if !active {
-            return Err(openid_connect::error::InvalidToken.into_error());
-        }
-
-        Ok(())
-    }
-
     pub async fn get_user_info(
         &self,
         user_oid: UserOid,
@@ -250,9 +207,9 @@ impl UserInfoService {
         ]);
         payload.set_issued_at(&now);
 
-        let signer = build_user_info_signer(&private_key, alg)?;
-        let token =
-            jwt::encode_with_signer(&payload, &header, &*signer).map_err(AppError::internal)?;
+        let token = super::signing::encode_asymmetric_jwt(payload, header, &private_key, alg)
+            .await
+            .map_err(AppError::internal)?;
 
         Ok(Some(token))
     }
@@ -277,42 +234,32 @@ impl UserInfoService {
         else {
             return Ok(None);
         };
-        let default_content_encryption = [JweContentEncryption::A128CbcHs256];
-        let content_encryptions = client
-            .metadata()
-            .userinfo_encrypted_response_encs
-            .as_deref()
-            .unwrap_or(&default_content_encryption);
-
         let json_body = match signed_response {
             Some(signed) => signed.to_owned(),
             None => to_string(claims).map_err(AppError::internal)?,
         };
-        for algorithm in algorithms {
-            let Some(public_jwk) = select_client_encryption_jwk(
-                &*self.credential_repo,
-                client.client().oid,
-                algorithm.as_str(),
-            )
-            .await
-            .map_err(AppError::internal)?
-            else {
-                continue;
-            };
-            for content_encryption in content_encryptions {
-                if let Ok(encrypted) = encrypt_compact_with_public_jwk_with_content_type(
-                    json_body.as_bytes(),
-                    &public_jwk,
-                    algorithm.as_str(),
-                    content_encryption.as_str(),
-                    signed_response.map(|_| "JWT"),
-                ) {
-                    return Ok(Some(encrypted));
-                }
+        super::client_encryption::encrypt_for_client(
+            &*self.credential_repo,
+            client.client().oid,
+            json_body.as_bytes(),
+            algorithms,
+            client
+                .metadata()
+                .userinfo_encrypted_response_encs
+                .as_deref(),
+            signed_response.map(|_| "JWT"),
+        )
+        .await
+        .map(Some)
+        .map_err(|error| match error {
+            super::client_encryption::ClientEncryptionError::KeyLookup(source) => {
+                AppError::internal(source)
             }
-        }
-
-        Err(common::error::InternalError.into_error())
+            super::client_encryption::ClientEncryptionError::KeyNotFound
+            | super::client_encryption::ClientEncryptionError::EncryptionFailed => {
+                common::error::InternalError.into_error()
+            }
+        })
     }
 
     /// UserInfo-only validation. Machine tokens never satisfy it: the endpoint
@@ -357,35 +304,21 @@ impl UserInfoService {
         &self,
         raw_token: &str,
     ) -> Result<PrincipalClaims, AppError> {
-        let header = jwt::decode_header(raw_token)
-            .map_err(openid_connect::error::InvalidToken::map_source())?;
-
-        let alg = header
-            .claim(JwtClaimNames::ALG)
-            .and_then(|v| v.as_str())
-            .and_then(|value| value.parse::<JwaSigningAlgorithm>().ok())
+        let (alg, kid) = super::token_validation::decode_access_token_header_kid_alg(raw_token)
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-
-        let keys = self.key_service.list_available().await?;
-
-        let mut verified_result = None;
-        for key in &keys {
-            if let Ok(result) = self.verify_jwt_with_key_and_alg(raw_token, key, alg) {
-                verified_result = Some(result);
-                break;
-            }
-        }
-
-        let (payload, header) =
-            verified_result.ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-
-        let typ = header
-            .claim(JwtClaimNames::TYP)
-            .and_then(|v| v.as_str())
+        let key = self
+            .key_service
+            .find_active_signing_key_by_kid(&kid, alg)
+            .await?
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-        if typ != JwtTokenType::ACCESS_TOKEN && typ != JwtTokenType::ACCESS_TOKEN_FULL {
-            return Err(openid_connect::error::InvalidToken.into_error());
-        }
+        let issuer = self.provider_service.issuer()?;
+        let (payload, _) = super::token_validation::verify_jwt_with_key_and_expected_issuer(
+            raw_token,
+            &key,
+            alg,
+            issuer.as_str(),
+        )
+        .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
 
         let expires_at = payload
             .expires_at()
@@ -399,22 +332,16 @@ impl UserInfoService {
         if issued_at > SystemTime::now() + Duration::from_secs(60) {
             return Err(openid_connect::error::InvalidToken.into_error());
         }
-        let issuer = self.provider_service.issuer()?;
-        if payload.issuer() != Some(issuer.as_str()) {
-            return Err(openid_connect::error::InvalidToken.into_error());
-        }
         let audience = payload
             .audience()
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?
             .into_iter()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-
         let sub = payload
             .claim(JwtClaimNames::SUB)
             .and_then(|v| v.as_str())
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-
         let jti = payload
             .jwt_id()
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
@@ -427,9 +354,10 @@ impl UserInfoService {
             .await
             .map_err(openid_connect::error::InvalidToken::map_source())?
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
+        let now = Utc::now();
         if access_token_record.type_ != ClientAuthorizationType::AccessToken
             || access_token_record.revoked_at.is_some()
-            || access_token_record.expires_at <= Utc::now()
+            || access_token_record.expires_at <= now
         {
             return Err(openid_connect::error::InvalidToken.into_error());
         }
@@ -437,98 +365,8 @@ impl UserInfoService {
         else {
             return Err(openid_connect::error::InvalidToken.into_error());
         };
+        Span::current().record("principal", access_token_data.principal.as_str());
 
-        let principal = access_token_data.principal;
-        let user_oid = match principal {
-            AccessTokenPrincipal::User => {
-                let user = identity_domain::openid_connect::identifier::parse_user_subject(sub)
-                    .map_err(|_| openid_connect::error::InvalidToken.into_error())?;
-                if access_token_data
-                    .user_oid
-                    .as_deref()
-                    .and_then(|oid| Uuid::parse_str(oid).ok())
-                    != Some(user)
-                {
-                    return Err(openid_connect::error::InvalidToken.into_error());
-                }
-                Some(UserOid(user))
-            }
-            AccessTokenPrincipal::Client => {
-                let subject = identity_domain::openid_connect::identifier::parse_client_id(sub)
-                    .map_err(|_| openid_connect::error::InvalidToken.into_error())?;
-                if subject != access_token_record.client_oid
-                    || access_token_data.user_oid.is_some()
-                    || access_token_data.session_oid.is_some()
-                    || access_token_data.protected_session_id.is_some()
-                    || access_token_data.device_authorization_oid.is_some()
-                {
-                    return Err(openid_connect::error::InvalidToken.into_error());
-                }
-                None
-            }
-        };
-        Span::current().record("principal", principal.as_str());
-
-        // Live client state applies to every token, not only management ones.
-        let live_client = self
-            .client_repo
-            .find_by_oid(access_token_record.client_oid)
-            .await
-            .map_err(openid_connect::error::InvalidToken::map_source())?
-            .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-
-        let mut session_is_multi_factor = None;
-        let device_linked = access_token_data.device_authorization_oid.is_some();
-        if let Some(user_oid) = user_oid {
-            // Disabled and locked users cannot keep using a human token.
-            let user = self
-                .user_repo
-                .find_by_oid(user_oid)
-                .await
-                .map_err(openid_connect::error::InvalidToken::map_source())?
-                .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-            if !user.enabled || user.is_effectively_locked(Utc::now()) {
-                return Err(openid_connect::error::InvalidToken.into_error());
-            }
-
-            match access_token_data.session_oid {
-                Some(session_oid) => {
-                    if let Some(session_repo) = &self.session_repo {
-                        let session = session_repo
-                            .find_by_oid(session_oid)
-                            .await
-                            .map_err(openid_connect::error::InvalidToken::map_source())?
-                            .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-                        let now = Utc::now();
-                        let active = session.revoked_at.is_none()
-                            && session.status == SessionStatus::ACTIVE
-                            && session.expires_at.is_none_or(|expiry| expiry > now)
-                            && session.user_oid == Uuid::from(user_oid);
-                        if !active {
-                            return Err(openid_connect::error::InvalidToken.into_error());
-                        }
-                        session_is_multi_factor = Some(
-                            session
-                                .effective_acr(now)
-                                .is_some_and(AuthenticationContextClass::is_multi_factor),
-                        );
-                    }
-                }
-                None if !device_linked => {
-                    return Err(openid_connect::error::InvalidToken.into_error());
-                }
-                None => {}
-            }
-        }
-
-        if let Some(device_authorization_oid) = access_token_data
-            .device_authorization_oid
-            .as_deref()
-            .and_then(|oid| Uuid::parse_str(oid).ok())
-        {
-            self.ensure_device_authorization_active(device_authorization_oid)
-                .await?;
-        }
         let client_id = payload
             .claim(JwtClaimNames::CLIENT_ID)
             .and_then(|value| value.as_str())
@@ -540,97 +378,47 @@ impl UserInfoService {
         {
             return Err(openid_connect::error::InvalidToken.into_error());
         }
-
-        let scope_str = payload
+        let presented_scope = payload
             .claim(JwtClaimNames::SCOPE)
-            .and_then(|v| v.as_str())
+            .and_then(|value| value.as_str())
             .unwrap_or("");
-        let scope = ScopeSet::parse(scope_str)
-            .map_err(|_| openid_connect::error::InvalidToken.into_error())?;
-        if scope.to_scope_string() != access_token_data.scope {
-            return Err(openid_connect::error::InvalidToken.into_error());
-        }
 
-        let resource_audience = audience
-            .iter()
-            .filter(|uri| resource::valid_resource_uri(uri))
-            .cloned()
-            .collect::<Vec<_>>();
-        if scope.has_resource_permissions() && !resource_audience.is_empty() {
-            let selection = self
-                .provider_service
-                .select_resources(
-                    &resource_audience,
-                    &resource_audience,
-                    &access_token_data.scope,
-                )
-                .await
-                .map_err(openid_connect::error::InvalidToken::map_source())?;
-            if ScopeSet::parse(&selection.scope).ok().as_ref() != Some(&scope) {
-                return Err(openid_connect::error::InvalidToken.into_error());
+        let verified = super::token_validation::verify_live_token_authorization(
+            super::token_validation::LiveTokenPorts {
+                client_repo: &*self.client_repo,
+                user_repo: &*self.user_repo,
+                session_repo: self.session_repo.as_ref(),
+                device_repo: self.device_repo.as_ref(),
+                management_authority_repo: self.management_authority_repo.as_ref(),
+                rbac_authorization_repo: self.rbac_authorization_repo.as_ref(),
+                provider_service: &self.provider_service,
+            },
+            super::token_validation::LiveAccessTokenCheck::from_access_token(
+                access_token_record.client_oid,
+                access_token_data,
+                sub,
+                Some(presented_scope),
+                &audience,
+                true,
+                now,
+            ),
+        )
+        .await
+        .map_err(|error| match error {
+            super::token_validation::LiveTokenError::Authority(app) => app,
+            super::token_validation::LiveTokenError::SessionLookup
+            | super::token_validation::LiveTokenError::Inactive => {
+                openid_connect::error::InvalidToken.into_error()
             }
-        }
-        let persisted_issuance = access_token_data.management.as_ref();
-        let persisted_management = shared::management_snapshot(persisted_issuance);
-        let persisted_business = shared::business_snapshot(persisted_issuance);
-        let machine_management =
-            principal == AccessTokenPrincipal::Client && scope.has_management_scopes();
-        if machine_management && persisted_business.is_none() {
-            return Err(openid_connect::error::InvalidToken.into_error());
-        }
-        let management = persisted_management.is_some()
-            || (principal == AccessTokenPrincipal::User && scope.has_management_scopes());
-        if management {
-            let persisted = persisted_management
-                .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-            validate_management_authorization(
-                ManagementLivePorts {
-                    binding_repo: self.management_authority_repo.as_ref(),
-                    provider_service: &self.provider_service,
-                },
-                &live_client,
-                persisted,
-                &access_token_data.scope,
-                &scope,
-                principal,
-            )
-            .await?;
-        }
+            other => openid_connect::error::InvalidToken::map_source()(other),
+        })?;
 
-        let resource_is_rbac = if resource_audience.is_empty() {
-            false
-        } else {
-            self.provider_service
-                .has_rbac_resource(&resource_audience)
-                .await
-                .map_err(openid_connect::error::InvalidToken::map_source())?
-        };
-        if let Some(persisted) = persisted_business {
-            shared::validate_business_authorization(
-                shared::BusinessLivePorts {
-                    repository: self.rbac_authorization_repo.as_ref(),
-                    provider_service: &self.provider_service,
-                },
-                shared::BusinessTokenAuthorization {
-                    live_client: &live_client,
-                    persisted,
-                    persisted_scope: &access_token_data.scope,
-                    scope: &scope,
-                    principal,
-                    subject_user_oid: user_oid,
-                    audience: &audience,
-                },
-            )
-            .await?;
-        } else if resource_is_rbac {
-            // A token for a resource that now uses RBAC must carry a business
-            // snapshot. This invalidates legacy tokens across a policy switch.
-            return Err(openid_connect::error::InvalidToken.into_error());
-        }
+        let management = verified.persisted_management.is_some()
+            || (verified.principal == AccessTokenPrincipal::User
+                && verified.scope.has_management_scopes());
         Span::current().record("management", management);
 
         let claims = access_token_data.claims.clone();
-
         let auth_time = payload
             .claim(JwtClaimNames::AUTH_TIME)
             .and_then(|value| value.as_i64());
@@ -638,10 +426,17 @@ impl UserInfoService {
             .claim(JwtClaimNames::ACR)
             .and_then(|value| value.as_str())
             .and_then(|value| value.parse::<AuthenticationContextClass>().ok());
+        let elevated_max_age = i64::try_from(
+            self.provider_service
+                .session_settings()
+                .elevated_authentication_lifetime()
+                .as_secs(),
+        )
+        .unwrap_or(i64::MAX);
         if acr.is_some_and(AuthenticationContextClass::is_multi_factor)
-            && (session_is_multi_factor == Some(false)
+            && (verified.session_is_multi_factor == Some(false)
                 || !auth_time
-                    .is_some_and(|time| (0..=3600).contains(&(Utc::now().timestamp() - time))))
+                    .is_some_and(|time| (0..=elevated_max_age).contains(&(now.timestamp() - time))))
         {
             acr = Some(AuthenticationContextClass::SingleFactor);
         }
@@ -654,38 +449,19 @@ impl UserInfoService {
             .unwrap_or_default();
 
         Ok(PrincipalClaims {
-            principal,
-            user_oid,
+            principal: verified.principal,
+            user_oid: verified.user_oid,
             client_oid: access_token_record.client_oid,
             session_oid: access_token_data.session_oid,
-            scope,
+            scope: verified.scope,
             claims,
             audience,
             auth_time,
             acr,
             amr,
-            management: persisted_management.cloned(),
-            business: persisted_business.cloned(),
+            management: verified.persisted_management,
+            business: verified.persisted_business,
         })
-    }
-
-    fn verify_jwt_with_key_and_alg(
-        &self,
-        token: &str,
-        key: &Key,
-        alg: JwaSigningAlgorithm,
-    ) -> Result<(jwt::JwtPayload, JwsHeader), AppError> {
-        let public_key = match &key.data {
-            KeyData::Asymmetric(data) => data.public_key.as_bytes(),
-            _ => return Err(common::error::InternalError.into_error()),
-        };
-
-        let verifier = asymmetric_verifier_from_pem(alg.as_str(), public_key)
-            .map_err(|_| openid_connect::error::InvalidToken.into_error())?;
-        let (payload, header) = jwt::decode_with_verifier(token, verifier.as_ref())
-            .map_err(|_| openid_connect::error::InvalidToken.into_error())?;
-
-        Ok((payload, header))
     }
 
     async fn load_signing_key_for_algs(
@@ -732,11 +508,4 @@ fn user_info_payload(claims: &UserInfoClaims) -> Result<jwt::JwtPayload, AppErro
             .map_err(AppError::internal)?;
     }
     Ok(payload)
-}
-
-fn build_user_info_signer(
-    private_key_pem: &str,
-    alg: JwaSigningAlgorithm,
-) -> Result<Box<dyn JwsSigner>, AppError> {
-    asymmetric_signer_from_pem(alg.as_str(), private_key_pem.as_bytes()).map_err(AppError::internal)
 }

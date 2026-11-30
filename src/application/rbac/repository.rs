@@ -24,7 +24,7 @@ use identity_domain::{
 
 use super::{
     client::{ClientScopeAssignment, ClientScopeRecord, ClientScopeSetResult},
-    model::{RbacManagementAuthority, ScopeDescription, ScopeOid},
+    model::{RbacManagementAuthority, ScopeOid},
     resource::{ApiResourceRecord, ResourceFilter, ResourceOrder},
     role::{RoleFilter, RoleOrder, RoleRecord},
     scope::{ScopeFilter, ScopeOrder, ScopeRecord},
@@ -146,9 +146,9 @@ pub struct CreateScopeTransaction {
     pub resource_oid: ResourceOid,
     pub code: String,
     pub name: String,
-    pub names: Vec<ScopeDescription>,
+    pub names: Vec<LocalizedText>,
     pub description: String,
-    pub descriptions: Vec<ScopeDescription>,
+    pub descriptions: Vec<LocalizedText>,
     pub authority: RbacManagementAuthority,
 }
 
@@ -156,9 +156,9 @@ pub struct CreateScopeTransaction {
 pub struct UpdateScopeTransaction {
     pub scope_oid: ScopeOid,
     pub name: Option<String>,
-    pub names: Option<Vec<ScopeDescription>>,
+    pub names: Option<Vec<LocalizedText>>,
     pub description: Option<String>,
-    pub descriptions: Option<Vec<ScopeDescription>>,
+    pub descriptions: Option<Vec<LocalizedText>>,
     pub expected_version: Uuid,
     pub authority: RbacManagementAuthority,
 }

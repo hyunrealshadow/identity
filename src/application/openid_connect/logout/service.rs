@@ -2,12 +2,8 @@ use std::{sync::Arc, time::SystemTime};
 
 use identity_domain::{auth::SessionOid, openid_connect::identifier};
 use josekit::{
-    jws::{
-        ES256, ES256K, ES384, ES512, EdDSA, JwsHeader, JwsSigner, PS256, PS384, PS512, RS256,
-        RS384, RS512,
-    },
-    jwt,
-    jwt::JwtPayload,
+    jws::JwsHeader,
+    jwt::{self, JwtPayload},
 };
 use serde_json::json;
 use url::Url;
@@ -19,13 +15,18 @@ use crate::{
             AppError,
             codes::{common, openid_connect},
         },
-        openid_connect::{jose::asymmetric_verifier_from_pem, provider::OpenIdProviderService},
+        openid_connect::{
+            jose::{asymmetric_signer_from_pem, asymmetric_verifier_from_pem},
+            provider::OpenIdProviderService,
+            signing::OidcTokenCrypto,
+        },
     },
     domain::{
         auth::repository::SessionRepository,
         key::{JwaSigningAlgorithm, KeyData, KeyJwkRepository, repository::KeyRepository},
         openid_connect::{OpenIdConnectClient, OpenIdConnectClientRepository},
     },
+    key::runtime::RuntimeKeyRingProvider,
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     openid_connect::provider::SigningAlgorithmDetector,
 };
@@ -100,9 +101,7 @@ struct IdTokenHintClaims {
 pub struct LogoutService {
     client_repo: Arc<dyn OpenIdConnectClientRepository>,
     provider_service: Arc<OpenIdProviderService>,
-    key_repo: Arc<dyn KeyRepository>,
-    key_jwk_repo: Arc<dyn KeyJwkRepository>,
-    signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
+    crypto: OidcTokenCrypto,
     pub(super) backchannel_sender: Arc<dyn BackChannelLogoutSender>,
     session_repo: Option<Arc<dyn SessionRepository>>,
     pub(super) events: Arc<dyn EventSink>,
@@ -146,13 +145,21 @@ impl LogoutService {
         Self {
             client_repo: deps.client_repo,
             provider_service: deps.provider_service,
-            key_repo: deps.key_repo,
-            key_jwk_repo: deps.key_jwk_repo,
-            signing_algorithm_detector: deps.signing_algorithm_detector,
+            crypto: OidcTokenCrypto::new(
+                deps.key_repo,
+                deps.key_jwk_repo,
+                deps.signing_algorithm_detector,
+            ),
             backchannel_sender: deps.backchannel_sender,
             session_repo: None,
             events: Arc::new(NoopEventSink),
         }
+    }
+
+    #[must_use]
+    pub fn with_runtime_key_ring(mut self, provider: Arc<dyn RuntimeKeyRingProvider>) -> Self {
+        self.crypto = self.crypto.with_runtime_key_ring(provider);
+        self
     }
 
     /// Attach the key event and audit sink.
@@ -426,7 +433,11 @@ impl LogoutService {
             return Ok(Vec::new());
         }
 
-        let (key_id, private_key, alg) = self.load_signing_key().await?;
+        let (key_id, private_key, alg) = self
+            .crypto
+            .load_default_signing_key()
+            .await
+            .map_err(|_| common::error::InternalError.into_error())?;
 
         candidates
             .into_iter()
@@ -502,43 +513,6 @@ impl LogoutService {
         .await;
     }
 
-    async fn load_signing_key(&self) -> Result<(String, String, JwaSigningAlgorithm), AppError> {
-        let keys = self
-            .key_repo
-            .list_active_asymmetric()
-            .await
-            .map_err(AppError::internal)?;
-
-        for key in keys {
-            if let KeyData::Asymmetric(data) = &key.data {
-                // A key signs only with the algorithms it publishes a binding for.
-                let mut found = None;
-                for alg in self.signing_algorithm_detector.detect(&key) {
-                    if let Some(binding) = self
-                        .key_jwk_repo
-                        .find_active_by_key_oid_and_algorithm(key.oid, alg)
-                        .await
-                        .map_err(AppError::internal)?
-                    {
-                        found = Some((alg, binding));
-                        break;
-                    }
-                }
-                let Some((alg, binding)) = found else {
-                    continue;
-                };
-
-                return Ok((
-                    identity_domain::openid_connect::identifier::key_id(binding.oid),
-                    data.private_key.clone(),
-                    alg,
-                ));
-            }
-        }
-
-        Err(common::error::InternalError.into_error())
-    }
-
     fn sign_logout_token(
         key_id: &str,
         private_key_pem: &str,
@@ -579,7 +553,8 @@ impl LogoutService {
             )
             .map_err(AppError::internal)?;
 
-        let signer = build_logout_token_signer(private_key_pem, alg)?;
+        let signer = asymmetric_signer_from_pem(alg.as_str(), private_key_pem.as_bytes())
+            .map_err(common::error::InternalError::map_source())?;
         jwt::encode_with_signer(&payload, &header, &*signer).map_err(AppError::internal)
     }
 
@@ -600,6 +575,7 @@ impl LogoutService {
         }
 
         let keys = self
+            .crypto
             .key_repo
             .list_active_asymmetric()
             .await
@@ -677,25 +653,4 @@ fn audience_client_id(claims: Option<&IdTokenHintClaims>) -> Option<String> {
             .clone()
             .or_else(|| (claims.audience.len() == 1).then(|| claims.audience[0].clone()))
     })
-}
-
-fn build_logout_token_signer(
-    private_key_pem: &str,
-    alg: JwaSigningAlgorithm,
-) -> Result<Box<dyn JwsSigner>, AppError> {
-    let pem = private_key_pem.as_bytes();
-    let err = common::error::InternalError::map_source();
-    match alg {
-        JwaSigningAlgorithm::Rs256 => Ok(Box::new(RS256.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::Rs384 => Ok(Box::new(RS384.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::Rs512 => Ok(Box::new(RS512.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::Ps256 => Ok(Box::new(PS256.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::Ps384 => Ok(Box::new(PS384.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::Ps512 => Ok(Box::new(PS512.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::Es256 => Ok(Box::new(ES256.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::Es384 => Ok(Box::new(ES384.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::Es512 => Ok(Box::new(ES512.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::Es256k => Ok(Box::new(ES256K.signer_from_pem(pem).map_err(err)?)),
-        JwaSigningAlgorithm::EdDsa => Ok(Box::new(EdDSA.signer_from_pem(pem).map_err(err)?)),
-    }
 }

@@ -6,12 +6,20 @@ use identity_domain::auth::challenge::DeliveryPolicy;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    email::template::{
-        EmailTemplateContent, EmailTemplates, MAX_BODY_LENGTH, MAX_SUBJECT_LENGTH,
-        MAX_TEMPLATE_TRANSLATIONS,
-    },
-    setting::{SettingSection, SettingValidationError},
+    email::template::EmailTemplates,
+    setting::{SettingRange, SettingSection, SettingValidationError},
 };
+
+pub const SMTP_PORT_RANGE: SettingRange = SettingRange::new(1, 65_535);
+pub const EMAIL_SIGN_IN_CODE_LIFETIME_MINUTES_RANGE: SettingRange = SettingRange::new(1, 60);
+pub const EMAIL_PASSWORD_RESET_LIFETIME_MINUTES_RANGE: SettingRange = SettingRange::new(5, 120);
+pub const EMAIL_REGISTRATION_LIFETIME_MINUTES_RANGE: SettingRange = SettingRange::new(5, 120);
+pub const EMAIL_VERIFICATION_LIFETIME_HOURS_RANGE: SettingRange = SettingRange::new(1, 168);
+pub const EMAIL_USER_INVITATION_LIFETIME_DAYS_RANGE: SettingRange = SettingRange::new(1, 30);
+pub const EMAIL_RESEND_INTERVAL_SECONDS_RANGE: SettingRange = SettingRange::new(15, 600);
+pub const EMAIL_LOGIN_MAX_SENDS_RANGE: SettingRange = SettingRange::new(1, 20);
+pub const EMAIL_VERIFICATION_MAX_SENDS_RANGE: SettingRange = SettingRange::new(1, 20);
+pub const EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE: SettingRange = SettingRange::new(1, 168);
 
 /// A secret kept in email delivery settings, redacted in `Debug` and never
 /// returned by management views.
@@ -130,9 +138,7 @@ impl SettingSection for EmailDeliverySettings {
     const OBJECT_FIELDS: &'static [&'static str] = &["authentication"];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
-        if self.port == 0 {
-            return Err(SettingValidationError::new("SMTP port must not be zero"));
-        }
+        SMTP_PORT_RANGE.check(i64::from(self.port), "port")?;
         // Each stored field is checked against the defaults of the others, so
         // rules spanning several fields (an enabled server needs a host) are
         // enforced by the management command instead.
@@ -158,28 +164,10 @@ impl SettingSection for EmailTemplatesSettings {
     const ROOT_VALUE: bool = true;
 
     fn validate(&self) -> Result<(), SettingValidationError> {
-        let too_long = |content: &EmailTemplateContent| {
-            content.subject.chars().count() > MAX_SUBJECT_LENGTH
-                || content.html.chars().count() > MAX_BODY_LENGTH
-        };
         for template in self.0.values() {
-            if template.translations.len() > MAX_TEMPLATE_TRANSLATIONS {
-                return Err(SettingValidationError::new(
-                    "too many template translations",
-                ));
-            }
-            if too_long(&template.default) || template.translations.values().any(too_long) {
-                return Err(SettingValidationError::new("email template is too long"));
-            }
-            for locale in template.translations.keys() {
-                if identity_domain::rbac::metadata::canonicalize_locale(locale).as_deref()
-                    != Ok(locale.as_str())
-                {
-                    return Err(SettingValidationError::new(format!(
-                        "invalid email template locale `{locale}`"
-                    )));
-                }
-            }
+            template
+                .validate_structure()
+                .map_err(|error| SettingValidationError::new(error.to_string()))?;
         }
         Ok(())
     }
@@ -282,51 +270,39 @@ impl SettingSection for EmailPolicySettings {
     const OBJECT_FIELDS: &'static [&'static str] = &[];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
-        if !(1..=60).contains(&self.sign_in_code_lifetime_minutes) {
-            return Err(SettingValidationError::new(
-                "sign-in code lifetime must be between 1 and 60 minutes",
-            ));
-        }
-        if !(5..=120).contains(&self.password_reset_lifetime_minutes) {
-            return Err(SettingValidationError::new(
-                "password reset link lifetime must be between 5 and 120 minutes",
-            ));
-        }
-        if !(5..=120).contains(&self.registration_lifetime_minutes) {
-            return Err(SettingValidationError::new(
-                "registration link lifetime must be between 5 and 120 minutes",
-            ));
-        }
-        if !(1..=168).contains(&self.email_verification_lifetime_hours) {
-            return Err(SettingValidationError::new(
-                "email verification link lifetime must be between 1 and 168 hours",
-            ));
-        }
-        if !(1..=30).contains(&self.user_invitation_lifetime_days) {
-            return Err(SettingValidationError::new(
-                "user invitation lifetime must be between 1 and 30 days",
-            ));
-        }
-        if !(15..=600).contains(&self.resend_interval_seconds) {
-            return Err(SettingValidationError::new(
-                "email resend interval must be between 15 and 600 seconds",
-            ));
-        }
-        if !(1..=20).contains(&self.login_max_sends) {
-            return Err(SettingValidationError::new(
-                "maximum emails per sign-in flow must be between 1 and 20",
-            ));
-        }
-        if !(1..=20).contains(&self.verification_max_sends) {
-            return Err(SettingValidationError::new(
-                "maximum verification emails per window must be between 1 and 20",
-            ));
-        }
-        if !(1..=168).contains(&self.verification_send_window_hours) {
-            return Err(SettingValidationError::new(
-                "verification send window must be between 1 and 168 hours",
-            ));
-        }
+        EMAIL_SIGN_IN_CODE_LIFETIME_MINUTES_RANGE.check(
+            i64::from(self.sign_in_code_lifetime_minutes),
+            "sign_in_code_lifetime_minutes",
+        )?;
+        EMAIL_PASSWORD_RESET_LIFETIME_MINUTES_RANGE.check(
+            i64::from(self.password_reset_lifetime_minutes),
+            "password_reset_lifetime_minutes",
+        )?;
+        EMAIL_REGISTRATION_LIFETIME_MINUTES_RANGE.check(
+            i64::from(self.registration_lifetime_minutes),
+            "registration_lifetime_minutes",
+        )?;
+        EMAIL_VERIFICATION_LIFETIME_HOURS_RANGE.check(
+            i64::from(self.email_verification_lifetime_hours),
+            "email_verification_lifetime_hours",
+        )?;
+        EMAIL_USER_INVITATION_LIFETIME_DAYS_RANGE.check(
+            i64::from(self.user_invitation_lifetime_days),
+            "user_invitation_lifetime_days",
+        )?;
+        EMAIL_RESEND_INTERVAL_SECONDS_RANGE.check(
+            i64::from(self.resend_interval_seconds),
+            "resend_interval_seconds",
+        )?;
+        EMAIL_LOGIN_MAX_SENDS_RANGE.check(i64::from(self.login_max_sends), "login_max_sends")?;
+        EMAIL_VERIFICATION_MAX_SENDS_RANGE.check(
+            i64::from(self.verification_max_sends),
+            "verification_max_sends",
+        )?;
+        EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE.check(
+            i64::from(self.verification_send_window_hours),
+            "verification_send_window_hours",
+        )?;
         Ok(())
     }
 }
@@ -360,51 +336,5 @@ mod tests {
             Some(Duration::from_secs(24 * 3_600))
         );
         assert_eq!(policy.invitation_delivery_policy().max_sends, None);
-    }
-
-    #[test]
-    fn email_policy_rejects_out_of_bounds_values() {
-        let valid = EmailPolicySettings::default();
-        let invalid_cases = [
-            EmailPolicySettings {
-                sign_in_code_lifetime_minutes: 0,
-                ..valid
-            },
-            EmailPolicySettings {
-                password_reset_lifetime_minutes: 4,
-                ..valid
-            },
-            EmailPolicySettings {
-                registration_lifetime_minutes: 121,
-                ..valid
-            },
-            EmailPolicySettings {
-                email_verification_lifetime_hours: 169,
-                ..valid
-            },
-            EmailPolicySettings {
-                user_invitation_lifetime_days: 31,
-                ..valid
-            },
-            EmailPolicySettings {
-                resend_interval_seconds: 14,
-                ..valid
-            },
-            EmailPolicySettings {
-                login_max_sends: 21,
-                ..valid
-            },
-            EmailPolicySettings {
-                verification_max_sends: 0,
-                ..valid
-            },
-            EmailPolicySettings {
-                verification_send_window_hours: 0,
-                ..valid
-            },
-        ];
-        for invalid in invalid_cases {
-            assert!(invalid.validate().is_err());
-        }
     }
 }

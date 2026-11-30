@@ -55,8 +55,8 @@ impl GroupMutation {
             CreateGroupCommand {
                 name,
                 description,
-                names: names.into_iter().map(Into::into).collect(),
-                descriptions: descriptions.into_iter().map(Into::into).collect(),
+                names: super::super::localized::from_inputs(names),
+                descriptions: super::super::localized::from_inputs(descriptions),
                 reason,
                 client_mutation_id: client_mutation_id.clone(),
             },
@@ -95,9 +95,8 @@ impl GroupMutation {
                 name,
                 description,
                 group_oid,
-                names: names.map(|names| names.into_iter().map(Into::into).collect()),
-                descriptions: descriptions
-                    .map(|descriptions| descriptions.into_iter().map(Into::into).collect()),
+                names: names.map(super::super::localized::from_inputs),
+                descriptions: descriptions.map(super::super::localized::from_inputs),
                 expected_version,
                 reason,
                 client_mutation_id: client_mutation_id.clone(),

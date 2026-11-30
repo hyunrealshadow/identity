@@ -1,12 +1,14 @@
 //! Account security transition: all mutations commit or roll back together.
 use super::*;
-use identity_application::user::repository::PasswordReplacementKind;
-use identity_domain::auth::LOGIN_EXPIRY;
+use identity_application::{setting::SessionSettings, user::repository::PasswordReplacementKind};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use user::Column as UserColumn;
 use uuid::Uuid as UuidUuid;
 
-use super::super::{authorization_lifecycle::withdraw_user_authority_for_login_in_txn, session};
+use super::super::{
+    authorization_lifecycle::withdraw_user_authority_for_login_in_txn, session,
+    setting::read_section,
+};
 
 impl UserCredentialRepositoryImpl {
     pub(super) async fn change_password_transaction(
@@ -103,9 +105,14 @@ impl UserCredentialRepositoryImpl {
         txn.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
             "UPDATE login SET status = 'failed', updated_at = now() WHERE user_id = $1 AND status IN ('created', 'identifier_verified', 'mfa_required', 'mfa_enrollment_required', 'password_change_required') AND NOT ($2::uuid IS NOT NULL AND oid = $2 AND status = $3)", [owner.id.into(), kept_login.into(), kept_status.into()])).await.map_err(fail)?;
         if let Some(login) = kept_login {
+            let login_expiry_secs = read_section::<SessionSettings, _>(&txn)
+                .await
+                .unwrap_or_default()
+                .login_lifetime()
+                .as_secs_f64();
             txn.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
                 "UPDATE login SET failed_attempts = 0, failure_reason = NULL, expires_at = GREATEST(expires_at, now() + make_interval(secs => $3)), updated_at = now() WHERE user_id = $1 AND oid = $2 AND status = $4",
-                [owner.id.into(), login.into(), (LOGIN_EXPIRY.as_secs_f64()).into(), kept_status.into()])).await.map_err(fail)?;
+                [owner.id.into(), login.into(), login_expiry_secs.into(), kept_status.into()])).await.map_err(fail)?;
         }
         // A new password fulfils a required password change.
         txn.execute_raw(Statement::from_sql_and_values(

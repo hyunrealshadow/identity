@@ -16,7 +16,7 @@
 //! duplicate detection and projection so two spellings cannot create two
 //! translations of the same language.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -93,27 +93,34 @@ impl LocalizedMetadata {
     pub fn canonicalize_names(
         names: Vec<LocalizedText>,
     ) -> Result<Vec<LocalizedText>, LocalizedTextError> {
-        if names.len() > MAX_LOCALIZED_ENTRIES {
-            return Err(LocalizedTextError::TooManyEntries {
-                field: "names",
-                max: MAX_LOCALIZED_ENTRIES,
-            });
-        }
-        let names = canonicalize_entries(names, MAX_LOCALIZED_NAME_LENGTH, true)?;
-        Ok(names)
+        canonicalize_entries(names, "names", MAX_LOCALIZED_NAME_LENGTH, true)
     }
 
     /// Validate a supplied descriptions replacement; an empty list clears it.
     pub fn canonicalize_descriptions(
         descriptions: Vec<LocalizedText>,
     ) -> Result<Vec<LocalizedText>, LocalizedTextError> {
-        if descriptions.len() > MAX_LOCALIZED_ENTRIES {
-            return Err(LocalizedTextError::TooManyEntries {
-                field: "descriptions",
-                max: MAX_LOCALIZED_ENTRIES,
-            });
-        }
-        canonicalize_entries(descriptions, MAX_LOCALIZED_DESCRIPTION_LENGTH, false)
+        canonicalize_entries(
+            descriptions,
+            "descriptions",
+            MAX_LOCALIZED_DESCRIPTION_LENGTH,
+            false,
+        )
+    }
+
+    /// Validate a supplied names slice without allocating canonical copies.
+    pub fn validate_names(names: &[LocalizedText]) -> Result<(), LocalizedTextError> {
+        validate_entries(names, "names", MAX_LOCALIZED_NAME_LENGTH, true)
+    }
+
+    /// Validate a supplied descriptions slice without dropping empty values.
+    pub fn validate_descriptions(descriptions: &[LocalizedText]) -> Result<(), LocalizedTextError> {
+        validate_entries(
+            descriptions,
+            "descriptions",
+            MAX_LOCALIZED_DESCRIPTION_LENGTH,
+            false,
+        )
     }
 
     /// Replace all display text, preserving the previous metadata if the new
@@ -157,45 +164,89 @@ fn base_projection(entries: &[LocalizedText]) -> Option<&str> {
         .map(|entry| entry.value.as_str())
 }
 
+fn check_entry<'a>(
+    entry: &'a LocalizedText,
+    seen: &mut BTreeSet<String>,
+    max_length: usize,
+    name_required: bool,
+) -> Result<(String, &'a str), LocalizedTextError> {
+    let locale =
+        canonicalize_locale(&entry.locale).map_err(|_| LocalizedTextError::InvalidLocale {
+            locale: entry.locale.clone(),
+        })?;
+    if !seen.insert(locale.clone()) {
+        return Err(LocalizedTextError::DuplicateLocale { locale });
+    }
+    let value = entry.value.trim();
+    if name_required && value.is_empty() {
+        return Err(LocalizedTextError::EmptyName { locale });
+    }
+    if value.chars().count() > max_length {
+        return Err(LocalizedTextError::TextTooLong {
+            locale,
+            max: max_length,
+        });
+    }
+    Ok((locale, value))
+}
+
+fn visit_entries(
+    entries: &[LocalizedText],
+    field: &'static str,
+    max_length: usize,
+    name_required: bool,
+    mut on_valid: impl FnMut(String, &str),
+) -> Result<(), LocalizedTextError> {
+    if entries.len() > MAX_LOCALIZED_ENTRIES {
+        return Err(LocalizedTextError::TooManyEntries {
+            field,
+            max: MAX_LOCALIZED_ENTRIES,
+        });
+    }
+    let mut seen = BTreeSet::new();
+    for entry in entries {
+        let (locale, value) = check_entry(entry, &mut seen, max_length, name_required)?;
+        on_valid(locale, value);
+    }
+    Ok(())
+}
+
+fn validate_entries(
+    entries: &[LocalizedText],
+    field: &'static str,
+    max_length: usize,
+    name_required: bool,
+) -> Result<(), LocalizedTextError> {
+    visit_entries(entries, field, max_length, name_required, |_, _| {})
+}
+
 fn canonicalize_entries(
     entries: Vec<LocalizedText>,
+    field: &'static str,
     max_length: usize,
     name_required: bool,
 ) -> Result<Vec<LocalizedText>, LocalizedTextError> {
     let mut canonical: BTreeMap<String, LocalizedText> = BTreeMap::new();
-    for entry in entries {
-        let locale =
-            canonicalize_locale(&entry.locale).map_err(|_| LocalizedTextError::InvalidLocale {
-                locale: entry.locale.clone(),
-            })?;
-        let value = entry.value.trim();
-        if name_required && value.is_empty() {
-            return Err(LocalizedTextError::EmptyName {
-                locale: locale.clone(),
-            });
-        }
-        if value.chars().count() > max_length {
-            return Err(LocalizedTextError::TextTooLong {
-                locale,
-                max: max_length,
-            });
-        }
-        if !name_required && value.is_empty() {
-            // An empty description is the absence of a translation, not a
-            // stored blank value.
-            continue;
-        }
-        if canonical.contains_key(&locale) {
-            return Err(LocalizedTextError::DuplicateLocale { locale });
-        }
-        canonical.insert(
-            locale.clone(),
-            LocalizedText {
-                locale,
-                value: value.to_owned(),
-            },
-        );
-    }
+    visit_entries(
+        &entries,
+        field,
+        max_length,
+        name_required,
+        |locale, value| {
+            if !name_required && value.is_empty() {
+                // An empty description is the absence of a translation, not a
+                // stored blank value.
+                return;
+            }
+            canonical.insert(
+                locale.clone(),
+                LocalizedText {
+                    locale,
+                    value: value.to_owned(),
+                },
+            );
+        },
+    )?;
     Ok(canonical.into_values().collect())
 }
 
@@ -344,5 +395,21 @@ mod tests {
         assert_eq!(metadata.base_name(), Some("Owner"));
         assert_eq!(metadata.base_description(), Some("完整管理权限"));
         assert_eq!(metadata.names[0].locale, "en-US");
+    }
+
+    #[test]
+    fn canonicalization_and_validation_reject_duplicate_empty_descriptions() {
+        let duplicate = vec![
+            LocalizedText::new("zh-CN", ""),
+            LocalizedText::new("zh_cn", "描述"),
+        ];
+        assert!(matches!(
+            LocalizedMetadata::validate_descriptions(&duplicate),
+            Err(LocalizedTextError::DuplicateLocale { ref locale }) if locale == "zh-CN"
+        ));
+        assert!(matches!(
+            LocalizedMetadata::canonicalize_descriptions(duplicate),
+            Err(LocalizedTextError::DuplicateLocale { ref locale }) if locale == "zh-CN"
+        ));
     }
 }

@@ -9,11 +9,11 @@ use identity_domain::{
 use url::form_urlencoded::Serializer;
 use uuid::Uuid;
 
-use super::{
-    code_flow::{AuthorizationCodeContext, session_state_for_authorize_response},
-    signing::{SignImplicitAccessTokenInput, SignImplicitIdTokenInput},
+use super::code_flow::{AuthorizationCodeContext, session_state_for_authorize_response};
+use crate::{
+    error::codes::{authorize, common},
+    openid_connect::signing::{AccessTokenJwtInput, IdTokenJwtInput},
 };
-use crate::error::codes::{authorize, common};
 
 use super::*;
 
@@ -124,36 +124,35 @@ impl AuthorizeService {
                     },
                 )
                 .await?;
+            let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
             Some(
-                self.sign_implicit_access_token(SignImplicitAccessTokenInput {
+                self.sign_access_token(AccessTokenJwtInput {
                     resources: &resources,
+                    token_oid,
                     key_id: &signing_key_id,
                     private_key_pem: &signing_key_pem,
                     alg: signing_alg,
                     issuer: &issuer,
                     audience: access_token_audience,
                     client_id: &audience,
-                    user_oid: &identity_domain::openid_connect::identifier::user_subject(user_oid),
-                    protected_session_id,
+                    subject: &subject,
+                    principal: AccessTokenPrincipal::User,
+                    client: &client,
+                    user: Some(&user),
+                    protected_session_id: Some(protected_session_id),
                     scope: &request.scope,
-                    token_id: &identity_domain::openid_connect::identifier::access_token_id(
-                        token_oid,
-                    ),
-                    auth_time: auth_time_val,
+                    auth_time: Some(auth_time_val),
                     acr: authentication.acr,
                     amr: authentication.amr,
-                })?,
+                })
+                .await?,
             )
         } else {
             None
         };
 
         let expires_in = if access_token.is_some() {
-            self.provider_service
-                .openid_connect_settings()
-                .tokens
-                .access_token_lifetime_seconds
-                .max(1) as u64
+            self.provider_service.access_token_ttl_seconds()
         } else {
             0
         };
@@ -163,24 +162,26 @@ impl AuthorizeService {
                 client.metadata().id_token_signed_response_algs.as_deref(),
             )
             .await?;
-        let signed_id_token = self.sign_implicit_id_token(SignImplicitIdTokenInput {
-            key_id: &id_key_id,
-            private_key_pem: &id_key_pem,
-            alg: id_token_alg,
-            issuer: &issuer,
-            audience: &audience,
-            user: &user,
-            client: &client,
-            nonce,
-            auth_time: auth_time_val,
-            acr: authentication.acr,
-            amr: authentication.amr,
-            access_token: access_token.as_deref(),
-            code: None,
-            protected_session_id: Some(protected_session_id),
-            scope: &scope,
-            claims_request: claims.as_ref(),
-        })?;
+        let signed_id_token = self
+            .sign_id_token(IdTokenJwtInput {
+                key_id: &id_key_id,
+                private_key_pem: &id_key_pem,
+                alg: id_token_alg,
+                issuer: &issuer,
+                audience: &audience,
+                client: &client,
+                user: &user,
+                nonce: Some(nonce),
+                auth_time: Some(auth_time_val),
+                acr: authentication.acr,
+                amr: authentication.amr,
+                access_token: access_token.as_deref(),
+                code: None,
+                protected_session_id: Some(protected_session_id),
+                standard_claims_scope: access_token.is_none().then_some(&scope),
+                claims_request: claims.as_ref(),
+            })
+            .await?;
 
         let id_token = self
             .encrypt_id_token_for_client(&signed_id_token, &client)
@@ -265,6 +266,16 @@ impl AuthorizeService {
             .map(Self::parse_claims_request)
             .transpose()?;
 
+        let user = self
+            .user_repo
+            .find_by_oid(UserOid(user_oid))
+            .await
+            .map_err(authorize::error::ClientLookupFailed::map_source())?
+            .ok_or_else(|| authorize::error::ImplicitUserNotFound.into_error())?;
+        if !user.enabled || user.is_effectively_locked(Utc::now()) {
+            return Err(authorize::error::ImplicitUserNotFound.into_error());
+        }
+
         let access_token = if response_type.includes_access_token() {
             let auth_time_val = authentication
                 .auth_time
@@ -289,25 +300,28 @@ impl AuthorizeService {
                     },
                 )
                 .await?;
+            let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
             Some(
-                self.sign_implicit_access_token(SignImplicitAccessTokenInput {
+                self.sign_access_token(AccessTokenJwtInput {
                     resources: &resources,
+                    token_oid,
                     key_id: &signing_key_id,
                     private_key_pem: &signing_key_pem,
                     alg: signing_alg,
                     issuer: &issuer,
                     audience: access_token_audience,
                     client_id: &audience,
-                    user_oid: &identity_domain::openid_connect::identifier::user_subject(user_oid),
-                    protected_session_id,
+                    subject: &subject,
+                    principal: AccessTokenPrincipal::User,
+                    client: &client,
+                    user: Some(&user),
+                    protected_session_id: Some(protected_session_id),
                     scope: &request.scope,
-                    token_id: &identity_domain::openid_connect::identifier::access_token_id(
-                        token_oid,
-                    ),
-                    auth_time: auth_time_val,
+                    auth_time: Some(auth_time_val),
                     acr: authentication.acr,
                     amr: authentication.amr,
-                })?,
+                })
+                .await?,
             )
         } else {
             None
@@ -323,35 +337,30 @@ impl AuthorizeService {
                 .nonce
                 .as_deref()
                 .ok_or_else(|| authorize::error::ImplicitNonceRequired.into_error())?;
-            let user = self
-                .user_repo
-                .find_by_oid(UserOid(user_oid))
-                .await
-                .map_err(authorize::error::ClientLookupFailed::map_source())?
-                .ok_or_else(|| authorize::error::ImplicitUserNotFound.into_error())?;
-            if !user.enabled || user.is_effectively_locked(Utc::now()) {
-                return Err(authorize::error::ImplicitUserNotFound.into_error());
-            }
-            let signed_id_token = self.sign_implicit_id_token(SignImplicitIdTokenInput {
-                key_id: &id_key_id,
-                private_key_pem: &id_key_pem,
-                alg: id_token_alg,
-                issuer: &issuer,
-                audience: &audience,
-                user: &user,
-                client: &client,
-                nonce,
-                auth_time: authentication
-                    .auth_time
-                    .unwrap_or_else(|| Utc::now().timestamp()),
-                acr: authentication.acr,
-                amr: authentication.amr,
-                access_token: access_token.as_deref(),
-                code: Some(&code),
-                protected_session_id: Some(protected_session_id),
-                scope: &scope,
-                claims_request: claims.as_ref(),
-            })?;
+            let signed_id_token = self
+                .sign_id_token(IdTokenJwtInput {
+                    key_id: &id_key_id,
+                    private_key_pem: &id_key_pem,
+                    alg: id_token_alg,
+                    issuer: &issuer,
+                    audience: &audience,
+                    client: &client,
+                    user: &user,
+                    nonce: Some(nonce),
+                    auth_time: Some(
+                        authentication
+                            .auth_time
+                            .unwrap_or_else(|| Utc::now().timestamp()),
+                    ),
+                    acr: authentication.acr,
+                    amr: authentication.amr,
+                    access_token: access_token.as_deref(),
+                    code: Some(&code),
+                    protected_session_id: Some(protected_session_id),
+                    standard_claims_scope: None,
+                    claims_request: claims.as_ref(),
+                })
+                .await?;
             Some(
                 self.encrypt_id_token_for_client(&signed_id_token, &client)
                     .await?,

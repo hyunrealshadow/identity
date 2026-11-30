@@ -16,13 +16,10 @@ use sha2::{Digest, Sha256};
 use url::form_urlencoded::parse;
 
 use crate::openid_connect::{
-    authorize::{
-        signing::SignImplicitIdTokenInput,
-        tests::fixtures::repositories::{
-            ClientAuthorizationState, completed_at_for_test,
-            insert_legacy_authorization_request_for_test, mock_client_auth_repo_with_state,
-            set_stored_request_redirect_uri_for_test,
-        },
+    authorize::tests::fixtures::repositories::{
+        ClientAuthorizationState, completed_at_for_test,
+        insert_legacy_authorization_request_for_test, mock_client_auth_repo_with_state,
+        set_stored_request_redirect_uri_for_test,
     },
     remote::test_remote_fetcher,
     tests::fixtures::{
@@ -1319,8 +1316,8 @@ mod session_validation_tests {
     }
 }
 
-#[test]
-fn sign_implicit_id_token_includes_scope_claims() {
+#[tokio::test]
+async fn sign_implicit_id_token_includes_scope_claims() {
     let service = build_test_service(
         Arc::new(FoundClientRepository),
         Arc::new(empty_cred_repo()),
@@ -1341,24 +1338,25 @@ fn sign_implicit_id_token_includes_scope_claims() {
     let scope = ScopeSet::parse("openid profile email").unwrap();
 
     let token = service
-        .sign_implicit_id_token(SignImplicitIdTokenInput {
+        .sign_id_token(crate::openid_connect::signing::IdTokenJwtInput {
             key_id: "kid",
             private_key_pem: str::from_utf8(&private_key).unwrap(),
             alg: "RS256".parse().unwrap(),
             issuer: &issuer,
             audience: "client-1",
-            user: &user,
             client: &client,
-            nonce: "nonce-1",
-            auth_time: Utc::now().timestamp(),
+            user: &user,
+            nonce: Some("nonce-1"),
+            auth_time: Some(Utc::now().timestamp()),
             acr: None,
             amr: &["pwd".to_owned()],
             access_token: None,
             code: None,
             protected_session_id: None,
-            scope: &scope,
+            standard_claims_scope: Some(&scope),
             claims_request: None,
         })
+        .await
         .unwrap();
     let verifier = RS256.verifier_from_pem(&public_key).unwrap();
     let (payload, _) = jwt::decode_with_verifier(&token, &verifier).unwrap();
@@ -1387,8 +1385,8 @@ fn sign_implicit_id_token_includes_scope_claims() {
     assert_eq!(payload.claim(JwtClaimNames::AMR).unwrap(), &json!(["pwd"]));
 }
 
-#[test]
-fn sign_implicit_id_token_includes_id_token_essential_claims() {
+#[tokio::test]
+async fn sign_implicit_id_token_includes_id_token_essential_claims() {
     let service = build_test_service(
         Arc::new(FoundClientRepository),
         Arc::new(empty_cred_repo()),
@@ -1407,24 +1405,25 @@ fn sign_implicit_id_token_includes_id_token_essential_claims() {
     .unwrap();
 
     let token = service
-        .sign_implicit_id_token(SignImplicitIdTokenInput {
+        .sign_id_token(crate::openid_connect::signing::IdTokenJwtInput {
             key_id: "kid",
             private_key_pem: str::from_utf8(&private_key).unwrap(),
             alg: "RS256".parse().unwrap(),
             issuer: &issuer,
             audience: "client-1",
-            user: &user,
             client: &implicit_client(),
-            nonce: "nonce-1",
-            auth_time: Utc::now().timestamp(),
+            user: &user,
+            nonce: Some("nonce-1"),
+            auth_time: Some(Utc::now().timestamp()),
             acr: None,
             amr: &["pwd".to_owned()],
             access_token: None,
             code: None,
             protected_session_id: Some("protected-session"),
-            scope: &scope,
+            standard_claims_scope: Some(&scope),
             claims_request: Some(&claims_request),
         })
+        .await
         .unwrap();
     let verifier = RS256.verifier_from_pem(&public_key).unwrap();
     let (payload, _) = jwt::decode_with_verifier(&token, &verifier).unwrap();
@@ -1440,8 +1439,8 @@ fn sign_implicit_id_token_includes_id_token_essential_claims() {
     assert_eq!(payload.claim("email"), None);
 }
 
-#[test]
-fn sign_implicit_id_token_omits_scope_claims_when_access_token_is_returned() {
+#[tokio::test]
+async fn sign_implicit_id_token_omits_scope_claims_when_access_token_is_returned() {
     let service = build_test_service(
         Arc::new(FoundClientRepository),
         Arc::new(empty_cred_repo()),
@@ -1453,25 +1452,27 @@ fn sign_implicit_id_token_omits_scope_claims_when_access_token_is_returned() {
     let issuer = Url::parse("https://identity.example.com").unwrap();
     let scope = ScopeSet::parse("openid profile email").unwrap();
 
+    let _ = &scope;
     let token = service
-        .sign_implicit_id_token(SignImplicitIdTokenInput {
+        .sign_id_token(crate::openid_connect::signing::IdTokenJwtInput {
             key_id: "kid",
             private_key_pem: str::from_utf8(&private_key).unwrap(),
             alg: "RS256".parse().unwrap(),
             issuer: &issuer,
             audience: "client-1",
-            user: &user,
             client: &implicit_client(),
-            nonce: "nonce-1",
-            auth_time: Utc::now().timestamp(),
+            user: &user,
+            nonce: Some("nonce-1"),
+            auth_time: Some(Utc::now().timestamp()),
             acr: None,
             amr: &["pwd".to_owned()],
             access_token: Some("access-token"),
             code: None,
             protected_session_id: None,
-            scope: &scope,
+            standard_claims_scope: None,
             claims_request: None,
         })
+        .await
         .unwrap();
     let verifier = RS256.verifier_from_pem(&public_key).unwrap();
     let (payload, _) = jwt::decode_with_verifier(&token, &verifier).unwrap();
@@ -1481,8 +1482,8 @@ fn sign_implicit_id_token_omits_scope_claims_when_access_token_is_returned() {
     assert!(payload.claim("at_hash").is_some());
 }
 
-#[test]
-fn sign_implicit_id_token_omits_scope_claims_when_code_is_returned() {
+#[tokio::test]
+async fn sign_implicit_id_token_omits_scope_claims_when_code_is_returned() {
     let service = build_test_service(
         Arc::new(FoundClientRepository),
         Arc::new(empty_cred_repo()),
@@ -1494,25 +1495,27 @@ fn sign_implicit_id_token_omits_scope_claims_when_code_is_returned() {
     let issuer = Url::parse("https://identity.example.com").unwrap();
     let scope = ScopeSet::parse("openid profile email").unwrap();
 
+    let _ = &scope;
     let token = service
-        .sign_implicit_id_token(SignImplicitIdTokenInput {
+        .sign_id_token(crate::openid_connect::signing::IdTokenJwtInput {
             key_id: "kid",
             private_key_pem: str::from_utf8(&private_key).unwrap(),
             alg: "RS256".parse().unwrap(),
             issuer: &issuer,
             audience: "client-1",
-            user: &user,
             client: &implicit_client(),
-            nonce: "nonce-1",
-            auth_time: Utc::now().timestamp(),
+            user: &user,
+            nonce: Some("nonce-1"),
+            auth_time: Some(Utc::now().timestamp()),
             acr: None,
             amr: &["pwd".to_owned()],
             access_token: None,
             code: Some("authorization-code"),
             protected_session_id: None,
-            scope: &scope,
+            standard_claims_scope: None,
             claims_request: None,
         })
+        .await
         .unwrap();
     let verifier = RS256.verifier_from_pem(&public_key).unwrap();
     let (payload, _) = jwt::decode_with_verifier(&token, &verifier).unwrap();

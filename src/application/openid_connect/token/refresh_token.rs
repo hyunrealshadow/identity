@@ -7,13 +7,16 @@ use identity_domain::{
 
 use super::{
     exchange::{issuance_result, resolve_client_id},
-    signing::{SignAccessTokenInput, SignIdTokenInput, validate_id_token_auth_time},
+    signing::{id_token_standard_claims_scope, validate_id_token_auth_time},
 };
 use crate::{
     domain::auth::SessionStatus,
     error::codes::token,
     observability::{BusinessEvent, EventValue},
-    openid_connect::rbac as shared,
+    openid_connect::{
+        rbac as shared,
+        signing::{AccessTokenJwtInput, IdTokenJwtInput},
+    },
 };
 
 use super::*;
@@ -373,19 +376,18 @@ impl TokenService {
             "access_token_oid",
             EventValue::Text(access_token_record.oid.to_string()),
         ));
+        let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
         let access_token = self
-            .sign_access_token(SignAccessTokenInput {
+            .sign_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,
-                token_id: &identity_domain::openid_connect::identifier::access_token_id(
-                    access_token_record.oid,
-                ),
+                token_oid: access_token_record.oid,
                 key_id: &signing_key_id,
                 private_key_pem: &signing_key_pem,
                 alg: signing_alg,
                 issuer: &issuer,
                 audience: access_token_audience,
                 client_id: &client_id,
-                subject: &identity_domain::openid_connect::identifier::user_subject(user_oid),
+                subject: &subject,
                 principal: AccessTokenPrincipal::User,
                 client: &authenticated_client,
                 user: Some(&user),
@@ -400,8 +402,10 @@ impl TokenService {
         // original authorization decides, exactly like the first exchange.
         let id_token = if issue_id_token {
             let (id_key_id, id_key_pem, id_token_alg) = &configured_signing_key;
+            let standard_claims_scope =
+                id_token_standard_claims_scope(&authenticated_client, &grant_scope)?;
             let signed = self
-                .sign_id_token(SignIdTokenInput {
+                .sign_id_token(IdTokenJwtInput {
                     key_id: id_key_id,
                     private_key_pem: id_key_pem,
                     alg: *id_token_alg,
@@ -409,13 +413,15 @@ impl TokenService {
                     audience: &client_id,
                     client: &authenticated_client,
                     user: &user,
-                    scope: &grant_scope,
                     nonce: None,
                     auth_time: refresh_data.auth_time,
                     acr: session_acr,
                     amr: &session_amr,
                     access_token: Some(&access_token),
+                    code: None,
                     protected_session_id: protected_session_id.as_deref(),
+                    standard_claims_scope: standard_claims_scope.as_ref(),
+                    claims_request: None,
                 })
                 .await?;
 
