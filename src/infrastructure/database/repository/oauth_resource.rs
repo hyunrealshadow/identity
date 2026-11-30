@@ -10,11 +10,17 @@ use identity_domain::{
     },
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
+    EntityTrait, JoinType, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    sea_query::ExprTrait,
 };
 use uuid::Uuid;
 
-use crate::database::client_authorization_boundary;
+use crate::database::{
+    client_authorization_boundary,
+    entity::{client, client_authorization, client_scope, resource, scope},
+    query::{json_path_text, json_text, jsonb_exists},
+};
 
 /// Permanently withdraw every authorization artifact whose target is exactly
 /// this resource.
@@ -41,29 +47,32 @@ pub(crate) async fn withdraw_resource_authorization_artifacts(
     txn: &DatabaseTransaction,
     resource_oid: Uuid,
 ) -> Result<(), DbErr> {
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        r#"
-WITH target AS (
-    SELECT oid, uri FROM resource WHERE oid = $1
-)
-UPDATE client_authorization artifact
-SET revoked_at = COALESCE(artifact.revoked_at, now()),
-    updated_at = now(),
-    data = jsonb_set(artifact.data, '{_authority_withdrawn}', 'true'::jsonb, true)
-FROM target
-WHERE artifact.data->'management'->>'resource_oid' = target.oid::text
-   OR artifact.data->'management'->>'resource_uri' = target.uri
-   OR artifact.data->>'resource_oid' = target.oid::text
-   OR artifact.data->>'resource_uri' = target.uri
-   OR jsonb_exists(artifact.data->'resources', target.uri)
-   OR jsonb_exists(artifact.data->'request'->'resources', target.uri)
-   OR jsonb_exists(artifact.data->'parameters'->'resources', target.uri)
-"#,
-        [resource_oid.into()],
-    ))
-    .await?;
-    Ok(())
+    let Some(uri) = resource::Entity::find_by_id(resource_oid)
+        .select_only()
+        .column(resource::Column::Uri)
+        .into_tuple::<String>()
+        .one(txn)
+        .await?
+    else {
+        return Ok(());
+    };
+    let data = (
+        client_authorization::Entity,
+        client_authorization::Column::Data,
+    );
+    let oid = resource_oid.to_string();
+    client_authorization_boundary::withdraw_artifacts(
+        txn,
+        Condition::any()
+            .add(json_path_text(data, &["management"], "resource_oid").eq(oid.clone()))
+            .add(json_path_text(data, &["management"], "resource_uri").eq(uri.clone()))
+            .add(json_text(data, "resource_oid").eq(oid))
+            .add(json_text(data, "resource_uri").eq(uri.clone()))
+            .add(jsonb_exists(data, &["resources"], uri.clone()))
+            .add(jsonb_exists(data, &["request", "resources"], uri.clone()))
+            .add(jsonb_exists(data, &["parameters", "resources"], uri)),
+    )
+    .await
 }
 
 pub struct OAuthResourceRepositoryImpl {
@@ -80,19 +89,16 @@ fn storage_error(error: DbErr) -> OAuthResourceRepositoryError {
     OAuthResourceRepositoryError(error.to_string())
 }
 
-async fn resource_oid<C: ConnectionTrait>(
+async fn resource_exists<C: ConnectionTrait>(
     db: &C,
     uri: &str,
-) -> Result<Option<Uuid>, OAuthResourceRepositoryError> {
-    db.query_one_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT oid FROM resource WHERE uri = $1",
-        [uri.into()],
-    ))
-    .await
-    .map_err(storage_error)?
-    .map(|row| row.try_get::<Uuid>("", "oid").map_err(storage_error))
-    .transpose()
+) -> Result<bool, OAuthResourceRepositoryError> {
+    resource::Entity::find()
+        .filter(resource::Column::Uri.eq(uri))
+        .count(db)
+        .await
+        .map(|count| count > 0)
+        .map_err(storage_error)
 }
 
 #[async_trait]
@@ -102,40 +108,28 @@ impl OAuthResourceRepository for OAuthResourceRepositoryImpl {
         &self,
         uri: &str,
     ) -> Result<Option<OAuthResource>, OAuthResourceRepositoryError> {
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT oid, uri, enabled FROM resource WHERE uri = $1",
-                [uri.into()],
-            ))
+        let Some(resource) = resource::Entity::find()
+            .filter(resource::Column::Uri.eq(uri))
+            .one(self.db.as_ref())
             .await
-            .map_err(storage_error)?;
-        let Some(row) = row else {
+            .map_err(storage_error)?
+        else {
             return Ok(None);
         };
-        let resource_oid = row.try_get::<Uuid>("", "oid").map_err(storage_error)?;
-        let enabled = row.try_get::<bool>("", "enabled").map_err(storage_error)?;
-        let scope_rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT code FROM \"scope\" \
-                 WHERE resource_id = (SELECT oid FROM resource WHERE oid = $1) \
-                   AND enabled = true \
-                 ORDER BY code",
-                [resource_oid.into()],
-            ))
+        let scopes = scope::Entity::find()
+            .select_only()
+            .column(scope::Column::Code)
+            .filter(scope::Column::ResourceId.eq(resource.oid))
+            .filter(scope::Column::Enabled.eq(true))
+            .order_by_asc(scope::Column::Code)
+            .into_tuple::<String>()
+            .all(self.db.as_ref())
             .await
             .map_err(storage_error)?;
-        let scopes = scope_rows
-            .into_iter()
-            .map(|row| row.try_get::<String>("", "code").map_err(storage_error))
-            .collect::<Result<Vec<_>, _>>()?;
         Ok(Some(OAuthResource {
-            uri: uri.to_owned(),
+            uri: resource.uri,
             scopes,
-            enabled,
+            enabled: resource.enabled,
         }))
     }
 
@@ -152,10 +146,7 @@ impl OAuthResourceRepository for OAuthResourceRepositoryImpl {
         else {
             return Err(OAuthResourceRepositoryError("client not found".to_owned()));
         };
-        if resource_oid(self.db.as_ref(), resource_uri)
-            .await?
-            .is_none()
-        {
+        if !resource_exists(self.db.as_ref(), resource_uri).await? {
             return Err(OAuthResourceRepositoryError(
                 "resource not found".to_owned(),
             ));
@@ -176,23 +167,20 @@ impl OAuthResourceRepository for OAuthResourceRepositoryImpl {
         &self,
         client: ClientOid,
     ) -> Result<Option<Vec<String>>, OAuthResourceRepositoryError> {
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT s.code FROM client_scope cs \
-             JOIN client c ON c.id = cs.client_id \
-             JOIN scope s ON s.id = cs.scope_id \
-             WHERE c.oid = $1 AND s.resource_id IS NULL AND s.enabled = true \
-             ORDER BY s.code",
-                [client.into()],
-            ))
+        scope::Entity::find()
+            .select_only()
+            .column(scope::Column::Code)
+            .inner_join(client_scope::Entity)
+            .join(JoinType::InnerJoin, client_scope::Relation::Client.def())
+            .filter(client::Column::Oid.eq(client))
+            .filter(scope::Column::ResourceId.is_null())
+            .filter(scope::Column::Enabled.eq(true))
+            .order_by_asc(scope::Column::Code)
+            .into_tuple::<String>()
+            .all(self.db.as_ref())
             .await
-            .map_err(storage_error)?;
-        rows.into_iter()
-            .map(|row| row.try_get::<String>("", "code").map_err(storage_error))
-            .collect::<Result<Vec<_>, _>>()
             .map(Some)
+            .map_err(storage_error)
     }
 
     async fn client_authority_fingerprint(

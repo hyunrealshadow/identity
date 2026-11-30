@@ -18,6 +18,7 @@ mod periodic;
 mod queue_cleanup;
 mod queue_schema;
 mod rotation;
+pub(crate) mod tables;
 
 /// Maintenance runs, whose finished queue entries are kept for a day.
 const MAINTENANCE: [periodic::PeriodicJob; 2] =

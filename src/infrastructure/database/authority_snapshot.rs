@@ -23,6 +23,10 @@
 //! The fingerprint is opaque: it is carried in JSON `_issuance_authority_fingerprint`
 //! markers and compared for equality. It is never exposed through errors or logs
 //! and never persisted as a version column.
+//!
+//! Static SQL: the dependencies must come from one statement snapshot, and the
+//! `jsonb_build_array` payloads are the encoding issued artifacts were compared
+//! against, so rebuilding them differently would withdraw live credentials.
 
 use identity_domain::{
     authorization::AuthorizationVersion, rbac::deterministic_oid, user::UserOid,

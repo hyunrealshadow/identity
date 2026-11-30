@@ -12,13 +12,18 @@ use identity_domain::{
     email::EmailDeliveryReport,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
+    Set,
+    sea_query::{Expr, ExprTrait, Func},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
-use crate::database::entity::authentication_challenge::{
-    self, Column as ChallengeColumn, Entity as ChallengeEntity,
+use crate::database::{
+    entity::authentication_challenge::{
+        self, Column as ChallengeColumn, Entity as ChallengeEntity,
+    },
+    query::{json_path_text, jsonb_set},
 };
 
 /// One stored account challenge with its decoded purpose state.
@@ -172,21 +177,31 @@ pub(super) async fn void(
     purpose: ChallengePurpose,
     now: DateTime<Utc>,
 ) -> Result<bool, DbErr> {
-    let result = connection
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Postgres,
-            "UPDATE authentication_challenge \
-             SET token_digest = NULL, expires_at = LEAST(expires_at, $3) \
-             WHERE login_id IS NULL AND session_id IS NULL AND user_id = $1 AND purpose = $2 \
-               AND (token_digest IS NOT NULL OR expires_at > $3)",
-            [
-                user_id.into(),
-                purpose.as_str().into(),
-                now.fixed_offset().into(),
-            ],
-        ))
+    let result = ChallengeEntity::update_many()
+        .col_expr(
+            ChallengeColumn::TokenDigest,
+            Expr::value(Option::<String>::None),
+        )
+        .col_expr(
+            ChallengeColumn::ExpiresAt,
+            Func::least([
+                Expr::col((ChallengeEntity, ChallengeColumn::ExpiresAt)),
+                Expr::value(now.fixed_offset()),
+            ])
+            .into(),
+        )
+        .filter(ChallengeColumn::LoginId.is_null())
+        .filter(ChallengeColumn::SessionId.is_null())
+        .filter(ChallengeColumn::UserId.eq(user_id))
+        .filter(ChallengeColumn::Purpose.eq(purpose.as_str()))
+        .filter(
+            Condition::any()
+                .add(ChallengeColumn::TokenDigest.is_not_null())
+                .add(ChallengeColumn::ExpiresAt.gt(now.fixed_offset())),
+        )
+        .exec(connection)
         .await?;
-    Ok(result.rows_affected() > 0)
+    Ok(result.rows_affected > 0)
 }
 
 /// Record the delivery outcome of the email that carries the link of the
@@ -198,14 +213,23 @@ pub async fn record_delivery(
     report: &EmailDeliveryReport,
 ) -> Result<(), DbErr> {
     let report = serde_json::to_value(report).map_err(|error| DbErr::Custom(error.to_string()))?;
-    connection
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Postgres,
-            "UPDATE authentication_challenge SET state = jsonb_set(state, '{delivery}', $2) \
-             WHERE oid = $1 AND login_id IS NULL AND session_id IS NULL \
-               AND COALESCE(state->'delivery'->>'status', 'queued') <> 'delivered'",
-            [oid.into(), report.into()],
-        ))
+    let state = (ChallengeEntity, ChallengeColumn::State);
+    ChallengeEntity::update_many()
+        .col_expr(
+            ChallengeColumn::State,
+            jsonb_set(state, "delivery", Expr::value(report)),
+        )
+        .filter(ChallengeColumn::Oid.eq(oid))
+        .filter(ChallengeColumn::LoginId.is_null())
+        .filter(ChallengeColumn::SessionId.is_null())
+        .filter(
+            Expr::expr(Func::coalesce([
+                json_path_text(state, &["delivery"], "status"),
+                Expr::value("queued"),
+            ]))
+            .ne("delivered"),
+        )
+        .exec(connection)
         .await?;
     Ok(())
 }

@@ -1,9 +1,16 @@
 //! Account security transition: all mutations commit or roll back together.
 use super::*;
 use identity_application::{setting::SessionSettings, user::repository::PasswordReplacementKind};
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{DbErr, sea_query::Query};
 use user::Column as UserColumn;
 use uuid::Uuid as UuidUuid;
+
+use crate::database::entity::{
+    authentication_challenge::{Column as ChallengeColumn, Entity as ChallengeEntity},
+    client_authorization::{self, Column as AuthorizationColumn, Entity as AuthorizationEntity},
+    login::{Column as LoginColumn, Entity as LoginEntity},
+    session::{Column as SessionColumn, Entity as SessionEntity},
+};
 
 use super::super::{
     authorization_lifecycle::withdraw_user_authority_for_login_in_txn, session,
@@ -54,16 +61,48 @@ impl UserCredentialRepositoryImpl {
         // temporary passwords are not recorded so they never displace a user
         // password from history.
         if replacement.keep_history > 0 {
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO user_credential (oid, user_id, type, data, expires_at, created_at, updated_at) \
-                 SELECT gen_random_uuid(), user_id, type, data, now(), created_at, updated_at \
-                 FROM user_credential WHERE oid = $1 AND user_id = $2 AND type = 'password' \
-                 AND COALESCE(data->>'temporary', 'false') <> 'true'",
-                [Uuid::from(credential).into(), owner.id.into()],
-            ))
-            .await
-            .map_err(fail)?;
+            let mut record = Query::insert()
+                .into_table(UserCredentialEntity)
+                .columns([
+                    UserCredentialColumn::Oid,
+                    UserCredentialColumn::ExpiresAt,
+                    UserCredentialColumn::UserId,
+                    UserCredentialColumn::Type,
+                    UserCredentialColumn::Data,
+                    UserCredentialColumn::CreatedAt,
+                    UserCredentialColumn::UpdatedAt,
+                ])
+                .to_owned();
+            record
+                .select_from(
+                    UserCredentialEntity::find()
+                        .select_only()
+                        .expr(Expr::value(UuidUuid::new_v4()))
+                        .expr(Expr::current_timestamp())
+                        .columns([
+                            UserCredentialColumn::UserId,
+                            UserCredentialColumn::Type,
+                            UserCredentialColumn::Data,
+                            UserCredentialColumn::CreatedAt,
+                            UserCredentialColumn::UpdatedAt,
+                        ])
+                        .filter(UserCredentialColumn::Oid.eq(Uuid::from(credential)))
+                        .filter(UserCredentialColumn::UserId.eq(owner.id))
+                        .filter(UserCredentialColumn::Type.eq("password"))
+                        .filter(
+                            Expr::expr(Func::coalesce([
+                                json_text(
+                                    (user_credential::Entity, UserCredentialColumn::Data),
+                                    "temporary",
+                                ),
+                                Expr::value("false"),
+                            ]))
+                            .ne("true"),
+                        )
+                        .into_query(),
+                )
+                .map_err(|error| fail(DbErr::Custom(error.to_string())))?;
+            txn.execute(&record).await.map_err(fail)?;
         }
         prune_password_history(&txn, owner.id, replacement.keep_history)
             .await
@@ -75,54 +114,105 @@ impl UserCredentialRepositoryImpl {
         let new_data = to_value(password).map_err(UserCredentialRepositoryError::Serialization)?;
         let expected_data =
             to_value(expected).map_err(UserCredentialRepositoryError::Serialization)?;
-        let changed = txn
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE user_credential SET oid = $1, data = $2::jsonb, updated_at = now() \
-                 WHERE oid = $3 AND user_id = $4 AND type = 'password' \
-                 AND (data - 'temporary') = $5::jsonb \
-                 AND (expires_at IS NULL OR expires_at > now())",
-                [
-                    replacement_oid.into(),
-                    new_data.into(),
-                    Uuid::from(credential).into(),
-                    owner.id.into(),
-                    expected_data.into(),
-                ],
-            ))
+        let changed = UserCredentialEntity::update_many()
+            .col_expr(UserCredentialColumn::Oid, Expr::value(replacement_oid))
+            .col_expr(UserCredentialColumn::Data, Expr::value(new_data))
+            .col_expr(UserCredentialColumn::UpdatedAt, Expr::current_timestamp())
+            .filter(UserCredentialColumn::Oid.eq(Uuid::from(credential)))
+            .filter(UserCredentialColumn::UserId.eq(owner.id))
+            .filter(current_password(expected_data))
+            .exec(&txn)
             .await
             .map_err(fail)?;
-        if changed.rows_affected() != 1 {
+        if changed.rows_affected != 1 {
             return Err(UserCredentialRepositoryError::CredentialNotFound);
         }
         let keep_oid = keep.map(|s| s.0);
-        let result = txn.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-            "UPDATE session SET status = 'revoked', revoked_at = now(), updated_at = now() WHERE user_id = $1 AND ($2::uuid IS NULL OR oid <> $2) AND status = 'active' AND revoked_at IS NULL",
-            [owner.id.into(), keep_oid.into()])).await.map_err(fail)?;
+        let mut revoked_sessions = Condition::all().add(SessionColumn::UserId.eq(owner.id));
+        if let Some(keep) = keep_oid {
+            revoked_sessions = revoked_sessions.add(SessionColumn::Oid.ne(keep));
+        }
+        let result = SessionEntity::update_many()
+            .col_expr(SessionColumn::Status, Expr::value("revoked"))
+            .col_expr(SessionColumn::RevokedAt, Expr::current_timestamp())
+            .col_expr(SessionColumn::UpdatedAt, Expr::current_timestamp())
+            .filter(revoked_sessions.clone())
+            .filter(SessionColumn::Status.eq("active"))
+            .filter(SessionColumn::RevokedAt.is_null())
+            .exec(&txn)
+            .await
+            .map_err(fail)?;
         // Invalidating pending flows also closes an already-verified password/MFA race.
         // A reset or a required change keeps the login it came from, so the
         // account can finish signing in with the new password.
-        txn.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-            "UPDATE login SET status = 'failed', updated_at = now() WHERE user_id = $1 AND status IN ('created', 'identifier_verified', 'mfa_required', 'mfa_enrollment_required', 'password_change_required') AND NOT ($2::uuid IS NOT NULL AND oid = $2 AND status = $3)", [owner.id.into(), kept_login.into(), kept_status.into()])).await.map_err(fail)?;
+        let mut pending_logins = LoginEntity::update_many()
+            .col_expr(LoginColumn::Status, Expr::value("failed"))
+            .col_expr(LoginColumn::UpdatedAt, Expr::current_timestamp())
+            .filter(LoginColumn::UserId.eq(owner.id))
+            .filter(LoginColumn::Status.is_in([
+                "created",
+                "identifier_verified",
+                "mfa_required",
+                "mfa_enrollment_required",
+                "password_change_required",
+            ]));
+        if let Some(login) = kept_login {
+            pending_logins = pending_logins.filter(
+                Condition::any()
+                    .add(LoginColumn::Oid.ne(login))
+                    .add(LoginColumn::Status.ne(kept_status)),
+            );
+        }
+        pending_logins.exec(&txn).await.map_err(fail)?;
         if let Some(login) = kept_login {
             let login_expiry_secs = read_section::<SessionSettings, _>(&txn)
                 .await
                 .unwrap_or_default()
                 .login_lifetime()
                 .as_secs_f64();
-            txn.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-                "UPDATE login SET failed_attempts = 0, failure_reason = NULL, expires_at = GREATEST(expires_at, now() + make_interval(secs => $3)), updated_at = now() WHERE user_id = $1 AND oid = $2 AND status = $4",
-                [owner.id.into(), login.into(), login_expiry_secs.into(), kept_status.into()])).await.map_err(fail)?;
+            let lifetime = Func::cust("make_interval").args([
+                Expr::value(0i32),
+                Expr::value(0i32),
+                Expr::value(0i32),
+                Expr::value(0i32),
+                Expr::value(0i32),
+                Expr::value(0i32),
+                Expr::value(login_expiry_secs),
+            ]);
+            LoginEntity::update_many()
+                .col_expr(LoginColumn::FailedAttempts, Expr::value(0i32))
+                .col_expr(
+                    LoginColumn::FailureReason,
+                    Expr::value(Option::<String>::None),
+                )
+                .col_expr(
+                    LoginColumn::ExpiresAt,
+                    Func::greatest([
+                        Expr::col((LoginEntity, LoginColumn::ExpiresAt)),
+                        Expr::current_timestamp().add(lifetime),
+                    ])
+                    .into(),
+                )
+                .col_expr(LoginColumn::UpdatedAt, Expr::current_timestamp())
+                .filter(LoginColumn::UserId.eq(owner.id))
+                .filter(LoginColumn::Oid.eq(login))
+                .filter(LoginColumn::Status.eq(kept_status))
+                .exec(&txn)
+                .await
+                .map_err(fail)?;
         }
         // A new password fulfils a required password change.
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE \"user\" SET required_actions = required_actions - 'change_password' \
-             WHERE id = $1 AND required_actions @> '[\"change_password\"]'",
-            [owner.id.into()],
-        ))
-        .await
-        .map_err(fail)?;
+        let required_actions = (user::Entity, UserColumn::RequiredActions);
+        UserEntity::update_many()
+            .col_expr(
+                UserColumn::RequiredActions,
+                Expr::col(required_actions).sub("change_password"),
+            )
+            .filter(UserColumn::Id.eq(owner.id))
+            .filter(jsonb_exists(required_actions, &[], "change_password"))
+            .exec(&txn)
+            .await
+            .map_err(fail)?;
         if matches!(replacement.kind, PasswordReplacementKind::Reset { .. }) {
             // Proving the email address ends a lockout caused by wrong passwords.
             UserEntity::update_many()
@@ -142,23 +232,61 @@ impl UserCredentialRepositoryImpl {
                 .await
                 .map_err(fail)?;
         }
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            // Challenges of the account's logins and sessions; an email
-            // verification or invitation followed without either stays.
-            "DELETE FROM authentication_challenge WHERE user_id = $1 \
-         AND (login_id IS NOT NULL OR session_id IS NOT NULL)",
-            [owner.id.into()],
-        ))
-        .await
-        .map_err(fail)?;
+        // Challenges of the account's logins and sessions; an email
+        // verification or invitation followed without either stays.
+        ChallengeEntity::delete_many()
+            .filter(ChallengeColumn::UserId.eq(owner.id))
+            .filter(
+                Condition::any()
+                    .add(ChallengeColumn::LoginId.is_not_null())
+                    .add(ChallengeColumn::SessionId.is_not_null()),
+            )
+            .exec(&txn)
+            .await
+            .map_err(fail)?;
         // Device grants are withdrawn first: redemption locks this relation before
         // inserting tokens. Tokens already redeemed are covered by the next update.
-        txn.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-            "UPDATE client_authorization SET revoked_at = now(), updated_at = now() WHERE type = 'device_authorization' AND revoked_at IS NULL AND data->>'user_oid' = $1", [Uuid::from(user).to_string().into()])).await.map_err(fail)?;
-        txn.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-            "UPDATE client_authorization SET revoked_at = now(), updated_at = now() WHERE revoked_at IS NULL AND type IN ('authorization_code','access_token','refresh_token') AND (data->>'session_oid' IN (SELECT oid::text FROM session WHERE user_id = $1 AND ($2::uuid IS NULL OR oid <> $2)) OR data->>'device_authorization_oid' IN (SELECT oid::text FROM client_authorization WHERE type = 'device_authorization' AND data->>'user_oid' = $3))",
-            [owner.id.into(), keep_oid.into(), Uuid::from(user).to_string().into()])).await.map_err(fail)?;
+        let data = (client_authorization::Entity, AuthorizationColumn::Data);
+        let device_grants = Condition::all()
+            .add(AuthorizationColumn::Type.eq("device_authorization"))
+            .add(json_text(data, "user_oid").eq(Uuid::from(user).to_string()));
+        let revoke = || {
+            AuthorizationEntity::update_many()
+                .col_expr(AuthorizationColumn::RevokedAt, Expr::current_timestamp())
+                .col_expr(AuthorizationColumn::UpdatedAt, Expr::current_timestamp())
+                .filter(AuthorizationColumn::RevokedAt.is_null())
+        };
+        revoke()
+            .filter(device_grants.clone())
+            .exec(&txn)
+            .await
+            .map_err(fail)?;
+        let revoked_session_oids = SessionEntity::find()
+            .select_only()
+            .expr(Expr::col((SessionEntity, SessionColumn::Oid)).cast_as("text"))
+            .filter(revoked_sessions)
+            .into_query();
+        let device_grant_oids = AuthorizationEntity::find()
+            .select_only()
+            .expr(Expr::col((AuthorizationEntity, AuthorizationColumn::Oid)).cast_as("text"))
+            .filter(device_grants)
+            .into_query();
+        revoke()
+            .filter(AuthorizationColumn::Type.is_in([
+                "authorization_code",
+                "access_token",
+                "refresh_token",
+            ]))
+            .filter(
+                Condition::any()
+                    .add(json_text(data, "session_oid").in_subquery(revoked_session_oids))
+                    .add(
+                        json_text(data, "device_authorization_oid").in_subquery(device_grant_oids),
+                    ),
+            )
+            .exec(&txn)
+            .await
+            .map_err(fail)?;
         // A password change is a permanent authority boundary even when a
         // caller intentionally keeps one session: rotate the CAS token and mark
         // every subject artifact (including already consumed single-use
@@ -189,7 +317,7 @@ impl UserCredentialRepositoryImpl {
         .await
         .map_err(fail)?;
         txn.commit().await.map_err(fail)?;
-        Ok(u32::try_from(result.rows_affected()).unwrap_or(u32::MAX))
+        Ok(u32::try_from(result.rows_affected).unwrap_or(u32::MAX))
     }
 }
 
@@ -199,14 +327,18 @@ pub(crate) async fn prune_password_history<C: ConnectionTrait>(
     user_id: i64,
     keep: u32,
 ) -> Result<(), sea_orm::DbErr> {
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "DELETE FROM user_credential WHERE id IN ( \
-             SELECT id FROM user_credential \
-             WHERE user_id = $1 AND type = 'password' AND expires_at IS NOT NULL AND expires_at <= now() \
-             ORDER BY expires_at DESC, id DESC OFFSET $2)",
-        [user_id.into(), i64::from(keep).into()],
-    ))
-    .await
-    .map(|_| ())
+    let outdated = UserCredentialEntity::find()
+        .select_only()
+        .column(UserCredentialColumn::Id)
+        .filter(UserCredentialColumn::UserId.eq(user_id))
+        .filter(replaced_passwords())
+        .order_by_desc(UserCredentialColumn::ExpiresAt)
+        .order_by_desc(UserCredentialColumn::Id)
+        .offset(u64::from(keep))
+        .into_query();
+    UserCredentialEntity::delete_many()
+        .filter(UserCredentialColumn::Id.in_subquery(outdated))
+        .exec(txn)
+        .await
+        .map(|_| ())
 }

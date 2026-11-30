@@ -6,6 +6,7 @@
 //! permission catalog, no client-management grant and no client-management
 //! policy switch.
 
+use super::authorization_graph::{enabled_user_id, held_resource_scopes};
 use super::client_authority::load_client_scope_authority;
 use super::sql_support::begin_snapshot;
 
@@ -25,16 +26,16 @@ use identity_domain::{
         snapshot::ManagementAuthorizationSnapshot,
     },
     client::model::ClientOid,
+    openid_connect::API_RESOURCE,
     user::UserOid,
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
+    ColumnTrait, DatabaseConnection, DatabaseTransaction, DbErr, QueryFilter, QuerySelect,
     TransactionTrait,
 };
-use serde_json::Value as SerdeJsonValue;
 use uuid::Uuid;
 
-use crate::database::authority_snapshot::user_authority_fingerprint;
+use crate::database::{authority_snapshot::user_authority_fingerprint, entity::scope};
 
 pub struct AuthorizationRepositoryImpl {
     db: DatabaseConnection,
@@ -72,115 +73,24 @@ pub(crate) async fn load_user_permission_authority(
     // The permission set and the derived authority fingerprint must come from
     // one transaction snapshot. Callers open repeatable read when they only
     // read; mutating callers already own a transaction.
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-WITH effective AS (
-    SELECT urb.user_id AS user_id,
-           scope.oid AS permission_oid,
-           scope.code AS permission_code,
-           scope.code AS scope_code,
-           resource.uri AS resource_uri,
-           scope.enabled AS permission_enabled,
-           scope.built_in AS permission_built_in
-    FROM user_role urb
-    JOIN "role" rl ON rl.id = urb.role_id
-    JOIN role_permission rpr ON rpr.role_id = rl.id
-    JOIN scope ON scope.id = rpr.scope_id
-    JOIN resource ON resource.oid = scope.resource_id AND resource.enabled = true
-    WHERE urb.enabled = true AND urb.revoked_at IS NULL
-      AND rl.enabled = true
-    UNION
-    SELECT gm.user_id,
-           scope.oid,
-           scope.code,
-           scope.code,
-           resource.uri,
-           scope.enabled,
-           scope.built_in
-    FROM group_membership gm
-    JOIN user_group ug ON ug.id = gm.group_id
-    JOIN group_role grb ON grb.group_id = ug.id
-    JOIN "role" rl ON rl.id = grb.role_id
-    JOIN role_permission rpr ON rpr.role_id = rl.id
-    JOIN scope ON scope.id = rpr.scope_id
-    JOIN resource ON resource.oid = scope.resource_id AND resource.enabled = true
-    WHERE gm.enabled = true AND gm.revoked_at IS NULL
-      AND ug.enabled = true AND ug.deleted_at IS NULL
-      AND grb.enabled = true AND grb.revoked_at IS NULL
-      AND rl.enabled = true
-)
-SELECT COALESCE(
-           jsonb_agg(jsonb_build_object(
-               'permission_oid', e.permission_oid,
-               'permission_code', e.permission_code,
-               'scope_code', e.scope_code,
-               'permission_enabled', e.permission_enabled,
-               'permission_built_in', e.permission_built_in
-           )) FILTER (
-               WHERE e.permission_oid IS NOT NULL
-                 AND e.resource_uri = 'urn:identity:graphql'
-           ),
-           '[]'::jsonb
-       ) AS permissions
-FROM "user" u
-LEFT JOIN effective e ON e.user_id = u.id
-WHERE u.oid = $1 AND u.enabled = true
-GROUP BY u.id
-"#,
-            [user_oid.0.into()],
-        ))
-        .await?;
-    let Some(row) = row else {
+    let Some(user_id) = enabled_user_id(txn, user_oid).await? else {
         return Ok(None);
     };
-    let permission_rows = row
-        .try_get::<serde_json::Value>("", "permissions")?
-        .as_array()
-        .cloned()
-        .ok_or_else(|| DbErr::Custom("permission authority payload is invalid".to_owned()))?;
-
-    let mut permissions = BTreeSet::new();
-    for permission in permission_rows {
-        if !permission
-            .get("permission_enabled")
-            .and_then(SerdeJsonValue::as_bool)
-            .unwrap_or(false)
-            || !permission
-                .get("permission_built_in")
-                .and_then(SerdeJsonValue::as_bool)
-                .unwrap_or(false)
-        {
-            continue;
-        }
-        let Some(scope_code) = permission
-            .get("scope_code")
-            .and_then(SerdeJsonValue::as_str)
-        else {
-            continue;
-        };
-        let Some(scope) = ManagementScope::from_name(scope_code) else {
-            continue;
-        };
-        let Some(permission_oid) = permission
-            .get("permission_oid")
-            .and_then(SerdeJsonValue::as_str)
-            .and_then(|value| Uuid::parse_str(value).ok())
-        else {
-            continue;
-        };
-        let Some(permission_code) = permission
-            .get("permission_code")
-            .and_then(SerdeJsonValue::as_str)
-        else {
-            continue;
-        };
-        if !is_trusted_management_permission(scope, permission_oid, permission_code) {
-            continue;
-        }
-        permissions.insert(scope);
-    }
+    let held = held_resource_scopes(user_id, API_RESOURCE)
+        .filter(scope::Column::Enabled.eq(true))
+        .filter(scope::Column::BuiltIn.eq(true))
+        .select_only()
+        .columns([scope::Column::Oid, scope::Column::Code])
+        .into_tuple::<(Uuid, String)>()
+        .all(txn)
+        .await?;
+    let permissions = held
+        .into_iter()
+        .filter_map(|(oid, code)| {
+            ManagementScope::from_name(&code)
+                .filter(|scope| is_trusted_management_permission(*scope, oid, &code))
+        })
+        .collect::<BTreeSet<_>>();
 
     // The authority identity is the derived semantic fingerprint, never the
     // user record's optimistic-lock version.

@@ -879,12 +879,19 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
     };
     let metadata = test_metadata(client_model.id, now);
     let session = test_session(session_oid, user_model.id, now);
-    // `load_user_permission_authority` returns only the permissions aggregate;
-    // the authority identity is the derived semantic fingerprint read by a
-    // separate dependency query, never the user record's optimistic-lock
-    // version.
-    let user_permission_authority_row =
-        || BTreeMap::from([("permissions".to_owned(), SeaOrmValue::from(json!([])))]);
+    // `load_user_permission_authority` reads the enabled user's id, then its
+    // held management scopes (none here); the authority identity is the derived
+    // semantic fingerprint read by a separate dependency query, never the user
+    // record's optimistic-lock version.
+    let user_permission_authority_rows = || {
+        [
+            vec![BTreeMap::from([(
+                "id".to_owned(),
+                SeaOrmValue::from(user_model.id),
+            )])],
+            Vec::new(),
+        ]
+    };
     // `user_authority_fingerprint` reads `{kind, payload}` dependency rows from
     // the same transaction. An ordinary user always has its subject row.
     let user_authority_fingerprint_rows = || {
@@ -905,15 +912,9 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         created_at: now.into(),
         updated_at: None,
     };
-    let rbac_resource_state_row = || {
-        BTreeMap::from([
-            ("resource_oid".to_owned(), SeaOrmValue::from(Uuid::new_v4())),
-            (
-                "resource_uri".to_owned(),
-                SeaOrmValue::from(options.audience.to_owned()),
-            ),
-            ("resource_enabled".to_owned(), SeaOrmValue::from(true)),
-        ])
+    let rbac_resource_state_row = || ResourceModel {
+        uri: options.audience.to_owned(),
+        ..resource_row()
     };
     // Startup reads settings, CORS origins and the symmetric/asymmetric key
     // ring. This fixture intentionally keeps signing keys out of the initial
@@ -965,19 +966,19 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         FixtureTail::NodeRead => db
             // The actor and the foreign target each open a repeatable-read
             // authority transaction, which executes the isolation statement
-            // before reading the permission aggregate and dependencies.
+            // before reading the held permissions and dependencies.
             .append_exec_results([MockExecResult::default(), MockExecResult::default()])
             // The actor has no live management authority.
-            .append_query_results([[user_permission_authority_row()]])
+            .append_query_results(user_permission_authority_rows())
             .append_query_results([user_authority_fingerprint_rows()])
             // The foreign target is not a recoverable owner either.
-            .append_query_results([[user_permission_authority_row()]])
+            .append_query_results(user_permission_authority_rows())
             .append_query_results([user_authority_fingerprint_rows()]),
         FixtureTail::EffectivePermissions => db
             // `find_user_permission_authority` opens one repeatable-read
             // transaction and executes the isolation statement first.
             .append_exec_results([MockExecResult::default()])
-            .append_query_results([[user_permission_authority_row()]])
+            .append_query_results(user_permission_authority_rows())
             .append_query_results([user_authority_fingerprint_rows()])
             // The provider projects the live GraphQL resource and its owned
             // scope rows; client policy reads no longer exist.
@@ -987,7 +988,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
             // The instance-targeted guard opens one repeatable-read authority
             // transaction before denying the ordinary user.
             .append_exec_results([MockExecResult::default()])
-            .append_query_results([[user_permission_authority_row()]])
+            .append_query_results(user_permission_authority_rows())
             .append_query_results([user_authority_fingerprint_rows()]),
     };
     let db = db.into_connection();

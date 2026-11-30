@@ -75,26 +75,27 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                     last_insert_id: 0,
                 });
                 let recovery_user = Uuid::new_v4();
-                query_results.push(vec![BTreeMap::from([
-                    ("id".to_owned(), Value::from(2i64)),
-                    ("oid".to_owned(), Value::from(recovery_user)),
-                ])]);
-                let permissions = ManagementScope::ALL
-                    .into_iter()
-                    .map(|scope| {
-                        serde_json::json!({
-                            "permission_oid": rbac::built_in_permission_oid(scope).0,
-                            "permission_code": scope.name(),
-                            "scope_code": scope.name(),
-                            "permission_enabled": true,
-                            "permission_built_in": true,
-                        })
-                    })
-                    .collect::<Vec<_>>();
+                // Recovery candidates, then the candidate's id and held scopes.
+                // Mock rows order their columns by name.
                 query_results.push(vec![BTreeMap::from([(
-                    "permissions".to_owned(),
-                    Value::from(serde_json::json!(permissions)),
+                    "oid".to_owned(),
+                    Value::from(recovery_user),
                 )])]);
+                query_results.push(vec![id_row(2)]);
+                query_results.push(
+                    ManagementScope::ALL
+                        .into_iter()
+                        .map(|scope| {
+                            BTreeMap::from([
+                                (
+                                    "a_oid".to_owned(),
+                                    Value::from(rbac::built_in_permission_oid(scope).0),
+                                ),
+                                ("b_code".to_owned(), Value::from(scope.name())),
+                            ])
+                        })
+                        .collect(),
+                );
                 query_results.push(vec![BTreeMap::from([
                     ("kind".to_owned(), Value::from("subject")),
                     (
@@ -118,6 +119,11 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                 });
             }
             query_results.push(if remains { vec![id_row(2)] } else { Vec::new() });
+            // The subject whose artifacts are withdrawn.
+            query_results.push(vec![BTreeMap::from([(
+                "oid".to_owned(),
+                Value::from(Uuid::new_v4()),
+            )])]);
             if !remains {
                 // Recovery codes go with the last method.
                 exec_results.push(MockExecResult {

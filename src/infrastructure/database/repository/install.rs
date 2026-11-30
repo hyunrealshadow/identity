@@ -8,8 +8,8 @@ use identity_domain::{
 };
 use rand::{RngExt, rng};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
-    EntityTrait, QueryFilter, QuerySelect, QueryTrait, Set, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
+    QueryFilter, QuerySelect, QueryTrait, Set, TransactionTrait,
 };
 use serde_json::{json, to_value};
 use url::Url;
@@ -46,7 +46,7 @@ use crate::{
                 client, client_openid_connect, client_openid_connect_credential,
                 client_openid_connect_platform, client_scope,
                 client_scope::Entity as ClientScopeEntity,
-                key, key_jwk,
+                group_membership, key, key_jwk,
                 key_jwk::Entity as KeyJwkEntity,
                 resource::{Column as ResourceColumn, Entity as ResourceEntity},
                 scope::{Column as ScopeColumn, Entity as ScopeEntity},
@@ -169,31 +169,22 @@ impl InstallRepository for InstallRepositoryImpl {
         // The first owner is the user explicitly created by this installation.
         // The membership is written in the same transaction as its credential
         // and initial settings, so a failed installation leaves neither behind.
-        let owner_group_oid = OWNER_PRESET.group_oid;
-        let owner_group = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM user_group WHERE oid = $1 AND built_in = true AND enabled = true",
-                [owner_group_oid.0.into()],
-            ))
+        let owner_group_id = owner_bootstrap::built_in_group_id(&txn, OWNER_PRESET.group_oid)
             .await
             .map_err(AppError::internal)?
             .ok_or_else(|| common::error::InternalError.into_error())?;
-        let owner_group_id = owner_group
-            .try_get::<i64>("", "id")
-            .map_err(AppError::internal)?;
-        let membership_oid = GroupMembershipOid::new();
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO group_membership(oid, group_id, user_id, granted_by_user_id, reason, \
-                enabled, version, created_at) \
-             VALUES($1, $2, $3, NULL, 'initial_installation', true, gen_random_uuid(), now())",
-            [
-                membership_oid.0.into(),
-                owner_group_id.into(),
-                created_user.id.into(),
-            ],
-        ))
+        group_membership::ActiveModel {
+            oid: Set(GroupMembershipOid::new().0),
+            group_id: Set(owner_group_id),
+            user_id: Set(created_user.id),
+            granted_by_user_id: Set(None),
+            reason: Set("initial_installation".to_owned()),
+            enabled: Set(true),
+            version: Set(Uuid::new_v4()),
+            created_at: Set(Utc::now().into()),
+            ..Default::default()
+        }
+        .insert(&txn)
         .await
         .map_err(AppError::internal)?;
         authorization_lifecycle::renew_user_version_in_txn(&txn, created_user.id)

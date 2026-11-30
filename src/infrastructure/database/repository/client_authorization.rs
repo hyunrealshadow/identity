@@ -2,16 +2,19 @@ use super::authorization_lifecycle;
 use crate::database::{
     authority_snapshot::user_authority_fingerprint,
     entity::{
+        client,
         client::Entity as ClientEntity,
         client_authorization,
         client_authorization::{
             Column as ClientAuthorizationColumn, Entity as ClientAuthorizationEntity,
             Model as ClientAuthorizationModel,
         },
+        session, user,
     },
+    query::json_text,
     repository::{
         client_authority, client_authorization_query as query,
-        shared::{lock_resource_rows, lock_session, lock_user_credentials},
+        shared::{lock_available_user, lock_resource_rows, lock_session, lock_user_credentials},
     },
 };
 use async_trait::async_trait;
@@ -29,8 +32,10 @@ use identity_domain::{
     user::UserOid,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr,
-    EntityTrait, FromQueryResult, QueryFilter, Set, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DbErr, EntityTrait, FromQueryResult, QueryFilter, QuerySelect, QueryTrait, Set,
+    TransactionTrait,
+    sea_query::{Expr, ExprTrait, Func},
 };
 use serde_json::{Value, from_value};
 use std::error::Error;
@@ -216,25 +221,10 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
             lock_user_credentials(&transaction, UserOid(user_oid))
                 .await
                 .map_err(query_error("client_authorization.create"))?;
-            let user_state = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    r#"SELECT u.enabled AND (NOT u.locked OR (u.locked_until IS NOT NULL AND u.locked_until <= now())) AS active
-                       FROM "user" u WHERE u.oid=$1 FOR SHARE OF u"#,
-                    [user_oid.into()],
-                ))
+            if !lock_available_user(&transaction, UserOid(user_oid))
                 .await
-                .map_err(query_error("client_authorization.create"))?;
-            let user_state = user_state.ok_or_else(|| {
-                query_failed(
-                    "client_authorization.create",
-                    LiveAuthorizationState::UserInactive,
-                )
-            })?;
-            let active = user_state
-                .try_get::<bool>("", "active")
-                .map_err(query_error("client_authorization.create"))?;
-            if !active {
+                .map_err(query_error("client_authorization.create"))?
+            {
                 return Err(query_failed(
                     "client_authorization.create",
                     LiveAuthorizationState::UserInactive,
@@ -245,28 +235,34 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
             lock_session(&transaction, session_oid)
                 .await
                 .map_err(query_error("client_authorization.create"))?;
-            let session_state = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    r#"
-SELECT (
-    s.status = 'active'
-    AND s.revoked_at IS NULL
-    AND (s.expires_at IS NULL OR s.expires_at > now())
-    AND ($1::uuid IS NULL OR u.oid = $1::uuid)
-) AS active
-FROM session s
-JOIN "user" u ON u.id = s.user_id
-WHERE s.oid = $2
-FOR SHARE OF s
-"#,
-                    [user_oid.into(), Uuid::from(session_oid).into()],
-                ))
+            let mut session_row = session::Entity::find()
+                .select_only()
+                .column(session::Column::Id)
+                .filter(session::Column::Oid.eq(Uuid::from(session_oid)))
+                .filter(session::Column::Status.eq("active"))
+                .filter(session::Column::RevokedAt.is_null())
+                .filter(
+                    Expr::col((session::Entity, session::Column::ExpiresAt))
+                        .gt(Expr::current_timestamp()),
+                );
+            if let Some(user_oid) = user_oid {
+                session_row = session_row.filter(
+                    session::Column::UserId.in_subquery(
+                        user::Entity::find()
+                            .select_only()
+                            .column(user::Column::Id)
+                            .filter(user::Column::Oid.eq(user_oid))
+                            .into_query(),
+                    ),
+                );
+            }
+            let active = session_row
+                .lock_shared()
+                .into_tuple::<i64>()
+                .one(&transaction)
                 .await
-                .map_err(query_error("client_authorization.create"))?;
-            let active = session_state
-                .and_then(|row| row.try_get::<bool>("", "active").ok())
-                .unwrap_or(false);
+                .map_err(query_error("client_authorization.create"))?
+                .is_some();
             if !active {
                 return Err(query_failed(
                     "client_authorization.create",
@@ -279,12 +275,13 @@ FOR SHARE OF s
         }
         // Hold the client share lock through INSERT so registration changes
         // or deletion cannot interleave between validation and persistence.
-        let client_row = transaction
-            .query_one_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                "SELECT id FROM client WHERE oid = $1 FOR SHARE",
-                [client_oid.into()],
-            ))
+        let client_id = ClientEntity::find()
+            .select_only()
+            .column(client::Column::Id)
+            .filter(client::Column::Oid.eq(client_oid))
+            .lock_shared()
+            .into_tuple::<i64>()
+            .one(&transaction)
             .await
             .map_err(query_error("client_authorization.create"))?
             .ok_or_else(|| {
@@ -293,9 +290,6 @@ FOR SHARE OF s
                     DbErr::RecordNotFound(format!("client {client_oid} not found")),
                 )
             })?;
-        let client_id = client_row
-            .try_get::<i64>("", "id")
-            .map_err(query_error("client_authorization.create"))?;
         // Both the client and its protocol registration must still exist.
         // Derive semantic authority under those share locks, held through INSERT.
         let (client_configured, client_fingerprint) =
@@ -362,20 +356,50 @@ FOR SHARE OF s
         if let Some((parent, parent_type)) = parent {
             let parent =
                 Uuid::parse_str(parent).map_err(query_error("client_authorization.create"))?;
-            let live = transaction.query_one_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                "SELECT data FROM client_authorization WHERE oid=$1 AND client_id=$2 AND type=$3 AND (type IN ('authorization_code','refresh_token') OR revoked_at IS NULL) AND COALESCE(data->>'_authority_withdrawn', 'false') <> 'true' AND NOT expired AND expires_at>now() FOR SHARE",
-                [parent.into(), client_id.into(), parent_type.into()],
-            )).await.map_err(query_error("client_authorization.create"))?;
-            let live = live.ok_or_else(|| {
+            let data_column = (
+                client_authorization::Entity,
+                ClientAuthorizationColumn::Data,
+            );
+            let live = ClientAuthorizationEntity::find()
+                .select_only()
+                .column(ClientAuthorizationColumn::Data)
+                .filter(ClientAuthorizationColumn::Oid.eq(parent))
+                .filter(ClientAuthorizationColumn::ClientId.eq(client_id))
+                .filter(ClientAuthorizationColumn::Type.eq(parent_type))
+                .filter(
+                    Condition::any()
+                        .add(
+                            ClientAuthorizationColumn::Type
+                                .is_in(["authorization_code", "refresh_token"]),
+                        )
+                        .add(ClientAuthorizationColumn::RevokedAt.is_null()),
+                )
+                .filter(
+                    Expr::expr(Func::coalesce([
+                        json_text(data_column, "_authority_withdrawn"),
+                        Expr::value("false"),
+                    ]))
+                    .ne("true"),
+                )
+                .filter(ClientAuthorizationColumn::Expired.eq(false))
+                .filter(
+                    Expr::col((
+                        client_authorization::Entity,
+                        ClientAuthorizationColumn::ExpiresAt,
+                    ))
+                    .gt(Expr::current_timestamp()),
+                )
+                .lock_shared()
+                .into_tuple::<Value>()
+                .one(&transaction)
+                .await
+                .map_err(query_error("client_authorization.create"))?;
+            let original = live.ok_or_else(|| {
                 query_failed(
                     "client_authorization.create",
                     LiveAuthorizationState::ParentInactive,
                 )
             })?;
-            let original = live
-                .try_get::<serde_json::Value>("", "data")
-                .map_err(query_error("client_authorization.create"))?;
             // Single-use codes/RTs are marked revoked when consumed. Their
             // derived subject and client-authority fingerprints distinguish
             // that consumption from a later account/client change, including

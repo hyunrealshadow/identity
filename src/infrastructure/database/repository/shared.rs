@@ -1,9 +1,52 @@
 use chrono::{DateTime, FixedOffset, Utc};
 use identity_domain::{auth::SessionOid, user::UserOid};
-use sea_orm::{ConnectionTrait, DatabaseBackend, DbErr, Statement};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,
+    sea_query::{Expr, ExprTrait},
+};
 use uuid::Uuid;
 
-use crate::database::query::advisory_transaction_lock;
+use crate::database::{
+    entity::{resource, user, user_credential},
+    query::advisory_transaction_lock,
+};
+
+/// Enabled accounts without a lock still in force.
+pub(crate) fn available_user() -> Condition {
+    Condition::all().add(user::Column::Enabled.eq(true)).add(
+        Condition::any().add(user::Column::Locked.eq(false)).add(
+            Expr::col((user::Entity, user::Column::LockedUntil)).lte(Expr::current_timestamp()),
+        ),
+    )
+}
+
+/// Credentials that have not expired.
+pub(crate) fn unexpired_credential() -> Condition {
+    Condition::any()
+        .add(user_credential::Column::ExpiresAt.is_null())
+        .add(
+            Expr::col((user_credential::Entity, user_credential::Column::ExpiresAt))
+                .gt(Expr::current_timestamp()),
+        )
+}
+
+/// Share-lock an available account row; `false` when it is missing, disabled
+/// or locked.
+pub(crate) async fn lock_available_user<C: ConnectionTrait>(
+    connection: &C,
+    oid: UserOid,
+) -> Result<bool, DbErr> {
+    Ok(user::Entity::find()
+        .select_only()
+        .column(user::Column::Id)
+        .filter(user::Column::Oid.eq(Uuid::from(oid)))
+        .filter(available_user())
+        .lock_shared()
+        .into_tuple::<i64>()
+        .one(connection)
+        .await?
+        .is_some())
+}
 
 /// Convert a requested page size into a `LIMIT` bind (`limit + 1`) for keyset
 /// has-more detection without integer overflow or lossy `as` casts.
@@ -79,14 +122,16 @@ pub async fn lock_resource_rows<C: ConnectionTrait>(
     uris.sort_unstable();
     uris.dedup();
     for uri in uris {
-        let row = connection
-            .query_one_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                "SELECT 1 AS present FROM resource WHERE uri = $1 AND enabled FOR SHARE",
-                [uri.into()],
-            ))
+        let locked = resource::Entity::find()
+            .select_only()
+            .column(resource::Column::Oid)
+            .filter(resource::Column::Uri.eq(uri))
+            .filter(resource::Column::Enabled.eq(true))
+            .lock_shared()
+            .into_tuple::<Uuid>()
+            .one(connection)
             .await?;
-        if row.is_none() {
+        if locked.is_none() {
             return Err(DbErr::RecordNotFound(format!(
                 "selected resource {uri} not found"
             )));

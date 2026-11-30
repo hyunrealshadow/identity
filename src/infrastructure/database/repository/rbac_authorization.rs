@@ -31,16 +31,26 @@ use identity_domain::{
     user::UserOid,
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, JoinType,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
     entity::prelude::DateTimeWithTimeZone,
+    sea_query::{Alias, Expr},
 };
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::authorization_graph::{
+    direct_role_ids, group_role_ids, live_group, live_group_role, live_membership, live_user_role,
+};
 use super::localized::{self, LocalizedJsonError};
-use super::sql_support::begin_snapshot;
+use super::sql_support::{begin_snapshot, utc};
 use crate::database::{
-    authority_snapshot::user_authority_fingerprint, client_authorization_boundary,
+    authority_snapshot::user_authority_fingerprint,
+    client_authorization_boundary,
+    entity::{
+        group_membership, group_role, resource, role, role_permission, scope, user, user_group,
+        user_role,
+    },
 };
 
 /// Read-only business RBAC adapter.
@@ -67,13 +77,10 @@ fn localized_error(_error: LocalizedJsonError) -> RbacAuthorizationError {
 }
 
 fn localized_metadata(
-    row: &sea_orm::QueryResult,
+    names: Value,
+    descriptions: Value,
 ) -> Result<LocalizedMetadata, RbacAuthorizationError> {
-    localized::decode_metadata(
-        row.try_get::<Value>("", "names").map_err(storage)?,
-        row.try_get::<Value>("", "descriptions").map_err(storage)?,
-    )
-    .map_err(localized_error)
+    localized::decode_metadata(names, descriptions).map_err(localized_error)
 }
 
 fn authorization_version(value: Uuid) -> AuthorizationVersion {
@@ -122,90 +129,42 @@ async fn load_resource_state<C: ConnectionTrait>(
     db: &C,
     resource_uri: &str,
 ) -> Result<RbacResourceState, RbacAuthorizationError> {
-    let row = db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT r.oid AS resource_oid,
-       r.uri AS resource_uri,
-       r.enabled AS resource_enabled
-FROM resource r
-WHERE r.uri = $1
-"#,
-            [resource_uri.into()],
-        ))
+    let resource = resource::Entity::find()
+        .filter(resource::Column::Uri.eq(resource_uri))
+        .one(db)
         .await
         .map_err(storage)?
         .ok_or(RbacAuthorizationError::ResourceNotFound)?;
-
-    let resource_oid = ResourceOid(row.try_get::<Uuid>("", "resource_oid").map_err(storage)?);
-    let resource_uri = row.try_get::<String>("", "resource_uri").map_err(storage)?;
-    let enabled = row
-        .try_get::<bool>("", "resource_enabled")
-        .map_err(storage)?;
-    let permission_rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT scope.oid AS permission_oid,
-       scope.code AS permission_code,
-       scope.name AS name,
-       scope.description AS description,
-       scope.built_in AS built_in,
-       scope.names AS names,
-       scope.descriptions AS descriptions,
-       scope.enabled AS enabled,
-       scope.version AS version,
-       scope.created_at AS created_at,
-       scope.updated_at AS updated_at
-FROM scope
-JOIN resource ON resource.oid = scope.resource_id
-WHERE resource.uri = $1 AND scope.enabled = true
-ORDER BY scope.code
-"#,
-            [resource_uri.clone().into()],
-        ))
+    let resource_oid = ResourceOid(resource.oid);
+    let resource_uri = resource.uri;
+    let enabled = resource.enabled;
+    let permissions = scope::Entity::find()
+        .filter(scope::Column::ResourceId.eq(resource.oid))
+        .filter(scope::Column::Enabled.eq(true))
+        .order_by_asc(scope::Column::Code)
+        .all(db)
         .await
-        .map_err(storage)?;
-
-    let mut permissions = Vec::with_capacity(permission_rows.len());
-    for row in permission_rows {
-        let permission_oid =
-            ResourcePermissionOid(row.try_get("", "permission_oid").map_err(storage)?);
-        let code = PermissionCode::parse(
-            row.try_get::<String>("", "permission_code")
-                .map_err(storage)?,
-        )
-        .map_err(|_| corrupt())?;
-        let scope = code.as_str().to_owned();
-        let description = row
-            .try_get::<Option<String>>("", "description")
-            .map_err(storage)?;
-        let enabled = row.try_get::<bool>("", "enabled").map_err(storage)?;
-        let version = authorization_version(row.try_get::<Uuid>("", "version").map_err(storage)?);
-        let created_at = row
-            .try_get::<DateTimeWithTimeZone>("", "created_at")
-            .map_err(storage)?
-            .with_timezone(&Utc);
-        let updated_at = row
-            .try_get::<Option<DateTimeWithTimeZone>>("", "updated_at")
-            .map_err(storage)?
-            .map(|value| value.with_timezone(&Utc));
-        permissions.push(ResourcePermission {
-            oid: permission_oid,
-            name: row.try_get::<String>("", "name").map_err(storage)?,
-            resource_oid,
-            code,
-            scope,
-            description,
-            built_in: row.try_get::<bool>("", "built_in").map_err(storage)?,
-            metadata: localized_metadata(&row)?,
-            enabled,
-            version,
-            created_at,
-            updated_at,
-        });
-    }
+        .map_err(storage)?
+        .into_iter()
+        .map(|model| {
+            let code = PermissionCode::parse(model.code).map_err(|_| corrupt())?;
+            let scope = code.as_str().to_owned();
+            Ok(ResourcePermission {
+                oid: ResourcePermissionOid(model.oid),
+                name: model.name,
+                resource_oid,
+                code,
+                scope,
+                description: Some(model.description),
+                built_in: model.built_in,
+                metadata: localized_metadata(model.names, model.descriptions)?,
+                enabled: model.enabled,
+                version: authorization_version(model.version),
+                created_at: utc(model.created_at),
+                updated_at: model.updated_at.map(utc),
+            })
+        })
+        .collect::<Result<Vec<_>, RbacAuthorizationError>>()?;
 
     let policy_version =
         resource_boundary_fingerprint(resource_oid, &resource_uri, enabled, &permissions)?;
@@ -235,107 +194,95 @@ async fn load_user<C: ConnectionTrait>(
     db: &C,
     user_oid: UserOid,
 ) -> Result<CurrentUser, RbacAuthorizationError> {
-    let row = db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT u.id AS user_id,
-       u.oid AS user_oid,
-       u.enabled AS enabled,
-       u.locked AS locked,
-       u.locked_until AS locked_until
-FROM "user" u
-WHERE u.oid = $1
-"#,
-            [user_oid.0.into()],
-        ))
+    let user = user::Entity::find()
+        .filter(user::Column::Oid.eq(user_oid.0))
+        .one(db)
         .await
         .map_err(storage)?
         .ok_or(RbacAuthorizationError::UserNotFound)?;
-
-    let enabled = row.try_get::<bool>("", "enabled").map_err(storage)?;
-    let locked = row.try_get::<bool>("", "locked").map_err(storage)?;
-    let locked_until = row
-        .try_get::<Option<DateTimeWithTimeZone>>("", "locked_until")
-        .map_err(storage)?
-        .map(|value| value.with_timezone(&Utc));
     let now = Utc::now();
     // Match login semantics: an expired temporary lock no longer blocks the
     // user, while a permanent lock (or one that has not expired) does.
-    let effectively_locked = locked && locked_until.is_none_or(|until| until > now);
+    let locked = user.locked && user.locked_until.is_none_or(|until| utc(until) > now);
 
     Ok(CurrentUser {
-        id: row.try_get("", "user_id").map_err(storage)?,
-        oid: UserOid(row.try_get("", "user_oid").map_err(storage)?),
-        enabled,
-        locked: effectively_locked,
+        id: user.id,
+        oid: UserOid(user.oid),
+        enabled: user.enabled,
+        locked,
     })
 }
 
 async fn load_bindings<C: ConnectionTrait>(
     db: &C,
-    user_id: i64,
+    user: &CurrentUser,
 ) -> Result<Vec<UserRole>, RbacAuthorizationError> {
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT binding.oid AS binding_oid,
-       binding.granted_by_user_id AS granted_by_user_id,
-       binding.reason AS reason,
-       binding.enabled AS enabled,
-       binding.revoked_at AS revoked_at,
-       binding.version AS version,
-       binding.created_at AS created_at,
-       binding.updated_at AS updated_at,
-       user_row.oid AS user_oid,
-       role_row.oid AS role_oid,
-       granted_by.oid AS granted_by_oid
-FROM user_role binding
-JOIN "user" user_row ON user_row.id = binding.user_id
-JOIN role role_row ON role_row.id = binding.role_id
-LEFT JOIN "user" granted_by ON granted_by.id = binding.granted_by_user_id
-WHERE binding.user_id = $1
-  AND binding.enabled = true
-  AND binding.revoked_at IS NULL
-ORDER BY binding.id
-"#,
-            [user_id.into()],
-        ))
+    let granted_by = Alias::new("granted_by");
+    let rows = user_role::Entity::find()
+        .select_only()
+        .column(user_role::Column::Oid)
+        .column(role::Column::Oid)
+        .expr(Expr::col((granted_by.clone(), user::Column::Oid)))
+        .columns([
+            user_role::Column::Reason,
+            user_role::Column::Enabled,
+            user_role::Column::RevokedAt,
+            user_role::Column::Version,
+            user_role::Column::CreatedAt,
+            user_role::Column::UpdatedAt,
+        ])
+        .inner_join(role::Entity)
+        .join_as(
+            JoinType::LeftJoin,
+            user_role::Relation::GrantedBy.def(),
+            granted_by,
+        )
+        .filter(user_role::Column::UserId.eq(user.id))
+        .filter(live_user_role())
+        .order_by_asc(user_role::Column::Id)
+        .into_tuple::<(
+            Uuid,
+            Uuid,
+            Option<Uuid>,
+            String,
+            bool,
+            Option<DateTimeWithTimeZone>,
+            Uuid,
+            DateTimeWithTimeZone,
+            Option<DateTimeWithTimeZone>,
+        )>()
+        .all(db)
         .await
         .map_err(storage)?;
-
-    let mut bindings = Vec::with_capacity(rows.len());
-    for row in rows {
-        let revoked_at = row
-            .try_get::<Option<DateTimeWithTimeZone>>("", "revoked_at")
-            .map_err(storage)?
-            .map(|value| value.with_timezone(&Utc));
-        let created_at = row
-            .try_get::<DateTimeWithTimeZone>("", "created_at")
-            .map_err(storage)?
-            .with_timezone(&Utc);
-        let updated_at = row
-            .try_get::<Option<DateTimeWithTimeZone>>("", "updated_at")
-            .map_err(storage)?
-            .map(|value| value.with_timezone(&Utc));
-        bindings.push(UserRole {
-            oid: UserRoleOid(row.try_get("", "binding_oid").map_err(storage)?),
-            user_oid: UserOid(row.try_get("", "user_oid").map_err(storage)?),
-            role_oid: RoleOid(row.try_get("", "role_oid").map_err(storage)?),
-            granted_by_user_oid: row
-                .try_get::<Option<Uuid>>("", "granted_by_oid")
-                .map_err(storage)?
-                .map(UserOid),
-            reason: row.try_get("", "reason").map_err(storage)?,
-            enabled: row.try_get("", "enabled").map_err(storage)?,
-            revoked_at,
-            version: authorization_version(row.try_get("", "version").map_err(storage)?),
-            created_at,
-            updated_at,
-        });
-    }
-    Ok(bindings)
+    Ok(rows
+        .into_iter()
+        .map(
+            |(
+                oid,
+                role,
+                granted_by,
+                reason,
+                enabled,
+                revoked_at,
+                version,
+                created_at,
+                updated_at,
+            )| {
+                UserRole {
+                    oid: UserRoleOid(oid),
+                    user_oid: user.oid,
+                    role_oid: RoleOid(role),
+                    granted_by_user_oid: granted_by.map(UserOid),
+                    reason,
+                    enabled,
+                    revoked_at: revoked_at.map(utc),
+                    version: authorization_version(version),
+                    created_at: utc(created_at),
+                    updated_at: updated_at.map(utc),
+                }
+            },
+        )
+        .collect())
 }
 
 /// Active group paths for one user. Membership and group-role relation keep
@@ -344,159 +291,101 @@ async fn load_group_paths<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
 ) -> Result<Vec<GroupRolePath>, RbacAuthorizationError> {
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT membership.oid AS membership_oid,
-       user_group_row.oid AS group_oid,
-       group_relation.oid AS group_role_oid,
-       role_row.oid AS role_oid
-FROM group_membership membership
-JOIN user_group user_group_row
-  ON user_group_row.id = membership.group_id AND user_group_row.enabled = true
-JOIN group_role group_relation
-  ON group_relation.group_id = user_group_row.id
- AND group_relation.enabled = true
- AND group_relation.revoked_at IS NULL
-JOIN role role_row ON role_row.id = group_relation.role_id AND role_row.enabled = true
-WHERE membership.user_id = $1
-  AND membership.enabled = true
-  AND membership.revoked_at IS NULL
-ORDER BY user_group_row.id, group_relation.id, membership.id
-"#,
-            [user_id.into()],
-        ))
+    let rows = group_role::Entity::find()
+        .select_only()
+        .column(group_membership::Column::Oid)
+        .column(user_group::Column::Oid)
+        .column(group_role::Column::Oid)
+        .column(role::Column::Oid)
+        .inner_join(role::Entity)
+        .inner_join(user_group::Entity)
+        .join(
+            JoinType::InnerJoin,
+            group_membership::Relation::Group.def().rev(),
+        )
+        .filter(group_membership::Column::UserId.eq(user_id))
+        .filter(live_membership())
+        .filter(live_group())
+        .filter(live_group_role())
+        .filter(role::Column::Enabled.eq(true))
+        .order_by_asc(user_group::Column::Id)
+        .order_by_asc(group_role::Column::Id)
+        .order_by_asc(group_membership::Column::Id)
+        .into_tuple::<(Uuid, Uuid, Uuid, Uuid)>()
+        .all(db)
         .await
         .map_err(storage)?;
-    let mut paths = Vec::with_capacity(rows.len());
-    for row in rows {
-        paths.push(GroupRolePath {
-            membership_oid: GroupMembershipOid(
-                row.try_get::<Uuid>("", "membership_oid").map_err(storage)?,
-            ),
-            group_oid: GroupOid(row.try_get::<Uuid>("", "group_oid").map_err(storage)?),
-            group_role_oid: GroupRoleOid(
-                row.try_get::<Uuid>("", "group_role_oid").map_err(storage)?,
-            ),
-            role_oid: RoleOid(row.try_get::<Uuid>("", "role_oid").map_err(storage)?),
-        });
-    }
-    Ok(paths)
+    Ok(rows
+        .into_iter()
+        .map(|(membership, group, group_role, role)| GroupRolePath {
+            membership_oid: GroupMembershipOid(membership),
+            group_oid: GroupOid(group),
+            group_role_oid: GroupRoleOid(group_role),
+            role_oid: RoleOid(role),
+        })
+        .collect())
 }
 
 async fn load_roles<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
 ) -> Result<Vec<Role>, RbacAuthorizationError> {
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT role_row.oid AS role_oid,
-       role_row.name AS name,
-       role_row.description AS description,
-       role_row.built_in AS built_in,
-       role_row.names AS names, role_row.descriptions AS descriptions,
-       role_row.enabled AS enabled,
-       role_row.created_at AS created_at,
-       role_row.updated_at AS updated_at,
-       role_row.version AS version
-FROM role role_row
-JOIN (
-    SELECT binding.role_id
-    FROM user_role binding
-    WHERE binding.user_id = $1
-      AND binding.enabled = true
-      AND binding.revoked_at IS NULL
-    UNION
-    SELECT group_relation.role_id
-    FROM group_membership membership
-    JOIN user_group user_group_row
-      ON user_group_row.id = membership.group_id AND user_group_row.enabled = true
-    JOIN group_role group_relation
-      ON group_relation.group_id = user_group_row.id
-     AND group_relation.enabled = true
-     AND group_relation.revoked_at IS NULL
-    WHERE membership.user_id = $1
-      AND membership.enabled = true
-      AND membership.revoked_at IS NULL
-) effective_role ON effective_role.role_id = role_row.id
-WHERE role_row.enabled = true
-ORDER BY role_row.id
-"#,
-            [user_id.into()],
-        ))
+    role::Entity::find()
+        .filter(
+            Condition::any()
+                .add(role::Column::Id.in_subquery(direct_role_ids(user_id)))
+                .add(role::Column::Id.in_subquery(group_role_ids(user_id))),
+        )
+        .order_by_asc(role::Column::Id)
+        .all(db)
         .await
-        .map_err(storage)?;
-
-    let mut roles = Vec::with_capacity(rows.len());
-    for row in rows {
-        let created_at = row
-            .try_get::<DateTimeWithTimeZone>("", "created_at")
-            .map_err(storage)?
-            .with_timezone(&Utc);
-        let updated_at = row
-            .try_get::<Option<DateTimeWithTimeZone>>("", "updated_at")
-            .map_err(storage)?
-            .map(|value| value.with_timezone(&Utc));
-        let oid = RoleOid(row.try_get("", "role_oid").map_err(storage)?);
-        roles.push(Role {
-            oid,
-            name: row.try_get("", "name").map_err(storage)?,
-            description: row.try_get("", "description").map_err(storage)?,
-            built_in: row.try_get::<bool>("", "built_in").map_err(storage)?,
-            metadata: localized_metadata(&row)?,
-            enabled: row.try_get("", "enabled").map_err(storage)?,
-            version: authorization_version(row.try_get::<Uuid>("", "version").map_err(storage)?),
-            created_at,
-            updated_at,
-        });
-    }
-    Ok(roles)
+        .map_err(storage)?
+        .into_iter()
+        .map(|model| {
+            Ok(Role {
+                oid: RoleOid(model.oid),
+                name: model.name,
+                description: model.description,
+                built_in: model.built_in,
+                metadata: localized_metadata(model.names, model.descriptions)?,
+                enabled: model.enabled,
+                version: authorization_version(model.version),
+                created_at: utc(model.created_at),
+                updated_at: model.updated_at.map(utc),
+            })
+        })
+        .collect()
 }
 
 async fn load_memberships<C: ConnectionTrait>(
     db: &C,
     resource_oid: ResourceOid,
 ) -> Result<Vec<RolePermission>, RbacAuthorizationError> {
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT membership.oid AS membership_oid,
-       role_row.oid AS role_oid,
-       scope.oid AS permission_oid,
-       membership.created_at AS created_at
-FROM role_permission membership
-JOIN role role_row ON role_row.id = membership.role_id
-JOIN scope ON scope.id = membership.scope_id AND scope.enabled = true
-JOIN resource ON resource.oid = scope.resource_id
-WHERE resource.oid = $1
-  AND role_row.enabled = true
-ORDER BY membership.id
-"#,
-            [resource_oid.0.into()],
-        ))
+    let rows = role_permission::Entity::find()
+        .select_only()
+        .column(role_permission::Column::Oid)
+        .column(role::Column::Oid)
+        .column(scope::Column::Oid)
+        .column(role_permission::Column::CreatedAt)
+        .inner_join(role::Entity)
+        .inner_join(scope::Entity)
+        .filter(scope::Column::ResourceId.eq(resource_oid.0))
+        .filter(scope::Column::Enabled.eq(true))
+        .filter(role::Column::Enabled.eq(true))
+        .order_by_asc(role_permission::Column::Id)
+        .into_tuple::<(Uuid, Uuid, Uuid, DateTimeWithTimeZone)>()
+        .all(db)
         .await
         .map_err(storage)?;
-
-    let mut memberships = Vec::with_capacity(rows.len());
-    for row in rows {
-        let created_at = row
-            .try_get::<DateTimeWithTimeZone>("", "created_at")
-            .map_err(storage)?
-            .with_timezone(&Utc);
-        memberships.push(RolePermission {
-            oid: RolePermissionOid(row.try_get("", "membership_oid").map_err(storage)?),
-            role_oid: RoleOid(row.try_get("", "role_oid").map_err(storage)?),
-            permission_oid: ResourcePermissionOid(
-                row.try_get("", "permission_oid").map_err(storage)?,
-            ),
-            created_at,
-        });
-    }
-    Ok(memberships)
+    Ok(rows
+        .into_iter()
+        .map(|(oid, role, scope, created_at)| RolePermission {
+            oid: RolePermissionOid(oid),
+            role_oid: RoleOid(role),
+            permission_oid: ResourcePermissionOid(scope),
+            created_at: utc(created_at),
+        })
+        .collect())
 }
 
 async fn load_state(
@@ -508,7 +397,7 @@ async fn load_state(
     match user {
         Some(user_oid) => {
             let current_user = load_user(txn, user_oid).await?;
-            let bindings = load_bindings(txn, current_user.id).await?;
+            let bindings = load_bindings(txn, &current_user).await?;
             let group_paths = load_group_paths(txn, current_user.id).await?;
             let roles = load_roles(txn, current_user.id).await?;
             let memberships = load_memberships(txn, resource.resource_oid).await?;
@@ -617,15 +506,12 @@ impl RbacAuthorizationRepository for RbacAuthorizationRepositoryImpl {
                 .await
                 .map_err(storage)?
                 .ok_or(RbacAuthorizationError::ResourceNotFound)?;
-            let present = txn
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT 1 FROM resource WHERE uri = $1",
-                    [resource_uri.into()],
-                ))
+            let present = resource::Entity::find()
+                .filter(resource::Column::Uri.eq(resource_uri))
+                .count(&txn)
                 .await
                 .map_err(storage)?;
-            if present.is_none() {
+            if present == 0 {
                 return Err(RbacAuthorizationError::ResourceNotFound);
             }
             client_authorization_boundary::client_scope_codes(&txn, client_id, resource_uri, false)

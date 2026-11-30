@@ -22,8 +22,8 @@ use identity_domain::{
     },
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
-    DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{ExprTrait, SimpleExpr},
 };
 use serde_json::{Value, from_value, to_value};
@@ -211,12 +211,10 @@ impl DeviceAuthorizationRepositoryImpl {
         shared::lock_user_credentials(transaction, user.into())
             .await
             .map_err(query_failed)?;
-        let row = transaction.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT u.enabled AND (NOT u.locked OR (u.locked_until IS NOT NULL AND u.locked_until <= now())) AS active FROM \"user\" u WHERE u.oid=$1 FOR SHARE OF u",
-            [user.into()])).await.map_err(query_failed)?
-            .ok_or_else(|| query_failed(DbErr::RecordNotFound("user is inactive".into())))?;
-        if !row.try_get::<bool>("", "active").map_err(query_failed)? {
+        if !shared::lock_available_user(transaction, user.into())
+            .await
+            .map_err(query_failed)?
+        {
             return Err(query_failed(DbErr::RecordNotFound(
                 "user is inactive".into(),
             )));

@@ -9,10 +9,15 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use identity_application::data_protection::DataProtector;
 use identity_domain::email::{EmailMessage, OutboundEmail};
-use sea_orm::{ConnectionTrait, DbBackend, DbErr, Statement};
+use sea_orm::{
+    ConnectionTrait, DbErr,
+    sea_query::{Expr, Query},
+};
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 use uuid::Uuid;
+
+use crate::jobs::tables::{Apalis, Jobs};
 
 /// The job queue that delivers outgoing email.
 pub const EMAIL_QUEUE: &str = "identity.email";
@@ -96,21 +101,8 @@ impl EmailQueue {
             prior_attempts: 0,
         })
         .map_err(failed)?;
-        // The columns apalis-postgres writes for a new task; the queue's own
-        // trigger wakes the workers when the transaction commits.
-        connection
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO apalis.jobs (id, job_type, job, status, attempts, max_attempts, run_at, priority) \
-                 VALUES ($1, $2, $3, 'Pending', 0, 1, now(), 0)",
-                [
-                    Ulid::generate().to_string().into(),
-                    self.queue.clone().into(),
-                    job.into(),
-                ],
-            ))
-            .await?;
-        Ok(())
+        self.insert(connection, job, Expr::current_timestamp())
+            .await
     }
 
     /// Schedule another delivery attempt of an already-queued `job` at `run_at`
@@ -122,19 +114,43 @@ impl EmailQueue {
         run_at: DateTime<Utc>,
     ) -> Result<(), DbErr> {
         let encoded = serde_json::to_vec(job).map_err(failed)?;
-        connection
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO apalis.jobs (id, job_type, job, status, attempts, max_attempts, run_at, priority) \
-                 VALUES ($1, $2, $3, 'Pending', 0, 1, $4, 0)",
-                [
-                    Ulid::generate().to_string().into(),
-                    self.queue.clone().into(),
-                    encoded.into(),
-                    run_at.fixed_offset().into(),
-                ],
-            ))
-            .await?;
+        self.insert(connection, encoded, Expr::value(run_at.fixed_offset()))
+            .await
+    }
+
+    /// The columns apalis-postgres writes for a new task; the queue's own
+    /// trigger wakes the workers when the transaction commits.
+    async fn insert(
+        &self,
+        connection: &impl ConnectionTrait,
+        job: Vec<u8>,
+        run_at: Expr,
+    ) -> Result<(), DbErr> {
+        let statement = Query::insert()
+            .into_table((Apalis::Schema, Jobs::Table))
+            .columns([
+                Jobs::Id,
+                Jobs::JobType,
+                Jobs::Job,
+                Jobs::Status,
+                Jobs::Attempts,
+                Jobs::MaxAttempts,
+                Jobs::RunAt,
+                Jobs::Priority,
+            ])
+            .values([
+                Expr::value(Ulid::generate().to_string()),
+                Expr::value(self.queue.clone()),
+                Expr::value(job),
+                Expr::value("Pending"),
+                Expr::value(0i32),
+                Expr::value(1i32),
+                run_at,
+                Expr::value(0i32),
+            ])
+            .map_err(failed)?
+            .to_owned();
+        connection.execute(&statement).await?;
         Ok(())
     }
 

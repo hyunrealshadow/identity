@@ -328,6 +328,8 @@ pub(crate) fn management_description_zh_cn(scope: ManagementScope) -> &'static s
 /// carry the trusted built-in status so a custom
 /// `management.*` row cannot be silently adopted. Reads only; no historical
 /// grant is renamed, deleted or reinterpreted.
+// Static SQL: the lateral `regexp_split_to_table` over stored grants has no
+// SeaQuery form.
 const COLLISION_SCAN_SQL: &str = r#"
 WITH stored_scopes AS (
     SELECT 'scope.code'::text AS source,

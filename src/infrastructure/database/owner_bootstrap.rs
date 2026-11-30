@@ -5,6 +5,7 @@
 //! module supports deliberate operator recovery through the same unified group
 //! membership model used at installation.
 
+use chrono::Utc;
 use identity_application::{
     error::{AppError, codes::authorization},
     setting::InstallationSettings,
@@ -18,14 +19,19 @@ use identity_domain::{
     user::UserOid,
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait,
+    QueryFilter, QuerySelect, QueryTrait, Set, TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
-use crate::database::audit;
+use crate::database::{
+    audit,
+    entity::{group_membership, user, user_group},
+};
 
-use super::{repository, repository::authorization_lifecycle};
+use super::repository::{
+    self, authorization_graph, authorization_lifecycle, shared::available_user,
+};
 
 #[tracing::instrument(
     skip_all,
@@ -47,19 +53,14 @@ pub async fn bootstrap_owner(
     if !installed.initialized {
         return Err(authorization::error::InvalidTarget::new().into_error());
     }
-    let target = transaction
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT version FROM \"user\" WHERE oid = $1",
-            [user.0.into()],
-        ))
+    let Some(user_id) = authorization_graph::user_id_by_oid(&transaction, user)
         .await
-        .map_err(AppError::internal)?;
-    let Some(target) = target else {
+        .map_err(AppError::internal)?
+    else {
         return Err(authorization::error::InvalidTarget::new().into_error());
     };
-    let target_version = target
-        .try_get::<Uuid>("", "version")
+    let target_version = authorization_graph::user_version(&transaction, user_id)
+        .await
         .map_err(AppError::internal)?;
 
     // Capability-based guard: a local bootstrap is only for recovering an
@@ -73,33 +74,42 @@ pub async fn bootstrap_owner(
         return Err(authorization::error::VersionConflict::new(target_version).into_error());
     }
 
-    let owner_group_id = built_in_group_id(&transaction, OWNER_PRESET.group_oid).await?;
-
-    let membership_oid = GroupMembershipOid::new();
-    let record = transaction
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO group_membership(oid, group_id, user_id, granted_by_user_id, reason, \
-                enabled, version, created_at) \
-             SELECT $1, $2, u.id, NULL, $3, true, gen_random_uuid(), now() FROM \"user\" u \
-             WHERE u.oid = $4 AND u.enabled AND (NOT u.locked OR (u.locked_until IS NOT NULL AND u.locked_until <= now())) \
-               AND EXISTS(SELECT 1 FROM user_credential uc WHERE uc.user_id = u.id \
-                          AND uc.type IN ('password','passkey') \
-                          AND (uc.expires_at IS NULL OR uc.expires_at > now())) \
-             RETURNING user_id",
-            [
-                membership_oid.0.into(),
-                owner_group_id.into(),
-                reason.as_str().to_owned().into(),
-                user.0.into(),
-            ],
-        ))
+    let owner_group_id = built_in_group_id(&transaction, OWNER_PRESET.group_oid)
         .await
         .map_err(AppError::internal)?
-        .ok_or_else(|| authorization::error::InvalidTarget::new().into_error())?;
-    let user_id = record
-        .try_get::<i64>("", "user_id")
+        .ok_or_else(|| {
+            authorization::error::RbacPolicyUnavailable.with_source(DbErr::Custom(
+                "a trusted built-in group is missing; run the RBAC seed first".to_owned(),
+            ))
+        })?;
+
+    let membership_oid = GroupMembershipOid::new();
+    let eligible = user::Entity::find_by_id(user_id)
+        .filter(available_user())
+        .filter(Expr::exists(
+            authorization_lifecycle::sign_in_credentials(user_id).into_query(),
+        ))
+        .lock_exclusive()
+        .one(&transaction)
+        .await
         .map_err(AppError::internal)?;
+    if eligible.is_none() {
+        return Err(authorization::error::InvalidTarget::new().into_error());
+    }
+    group_membership::ActiveModel {
+        oid: Set(membership_oid.0),
+        group_id: Set(owner_group_id),
+        user_id: Set(user_id),
+        granted_by_user_id: Set(None),
+        reason: Set(reason.as_str().to_owned()),
+        enabled: Set(true),
+        version: Set(Uuid::new_v4()),
+        created_at: Set(Utc::now().into()),
+        ..Default::default()
+    }
+    .insert(&transaction)
+    .await
+    .map_err(AppError::internal)?;
     authorization_lifecycle::renew_user_version_in_txn(&transaction, user_id)
         .await
         .map_err(AppError::internal)?;
@@ -108,25 +118,19 @@ pub async fn bootstrap_owner(
     Ok(membership_oid.0)
 }
 
-async fn built_in_group_id(
+pub(crate) async fn built_in_group_id(
     transaction: &DatabaseTransaction,
     group_oid: GroupOid,
-) -> Result<i64, AppError> {
-    let oid = group_oid.0;
-    let row = transaction
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id FROM user_group WHERE oid = $1 AND built_in = true AND enabled = true",
-            [oid.into()],
-        ))
+) -> Result<Option<i64>, DbErr> {
+    user_group::Entity::find()
+        .select_only()
+        .column(user_group::Column::Id)
+        .filter(user_group::Column::Oid.eq(group_oid.0))
+        .filter(user_group::Column::BuiltIn.eq(true))
+        .filter(user_group::Column::Enabled.eq(true))
+        .into_tuple::<i64>()
+        .one(transaction)
         .await
-        .map_err(AppError::internal)?
-        .ok_or_else(|| {
-            authorization::error::RbacPolicyUnavailable.with_source(DbErr::Custom(
-                "a trusted built-in group is missing; run the RBAC seed first".to_owned(),
-            ))
-        })?;
-    row.try_get::<i64>("", "id").map_err(AppError::internal)
 }
 
 /// Records the system adding `user` to the built-in owner group.

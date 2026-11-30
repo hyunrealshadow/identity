@@ -1,6 +1,7 @@
 use super::{query_error, query_failed};
 use crate::database::{
     audit,
+    client_authorization_boundary::authority_withdrawn,
     entity::{
         client::Entity as ClientEntity,
         client_authorization,
@@ -128,7 +129,14 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
     let changed = ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::RevokedAt,
-            Expr::cust("COALESCE(revoked_at, CURRENT_TIMESTAMP)"),
+            Func::coalesce([
+                Expr::col((
+                    client_authorization::Entity,
+                    ClientAuthorizationColumn::RevokedAt,
+                )),
+                Expr::current_timestamp(),
+            ])
+            .into(),
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
@@ -136,10 +144,7 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
         )
         // A replay withdraws the code and all descendants, including consumed
         // refresh parents that another exchange may already be processing.
-        .col_expr(
-            ClientAuthorizationColumn::Data,
-            Expr::cust("jsonb_set(data, '{_authority_withdrawn}', 'true'::jsonb, true)"),
-        )
+        .col_expr(ClientAuthorizationColumn::Data, authority_withdrawn())
         .filter(
             Condition::all()
                 .add(ClientAuthorizationColumn::Type.is_in([

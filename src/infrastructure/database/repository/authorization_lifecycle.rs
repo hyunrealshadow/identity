@@ -26,24 +26,32 @@ use identity_domain::{
         ids::AuthorizationVersion,
         recovery::OwnerAccessSnapshot,
     },
+    openid_connect::API_RESOURCE,
     user::UserOid,
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QuerySelect, QueryTrait, Statement, sea_query::Expr,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+    PaginatorTrait, QueryFilter, QuerySelect, QueryTrait, Select,
+    sea_query::{Expr, ExprTrait, IntoIden},
 };
 use uuid::Uuid;
 
 use crate::database::{
+    client_authorization_boundary::withdraw_artifacts,
     entity::{
-        group_membership, group_role, role_permission, scope,
+        client_authorization, group_membership, group_role, login, role_permission, scope, session,
         user::{Column as UserColumn, Entity as UserEntity},
-        user_group, user_role,
+        user_credential, user_group, user_role,
     },
-    query::advisory_transaction_lock,
+    query::{
+        advisory_transaction_lock, advisory_transaction_lock_shared, json_path_text, json_text,
+    },
     repository::{
         authorization,
-        authorization_graph::{live_group, live_group_role, live_membership, live_user_role},
+        authorization_graph::{
+            held_resource_scopes, live_group, live_group_role, live_membership, live_user_role,
+        },
+        shared::unexpired_credential,
     },
 };
 
@@ -54,11 +62,9 @@ pub(crate) const OWNER_LIFECYCLE_LOCK_ID: i64 = 0x4F57_4E45_524C_0001;
 /// cannot hold an actor/client row while waiting for an issuance resource row.
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "lock_authorization_issuance"))]
 pub(crate) async fn lock_authorization_issuance(txn: &DatabaseTransaction) -> Result<(), DbErr> {
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT pg_advisory_xact_lock_shared($1)",
-        [OWNER_LIFECYCLE_LOCK_ID.into()],
-    ))
+    txn.execute(&advisory_transaction_lock_shared(Expr::value(
+        OWNER_LIFECYCLE_LOCK_ID,
+    )))
     .await?;
     Ok(())
 }
@@ -158,56 +164,77 @@ pub(crate) async fn withdraw_user_authority_for_login_in_txn(
     kept_login: Option<(Uuid, &str)>,
 ) -> Result<AuthorizationVersion, DbErr> {
     let version = renew_user_version_in_txn(txn, user_id).await?;
-    let (kept_oid, kept_status) = match kept_login {
-        Some((oid, status)) => (Some(oid), Some(status.to_owned())),
-        None => (None, None),
-    };
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        r#"
-WITH subject AS (
-    SELECT u.id, u.oid,
-           ARRAY(
-               SELECT s.oid::text FROM session s WHERE s.user_id = u.id
-           ) AS session_oids
-    FROM "user" u
-    WHERE u.id = $1
-)
-UPDATE client_authorization artifact
-SET revoked_at = COALESCE(artifact.revoked_at, now()),
-    updated_at = now(),
-    data = jsonb_set(artifact.data, '{_authority_withdrawn}', 'true'::jsonb, true)
-FROM subject
-WHERE subject.id = $1
-  AND (
-      artifact.data->>'user_oid' = subject.oid::text
-      OR artifact.data#>>'{approval,user_oid}' = subject.oid::text
-      OR artifact.data#>>'{interaction,selected_user_oid}' = subject.oid::text
-      OR artifact.data->>'session_oid' = ANY(subject.session_oids)
-      OR artifact.data#>>'{interaction,selected_session_oid}' = ANY(subject.session_oids)
-      OR artifact.data->>'claimed_login_oid' IN (
-          SELECT login.oid::text FROM login WHERE login.user_id = subject.id
-      )
-      OR artifact.data->>'device_authorization_oid' IN (
-          SELECT relation.oid::text
-          FROM client_authorization relation
-          WHERE relation.type = 'device_authorization'
-            AND relation.data->>'user_oid' = subject.oid::text
-      )
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM login keeping
-      WHERE keeping.oid = $2
-        AND keeping.user_id = subject.id
-        AND keeping.status = $3
-        AND keeping.client_authorization_id = artifact.id
-        AND artifact.type IN ('authorization_request', 'device_authorization_request')
-  )
-"#,
-        [user_id.into(), kept_oid.into(), kept_status.into()],
-    ))
-    .await?;
+    let user_oid = UserEntity::find_by_id(user_id)
+        .select_only()
+        .column(UserColumn::Oid)
+        .into_tuple::<Uuid>()
+        .one(txn)
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("user is missing".to_owned()))?
+        .to_string();
+    let data = (
+        client_authorization::Entity,
+        client_authorization::Column::Data,
+    );
+    let sessions = session::Entity::find()
+        .select_only()
+        .expr(oid_text(session::Entity, session::Column::Oid))
+        .filter(session::Column::UserId.eq(user_id))
+        .into_query();
+    let logins = login::Entity::find()
+        .select_only()
+        .expr(oid_text(login::Entity, login::Column::Oid))
+        .filter(login::Column::UserId.eq(user_id))
+        .into_query();
+    let relations = client_authorization::Entity::find()
+        .select_only()
+        .expr(oid_text(
+            client_authorization::Entity,
+            client_authorization::Column::Oid,
+        ))
+        .filter(client_authorization::Column::Type.eq("device_authorization"))
+        .filter(json_text(data, "user_oid").eq(user_oid.clone()))
+        .into_query();
+    let mut artifacts = Condition::all().add(
+        Condition::any()
+            .add(json_text(data, "user_oid").eq(user_oid.clone()))
+            .add(json_path_text(data, &["approval"], "user_oid").eq(user_oid.clone()))
+            .add(json_path_text(data, &["interaction"], "selected_user_oid").eq(user_oid))
+            .add(json_text(data, "session_oid").in_subquery(sessions.clone()))
+            .add(
+                json_path_text(data, &["interaction"], "selected_session_oid")
+                    .in_subquery(sessions),
+            )
+            .add(json_text(data, "claimed_login_oid").in_subquery(logins))
+            .add(json_text(data, "device_authorization_oid").in_subquery(relations)),
+    );
+    if let Some((kept_oid, kept_status)) = kept_login {
+        artifacts = artifacts.add(Expr::not_exists(
+            login::Entity::find()
+                .select_only()
+                .column(login::Column::Id)
+                .filter(login::Column::Oid.eq(kept_oid))
+                .filter(login::Column::UserId.eq(user_id))
+                .filter(login::Column::Status.eq(kept_status))
+                .filter(
+                    Expr::col((login::Entity, login::Column::ClientAuthorizationId)).equals((
+                        client_authorization::Entity,
+                        client_authorization::Column::Id,
+                    )),
+                )
+                .filter(
+                    client_authorization::Column::Type
+                        .is_in(["authorization_request", "device_authorization_request"]),
+                )
+                .into_query(),
+        ));
+    }
+    withdraw_artifacts(txn, artifacts).await?;
     Ok(version)
+}
+
+fn oid_text(entity: impl IntoIden, column: impl IntoIden) -> Expr {
+    Expr::col((entity, column)).cast_as("text")
 }
 
 /// Authorization graph change whose effective holders lose existing credentials.
@@ -336,57 +363,44 @@ pub(crate) async fn sync_user_authority_in_txn(
     withdraw_user_authority_in_txn(txn, user_id).await
 }
 
+/// Unexpired credentials that can start a sign-in of the given user.
+pub(crate) fn sign_in_credentials(user_id: impl Into<Expr>) -> Select<user_credential::Entity> {
+    user_credential::Entity::find()
+        .filter(
+            Expr::col((user_credential::Entity, user_credential::Column::UserId))
+                .eq(user_id.into()),
+        )
+        .filter(user_credential::Column::Type.is_in(["password", "passkey"]))
+        .filter(unexpired_credential())
+}
+
 /// Candidate users with enough effective management permissions. This is only a
 /// cheap prefilter; every candidate is revalidated through the trusted identity
 /// loader before it counts as recoverable.
-const RECOVERABLE_CANDIDATE_SQL: &str = r#"
-WITH candidates AS (
-    SELECT u.id, u.oid
-    FROM "user" u
-    WHERE u.enabled = true
-      AND (NOT u.locked OR u.locked_until IS NOT NULL)
-      AND EXISTS (
-          SELECT 1 FROM user_credential uc
-          WHERE uc.user_id = u.id
-            AND uc.type IN ('password', 'passkey')
-            AND (uc.expires_at IS NULL OR uc.expires_at > now())
-      )
-),
-effective AS (
-    SELECT urb.user_id AS user_id, scope.oid AS permission_oid,
-           scope.enabled AS permission_enabled, scope.built_in AS permission_built_in,
-           resource.uri AS resource_uri
-    FROM user_role urb
-    JOIN "role" rl ON rl.id = urb.role_id
-    JOIN role_permission rpr ON rpr.role_id = rl.id
-    JOIN scope ON scope.id = rpr.scope_id
-    JOIN resource ON resource.oid = scope.resource_id AND resource.enabled = true
-    WHERE urb.enabled = true AND urb.revoked_at IS NULL AND rl.enabled = true
-    UNION
-    SELECT gm.user_id, scope.oid, scope.enabled, scope.built_in, resource.uri
-    FROM group_membership gm
-    JOIN user_group ug ON ug.id = gm.group_id
-    JOIN group_role grb ON grb.group_id = ug.id
-    JOIN "role" rl ON rl.id = grb.role_id
-    JOIN role_permission rpr ON rpr.role_id = rl.id
-    JOIN scope ON scope.id = rpr.scope_id
-    JOIN resource ON resource.oid = scope.resource_id AND resource.enabled = true
-    WHERE gm.enabled = true AND gm.revoked_at IS NULL
-      AND ug.enabled = true AND ug.deleted_at IS NULL
-      AND grb.enabled = true AND grb.revoked_at IS NULL
-      AND rl.enabled = true
-)
-SELECT c.id, c.oid
-FROM candidates c
-WHERE (
-    SELECT count(DISTINCT e.permission_oid)
-    FROM effective e
-    WHERE e.user_id = c.id
-      AND e.resource_uri = 'urn:identity:graphql'
-      AND e.permission_enabled = true
-      AND e.permission_built_in = true
-) >= $1
-"#;
+async fn recoverable_candidates(txn: &DatabaseTransaction) -> Result<Vec<Uuid>, DbErr> {
+    let minimum = target_permissions().len() as i64;
+    let user_id = || Expr::col((UserEntity, UserColumn::Id));
+    let held = held_resource_scopes(user_id(), API_RESOURCE)
+        .filter(scope::Column::Enabled.eq(true))
+        .filter(scope::Column::BuiltIn.eq(true))
+        .select_only()
+        .expr(Expr::col((scope::Entity, scope::Column::Id)).count())
+        .into_query();
+    UserEntity::find()
+        .select_only()
+        .column(UserColumn::Oid)
+        .filter(UserColumn::Enabled.eq(true))
+        .filter(
+            Condition::any()
+                .add(UserColumn::Locked.eq(false))
+                .add(UserColumn::LockedUntil.is_not_null()),
+        )
+        .filter(Expr::exists(sign_in_credentials(user_id()).into_query()))
+        .filter(Expr::expr(held).gte(minimum))
+        .into_tuple::<Uuid>()
+        .all(txn)
+        .await
+}
 
 /// The exact capability a recoverable authorization administrator must hold.
 #[must_use]
@@ -422,17 +436,7 @@ impl From<DbErr> for RecoverableAdminError {
 pub(crate) async fn ensure_recoverable_authorization_administrator(
     txn: &DatabaseTransaction,
 ) -> Result<(), RecoverableAdminError> {
-    let full = target_permissions();
-    let minimum = full.len() as i64;
-    let rows = txn
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            RECOVERABLE_CANDIDATE_SQL,
-            [minimum.into()],
-        ))
-        .await?;
-    for row in rows {
-        let oid = row.try_get::<Uuid>("", "oid")?;
+    for oid in recoverable_candidates(txn).await? {
         let authority = authorization::load_user_permission_authority(txn, UserOid(oid)).await?;
         if authority
             .as_ref()
@@ -459,38 +463,15 @@ pub(crate) async fn recoverable_authorization_snapshot_in_txn(
         .await?
         .ok_or_else(|| DbErr::Custom("recoverable authorization target is missing".to_owned()))?;
 
-    let target_credential = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT EXISTS (
-    SELECT 1 FROM user_credential uc
-    WHERE uc.user_id = $1
-      AND uc.type IN ('password', 'passkey')
-      AND (uc.expires_at IS NULL OR uc.expires_at > now())
-) AS present
-"#,
-            [target_row.id.into()],
-        ))
-        .await?
-        .and_then(|row| row.try_get::<bool>("", "present").ok())
-        .unwrap_or(false);
+    let target_credential = sign_in_credentials(target_row.id).count(txn).await? > 0;
 
     let target_is_active_owner = authorization::load_user_permission_authority(txn, target)
         .await?
         .is_some_and(|authority| authority.has_full_management_permissions());
 
-    let rows = txn
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            RECOVERABLE_CANDIDATE_SQL,
-            [(target_permissions().len() as i64).into()],
-        ))
-        .await?;
     let mut other_active_owner_count = 0u64;
     let mut other_usable_owner_count = 0u64;
-    for row in rows {
-        let oid = row.try_get::<Uuid>("", "oid")?;
+    for oid in recoverable_candidates(txn).await? {
         if oid == target.0 {
             continue;
         }
@@ -500,7 +481,7 @@ SELECT EXISTS (
             .is_some_and(|authority| authority.has_full_management_permissions())
         {
             other_active_owner_count += 1;
-            // The candidate SQL already requires an enabled, not-permanently
+            // The candidate query already requires an enabled, not-permanently
             // locked user with a usable credential.
             other_usable_owner_count += 1;
         }

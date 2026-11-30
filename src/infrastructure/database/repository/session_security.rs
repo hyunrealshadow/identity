@@ -23,8 +23,8 @@ use identity_domain::auth::{
 };
 use sea_orm::TransactionTrait;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, sea_query::Expr,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -169,9 +169,15 @@ impl SessionRepositoryImpl {
             .await
             .map_err(fail)?
         };
-        txn.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-            "UPDATE login SET status = 'authenticated', session_id = $2, acr = $3, updated_at = now() WHERE oid = $1",
-            [login_oid.into(), model.id.into(), model.acr.clone().into()])).await.map_err(fail)?;
+        LoginEntity::update_many()
+            .col_expr(LoginColumn::Status, Expr::value("authenticated"))
+            .col_expr(LoginColumn::SessionId, Expr::value(model.id))
+            .col_expr(LoginColumn::Acr, Expr::value(model.acr.clone()))
+            .col_expr(LoginColumn::UpdatedAt, Expr::current_timestamp())
+            .filter(LoginColumn::Oid.eq(login_oid))
+            .exec(&txn)
+            .await
+            .map_err(fail)?;
         let action = if existing.is_some() {
             AuditAction::SessionReauthenticate
         } else {

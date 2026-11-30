@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use identity_domain::{
     auth::SessionStatus,
     instance_overview::{
@@ -9,8 +9,12 @@ use identity_domain::{
     },
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, QueryResult, Statement, TryGetable,
+    ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait,
+    sea_query::{Alias, Expr, ExprTrait, Func, IntoColumnRef},
 };
+
+use crate::database::entity::{client, client_openid_connect, resource, session, user};
 
 pub struct InstanceOverviewRepositoryImpl {
     db: DatabaseConnection,
@@ -32,12 +36,9 @@ fn missing_row() -> InstanceOverviewRepositoryError {
     )))
 }
 
-fn column<T: TryGetable>(
-    row: &QueryResult,
-    name: &str,
-) -> Result<T, InstanceOverviewRepositoryError> {
-    row.try_get::<T>("", name)
-        .map_err(|error| InstanceOverviewRepositoryError::QueryFailed(Box::new(error)))
+/// Number of rows, counting only those matching `condition`.
+fn count_where(column: impl IntoColumnRef, condition: impl Into<Condition>) -> Expr {
+    Func::count(Expr::col(column)).filter(condition).into()
 }
 
 #[async_trait]
@@ -51,48 +52,45 @@ impl InstanceOverviewRepository for InstanceOverviewRepositoryImpl {
         &self,
         window: NewUserWindow,
     ) -> Result<InstanceUserCounts, InstanceOverviewRepositoryError> {
-        let row = self
-            .db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT COUNT(*)::bigint AS total, \
-                 COUNT(*) FILTER (WHERE enabled)::bigint AS enabled \
-                 FROM \"user\""
-                    .to_owned(),
+        let (total, enabled) = user::Entity::find()
+            .select_only()
+            .expr(Expr::col((user::Entity, user::Column::Id)).count())
+            .expr(count_where(
+                (user::Entity, user::Column::Id),
+                user::Column::Enabled.eq(true),
             ))
+            .into_tuple::<(i64, i64)>()
+            .one(&self.db)
             .await
             .map_err(storage_error)?
             .ok_or_else(missing_row)?;
-        let total = column::<i64>(&row, "total")?;
-        let enabled = column::<i64>(&row, "enabled")?;
 
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT (created_at AT TIME ZONE $3::text)::date AS bucket_date, \
-                 COUNT(*)::bigint AS bucket_count \
-                 FROM \"user\" \
-                 WHERE created_at >= $1 AND created_at < $2 \
-                 GROUP BY (created_at AT TIME ZONE $3::text)::date \
-                 ORDER BY bucket_date ASC",
-                [
-                    window.start.fixed_offset().into(),
-                    window.end.fixed_offset().into(),
-                    window.time_zone.name().to_owned().into(),
-                ],
-            ))
+        // The bucket alias keeps the time zone bound once: grouping by a
+        // repeated expression would bind it again as a different parameter.
+        let bucket = Alias::new("bucket_date");
+        let registrations = user::Entity::find()
+            .select_only()
+            .expr_as(
+                Func::cust("timezone")
+                    .args([
+                        Expr::value(window.time_zone.name()),
+                        Expr::col((user::Entity, user::Column::CreatedAt)),
+                    ])
+                    .cast_as("date"),
+                "bucket_date",
+            )
+            .expr(Expr::col((user::Entity, user::Column::Id)).count())
+            .filter(user::Column::CreatedAt.gte(window.start.fixed_offset()))
+            .filter(user::Column::CreatedAt.lt(window.end.fixed_offset()))
+            .group_by(Expr::col(bucket.clone()))
+            .order_by_asc(Expr::col(bucket))
+            .into_tuple::<(NaiveDate, i64)>()
+            .all(&self.db)
             .await
-            .map_err(storage_error)?;
-        let registrations = rows
-            .iter()
-            .map(|row| {
-                Ok(InstanceDailyCount {
-                    date: column(row, "bucket_date")?,
-                    count: column(row, "bucket_count")?,
-                })
-            })
-            .collect::<Result<Vec<_>, InstanceOverviewRepositoryError>>()?;
+            .map_err(storage_error)?
+            .into_iter()
+            .map(|(date, count)| InstanceDailyCount { date, count })
+            .collect();
 
         Ok(InstanceUserCounts {
             total,
@@ -107,25 +105,31 @@ impl InstanceOverviewRepository for InstanceOverviewRepositoryImpl {
         fields(db.system = "postgresql", db.operation = "instance_overview_clients")
     )]
     async fn client_counts(&self) -> Result<InstanceClientCounts, InstanceOverviewRepositoryError> {
-        let row = self
-            .db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT COUNT(*)::bigint AS total, \
-                 COUNT(*) FILTER (WHERE c.built_in)::bigint AS built_in, \
-                 COUNT(*) FILTER (WHERE EXISTS ( \
-                     SELECT 1 FROM client_openid_connect oidc WHERE oidc.client_id = c.id \
-                 ))::bigint AS enabled \
-                 FROM client c"
-                    .to_owned(),
+        let (total, built_in, enabled) = client::Entity::find()
+            .select_only()
+            .expr(Expr::col((client::Entity, client::Column::Id)).count())
+            .expr(count_where(
+                (client::Entity, client::Column::Id),
+                client::Column::BuiltIn.eq(true),
             ))
+            .expr(count_where(
+                (client::Entity, client::Column::Id),
+                client::Column::Id.in_subquery(
+                    client_openid_connect::Entity::find()
+                        .select_only()
+                        .column(client_openid_connect::Column::ClientId)
+                        .into_query(),
+                ),
+            ))
+            .into_tuple::<(i64, i64, i64)>()
+            .one(&self.db)
             .await
             .map_err(storage_error)?
             .ok_or_else(missing_row)?;
         Ok(InstanceClientCounts {
-            total: column(&row, "total")?,
-            enabled: column(&row, "enabled")?,
-            built_in: column(&row, "built_in")?,
+            total,
+            enabled,
+            built_in,
         })
     }
 
@@ -138,36 +142,38 @@ impl InstanceOverviewRepository for InstanceOverviewRepositoryImpl {
         &self,
         generated_at: DateTime<Utc>,
     ) -> Result<InstanceSessionCounts, InstanceOverviewRepositoryError> {
-        let lower = generated_at - Duration::hours(24);
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT \
-                 COUNT(*) FILTER ( \
-                     WHERE s.status = $3 \
-                       AND s.revoked_at IS NULL \
-                       AND s.expires_at > $1 \
-                       AND u.enabled = true \
-                       AND (u.locked = false OR (u.locked_until IS NOT NULL AND u.locked_until <= $1)) \
-                 )::bigint AS active, \
-                 COUNT(*) FILTER ( \
-                     WHERE s.created_at >= $2 AND s.created_at <= $1 \
-                 )::bigint AS created_last_24_hours \
-                 FROM session s \
-                 JOIN \"user\" u ON u.id = s.user_id",
-                [
-                    generated_at.fixed_offset().into(),
-                    lower.fixed_offset().into(),
-                    SessionStatus::ACTIVE.as_str().into(),
-                ],
+        let now = generated_at.fixed_offset();
+        let lower = (generated_at - Duration::hours(24)).fixed_offset();
+        let (active, created_last_24_hours) = session::Entity::find()
+            .select_only()
+            .expr(count_where(
+                (session::Entity, session::Column::Id),
+                Condition::all()
+                    .add(session::Column::Status.eq(SessionStatus::ACTIVE.as_str()))
+                    .add(session::Column::RevokedAt.is_null())
+                    .add(session::Column::ExpiresAt.gt(now))
+                    .add(user::Column::Enabled.eq(true))
+                    .add(
+                        Condition::any()
+                            .add(user::Column::Locked.eq(false))
+                            .add(user::Column::LockedUntil.lte(now)),
+                    ),
             ))
+            .expr(count_where(
+                (session::Entity, session::Column::Id),
+                Condition::all()
+                    .add(session::Column::CreatedAt.gte(lower))
+                    .add(session::Column::CreatedAt.lte(now)),
+            ))
+            .inner_join(user::Entity)
+            .into_tuple::<(i64, i64)>()
+            .one(&self.db)
             .await
             .map_err(storage_error)?
             .ok_or_else(missing_row)?;
         Ok(InstanceSessionCounts {
-            active: column(&row, "active")?,
-            created_last_24_hours: column(&row, "created_last_24_hours")?,
+            active,
+            created_last_24_hours,
         })
     }
 
@@ -179,21 +185,18 @@ impl InstanceOverviewRepository for InstanceOverviewRepositoryImpl {
     async fn resource_counts(
         &self,
     ) -> Result<InstanceResourceCounts, InstanceOverviewRepositoryError> {
-        let row = self
-            .db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT COUNT(*)::bigint AS total, \
-                 COUNT(*) FILTER (WHERE enabled)::bigint AS enabled \
-                 FROM resource"
-                    .to_owned(),
+        let (total, enabled) = resource::Entity::find()
+            .select_only()
+            .expr(Expr::col((resource::Entity, resource::Column::Oid)).count())
+            .expr(count_where(
+                (resource::Entity, resource::Column::Oid),
+                resource::Column::Enabled.eq(true),
             ))
+            .into_tuple::<(i64, i64)>()
+            .one(&self.db)
             .await
             .map_err(storage_error)?
             .ok_or_else(missing_row)?;
-        Ok(InstanceResourceCounts {
-            total: column(&row, "total")?,
-            enabled: column(&row, "enabled")?,
-        })
+        Ok(InstanceResourceCounts { total, enabled })
     }
 }

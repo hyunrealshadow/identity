@@ -21,7 +21,8 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::database::entity::{
-    group_membership, group_role, role, role_permission, scope, user, user_group, user_role,
+    group_membership, group_role, resource, role, role_permission, scope, user, user_group,
+    user_role,
 };
 
 /// Enabled, unrevoked direct role bindings.
@@ -53,19 +54,19 @@ pub(crate) fn live_group() -> Condition {
 }
 
 /// Enabled roles reached by a user through live direct bindings.
-pub(crate) fn direct_role_ids(user_id: i64) -> SelectStatement {
+pub(crate) fn direct_role_ids(user_id: impl Into<Expr>) -> SelectStatement {
     user_role::Entity::find()
         .select_only()
         .column(user_role::Column::RoleId)
         .inner_join(role::Entity)
-        .filter(user_role::Column::UserId.eq(user_id))
+        .filter(Expr::col((user_role::Entity, user_role::Column::UserId)).eq(user_id.into()))
         .filter(live_user_role())
         .filter(role::Column::Enabled.eq(true))
         .into_query()
 }
 
 /// Enabled roles reached by a user through live group paths.
-pub(crate) fn group_role_ids(user_id: i64) -> SelectStatement {
+pub(crate) fn group_role_ids(user_id: impl Into<Expr>) -> SelectStatement {
     group_role::Entity::find()
         .select_only()
         .column(group_role::Column::RoleId)
@@ -79,7 +80,10 @@ pub(crate) fn group_role_ids(user_id: i64) -> SelectStatement {
                 group_membership::Entity::find()
                     .select_only()
                     .column(group_membership::Column::GroupId)
-                    .filter(group_membership::Column::UserId.eq(user_id))
+                    .filter(
+                        Expr::col((group_membership::Entity, group_membership::Column::UserId))
+                            .eq(user_id.into()),
+                    )
                     .filter(live_membership())
                     .into_query(),
             ),
@@ -119,6 +123,27 @@ pub(crate) fn granted_scope_ids(role_ids: SelectStatement) -> SelectStatement {
                 .in_subquery(role_ids),
         )
         .to_owned()
+}
+
+/// Scopes of an enabled API resource that a user holds through live direct or
+/// group paths, whatever the scopes' own state.
+pub(crate) fn held_resource_scopes(
+    user_id: impl Into<Expr>,
+    resource_uri: &str,
+) -> sea_orm::Select<scope::Entity> {
+    let user_id = user_id.into();
+    scope::Entity::find()
+        .inner_join(resource::Entity)
+        .filter(resource::Column::Enabled.eq(true))
+        .filter(resource::Column::Uri.eq(resource_uri))
+        .filter(
+            Condition::any()
+                .add(
+                    scope::Column::Id
+                        .in_subquery(granted_scope_ids(direct_role_ids(user_id.clone()))),
+                )
+                .add(scope::Column::Id.in_subquery(granted_scope_ids(group_role_ids(user_id)))),
+        )
 }
 
 /// Enabled scopes granted to any of the selected roles.

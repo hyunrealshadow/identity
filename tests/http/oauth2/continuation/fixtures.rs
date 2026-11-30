@@ -587,14 +587,8 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
             // `client_authorization.create`: live user and session guards,
             // client/config share locks, semantic client boundary, subject
             // authority fingerprint, then the inserted code.
-            .append_query_results([[BTreeMap::from([(
-                "active".to_owned(),
-                Value::Bool(Some(true)),
-            )])]])
-            .append_query_results([[BTreeMap::from([(
-                "active".to_owned(),
-                Value::Bool(Some(true)),
-            )])]])
+            .append_query_results([[BTreeMap::from([("id".to_owned(), Value::from(1i64))])]])
+            .append_query_results([[BTreeMap::from([("id".to_owned(), Value::from(1i64))])]])
             .append_query_results([[BTreeMap::from([(
                 "id".to_owned(),
                 Value::from(client_model.id),

@@ -10,7 +10,53 @@
 use identity_domain::{
     authorization::PolicyVersion, client::model::ClientOid, rbac::deterministic_oid,
 };
-use sea_orm::{ConnectionTrait, DbBackend, DbErr, Statement};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, JoinType, QueryFilter,
+    QueryOrder, QuerySelect, RelationTrait, Statement,
+    sea_query::{Expr, Func},
+};
+use serde_json::json;
+
+use super::{
+    entity::{client, client_authorization, client_scope, resource, scope},
+    query::jsonb_set,
+};
+
+/// Permanently withdraw the matching authorization artifacts.
+pub(crate) async fn withdraw_artifacts<C: ConnectionTrait>(
+    db: &C,
+    matching: Condition,
+) -> Result<(), DbErr> {
+    use client_authorization::{Column, Entity};
+
+    Entity::update_many()
+        .col_expr(
+            Column::RevokedAt,
+            Func::coalesce([
+                Expr::col((Entity, Column::RevokedAt)),
+                Expr::current_timestamp(),
+            ])
+            .into(),
+        )
+        .col_expr(Column::UpdatedAt, Expr::current_timestamp())
+        .col_expr(Column::Data, authority_withdrawn())
+        .filter(matching)
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Artifact data carrying the durable withdrawal marker.
+pub(crate) fn authority_withdrawn() -> Expr {
+    jsonb_set(
+        (
+            client_authorization::Entity,
+            client_authorization::Column::Data,
+        ),
+        "_authority_withdrawn",
+        Expr::value(json!(true)),
+    )
+}
 
 /// Permanently withdraw every authorization artifact owned by one client.
 ///
@@ -31,19 +77,13 @@ pub(crate) async fn withdraw_client_authorizations<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
 ) -> Result<(), DbErr> {
-    db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        r#"
-UPDATE client_authorization
-SET revoked_at = COALESCE(revoked_at, now()),
-    updated_at = now(),
-    data = jsonb_set(data, '{_authority_withdrawn}', 'true'::jsonb, true)
-WHERE client_id = $1 AND type <> 'registration_access_token'
-"#,
-        [client_id.into()],
-    ))
-    .await?;
-    Ok(())
+    withdraw_artifacts(
+        db,
+        Condition::all()
+            .add(client_authorization::Column::ClientId.eq(client_id))
+            .add(client_authorization::Column::Type.ne("registration_access_token")),
+    )
+    .await
 }
 
 /// Share-lock the live client row for issuance and derive its boundary.
@@ -51,13 +91,14 @@ pub async fn lock_client_boundary<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
 ) -> Result<PolicyVersion, DbErr> {
-    db.query_one_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT id FROM client WHERE id = $1 FOR SHARE",
-        [client_id.into()],
-    ))
-    .await?
-    .ok_or_else(|| DbErr::RecordNotFound("client is missing".to_owned()))?;
+    client::Entity::find_by_id(client_id)
+        .select_only()
+        .column(client::Column::Id)
+        .lock_shared()
+        .into_tuple::<i64>()
+        .one(db)
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("client is missing".to_owned()))?;
     let (_, fingerprint) = client_boundary_fingerprint(db, client_id).await?;
     Ok(fingerprint)
 }
@@ -82,6 +123,9 @@ pub async fn withdraw_on_boundary_change<C: ConnectionTrait>(
 /// Client display text, descriptions, CORS presentation, usage counters, record
 /// CAS versions and timestamps are excluded. Credential secret/hash/data is
 /// never read.
+///
+/// Static SQL: every input must come from one statement snapshot, and the
+/// ordered `jsonb_agg` payload is the fingerprint's stored encoding.
 pub(crate) async fn client_boundary_fingerprint<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
@@ -193,32 +237,27 @@ pub(crate) async fn client_scope_codes<C: ConnectionTrait>(
     resource_uri: &str,
     client_granted_only: bool,
 ) -> Result<Vec<String>, DbErr> {
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT scope.code
-FROM client_scope membership
-JOIN scope ON scope.id = membership.scope_id AND scope.enabled = true
-LEFT JOIN resource ON resource.oid = scope.resource_id
-WHERE membership.client_id = $1
-  AND ($3 = false OR membership.client_granted)
-  AND (
-        scope.resource_id IS NULL
-        OR (resource.enabled = true AND resource.uri = $2)
-      )
-ORDER BY scope.code
-"#,
-            [
-                client_id.into(),
-                resource_uri.to_owned().into(),
-                client_granted_only.into(),
-            ],
-        ))
-        .await?;
-    rows.into_iter()
-        .map(|row| row.try_get::<String>("", "code"))
-        .collect()
+    let mut scopes = client_scope::Entity::find()
+        .select_only()
+        .column(scope::Column::Code)
+        .inner_join(scope::Entity)
+        .join(JoinType::LeftJoin, scope::Relation::Resource.def())
+        .filter(client_scope::Column::ClientId.eq(client_id))
+        .filter(scope::Column::Enabled.eq(true))
+        .filter(
+            Condition::any()
+                .add(scope::Column::ResourceId.is_null())
+                .add(
+                    Condition::all()
+                        .add(resource::Column::Enabled.eq(true))
+                        .add(resource::Column::Uri.eq(resource_uri)),
+                ),
+        )
+        .order_by_asc(scope::Column::Code);
+    if client_granted_only {
+        scopes = scopes.filter(client_scope::Column::ClientGranted.eq(true));
+    }
+    scopes.into_tuple::<String>().all(db).await
 }
 
 /// Resolve a client OID to its internal id.
@@ -226,14 +265,13 @@ pub(crate) async fn client_id_by_oid<C: ConnectionTrait>(
     db: &C,
     client_oid: ClientOid,
 ) -> Result<Option<i64>, DbErr> {
-    let row = db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id FROM client WHERE oid = $1",
-            [client_oid.into()],
-        ))
-        .await?;
-    row.map(|row| row.try_get::<i64>("", "id")).transpose()
+    client::Entity::find()
+        .select_only()
+        .column(client::Column::Id)
+        .filter(client::Column::Oid.eq(client_oid))
+        .into_tuple::<i64>()
+        .one(db)
+        .await
 }
 
 #[cfg(test)]

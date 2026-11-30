@@ -18,9 +18,10 @@ use identity_application::{
 use identity_domain::audit::{AuditAction, AuditActor, AuditChanges, AuditField, AuditRecord};
 use identity_domain::authorization::owner::OwnerProtectionError;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
-    EntityTrait, QueryFilter, QuerySelect, Set, Statement, TransactionTrait,
-    sea_query::{Expr, ExprTrait, Func},
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
+    prelude::DateTimeWithTimeZone,
+    sea_query::{CaseStatement, Expr, ExprTrait, Func},
 };
 use serde_json::{from_value, to_value};
 use uuid::Uuid;
@@ -31,7 +32,7 @@ use super::{
         lock_owner_lifecycle, withdraw_user_authority_for_enrollment_in_txn,
         withdraw_user_authority_in_txn,
     },
-    shared::lock_user_credentials,
+    shared::{lock_user_credentials, unexpired_credential},
 };
 use crate::database::{
     audit,
@@ -41,12 +42,35 @@ use crate::database::{
         user_credential,
         user_credential::{Column as UserCredentialColumn, Entity as UserCredentialEntity},
     },
-    query::{json_text, jsonb_set},
+    query::{json_field, json_text, jsonb_exists, jsonb_set},
 };
 
 mod mfa;
 mod password_change;
 pub(crate) use password_change::prune_password_history;
+
+/// The live password whose stored hash is still `expected`, whether or not it
+/// is marked temporary.
+fn current_password(expected: serde_json::Value) -> Condition {
+    Condition::all()
+        .add(UserCredentialColumn::Type.eq("password"))
+        .add(
+            Expr::col((user_credential::Entity, UserCredentialColumn::Data))
+                .sub("temporary")
+                .eq(expected),
+        )
+        .add(unexpired_credential())
+}
+
+/// Replaced passwords kept, expired, for the history check.
+fn replaced_passwords() -> Condition {
+    Condition::all()
+        .add(UserCredentialColumn::Type.eq("password"))
+        .add(
+            Expr::col((user_credential::Entity, UserCredentialColumn::ExpiresAt))
+                .lte(Expr::current_timestamp()),
+        )
+}
 
 pub struct UserCredentialRepositoryImpl {
     db: DatabaseConnection,
@@ -143,25 +167,26 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
         // Keep `updated_at` untouched: transparent Argon2 rehashing does not
         // change when the user chose the password (`password_set_at`), so it
         // must not extend password lifetime under `auth.password.max_age_days`.
-        let result = self
-            .db
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE user_credential \
-                 SET data = CASE WHEN data ? 'temporary' \
-                     THEN jsonb_set($1::jsonb, '{temporary}', data->'temporary', true) \
-                     ELSE $1::jsonb END \
-                 WHERE oid = $2 AND type = 'password' AND (data - 'temporary') = $3::jsonb \
-                 AND (expires_at IS NULL OR expires_at > now())",
-                [
-                    new_data.into(),
-                    Uuid::from(credential_oid).into(),
-                    expected_data.into(),
-                ],
-            ))
+        let data = (user_credential::Entity, UserCredentialColumn::Data);
+        let replaced = CaseStatement::new()
+            .case(
+                jsonb_exists(data, &[], "temporary"),
+                Expr::expr(Func::cust("jsonb_set").args([
+                    Expr::value(new_data.clone()),
+                    Expr::value(vec!["temporary".to_owned()]).cast_as("text[]"),
+                    json_field(data, "temporary"),
+                    Expr::value(true),
+                ])),
+            )
+            .finally(Expr::value(new_data));
+        let result = UserCredentialEntity::update_many()
+            .col_expr(UserCredentialColumn::Data, replaced.into())
+            .filter(UserCredentialColumn::Oid.eq(Uuid::from(credential_oid)))
+            .filter(current_password(expected_data))
+            .exec(&self.db)
             .await
             .map_err(|e| UserCredentialRepositoryError::UpdatePasswordFailed(Box::new(e)))?;
-        if result.rows_affected() != 1 {
+        if result.rows_affected != 1 {
             return Err(UserCredentialRepositoryError::CredentialNotFound);
         }
         Ok(())
@@ -189,22 +214,21 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
             return Ok(Vec::new());
         }
         let fail = |error| UserCredentialRepositoryError::QueryFailed(Box::new(error));
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT uc.data FROM user_credential uc JOIN \"user\" u ON u.id = uc.user_id \
-                 WHERE u.oid = $1 AND uc.type = 'password' AND uc.expires_at IS NOT NULL AND uc.expires_at <= now() \
-                 ORDER BY uc.expires_at DESC, uc.id DESC LIMIT $2",
-                [Uuid::from(user).into(), i64::from(limit).into()],
-            ))
+        UserCredentialEntity::find()
+            .select_only()
+            .column(UserCredentialColumn::Data)
+            .inner_join(UserEntity)
+            .filter(UserColumn::Oid.eq(Uuid::from(user)))
+            .filter(replaced_passwords())
+            .order_by_desc(UserCredentialColumn::ExpiresAt)
+            .order_by_desc(UserCredentialColumn::Id)
+            .limit(u64::from(limit))
+            .into_tuple::<serde_json::Value>()
+            .all(&self.db)
             .await
-            .map_err(fail)?;
-        rows.into_iter()
-            .map(|row| {
-                let data: serde_json::Value = row.try_get("", "data").map_err(fail)?;
-                from_value(data).map_err(UserCredentialRepositoryError::Deserialization)
-            })
+            .map_err(fail)?
+            .into_iter()
+            .map(|data| from_value(data).map_err(UserCredentialRepositoryError::Deserialization))
             .collect()
     }
 
@@ -214,24 +238,22 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
         user: UserOid,
     ) -> Result<Option<chrono::DateTime<Utc>>, UserCredentialRepositoryError> {
         let fail = |error| UserCredentialRepositoryError::QueryFailed(Box::new(error));
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT COALESCE(uc.updated_at, uc.created_at) AS set_at FROM user_credential uc \
-                 JOIN \"user\" u ON u.id = uc.user_id \
-                 WHERE u.oid = $1 AND uc.type = 'password' AND (uc.expires_at IS NULL OR uc.expires_at > now()) \
-                 ORDER BY uc.id DESC LIMIT 1",
-                [Uuid::from(user).into()],
-            ))
+        let set_at = UserCredentialEntity::find()
+            .select_only()
+            .columns([
+                UserCredentialColumn::UpdatedAt,
+                UserCredentialColumn::CreatedAt,
+            ])
+            .inner_join(UserEntity)
+            .filter(UserColumn::Oid.eq(Uuid::from(user)))
+            .filter(UserCredentialColumn::Type.eq("password"))
+            .filter(unexpired_credential())
+            .order_by_desc(UserCredentialColumn::Id)
+            .into_tuple::<(Option<DateTimeWithTimeZone>, DateTimeWithTimeZone)>()
+            .one(&self.db)
             .await
             .map_err(fail)?;
-        row.map(|row| {
-            row.try_get::<chrono::DateTime<chrono::FixedOffset>>("", "set_at")
-                .map(chrono::DateTime::<Utc>::from)
-                .map_err(fail)
-        })
-        .transpose()
+        Ok(set_at.map(|(updated_at, created_at)| updated_at.unwrap_or(created_at).into()))
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "consume_totp_counter"))]
@@ -769,16 +791,35 @@ impl PasskeyCredentialRepository for UserCredentialRepositoryImpl {
         before: &StoredPasskey,
         after: &StoredPasskey,
     ) -> Result<bool, AppError> {
-        use sea_orm::{ConnectionTrait, DbBackend, Statement};
         if before.id != after.id || before.data.credential_id != after.data.credential_id {
             return Ok(false);
         }
         let txn = self.db.begin().await.map_err(AppError::internal)?;
-        let result = txn.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-            "UPDATE user_credential SET data = $1, updated_at = now() WHERE oid = $2 AND user_id = (SELECT id FROM \"user\" WHERE oid = $3) AND type = 'passkey' AND data = $4 AND (expires_at IS NULL OR expires_at > now())",
-            [to_value(&after.data).map_err(AppError::internal)?.into(), before.id.into(), Uuid::from(user).into(), to_value(&before.data).map_err(AppError::internal)?.into()]
-        )).await.map_err(AppError::internal)?;
-        let updated = result.rows_affected() == 1;
+        let result = UserCredentialEntity::update_many()
+            .col_expr(
+                UserCredentialColumn::Data,
+                Expr::value(to_value(&after.data).map_err(AppError::internal)?),
+            )
+            .col_expr(UserCredentialColumn::UpdatedAt, Expr::current_timestamp())
+            .filter(UserCredentialColumn::Oid.eq(before.id))
+            .filter(
+                UserCredentialColumn::UserId.in_subquery(
+                    UserEntity::find()
+                        .select_only()
+                        .column(UserColumn::Id)
+                        .filter(UserColumn::Oid.eq(Uuid::from(user)))
+                        .into_query(),
+                ),
+            )
+            .filter(UserCredentialColumn::Type.eq("passkey"))
+            .filter(
+                UserCredentialColumn::Data.eq(to_value(&before.data).map_err(AppError::internal)?),
+            )
+            .filter(unexpired_credential())
+            .exec(&txn)
+            .await
+            .map_err(AppError::internal)?;
+        let updated = result.rows_affected == 1;
         if updated {
             audit::record(
                 &txn,
@@ -924,6 +965,10 @@ mod passkey_tests {
                     created_at: Utc::now().into(),
                     updated_at: None,
                 }]])
+                .append_query_results([[BTreeMap::from([(
+                    "oid".to_owned(),
+                    Value::from(Uuid::from(user)),
+                )])]])
                 .into_connection();
             let result = PasskeyCredentialRepository::insert(
                 &UserCredentialRepositoryImpl::new(db.clone()),

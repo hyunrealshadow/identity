@@ -16,15 +16,18 @@ use identity_domain::{
     },
 };
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, Set, Statement,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    sea_query::{Expr, ExprTrait},
 };
 use serde_json::{json, to_value};
 use uuid::Uuid;
 
+use super::challenge::challenge_to_domain;
 use crate::database::{
     audit,
-    entity::{user, user_credential},
+    entity::{authentication_challenge, login, user, user_credential},
+    query::jsonb_exists,
 };
 
 pub struct RegistrationRepositoryImpl {
@@ -44,111 +47,113 @@ fn internal(error: impl std::error::Error + Send + Sync + 'static) -> AppError {
 
 async fn identifier_taken<C: ConnectionTrait>(
     db: &C,
-    column: &str,
+    column: user::Column,
     normalized: &str,
 ) -> Result<bool, AppError> {
-    // `column` is one of two fixed identifiers, never input.
-    Ok(db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(r#"SELECT 1 AS present FROM "user" WHERE {column} = $1"#),
-            [normalized.into()],
-        ))
+    user::Entity::find()
+        .filter(column.eq(normalized))
+        .count(db)
         .await
-        .map_err(internal)?
-        .is_some())
+        .map(|count| count > 0)
+        .map_err(internal)
+}
+
+/// Unused registration challenges of a login that has no account yet.
+fn registration_challenges() -> Condition {
+    Condition::all()
+        .add(authentication_challenge::Column::UserId.is_null())
+        .add(authentication_challenge::Column::Method.eq(ChallengeMethod::EmailOtp.as_str()))
+        .add(authentication_challenge::Column::Purpose.eq(ChallengePurpose::Registration.as_str()))
+        .add(
+            Expr::col((
+                authentication_challenge::Entity,
+                authentication_challenge::Column::ExpiresAt,
+            ))
+            .gt(Expr::current_timestamp()),
+        )
+}
+
+/// Live logins waiting for an account.
+fn unclaimed_login(oid: Uuid) -> Condition {
+    Condition::all()
+        .add(login::Column::Oid.eq(oid))
+        .add(login::Column::Status.eq(LoginStatus::CREATED.as_str()))
+        .add(login::Column::UserId.is_null())
+        .add(Expr::col((login::Entity, login::Column::ExpiresAt)).gt(Expr::current_timestamp()))
 }
 
 #[async_trait]
 impl RegistrationRepository for RegistrationRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "registration.email_registered"))]
     async fn email_registered(&self, email_normalized: &str) -> Result<bool, AppError> {
-        identifier_taken(&self.db, "email_normalized", email_normalized).await
+        identifier_taken(&self.db, user::Column::EmailNormalized, email_normalized).await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "registration.latest"))]
     async fn latest(&self, login_oid: Uuid) -> Result<Option<AuthenticationChallenge>, AppError> {
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                r#"SELECT challenge.oid, challenge.state, challenge.expires_at
-                   FROM authentication_challenge AS challenge
-                   JOIN "login" AS owner ON challenge.login_id = owner.id
-                   WHERE owner.oid = $1 AND owner.status = $2 AND owner.user_id IS NULL
-                     AND owner.expires_at > now()
-                     AND challenge.user_id IS NULL
-                     AND challenge.method = $3 AND challenge.purpose = $4
-                     AND challenge.state ? 'verifier'
-                     AND challenge.expires_at > now()
-                   ORDER BY challenge.created_at DESC, challenge.id DESC
-                   LIMIT 1"#,
-                [
-                    login_oid.into(),
-                    LoginStatus::CREATED.as_str().into(),
-                    ChallengeMethod::EmailOtp.as_str().into(),
-                    ChallengePurpose::Registration.as_str().into(),
-                ],
+        authentication_challenge::Entity::find()
+            .inner_join(login::Entity)
+            .filter(unclaimed_login(login_oid))
+            .filter(registration_challenges())
+            .filter(jsonb_exists(
+                (
+                    authentication_challenge::Entity,
+                    authentication_challenge::Column::State,
+                ),
+                &[],
+                "verifier",
             ))
+            .order_by_desc(authentication_challenge::Column::CreatedAt)
+            .order_by_desc(authentication_challenge::Column::Id)
+            .one(&self.db)
             .await
-            .map_err(internal)?;
-        row.map(|row| {
-            Ok(AuthenticationChallenge {
-                id: row.try_get("", "oid").map_err(internal)?,
-                state: row.try_get("", "state").map_err(internal)?,
-                expires_at: row
-                    .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "expires_at")
-                    .map_err(internal)?
-                    .with_timezone(&Utc),
-            })
-        })
-        .transpose()
+            .map(|challenge| challenge.map(challenge_to_domain))
+            .map_err(internal)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "registration.register"))]
     async fn register(&self, account: NewAccount) -> Result<RegistrationOutcome, AppError> {
         let txn = self.db.begin().await.map_err(internal)?;
-        let Some(login) = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                r#"SELECT id FROM "login"
-                   WHERE oid = $1 AND status = $2 AND user_id IS NULL AND expires_at > now()
-                   FOR UPDATE"#,
-                [
-                    account.login_oid.into(),
-                    LoginStatus::CREATED.as_str().into(),
-                ],
-            ))
+        let Some(login_id) = login::Entity::find()
+            .select_only()
+            .column(login::Column::Id)
+            .filter(unclaimed_login(account.login_oid))
+            .lock_exclusive()
+            .into_tuple::<i64>()
+            .one(&txn)
             .await
             .map_err(internal)?
         else {
             return Ok(RegistrationOutcome::LinkInvalid);
         };
-        let login_id: i64 = login.try_get("", "id").map_err(internal)?;
-        let used = txn
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                r#"DELETE FROM authentication_challenge
-                   WHERE login_id = $1 AND oid = $2 AND user_id IS NULL
-                     AND method = $3 AND purpose = $4 AND expires_at > now()"#,
-                [
-                    login_id.into(),
-                    account.challenge_oid.into(),
-                    ChallengeMethod::EmailOtp.as_str().into(),
-                    ChallengePurpose::Registration.as_str().into(),
-                ],
-            ))
+        let used = authentication_challenge::Entity::delete_many()
+            .filter(authentication_challenge::Column::LoginId.eq(login_id))
+            .filter(authentication_challenge::Column::Oid.eq(account.challenge_oid))
+            .filter(registration_challenges())
+            .exec(&txn)
             .await
             .map_err(internal)?;
-        if used.rows_affected() != 1 {
+        if used.rows_affected != 1 {
             return Ok(RegistrationOutcome::LinkInvalid);
         }
         // Checked here for a field error; the unique indexes still decide a
         // race, which then fails the transaction.
-        if identifier_taken(&txn, "name_normalized", &account.username_normalized).await? {
+        if identifier_taken(
+            &txn,
+            user::Column::NameNormalized,
+            &account.username_normalized,
+        )
+        .await?
+        {
             return Ok(RegistrationOutcome::UsernameExists);
         }
-        if identifier_taken(&txn, "email_normalized", &account.email_normalized).await? {
+        if identifier_taken(
+            &txn,
+            user::Column::EmailNormalized,
+            &account.email_normalized,
+        )
+        .await?
+        {
             return Ok(RegistrationOutcome::EmailExists);
         }
 
@@ -177,10 +182,14 @@ impl RegistrationRepository for RegistrationRepositoryImpl {
             Ok(model) => model,
             Err(error) => {
                 let _ = txn.rollback().await;
-                if identifier_taken(&self.db, "name_normalized", &username_normalized).await? {
+                if identifier_taken(&self.db, user::Column::NameNormalized, &username_normalized)
+                    .await?
+                {
                     return Ok(RegistrationOutcome::UsernameExists);
                 }
-                if identifier_taken(&self.db, "email_normalized", &email_normalized).await? {
+                if identifier_taken(&self.db, user::Column::EmailNormalized, &email_normalized)
+                    .await?
+                {
                     return Ok(RegistrationOutcome::EmailExists);
                 }
                 return Err(internal(error));
@@ -198,22 +207,24 @@ impl RegistrationRepository for RegistrationRepositoryImpl {
         .insert(&txn)
         .await
         .map_err(internal)?;
-        let bound = txn
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                r#"UPDATE "login" SET user_id = $1, submitted_identifier = NULL, status = $2,
-                     updated_at = now()
-                   WHERE id = $3 AND status = $4 AND user_id IS NULL"#,
-                [
-                    model.id.into(),
-                    LoginStatus::IDENTIFIER_VERIFIED.as_str().into(),
-                    login_id.into(),
-                    LoginStatus::CREATED.as_str().into(),
-                ],
-            ))
+        let bound = login::Entity::update_many()
+            .col_expr(login::Column::UserId, Expr::value(model.id))
+            .col_expr(
+                login::Column::SubmittedIdentifier,
+                Expr::value(Option::<String>::None),
+            )
+            .col_expr(
+                login::Column::Status,
+                Expr::value(LoginStatus::IDENTIFIER_VERIFIED.as_str()),
+            )
+            .col_expr(login::Column::UpdatedAt, Expr::current_timestamp())
+            .filter(login::Column::Id.eq(login_id))
+            .filter(login::Column::Status.eq(LoginStatus::CREATED.as_str()))
+            .filter(login::Column::UserId.is_null())
+            .exec(&txn)
             .await
             .map_err(internal)?;
-        if bound.rows_affected() != 1 {
+        if bound.rows_affected != 1 {
             return Ok(RegistrationOutcome::LinkInvalid);
         }
         audit::record(
