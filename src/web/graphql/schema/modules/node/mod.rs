@@ -1,16 +1,15 @@
 use std::collections::HashMap;
 
-use crate::graphql::schema::access::{AccessPolicy, access};
 use async_graphql::{Context, Guard, ID, Interface, Object, Result};
 use identity_application::{
     authorization::ManagementTarget, error::codes::graphql, rbac::ScopeOid,
     user::credential::StoredPasskey,
 };
-use identity_domain::global_id::DecodedGlobalId;
 use identity_domain::{
     audit::AuditEventOid,
     auth::SessionOid,
     authorization::ManagementScope,
+    global_id::DecodedGlobalId,
     openid_connect::ApiScope,
     rbac::{GroupOid, ResourceOid, RoleOid},
     user::{User, UserOid},
@@ -19,36 +18,19 @@ use uuid::Uuid;
 
 use super::{
     account::{UserGlobalId, UserNode},
-    audit::{AuditEventGlobalId, AuditEventNode, integration as audit_integration},
-    client::{
-        integration as client_integration,
-        types::{ClientGlobalId, ClientNode},
-    },
-    group::{
-        integration as group_integration,
-        types::{GroupGlobalId, GroupNode},
-    },
-    resource::{
-        integration as resource_integration,
-        types::{ResourceGlobalId, ResourceNode},
-    },
-    role::{
-        integration as role_integration,
-        types::{RoleGlobalId, RoleNode},
-    },
-    scope::{
-        integration as scope_integration,
-        types::{ScopeGlobalId, ScopeNode},
-    },
+    audit::{AuditEventGlobalId, AuditEventNode},
+    client::types::{ClientGlobalId, ClientNode},
+    group::types::{GroupGlobalId, GroupNode},
+    resource::types::{ResourceGlobalId, ResourceNode},
+    role::types::{RoleGlobalId, RoleNode},
+    scope::types::{ScopeGlobalId, ScopeNode},
     security::types::{PasskeyGlobalId, PasskeyNode},
     session::{SessionGlobalId, SessionNode},
-    user::{
-        access::{UserReadAccess, node_user_read_access},
-        integration,
-    },
+    user::access::{UserReadAccess, node_user_read_access},
 };
 use crate::graphql::schema::{
     RequestContext,
+    access::{AccessPolicy, access},
     authorization::{ScopeGuard, UserPrincipalGuard, request_context},
     error::app_error,
     management_guard::ManagementGuard,
@@ -173,7 +155,6 @@ impl NodeBatchLoader {
         }
         let user_oid = request.user_oid()?;
         let res = request
-            .state
             .services()
             .account()
             .find_user(user_oid)
@@ -194,7 +175,6 @@ impl NodeBatchLoader {
         } else {
             let user_oid = request.user_oid()?;
             let res = request
-                .state
                 .services()
                 .passkey()
                 .list(user_oid)
@@ -223,7 +203,10 @@ async fn load_node(
         let target = UserOid(oid);
         match loader.user_read_access(ctx, target).await? {
             UserReadAccess::Management => {
-                let record = integration::find_user(request, target)
+                let record = request
+                    .services()
+                    .user_management()
+                    .find_user(target)
                     .await
                     .map_err(|error| app_error(ctx, error))?;
                 Ok(record.map(UserNode::managed).map(Box::new).map(Node::from))
@@ -241,7 +224,6 @@ async fn load_node(
         loader.check_user_principal(ctx).await?;
         loader.check_scope(ctx, ApiScope::SessionRead).await?;
         let session = request
-            .state
             .services()
             .session()
             .find_owned(SessionOid(oid), Uuid::from(request.user_oid()?))
@@ -259,7 +241,10 @@ async fn load_node(
         loader
             .check_instance_management(ctx, ManagementScope::ResourcesRead)
             .await?;
-        let record = resource_integration::find_resource(request, ResourceOid(oid))
+        let record = request
+            .services()
+            .rbac_management()
+            .find_resource(ResourceOid(oid))
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(ResourceNode::new).map(Box::new).map(Node::from))
@@ -271,7 +256,10 @@ async fn load_node(
         loader
             .check_instance_management(ctx, ManagementScope::ScopesRead)
             .await?;
-        let record = scope_integration::find_scope(request, ScopeOid(oid))
+        let record = request
+            .services()
+            .rbac_management()
+            .find_scope(ScopeOid(oid))
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(ScopeNode::new).map(Box::new).map(Node::from))
@@ -283,7 +271,10 @@ async fn load_node(
         loader
             .check_instance_management(ctx, ManagementScope::RolesRead)
             .await?;
-        let record = role_integration::find_role(request, RoleOid(oid))
+        let record = request
+            .services()
+            .rbac_management()
+            .find_role(RoleOid(oid))
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(RoleNode::new).map(Box::new).map(Node::from))
@@ -295,7 +286,10 @@ async fn load_node(
         loader
             .check_instance_management(ctx, ManagementScope::ClientsRead)
             .await?;
-        let record = client_integration::find_client(request, oid)
+        let record = request
+            .services()
+            .client_management()
+            .find_client(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(ClientNode::new).map(Box::new).map(Node::from))
@@ -307,7 +301,10 @@ async fn load_node(
         loader
             .check_instance_management(ctx, ManagementScope::GroupsRead)
             .await?;
-        let record = group_integration::find_group(request, GroupOid(oid))
+        let record = request
+            .services()
+            .group_management()
+            .find_group(GroupOid(oid))
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(GroupNode::new).map(Box::new).map(Node::from))
@@ -328,7 +325,10 @@ async fn load_node(
         loader
             .check_instance_management(ctx, ManagementScope::AuditRead)
             .await?;
-        let event = audit_integration::find_event(request, AuditEventOid::from_uuid(oid))
+        let event = request
+            .services()
+            .audit_query()
+            .find_event(AuditEventOid::from_uuid(oid))
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(event.map(AuditEventNode::new).map(Box::new).map(Node::from))

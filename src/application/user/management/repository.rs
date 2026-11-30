@@ -7,22 +7,20 @@
 
 use std::error::Error as StdError;
 
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use identity_domain::user::{RequiredActions, User, UserOid, repository::UserProfilePatch};
+use uuid::Uuid;
+
+use super::model::{UserFilter, UserOrder};
 use crate::{
-    authorization::ManagementAuthorizationError,
+    authorization::{ManagementAuthority, ManagementAuthorizationError},
     pagination::{Page, PageWindow},
     user::{
         Password,
         invitation::{InvitationIssue, UserInvitationStatus},
     },
 };
-use async_trait::async_trait;
-use chrono::{DateTime, Utc};
-use identity_domain::user::{
-    RequiredActions, UserManagementRecord, UserOid, repository::UserProfilePatch,
-};
-use uuid::Uuid;
-
-use super::model::{UserFilter, UserManagementAuthority, UserOrder};
 
 /// Validated identifier pair. `value` preserves operator input; the normalized
 /// value is authoritative for uniqueness and lookup.
@@ -41,7 +39,7 @@ pub struct UserManagementQuery {
     pub window: PageWindow,
 }
 
-pub type UserManagementPageData = Page<UserManagementRecord>;
+pub type UserManagementPageData = Page<User>;
 
 /// Fully prepared create. The application service has already normalized
 /// identifiers, validated the password and produced the stored hash. Exactly
@@ -58,7 +56,7 @@ pub struct CreateUserTransaction {
     pub password: Option<Password>,
     pub invitation: Option<InvitationIssue>,
     pub profile: UserProfilePatch,
-    pub authority: UserManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 /// A new invitation link for a user who has no password yet. It replaces
@@ -68,14 +66,14 @@ pub struct SendUserInvitationTransaction {
     pub user_oid: UserOid,
     pub invitation: InvitationIssue,
     pub delivery: identity_domain::auth::challenge::DeliveryPolicy,
-    pub authority: UserManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 /// Business outcome of sending an invitation.
 #[derive(Debug, Clone)]
 pub enum UserInvitationOutcome {
     Sent {
-        record: Box<UserManagementRecord>,
+        user: Box<User>,
         invitation: UserInvitationStatus,
     },
     UserNotFound,
@@ -106,7 +104,7 @@ pub struct UpdateUserTransaction {
     pub required_actions: Option<RequiredActions>,
     pub profile: UserProfilePatch,
     pub expected_version: Uuid,
-    pub authority: UserManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 /// Fully prepared state mutation.
@@ -114,7 +112,7 @@ pub struct UpdateUserTransaction {
 pub struct UserStateTransaction {
     pub user_oid: UserOid,
     pub expected_version: Uuid,
-    pub authority: UserManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 /// Sessions of one user to revoke: the listed ones, or all of them.
@@ -123,13 +121,13 @@ pub struct RevokeUserSessionsTransaction {
     pub user_oid: UserOid,
     /// `None` revokes every active session.
     pub sessions: Option<Vec<Uuid>>,
-    pub authority: UserManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 /// Business outcomes that are not infrastructure errors.
 #[derive(Debug, Clone)]
 pub enum UserManagementMutationOutcome {
-    Success(Box<UserManagementRecord>),
+    Success(Box<User>),
     UserNotFound,
     VersionConflict {
         current_version: Uuid,
@@ -169,14 +167,14 @@ pub trait UserManagementRepository: Send + Sync {
     async fn find_user(
         &self,
         user_oid: UserOid,
-    ) -> Result<Option<UserManagementRecord>, UserManagementRepositoryError>;
+    ) -> Result<Option<User>, UserManagementRepositoryError>;
 
     /// Users referenced by one page of relation edges. Unknown OIDs are
     /// omitted; callers bound the list to one page.
     async fn find_users(
         &self,
         user_oids: Vec<UserOid>,
-    ) -> Result<Vec<UserManagementRecord>, UserManagementRepositoryError>;
+    ) -> Result<Vec<User>, UserManagementRepositoryError>;
 
     async fn create_user(
         &self,

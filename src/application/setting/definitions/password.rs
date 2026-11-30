@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     authentication::password::HashOptions,
     setting::{SettingRange, SettingSection, SettingValidationError},
-    user::model::{Argon2Options, Argon2Variant, Argon2Version},
 };
 
 pub const ARGON2_TIME_COST_RANGE: SettingRange = SettingRange::new(1, 10);
@@ -35,13 +34,7 @@ pub struct PasswordSettings {
 impl Default for PasswordSettings {
     fn default() -> Self {
         Self {
-            hash_options: HashOptions::Argon2(Argon2Options {
-                variant: Argon2Variant::Argon2id,
-                version: Argon2Version::Argon2013,
-                time_cost: 3,
-                memory_cost: 65536,
-                parallelism: 4,
-            }),
+            hash_options: HashOptions::argon2id(3, 65_536, 4),
             breached_check_enabled: true,
             max_age_days: 0,
             history_count: 0,

@@ -32,7 +32,7 @@ use super::{
     runtime::RuntimeKeyRingProvider,
 };
 use crate::{
-    authorization::ManagementAuthorizationError,
+    authorization::{ManagementAuthority, ManagementAuthorizationError},
     data_protection::DataProtector,
     error::{
         AppError,
@@ -40,8 +40,6 @@ use crate::{
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     pagination::{Cursor, Page, PageInput, PageWindow, TimestampOidKey, cursor_kind, paginate},
-    rbac::RbacManagementAuthority,
-    setting::management::validate_client_mutation_id,
 };
 
 const KEY_ORDER_CREATED_AT_DESC: u8 = 1;
@@ -166,7 +164,7 @@ pub struct KeyLifecycleCommand {
 }
 
 pub struct RotateKeyTransaction {
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
     pub key_oid: KeyOid,
     pub material: RotationMaterial,
     /// Also revoke the predecessor in the same transaction, for a key that
@@ -177,7 +175,7 @@ pub struct RotateKeyTransaction {
 
 /// A new, independent key. Its JWK bindings receive their `kid` on insert.
 pub struct CreateKeyTransaction {
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
     pub data: KeyData,
     pub jwks: Vec<GeneratedKeyJwk>,
     pub now: DateTime<Utc>,
@@ -208,7 +206,7 @@ pub fn signing_key_algorithms() -> Vec<(JwaSigningAlgorithm, AsymmetricKeyAlgori
 }
 
 pub struct RevokeKeyTransaction {
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
     pub key_oid: KeyOid,
     pub now: DateTime<Utc>,
 }
@@ -380,7 +378,7 @@ impl KeyManagementService {
     #[tracing::instrument(skip_all, name = "key.management.create")]
     pub async fn create_signing_key(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: CreateSigningKeyCommand,
     ) -> Result<ManagedKeyView, AppError> {
         let result = async {
@@ -441,7 +439,7 @@ impl KeyManagementService {
     #[tracing::instrument(skip_all, name = "key.management.rotate")]
     pub async fn rotate(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: KeyLifecycleCommand,
     ) -> Result<(ManagedKeyView, ManagedKeyView), AppError> {
         self.replace(authority, command, false).await
@@ -452,7 +450,7 @@ impl KeyManagementService {
     #[tracing::instrument(skip_all, name = "key.management.rotate_and_revoke")]
     pub async fn rotate_and_revoke(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: KeyLifecycleCommand,
     ) -> Result<(ManagedKeyView, ManagedKeyView), AppError> {
         self.replace(authority, command, true).await
@@ -460,7 +458,7 @@ impl KeyManagementService {
 
     async fn replace(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: KeyLifecycleCommand,
         revoke_previous: bool,
     ) -> Result<(ManagedKeyView, ManagedKeyView), AppError> {
@@ -506,7 +504,7 @@ impl KeyManagementService {
     #[tracing::instrument(skip_all, name = "key.management.revoke")]
     pub async fn revoke(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: KeyLifecycleCommand,
     ) -> Result<ManagedKeyView, AppError> {
         let result = async {
@@ -558,6 +556,12 @@ fn normalize_filter(mut filter: ManagedKeyFilter) -> ManagedKeyFilter {
     filter.statuses.sort_by_key(|status| *status as u8);
     filter.statuses.dedup();
     filter
+}
+
+fn validate_client_mutation_id(value: Option<&str>) -> Result<(), AppError> {
+    crate::authorization::validate_client_mutation_id_with(value, |max| {
+        instance::error::InvalidClientMutationId::new(max).with_field("client_mutation_id")
+    })
 }
 
 fn map_repository_error(error: KeyManagementRepositoryError) -> AppError {

@@ -9,6 +9,7 @@
 
 use chrono::{Duration, Utc};
 use identity_application::{
+    authorization::ManagementAuthority,
     client::{
         AddClientCredentialTransaction, ClientCredentialRecord, ClientCredentialResult,
         ClientCredentialRevokeResult, ClientEntityKind, ClientManagementRepositoryError,
@@ -17,10 +18,9 @@ use identity_application::{
         RevokeClientCredentialTransaction, UpdateClientTransaction, derived_auth_methods,
         max_active_credentials,
     },
-    rbac::RbacManagementAuthority,
 };
-use identity_domain::audit::{AuditAction, AuditRecord};
 use identity_domain::{
+    audit::{AuditAction, AuditRecord},
     authorization::{ManagementScope, PolicyVersion},
     client::model::ClientOid,
     openid_connect::{
@@ -38,7 +38,7 @@ use uuid::Uuid;
 use super::{
     advanced::write_advanced,
     read::{PROTOCOL, credential_record, find_record},
-    support::{corrupt, from_management, storage},
+    support::{corrupt, storage},
 };
 use crate::database::{
     client_authorization_boundary::{client_boundary_fingerprint, withdraw_client_authorizations},
@@ -62,22 +62,20 @@ use crate::database::{
     },
     repository::{
         localized,
+        management_authority::{append_guarded_audit, recheck_authority},
         openid_connect::registration::cors_origins_for_client,
         openid_connect_credential::serialize_data,
-        rbac_management::{audit::append_semantic_audit, authority::recheck_authority},
         shared::encode_nonnullable_expiry,
     },
 };
 
 async fn begin(
     db: &DatabaseConnection,
-    authority: &RbacManagementAuthority,
+    authority: &ManagementAuthority,
     required: ManagementScope,
 ) -> Result<DatabaseTransaction, ClientManagementRepositoryError> {
     let txn = db.begin().await.map_err(storage)?;
-    recheck_authority(&txn, authority, required, None)
-        .await
-        .map_err(from_management)?;
+    recheck_authority(&txn, authority, required, None).await?;
     Ok(txn)
 }
 
@@ -126,7 +124,7 @@ async fn finish(
     model: client::Model,
     withdraw: bool,
     action: AuditAction,
-    authority: &RbacManagementAuthority,
+    authority: &ManagementAuthority,
 ) -> Result<(), ClientManagementRepositoryError> {
     let client_id = model.id;
     let oid = model.oid;
@@ -140,13 +138,12 @@ async fn finish(
             .await
             .map_err(storage)?;
     }
-    append_semantic_audit(
+    append_guarded_audit(
         &txn,
         authority,
         AuditRecord::success(action, oid).label(name),
     )
-    .await
-    .map_err(from_management)?;
+    .await?;
     txn.commit().await.map_err(storage)
 }
 
@@ -352,13 +349,12 @@ pub(super) async fn create(
     .map_err(storage)?;
     write_protocol(&txn, model.id, &command.settings).await?;
     assign_default_protocol_scopes(&txn, model.id, &command.settings).await?;
-    append_semantic_audit(
+    append_guarded_audit(
         &txn,
         &command.authority,
         AuditRecord::success(AuditAction::ClientCreate, command.client_oid),
     )
-    .await
-    .map_err(from_management)?;
+    .await?;
     txn.commit().await.map_err(storage)?;
     reload(db, command.client_oid).await
 }
@@ -501,13 +497,12 @@ pub(super) async fn delete(
     // assignments, consents and issued artifacts are removed by cascade.
     let model_name = model.name.clone();
     model.delete(&txn).await.map_err(storage)?;
-    append_semantic_audit(
+    append_guarded_audit(
         &txn,
         &command.authority,
         AuditRecord::success(AuditAction::ClientDelete, command.client_oid).label(model_name),
     )
-    .await
-    .map_err(from_management)?;
+    .await?;
     txn.commit().await.map_err(storage)?;
     Ok(command.client_oid)
 }

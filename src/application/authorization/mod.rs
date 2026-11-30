@@ -4,6 +4,7 @@
 //! the shared policy surface later GraphQL Guards and mutation services call.
 
 pub mod access;
+pub mod authority;
 pub mod error;
 pub mod policy;
 pub mod validation;
@@ -12,6 +13,8 @@ pub use access::{
     EffectiveManagementPermissions, ManagementAccessRequest, ManagementAccessService,
     ManagementPrincipal,
 };
+
+pub use authority::ManagementAuthority;
 
 pub use policy::{
     CurrentManagementAuthority, DEFAULT_RECENT_AAL2_TTL, ManagementAuthorizationDecision,

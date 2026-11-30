@@ -1,4 +1,3 @@
-use crate::graphql::schema::access::{AccessPolicy, access};
 use std::sync::Arc;
 
 use async_graphql::{Context, Object, Result, SimpleObject};
@@ -6,6 +5,7 @@ use chrono::{DateTime, Utc};
 use identity_domain::auth::{AuthenticationContextClass, authentication_is_fresh};
 
 use crate::graphql::schema::{
+    access::{AccessPolicy, access},
     authorization::{EffectivePermissionsProvider, EffectivePermissionsView, request_context},
     error::app_error,
 };
@@ -45,7 +45,6 @@ impl AuthorizationQuery {
             .acr
             .is_some_and(|acr| acr.satisfies(AuthenticationContextClass::MultiFactor));
         let recent_ttl = request
-            .state
             .services()
             .session_settings()
             .current()

@@ -43,7 +43,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.scope.create")]
     pub async fn create_scope(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: CreateScopeCommand,
     ) -> Result<ScopeRecord, AppError> {
         let result = async {
@@ -78,7 +78,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.scope.update")]
     pub async fn update_scope(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: UpdateScopeCommand,
     ) -> Result<ScopeRecord, AppError> {
         let result = async {
@@ -130,7 +130,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.scope.enable")]
     pub async fn enable_scope(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ScopeStateCommand,
     ) -> Result<ScopeRecord, AppError> {
         self.set_scope_enabled(authority, command, true).await
@@ -139,7 +139,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.scope.disable")]
     pub async fn disable_scope(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ScopeStateCommand,
     ) -> Result<ScopeRecord, AppError> {
         self.set_scope_enabled(authority, command, false).await
@@ -147,7 +147,7 @@ impl RbacManagementService {
 
     async fn set_scope_enabled(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ScopeStateCommand,
         enabled: bool,
     ) -> Result<ScopeRecord, AppError> {

@@ -5,7 +5,6 @@
 //! committing. No SQL error text crosses the application port.
 
 pub(crate) mod audit;
-pub(crate) mod authority;
 mod catalog;
 mod client;
 mod delegation;

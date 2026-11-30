@@ -1,9 +1,9 @@
-use std::{env, fmt, fs};
+use std::fmt;
 
 use ipnet::IpNet;
 use serde::Deserialize;
 
-use super::{ConfigResult, default_true, invalid_config};
+use super::{ConfigResult, SecretSourceConfig, default_true, invalid_config};
 
 /// Observability pipeline configuration.
 ///
@@ -156,65 +156,6 @@ impl fmt::Debug for PiiConfig {
     }
 }
 
-/// One-of file/environment/inline secret source.
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SecretSourceConfig {
-    #[serde(default)]
-    pub file: Option<String>,
-    #[serde(default)]
-    pub environment: Option<String>,
-    #[serde(default)]
-    pub token: Option<String>,
-}
-
-impl fmt::Debug for SecretSourceConfig {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("SecretSourceConfig")
-            .field("file", &self.file)
-            .field("environment", &self.environment)
-            .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
-            .finish()
-    }
-}
-
-impl SecretSourceConfig {
-    #[must_use]
-    pub fn has_exactly_one_source(&self) -> bool {
-        [
-            self.file.as_deref(),
-            self.environment.as_deref(),
-            self.token.as_deref(),
-        ]
-        .into_iter()
-        .filter(|value| value.is_some_and(|value| !value.trim().is_empty()))
-        .count()
-            == 1
-    }
-
-    /// Resolve the secret bytes. The caller decides whether a missing secret is
-    /// fatal or degrades to redaction.
-    pub fn resolve(&self) -> ConfigResult<Option<Vec<u8>>> {
-        if let Some(path) = self.file.as_deref().filter(|value| !value.is_empty()) {
-            let raw = fs::read(path)?;
-            return Ok(Some(raw));
-        }
-        if let Some(name) = self
-            .environment
-            .as_deref()
-            .filter(|value| !value.is_empty())
-        {
-            return Ok(env::var(name).ok().map(String::into_bytes));
-        }
-        Ok(self
-            .token
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .map(|value| value.as_bytes().to_vec()))
-    }
-}
-
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventsPipelineConfig {
@@ -320,16 +261,8 @@ impl ObservabilityConfig {
             )
             .into());
         }
-        if self
-            .pii
-            .hmac_key
-            .as_ref()
-            .is_some_and(|source| !source.has_exactly_one_source())
-        {
-            return Err(invalid_config(
-                "observability.pii.hmac_key must configure exactly one of file, environment, or token",
-            )
-            .into());
+        if let Some(source) = &self.pii.hmac_key {
+            source.validate("observability.pii.hmac_key")?;
         }
         Ok(())
     }

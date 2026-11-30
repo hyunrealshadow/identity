@@ -1,9 +1,7 @@
 use async_graphql::{Enum, ID, InputObject, Object};
 use identity_application::user::{OtpAlgorithm, credential::StoredPasskey};
-use identity_domain::global_id::GlobalId;
-use identity_domain::user::MfaMethod;
-
 pub(crate) use identity_domain::global_id::kind::Passkey as PasskeyGlobalId;
+use identity_domain::{global_id::GlobalId, user::MfaMethod};
 
 pub(crate) struct PasskeyNode {
     id: ID,
@@ -192,7 +190,7 @@ pub(super) struct ConfirmTotpEnrollmentInput {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
-#[graphql(name = "TotpAlgorithm")]
+#[graphql(name = "TotpAlgorithm", remote = "OtpAlgorithm")]
 pub(super) enum TotpAlgorithmInput {
     #[graphql(name = "SHA1")]
     Sha1,
@@ -200,16 +198,6 @@ pub(super) enum TotpAlgorithmInput {
     Sha256,
     #[graphql(name = "SHA512")]
     Sha512,
-}
-
-impl From<TotpAlgorithmInput> for OtpAlgorithm {
-    fn from(value: TotpAlgorithmInput) -> Self {
-        match value {
-            TotpAlgorithmInput::Sha1 => Self::Sha1,
-            TotpAlgorithmInput::Sha256 => Self::Sha256,
-            TotpAlgorithmInput::Sha512 => Self::Sha512,
-        }
-    }
 }
 
 #[derive(InputObject)]

@@ -1,4 +1,3 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, ID, Object, Result};
 use identity_domain::openid_connect::ApiScope;
 
@@ -11,6 +10,7 @@ use super::{
     types::UserNode,
 };
 use crate::graphql::schema::{
+    access::access,
     authorization::{ScopeGuard, UserPrincipalGuard, request_context},
     connection::page_args,
     error::app_error,
@@ -44,7 +44,7 @@ impl AccountQuery {
         ctx: &Context<'_>,
     ) -> Result<AccountEmailVerification> {
         let request = request_context(ctx)?;
-        let account = request.state.services().account();
+        let account = request.services().account();
         let pending = account
             .pending_email_verification(request.user_oid()?)
             .await

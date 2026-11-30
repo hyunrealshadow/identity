@@ -13,7 +13,7 @@ use identity_application::authorization::ManagementTarget;
 use identity_domain::{authorization::ManagementScope, user::UserOid};
 use uuid::Uuid;
 
-use super::{account::UserNode, user::integration as user_integration};
+use super::account::UserNode;
 use crate::graphql::schema::{
     access::access, authorization::request_context, error::app_error,
     management_guard::ManagementGuard,
@@ -68,7 +68,10 @@ impl RelationFacts {
         let Some(user_oid) = self.granted_by_user_oid else {
             return Ok(None);
         };
-        let user = user_integration::find_user(request_context(ctx)?, user_oid)
+        let user = request_context(ctx)?
+            .services()
+            .user_management()
+            .find_user(user_oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(user.map(UserNode::managed))

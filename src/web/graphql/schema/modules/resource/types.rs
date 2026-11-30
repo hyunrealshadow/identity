@@ -1,4 +1,3 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{
     Context, Enum, ID, InputObject, MaybeUndefined, Object, Result as GraphqlResult,
 };
@@ -9,29 +8,22 @@ use identity_application::{
         ApiResourceRecord, ResourceFilter as ApplicationFilter, ResourceOrder as RbacResourceOrder,
     },
 };
-use identity_domain::global_id::GlobalId;
-use identity_domain::{authorization::ManagementScope, rbac::ResourceOid};
+use identity_domain::authorization::ManagementScope;
+pub(crate) use identity_domain::global_id::kind::Resource as ResourceGlobalId;
 use uuid::Uuid;
 
-use super::super::{
-    resource::support::decode_oid,
-    scope::{
-        connection::ScopeConnection,
-        query::load_scope_connection,
-        types::{ScopeFilter, ScopeOrder},
-    },
+use super::super::scope::{
+    connection::ScopeConnection,
+    query::load_scope_connection,
+    types::{ScopeFilter, ScopeOrder},
 };
 use crate::graphql::schema::{
-    authorization::request_context, connection::page_args, management_guard::ManagementGuard,
+    access::access, authorization::request_context, connection::page_args,
+    global_id::resource_global_id, management_guard::ManagementGuard,
 };
 
-pub(crate) use identity_domain::global_id::kind::Resource as ResourceGlobalId;
-
-pub(crate) fn resource_global_id(oid: ResourceOid) -> ID {
-    ID(GlobalId::<ResourceGlobalId>::new(oid.0).encode())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "RbacResourceOrder")]
 pub(crate) enum ResourceOrder {
     #[graphql(name = "CREATED_AT_ASC")]
     CreatedAtAsc,
@@ -50,19 +42,6 @@ pub(crate) enum ResourceOrder {
 impl ResourceOrder {
     pub(crate) const fn default_order() -> Self {
         Self::CreatedAtDesc
-    }
-}
-
-impl From<ResourceOrder> for RbacResourceOrder {
-    fn from(order: ResourceOrder) -> Self {
-        match order {
-            ResourceOrder::CreatedAtAsc => Self::CreatedAtAsc,
-            ResourceOrder::CreatedAtDesc => Self::CreatedAtDesc,
-            ResourceOrder::NameAsc => Self::NameAsc,
-            ResourceOrder::NameDesc => Self::NameDesc,
-            ResourceOrder::UriAsc => Self::UriAsc,
-            ResourceOrder::UriDesc => Self::UriDesc,
-        }
     }
 }
 
@@ -238,9 +217,4 @@ impl ResourcePayload {
     async fn client_mutation_id(&self) -> Option<&str> {
         self.client_mutation_id.as_deref()
     }
-}
-
-/// Decode the typed resource ID for one mutation without leaking raw UUIDs.
-pub(crate) fn decode_resource_oid(ctx: &Context<'_>, id: &ID) -> GraphqlResult<ResourceOid> {
-    decode_oid::<ResourceGlobalId>(ctx, id).map(ResourceOid)
 }

@@ -1,7 +1,7 @@
 use http::StatusCode;
 use identity_infrastructure::{
     auth::workload::build_workload_authenticator,
-    config::{AppConfig, StaticTokenConfig, WorkloadConfig, WorkloadsConfig},
+    config::{AppConfig, SecretSourceConfig, WorkloadConfig, WorkloadsConfig},
 };
 use identity_web::router;
 use salvo::{
@@ -17,7 +17,7 @@ const CONSOLE_TOKEN: &str = "console-test-workload-credential-0123456789";
 
 fn credentials(token: &str) -> WorkloadConfig {
     WorkloadConfig {
-        static_tokens: vec![StaticTokenConfig {
+        static_tokens: vec![SecretSourceConfig {
             file: None,
             environment: None,
             token: Some(token.to_owned()),

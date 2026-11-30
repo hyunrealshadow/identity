@@ -49,7 +49,7 @@ pub enum UserIdentifierUpdate {
 
 /// Sparse profile update. `None` leaves the field unchanged, `Some(None)`
 /// clears it, `Some(Some(value))` sets it.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct UserProfilePatch {
     pub given_name: Option<Option<String>>,
     pub family_name: Option<Option<String>>,

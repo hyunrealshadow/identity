@@ -1,11 +1,10 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Guard, ID, Object, Result, connection::EmptyFields};
 use identity_application::{
     authorization::ManagementTarget,
     rbac::{
         GroupMembershipOrder as ApplicationMembershipOrder, GroupMembershipPageRequest,
-        GroupOrder as ApplicationGroupOrder, GroupRoleOrder as ApplicationRoleOrder,
-        GroupRolePageRequest,
+        GroupOrder as ApplicationGroupOrder, GroupPageRequest,
+        GroupRoleOrder as ApplicationRoleOrder, GroupRolePageRequest,
     },
 };
 use identity_domain::{
@@ -14,25 +13,23 @@ use identity_domain::{
     rbac::GroupOid,
 };
 
-use super::{
-    integration,
-    types::{
-        GroupFilter, GroupMemberConnection, GroupMembershipFilter as GroupMembershipFilterInput,
-        GroupMembershipOrder, GroupNode, GroupOrder, GroupRoleConnection,
-        GroupRoleFilter as GroupRoleFilterInput, GroupRoleOrder, decode_group_oid,
-    },
+use super::types::{
+    GroupFilter, GroupMemberConnection, GroupMembershipFilter as GroupMembershipFilterInput,
+    GroupMembershipOrder, GroupNode, GroupOrder, GroupRoleConnection,
+    GroupRoleFilter as GroupRoleFilterInput, GroupRoleOrder,
 };
 use crate::graphql::schema::{
     RequestContext,
+    access::access,
     authorization::request_context,
     connection::{PageConnectionExt, TotalConnection, page_args},
     error::app_error,
+    global_id::decode_group_oid,
     management_guard::ManagementGuard,
     modules::{
         account::UserNode,
         relation::{RelationFacts, index_by},
-        role::{integration as role_integration, types::RoleNode},
-        user::integration as user_integration,
+        role::types::RoleNode,
     },
 };
 
@@ -48,7 +45,10 @@ impl GroupQuery {
     async fn group(&self, ctx: &Context<'_>, id: ID) -> Result<Option<GroupNode>> {
         let oid = decode_group_oid(ctx, &id)?;
         let request = request_context(ctx)?;
-        let record = integration::find_group(request, oid)
+        let record = request
+            .services()
+            .group_management()
+            .find_group(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(GroupNode::new))
@@ -92,21 +92,19 @@ pub(crate) async fn load_group_connection(
 ) -> Result<TotalConnection<cursor_kind::Group, GroupNode>> {
     ensure_relationship_read_guards(ctx, &filter).await?;
     let filter = filter.into_application(ctx)?;
-    let page = integration::list_groups(
-        request,
-        filter.clone(),
-        ApplicationGroupOrder::from(order),
-        page,
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
+    let page = request
+        .services()
+        .group_management()
+        .list_groups(GroupPageRequest {
+            filter: filter.clone(),
+            order: ApplicationGroupOrder::from(order),
+            page,
+        })
+        .await
+        .map_err(|error| app_error(ctx, error))?;
     page.into_total_connection(
         ctx,
-        request
-            .state
-            .services()
-            .group_management()
-            .count_groups(filter),
+        request.services().group_management().count_groups(filter),
         GroupNode::new,
     )
     .await
@@ -145,23 +143,25 @@ pub(crate) async fn load_group_members(
     page: PageInput,
 ) -> Result<GroupMemberConnection> {
     let filter = filter.into_application(ctx)?;
-    let page = integration::list_group_memberships(
-        request,
-        group_oid,
-        GroupMembershipPageRequest {
-            filter,
-            order: ApplicationMembershipOrder::from(order),
-            page,
-        },
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
-    let users = user_integration::find_users(
-        request,
-        page.items.iter().map(|edge| edge.item.user_oid).collect(),
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
+    let page = request
+        .services()
+        .group_management()
+        .list_group_memberships(
+            group_oid,
+            GroupMembershipPageRequest {
+                filter,
+                order: ApplicationMembershipOrder::from(order),
+                page,
+            },
+        )
+        .await
+        .map_err(|error| app_error(ctx, error))?;
+    let users = request
+        .services()
+        .user_management()
+        .find_users(page.items.iter().map(|edge| edge.item.user_oid).collect())
+        .await
+        .map_err(|error| app_error(ctx, error))?;
     let mut users = index_by(users, |user| user.oid.0);
     Ok(page.into_edge_connection(EmptyFields, |record| {
         let user = users.remove(&record.user_oid.0)?;
@@ -188,23 +188,25 @@ pub(crate) async fn load_group_roles(
     page: PageInput,
 ) -> Result<GroupRoleConnection> {
     let filter = filter.into_application(ctx)?;
-    let page = integration::list_group_roles(
-        request,
-        group_oid,
-        GroupRolePageRequest {
-            filter,
-            order: ApplicationRoleOrder::from(order),
-            page,
-        },
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
-    let roles = role_integration::find_roles(
-        request,
-        page.items.iter().map(|edge| edge.item.role_oid).collect(),
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
+    let page = request
+        .services()
+        .group_management()
+        .list_group_roles(
+            group_oid,
+            GroupRolePageRequest {
+                filter,
+                order: ApplicationRoleOrder::from(order),
+                page,
+            },
+        )
+        .await
+        .map_err(|error| app_error(ctx, error))?;
+    let roles = request
+        .services()
+        .rbac_management()
+        .find_roles(page.items.iter().map(|edge| edge.item.role_oid).collect())
+        .await
+        .map_err(|error| app_error(ctx, error))?;
     let mut roles = index_by(roles, |role| role.oid.0);
     Ok(page.into_edge_connection(EmptyFields, |record| {
         let role = roles.remove(&record.role_oid.0)?;

@@ -208,7 +208,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.user_roles.assign")]
     pub async fn assign_user_roles(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: AssignUserRolesCommand,
     ) -> Result<UserRoleMutationResult, AppError> {
         let result = async {
@@ -236,7 +236,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.user_roles.revoke")]
     pub async fn revoke_user_roles(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: RevokeUserRolesCommand,
     ) -> Result<UserRoleMutationResult, AppError> {
         let result = async {

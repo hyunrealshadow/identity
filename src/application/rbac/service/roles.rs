@@ -47,7 +47,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.role.create")]
     pub async fn create_role(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: CreateRoleCommand,
     ) -> Result<RoleRecord, AppError> {
         let result = async {
@@ -83,7 +83,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.role.update")]
     pub async fn update_role(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: UpdateRoleCommand,
     ) -> Result<RoleRecord, AppError> {
         let result = async {
@@ -133,7 +133,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.role.enable")]
     pub async fn enable_role(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: RoleStateCommand,
     ) -> Result<RoleRecord, AppError> {
         self.set_role_enabled(authority, command, true).await
@@ -142,7 +142,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.role.disable")]
     pub async fn disable_role(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: RoleStateCommand,
     ) -> Result<RoleRecord, AppError> {
         self.set_role_enabled(authority, command, false).await
@@ -150,7 +150,7 @@ impl RbacManagementService {
 
     async fn set_role_enabled(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: RoleStateCommand,
         enabled: bool,
     ) -> Result<RoleRecord, AppError> {
@@ -185,7 +185,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.role.permissions.set")]
     pub async fn set_role_permissions(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: SetRolePermissionsCommand,
     ) -> Result<RoleRecord, AppError> {
         let result = async {

@@ -132,7 +132,7 @@ impl RbacManagementRepositoryImpl {
                 .as_uuid()
         };
         let granted: Vec<AuditRef> = created.iter().map(|(_, role)| role.clone()).collect();
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::UserRoleGrant, Uuid::from(command.user_oid))
@@ -219,7 +219,7 @@ impl RbacManagementRepositoryImpl {
                 .as_uuid()
         };
         let revoked: Vec<AuditRef> = roles.iter().map(LockedRole::audit_ref).collect();
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::UserRoleRevoke, Uuid::from(command.user_oid))

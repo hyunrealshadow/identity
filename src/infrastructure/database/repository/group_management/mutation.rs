@@ -5,8 +5,6 @@
 //! Every removal tombstones the old OID; every new grant inserts a fresh OID.
 //! Group/relation versions are UUID change tokens; no numeric counters exist.
 
-use identity_domain::audit::{AuditAction, AuditRecord};
-use identity_domain::audit::{AuditChanges, AuditField};
 use std::collections::{BTreeMap, BTreeSet};
 
 use identity_application::rbac::{
@@ -16,6 +14,7 @@ use identity_application::rbac::{
     SetGroupRolesTransaction, UpdateGroupTransaction,
 };
 use identity_domain::{
+    audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
     authorization::ManagementScope,
     rbac::{GroupMembershipOid, GroupRoleOid, LocalizedMetadata, LocalizedTextError, RoleOid},
     user::UserOid,
@@ -27,7 +26,6 @@ use uuid::Uuid;
 
 use super::{
     GroupManagementRepositoryImpl,
-    audit::append_semantic_audit,
     authority::{
         actor_user_id, ensure_delegable_permission_ids, ensure_delegation_subset,
         group_permission_ids, lock_user_id, management_scopes_for_group,
@@ -40,12 +38,14 @@ use super::{
     },
     support::{Binds, corrupt, localized_json, not_found, storage},
 };
-
-use crate::database::repository::authorization_lifecycle::{
-    RecoverableAdminError, ensure_recoverable_authorization_administrator, lock_owner_lifecycle,
-    withdraw_user_authority_in_txn,
+use crate::database::repository::{
+    authorization_lifecycle::{
+        ensure_recoverable_authorization_administrator, lock_owner_lifecycle,
+        withdraw_user_authority_in_txn,
+    },
+    management_authority::append_semantic_audit,
+    rbac_management::audit::{role_refs, user_ref},
 };
-use crate::database::repository::rbac_management::audit::{role_refs, user_ref};
 
 fn invalid_localized(error: LocalizedTextError) -> GroupManagementRepositoryError {
     let field = match error {
@@ -97,21 +97,7 @@ async fn renew_group_version(
 }
 
 async fn ensure_recovery(txn: &DatabaseTransaction) -> Result<(), GroupManagementRepositoryError> {
-    ensure_recoverable_authorization_administrator(txn)
-        .await
-        .map_err(map_recovery_error)
-}
-
-/// Only the explicit protection result is a business conflict. Any other
-/// database failure must remain a storage failure instead of claiming that the
-/// last administrator check failed.
-fn map_recovery_error(error: RecoverableAdminError) -> GroupManagementRepositoryError {
-    match error {
-        RecoverableAdminError::LastRecoverableAdministrator => {
-            GroupManagementRepositoryError::LastRecoveryProtected
-        }
-        RecoverableAdminError::Storage(error) => storage(error),
-    }
+    Ok(ensure_recoverable_authorization_administrator(txn).await?)
 }
 
 async fn active_member_ids(
@@ -772,7 +758,8 @@ mod tests {
     use identity_application::rbac::GroupManagementRepositoryError;
     use sea_orm::DbErr;
 
-    use super::{RecoverableAdminError, map_recovery_error, role_binding_changes};
+    use super::role_binding_changes;
+    use crate::database::repository::authorization_lifecycle::RecoverableAdminError;
 
     #[test]
     fn identical_role_sets_are_a_noop() {
@@ -791,11 +778,13 @@ mod tests {
     #[test]
     fn only_the_recovery_signal_maps_to_last_recovery_protection() {
         assert!(matches!(
-            map_recovery_error(RecoverableAdminError::LastRecoverableAdministrator),
+            GroupManagementRepositoryError::from(
+                RecoverableAdminError::LastRecoverableAdministrator
+            ),
             GroupManagementRepositoryError::LastRecoveryProtected
         ));
         assert!(matches!(
-            map_recovery_error(RecoverableAdminError::Storage(DbErr::Custom(
+            GroupManagementRepositoryError::from(RecoverableAdminError::Storage(DbErr::Custom(
                 "connection reset".to_owned()
             ))),
             GroupManagementRepositoryError::Storage(_)

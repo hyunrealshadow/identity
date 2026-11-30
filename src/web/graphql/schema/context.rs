@@ -8,7 +8,7 @@ use identity_domain::{
     client_authorization::AccessTokenPrincipal,
     user::{User, UserOid},
 };
-use identity_infrastructure::AppState;
+use identity_infrastructure::{AppState, services::AppServices};
 use unic_langid::LanguageIdentifier;
 
 use super::error::project;
@@ -22,6 +22,10 @@ pub struct RequestContext {
 }
 
 impl RequestContext {
+    pub fn services(&self) -> &AppServices {
+        self.state.services()
+    }
+
     pub fn user(&self) -> Result<&User> {
         self.user
             .as_ref()

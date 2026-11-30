@@ -20,6 +20,7 @@ mod install;
 mod logging;
 mod observability;
 mod openid_connect;
+mod secret;
 mod server;
 mod storage;
 mod workloads;
@@ -31,11 +32,12 @@ pub use endpoints::{
 pub use install::InstallConfig;
 pub use logging::{LogFormat, LoggerConfig};
 pub use openid_connect::{DynamicClientRegistrationConfig, OpenIdConnectConfig};
+pub use secret::{SecretSource, SecretSourceConfig};
 pub use server::{ServerConfig, TlsConfig, TlsTermination};
 pub use storage::{DatabaseConfig, SettingsConfig};
 pub use workloads::{
-    InternalConfig, InternalServerConfig, KubernetesServiceAccountConfig, StaticTokenConfig,
-    WorkloadConfig, WorkloadsConfig,
+    InternalConfig, InternalServerConfig, KubernetesServiceAccountConfig, WorkloadConfig,
+    WorkloadsConfig,
 };
 
 use server::default_tls_domain_from_host;
@@ -45,8 +47,7 @@ mod tests;
 
 pub use observability::{
     DiagnosticsPipelineConfig, EventsPipelineConfig, ObservabilityConfig, OtlpCompression,
-    OtlpConfig, PiiConfig, SamplingConfig, SecretSourceConfig, SelfMetricsConfig,
-    TraceContextConfig,
+    OtlpConfig, PiiConfig, SamplingConfig, SelfMetricsConfig, TraceContextConfig,
 };
 
 #[derive(Clone, Debug, Deserialize)]
@@ -162,14 +163,8 @@ impl AppConfig {
             &self.internal.workloads.login,
             &self.internal.workloads.console,
         ] {
-            if workload
-                .static_tokens
-                .iter()
-                .any(|source| !source.has_exactly_one_source())
-            {
-                return Err(invalid_config(
-                    "each workload static token must configure exactly one of file, environment, or token",
-                ).into());
+            for source in &workload.static_tokens {
+                source.validate("each workload static token")?;
             }
             let kubernetes = &workload.kubernetes_service_account;
             if kubernetes.enabled

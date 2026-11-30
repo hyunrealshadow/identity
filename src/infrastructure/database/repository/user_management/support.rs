@@ -33,12 +33,6 @@ pub(super) fn map_domain_user(error: UserRepositoryError) -> UserManagementRepos
     }
 }
 
-pub(super) fn map_authorization(
-    error: ManagementAuthorizationError,
-) -> UserManagementRepositoryError {
-    UserManagementRepositoryError::Authorization(error)
-}
-
 pub(super) async fn identifier_exists<C: ConnectionTrait>(
     db: &C,
     column: user::Column,
@@ -57,116 +51,6 @@ pub(super) async fn identifier_exists<C: ConnectionTrait>(
 }
 
 pub(super) use crate::database::repository::sql_support::escape_like;
-
-pub(super) async fn current_authority(
-    txn: &DatabaseTransaction,
-    authority: &UserManagementAuthority,
-) -> Result<Option<CurrentManagementAuthority>, UserManagementRepositoryError> {
-    match &authority.actor.principal {
-        ActorPrincipal::User { user_oid, .. } => {
-            let authority =
-                crate::database::repository::management_authority::lock_and_load_user_authority(
-                    txn, *user_oid,
-                )
-                .await
-                .map_err(|error| UserManagementRepositoryError::Storage(Box::new(error)))?;
-            Ok(authority.map(CurrentManagementAuthority::UserPermissions))
-        }
-        ActorPrincipal::Client { client_oid } => {
-            authorization::load_client_scope_authority(txn, *client_oid)
-                .await
-                .map_err(storage)
-                .map(|current| current.map(CurrentManagementAuthority::ClientScopes))
-        }
-    }
-}
-
-/// The target holds the complete trusted management capability set. Never a
-/// role key or built-in group check.
-pub(super) async fn target_is_owner(
-    txn: &DatabaseTransaction,
-    user_oid: UserOid,
-) -> Result<bool, UserManagementRepositoryError> {
-    let authority = load_user_permission_authority(txn, user_oid)
-        .await
-        .map_err(|error| UserManagementRepositoryError::Storage(Box::new(error)))?;
-    Ok(authority.is_some_and(|authority| authority.has_full_management_permissions()))
-}
-
-/// Lock and re-verify the issuing client's live authority before any user/grant
-/// evaluation or business write.
-pub(super) async fn recheck_issuing_client(
-    txn: &DatabaseTransaction,
-    authority: &UserManagementAuthority,
-) -> Result<(), UserManagementRepositoryError> {
-    crate::database::repository::management_authority::lock_and_recheck_issuing_client(
-        txn,
-        authority.client_oid,
-        authority.client_policy_version,
-    )
-    .await
-    .map_err(|error| match error {
-        crate::database::repository::management_authority::ManagementAuthorityCheckError::Storage(
-            error,
-        ) => storage(error),
-        crate::database::repository::management_authority::ManagementAuthorityCheckError::Authorization(
-            error,
-        ) => map_authorization(error),
-    })
-}
-
-/// Re-verify entry authority with authoritative rows in the write transaction.
-pub(super) async fn recheck_authority(
-    txn: &DatabaseTransaction,
-    authority: &UserManagementAuthority,
-    required: ManagementScope,
-    target_user: Option<UserOid>,
-) -> Result<(), UserManagementRepositoryError> {
-    // Global serialization first, then the issuing client/policy, then the
-    // actor/target user authority reads.
-    lock_owner_lifecycle(txn).await.map_err(storage)?;
-    recheck_issuing_client(txn, authority).await?;
-    let current = current_authority(txn, authority).await?;
-    let policy_version = policy_fingerprint();
-    let target = if let Some(user_oid) = target_user {
-        ManagementTarget::user(user_oid, target_is_owner(txn, user_oid).await?)
-    } else {
-        ManagementTarget::instance()
-    };
-    let recent_aal2_ttl =
-        crate::database::repository::management_authority::recent_authentication_ttl(txn).await;
-    evaluate_management_authority(&ManagementAuthorizationRequest {
-        actor: &authority.actor,
-        token_scopes: &authority.token_scopes,
-        required,
-        target,
-        current_authority: current.as_ref(),
-        snapshot: authority.snapshot.as_ref(),
-        credential_client_boundary: Some(authority.client_policy_version),
-        current_policy_version: policy_version,
-        now: Utc::now(),
-        recent_aal2_ttl,
-    })
-    .map(|_| ())
-    .map_err(map_authorization)
-}
-
-pub(super) async fn append_semantic_audit(
-    txn: &DatabaseTransaction,
-    authority: &UserManagementAuthority,
-    record: AuditRecord,
-) -> Result<(), UserManagementRepositoryError> {
-    audit::record(txn, record.by(&authority.actor))
-        .await
-        .map_err(|error| UserManagementRepositoryError::AuditFailed(Box::new(error)))
-}
-
-pub(super) fn record_from_model(
-    model: user::Model,
-) -> Result<UserManagementRecord, UserManagementRepositoryError> {
-    let user = to_domain(model).map_err(map_domain_user)?;
-    Ok(UserManagementRecord::new(user))
-}
 
 pub(super) fn cursor_condition(
     cursor: &SortKey,

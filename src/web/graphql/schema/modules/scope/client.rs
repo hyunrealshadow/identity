@@ -1,8 +1,7 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, ID, InputObject, Object, Result, connection::CursorType};
 use identity_application::{
     authorization::ManagementTarget,
-    rbac::{ClientScopeAssignment, ScopeOid, SetClientScopesCommand},
+    rbac::{ClientScopeAssignment, ClientScopePageRequest, SetClientScopesCommand},
 };
 use identity_domain::{
     authorization::ManagementScope,
@@ -12,18 +11,16 @@ use identity_domain::{
 use uuid::Uuid;
 
 use super::{
-    super::{
-        client::types::{ClientGlobalId, client_global_id},
-        resource::support::{decode_oid, normalize_reason},
-    },
-    integration, types,
-    types::{ScopeGlobalId, ScopeNode, ScopeOrder},
+    super::resource::support::normalize_reason,
+    types::{ScopeNode, ScopeOrder},
 };
 use crate::graphql::schema::{
     RequestContext,
-    authorization::request_context,
+    access::access,
+    authorization::{request_authority, request_context},
     connection::{self, OpaqueCursor, define_connection},
     error::app_error,
+    global_id::{client_global_id, decode_client_oid, decode_scope_oid, scope_global_id},
     management_guard::ManagementGuard,
 };
 
@@ -35,12 +32,18 @@ pub(crate) async fn load_client_scopes(
     order: ScopeOrder,
     page: PageInput,
 ) -> Result<ClientScopeConnection> {
-    let page = integration::list_client_scopes(request, client_oid, order.into(), page)
+    let page = request
+        .services()
+        .rbac_management()
+        .list_client_scopes(ClientScopePageRequest {
+            client_oid,
+            order: order.into(),
+            page,
+        })
         .await
         .map_err(|error| app_error(ctx, error))?;
     let additional = connection::connection_total(ctx, async {
         request
-            .state
             .services()
             .rbac_management()
             .count_client_scopes(client_oid)
@@ -169,45 +172,46 @@ impl ClientScopeMutation {
             reason,
             client_mutation_id,
         } = input;
-        let client_oid = decode_oid::<ClientGlobalId>(ctx, &client_id)?;
+        let client_oid = decode_client_oid(ctx, &client_id)?;
         let scopes = scopes
             .iter()
             .map(|assignment| {
-                decode_oid::<ScopeGlobalId>(ctx, &assignment.scope_id).map(|oid| {
-                    ClientScopeAssignment {
-                        scope_oid: ScopeOid(oid),
-                        client_granted: assignment.client_granted,
-                    }
+                decode_scope_oid(ctx, &assignment.scope_id).map(|scope_oid| ClientScopeAssignment {
+                    scope_oid,
+                    client_granted: assignment.client_granted,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
         let reason = normalize_reason(ctx, &reason)?;
         let request = request_context(ctx)?;
-        let result = integration::set_client_scopes(
-            request,
-            SetClientScopesCommand {
-                client_oid,
-                scopes,
-                expected_version,
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .rbac_management()
+            .set_client_scopes(
+                &request_authority(ctx).await?,
+                SetClientScopesCommand {
+                    client_oid,
+                    scopes,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(ClientScopeSetPayload {
             client_id: client_global_id(result.client_oid),
             version: result.version,
             scope_ids: result
                 .scopes
                 .iter()
-                .map(|assignment| types::scope_global_id(assignment.scope_oid))
+                .map(|assignment| scope_global_id(assignment.scope_oid))
                 .collect(),
             client_granted_scope_ids: result
                 .scopes
                 .iter()
                 .filter(|assignment| assignment.client_granted)
-                .map(|assignment| types::scope_global_id(assignment.scope_oid))
+                .map(|assignment| scope_global_id(assignment.scope_oid))
                 .collect(),
             client_mutation_id,
         })

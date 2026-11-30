@@ -1,10 +1,11 @@
 use async_graphql::{Context, Enum, ID, Json, Object, Result as GraphqlResult, SimpleObject};
 use chrono::{DateTime, Utc};
 use identity_application::{authorization::ManagementTarget, client::ClientRecord};
+pub(crate) use identity_domain::global_id::kind::AuditEvent as AuditEventGlobalId;
 use identity_domain::{
     audit::{
-        self as domain, AuditChangeValue, AuditEvent, AuditEventOid,
-        AuditEventOrder as DomainAuditEventOrder, AuditEventOrderDirection, AuditEventOrderField,
+        self as domain, AuditChangeValue, AuditEvent, AuditEventOrder as DomainAuditEventOrder,
+        AuditEventOrderDirection, AuditEventOrderField,
     },
     authorization::ManagementScope,
     global_id::{GlobalId, kind},
@@ -14,12 +15,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    super::{
-        account::UserNode,
-        client::{self, types::ClientNode},
-        resource::support::decode_oid,
-        user,
-    },
+    super::{account::UserNode, client::types::ClientNode},
     enums::{
         AuditAction, AuditActorKind, AuditAuthMethod, AuditCategory, AuditFailureReason,
         AuditField, AuditOutcome, AuditTargetKind,
@@ -27,18 +23,8 @@ use super::{
 };
 use crate::graphql::schema::{
     access::access, authorization::request_context, error::app_error,
-    management_guard::ManagementGuard,
+    global_id::audit_event_global_id, management_guard::ManagementGuard,
 };
-
-pub(crate) use identity_domain::global_id::kind::AuditEvent as AuditEventGlobalId;
-
-pub(crate) fn audit_event_global_id(oid: AuditEventOid) -> ID {
-    ID(GlobalId::<AuditEventGlobalId>::new(oid.as_uuid()).encode())
-}
-
-pub(crate) fn decode_audit_event_oid(ctx: &Context<'_>, id: &ID) -> GraphqlResult<AuditEventOid> {
-    decode_oid::<AuditEventGlobalId>(ctx, id).map(AuditEventOid::from_uuid)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 pub(crate) enum AuditEventOrder {
@@ -187,7 +173,10 @@ impl AuditEventNode {
             return Ok(self.preloaded.client.clone().map(ClientNode::new));
         }
         let request = request_context(ctx)?;
-        let client = client::integration::find_client(request, oid)
+        let client = request
+            .services()
+            .client_management()
+            .find_client(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(client.map(ClientNode::new))
@@ -317,7 +306,10 @@ impl AuditActorNode<'_> {
             return Ok(self.preloaded.user.clone().map(UserNode::managed));
         }
         let request = request_context(ctx)?;
-        let user = user::integration::find_user(request, UserOid(oid))
+        let user = request
+            .services()
+            .user_management()
+            .find_user(UserOid(oid))
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(user.map(UserNode::managed))
@@ -339,7 +331,10 @@ impl AuditActorNode<'_> {
             return Ok(self.preloaded.client.clone().map(ClientNode::new));
         }
         let request = request_context(ctx)?;
-        let client = client::integration::find_client(request, oid)
+        let client = request
+            .services()
+            .client_management()
+            .find_client(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(client.map(ClientNode::new))

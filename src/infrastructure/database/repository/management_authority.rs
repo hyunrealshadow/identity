@@ -1,58 +1,143 @@
-//! Shared transactional row-locking checks for management authority.
+//! Transaction-scoped management authority recheck and audit, shared by every
+//! management write.
 
 use std::time::Duration;
 
+use chrono::Utc;
 use identity_application::{
-    authorization::{DEFAULT_RECENT_AAL2_TTL, ManagementAuthorizationError},
-    setting::SessionSettings,
+    authorization::{
+        CurrentManagementAuthority, DEFAULT_RECENT_AAL2_TTL, ManagementAuthority,
+        ManagementAuthorizationError, ManagementAuthorizationRequest, ManagementTarget,
+        evaluate_management_authority,
+    },
+    client::ClientManagementRepositoryError,
+    key::management::KeyManagementRepositoryError,
+    rbac::{GroupManagementRepositoryError, RbacManagementRepositoryError},
+    setting::{SessionSettings, management::InstanceSettingRepositoryError},
+    user::management::UserManagementRepositoryError,
 };
 use identity_domain::{
-    authorization::{PolicyVersion, authority::UserPermissionAuthority},
+    audit::AuditRecord,
+    authorization::{
+        ActorPrincipal, ManagementScope, authority::UserPermissionAuthority, policy_fingerprint,
+    },
     user::UserOid,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use uuid::Uuid;
 
-use super::{authorization::load_user_permission_authority, setting::read_section};
-use crate::database::client_authorization_boundary;
+use super::{
+    authorization::{load_client_scope_authority, load_user_permission_authority},
+    authorization_lifecycle::{
+        RecoverableAdminError, ensure_recoverable_authorization_administrator, lock_owner_lifecycle,
+    },
+    setting::read_section,
+};
+use crate::database::{audit, client_authorization_boundary};
 
-pub(crate) enum ManagementAuthorityCheckError {
+/// Failure of a shared management authority or audit step. Every management
+/// repository error converts from it.
+pub(crate) enum ManagementAuthorityError {
     Storage(DbErr),
     Authorization(ManagementAuthorizationError),
+    AuditFailed(DbErr),
 }
+
+macro_rules! impl_from_management_authority_error {
+    ($($error:ident),+ $(,)?) => {$(
+        impl From<ManagementAuthorityError> for $error {
+            fn from(error: ManagementAuthorityError) -> Self {
+                match error {
+                    ManagementAuthorityError::Storage(source) => Self::Storage(Box::new(source)),
+                    ManagementAuthorityError::Authorization(source) => Self::Authorization(source),
+                    ManagementAuthorityError::AuditFailed(source) => {
+                        Self::AuditFailed(Box::new(source))
+                    }
+                }
+            }
+        }
+    )+};
+}
+
+impl_from_management_authority_error!(
+    ClientManagementRepositoryError,
+    GroupManagementRepositoryError,
+    InstanceSettingRepositoryError,
+    KeyManagementRepositoryError,
+    RbacManagementRepositoryError,
+    UserManagementRepositoryError,
+);
+
+/// Failure of [`append_guarded_audit`].
+pub(crate) enum GuardedAuditError {
+    Recovery(RecoverableAdminError),
+    Audit(ManagementAuthorityError),
+}
+
+/// Only the explicit protection result is a business conflict. Any other
+/// database failure stays a storage failure instead of claiming that the last
+/// administrator check failed.
+macro_rules! impl_from_recoverable_admin_error {
+    ($($error:ident => $protected:ident),+ $(,)?) => {$(
+        impl From<RecoverableAdminError> for $error {
+            fn from(error: RecoverableAdminError) -> Self {
+                match error {
+                    RecoverableAdminError::LastRecoverableAdministrator => Self::$protected,
+                    RecoverableAdminError::Storage(source) => Self::Storage(Box::new(source)),
+                }
+            }
+        }
+
+        impl From<GuardedAuditError> for $error {
+            fn from(error: GuardedAuditError) -> Self {
+                match error {
+                    GuardedAuditError::Recovery(source) => source.into(),
+                    GuardedAuditError::Audit(source) => source.into(),
+                }
+            }
+        }
+    )+};
+}
+
+impl_from_recoverable_admin_error!(
+    ClientManagementRepositoryError => LastRecoverableAdministrator,
+    GroupManagementRepositoryError => LastRecoveryProtected,
+    InstanceSettingRepositoryError => LastRecoverableAdministrator,
+    KeyManagementRepositoryError => LastRecoverableAdministrator,
+    RbacManagementRepositoryError => LastRecoverableAdministrator,
+);
 
 /// Lock the issuing client row and re-derive its live authorization boundary.
 ///
 /// The credential carries the original boundary fingerprint. A missing client,
 /// a changed live boundary, or a stale fingerprint fails closed. Display text,
 /// metadata and the client's UUID CAS version never participate.
-pub(crate) async fn lock_and_recheck_issuing_client(
+pub(crate) async fn recheck_issuing_client(
     txn: &DatabaseTransaction,
-    client_oid: Uuid,
-    client_policy_version: PolicyVersion,
-) -> Result<(), ManagementAuthorityCheckError> {
+    authority: &ManagementAuthority,
+) -> Result<(), ManagementAuthorityError> {
     let client_row = txn
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT id FROM client WHERE oid = $1 FOR UPDATE",
-            [client_oid.into()],
+            [authority.client_oid.into()],
         ))
         .await
-        .map_err(ManagementAuthorityCheckError::Storage)?;
+        .map_err(ManagementAuthorityError::Storage)?;
     let Some(client_row) = client_row else {
-        return Err(ManagementAuthorityCheckError::Authorization(
+        return Err(ManagementAuthorityError::Authorization(
             ManagementAuthorizationError::NoCurrentGrant,
         ));
     };
     let client_id = client_row
         .try_get::<i64>("", "id")
-        .map_err(ManagementAuthorityCheckError::Storage)?;
+        .map_err(ManagementAuthorityError::Storage)?;
     let (_, fingerprint) =
         client_authorization_boundary::client_boundary_fingerprint(txn, client_id)
             .await
-            .map_err(ManagementAuthorityCheckError::Storage)?;
-    if fingerprint != client_policy_version {
-        return Err(ManagementAuthorityCheckError::Authorization(
+            .map_err(ManagementAuthorityError::Storage)?;
+    if fingerprint != authority.client_policy_version {
+        return Err(ManagementAuthorityError::Authorization(
             ManagementAuthorizationError::SnapshotPolicyMismatch,
         ));
     }
@@ -61,7 +146,7 @@ pub(crate) async fn lock_and_recheck_issuing_client(
 
 /// Lock the authoritative actor user row `FOR UPDATE` before reading its live
 /// management permissions in the same transaction.
-pub(crate) async fn lock_and_load_user_authority(
+async fn lock_and_load_user_authority(
     txn: &DatabaseTransaction,
     user_oid: UserOid,
 ) -> Result<Option<UserPermissionAuthority>, DbErr> {
@@ -83,4 +168,98 @@ pub(crate) async fn recent_authentication_ttl<C: ConnectionTrait>(db: &C) -> Dur
         .await
         .map(|settings| settings.recent_authentication_lifetime())
         .unwrap_or(DEFAULT_RECENT_AAL2_TTL)
+}
+
+async fn load_current_authority(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+) -> Result<Option<CurrentManagementAuthority>, DbErr> {
+    match &authority.actor.principal {
+        ActorPrincipal::User { user_oid, .. } => lock_and_load_user_authority(txn, *user_oid)
+            .await
+            .map(|current| current.map(CurrentManagementAuthority::UserPermissions)),
+        ActorPrincipal::Client { client_oid } => load_client_scope_authority(txn, *client_oid)
+            .await
+            .map(|current| current.map(CurrentManagementAuthority::ClientScopes)),
+    }
+}
+
+/// The target holds the complete trusted management capability set.
+///
+/// This replaces the retired "is Owner" check; it never inspects role keys,
+/// display names or built-in group membership.
+async fn target_is_owner(txn: &DatabaseTransaction, user_oid: UserOid) -> Result<bool, DbErr> {
+    let authority = load_user_permission_authority(txn, user_oid).await?;
+    Ok(authority.is_some_and(|authority| authority.has_full_management_permissions()))
+}
+
+/// Re-verify entry authority with authoritative rows in the write transaction.
+///
+/// Takes the global lifecycle lock first, then the issuing client, then the
+/// actor/target user authority reads.
+pub(crate) async fn recheck_authority(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+    required: ManagementScope,
+    target_user: Option<UserOid>,
+) -> Result<CurrentManagementAuthority, ManagementAuthorityError> {
+    lock_owner_lifecycle(txn)
+        .await
+        .map_err(ManagementAuthorityError::Storage)?;
+    recheck_issuing_client(txn, authority).await?;
+    let current = load_current_authority(txn, authority)
+        .await
+        .map_err(ManagementAuthorityError::Storage)?;
+    let target = match target_user {
+        Some(user_oid) => ManagementTarget::user(
+            user_oid,
+            target_is_owner(txn, user_oid)
+                .await
+                .map_err(ManagementAuthorityError::Storage)?,
+        ),
+        None => ManagementTarget::instance(),
+    };
+    let recent_aal2_ttl = recent_authentication_ttl(txn).await;
+    evaluate_management_authority(&ManagementAuthorizationRequest {
+        actor: &authority.actor,
+        token_scopes: &authority.token_scopes,
+        required,
+        target,
+        current_authority: current.as_ref(),
+        snapshot: authority.snapshot.as_ref(),
+        credential_client_boundary: Some(authority.client_policy_version),
+        current_policy_version: policy_fingerprint(),
+        now: Utc::now(),
+        recent_aal2_ttl,
+    })
+    .map_err(ManagementAuthorityError::Authorization)?;
+    current.ok_or(ManagementAuthorityError::Authorization(
+        ManagementAuthorizationError::NoCurrentGrant,
+    ))
+}
+
+/// Record a management change as performed by `authority`.
+pub(crate) async fn append_semantic_audit(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+    record: AuditRecord,
+) -> Result<(), ManagementAuthorityError> {
+    audit::record(txn, record.by(&authority.actor))
+        .await
+        .map_err(ManagementAuthorityError::AuditFailed)
+}
+
+/// Reject the change if it removed the last recoverable authorization
+/// administrator, then record it as performed by `authority`.
+pub(crate) async fn append_guarded_audit(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+    record: AuditRecord,
+) -> Result<(), GuardedAuditError> {
+    ensure_recoverable_authorization_administrator(txn)
+        .await
+        .map_err(GuardedAuditError::Recovery)?;
+    append_semantic_audit(txn, authority, record)
+        .await
+        .map_err(GuardedAuditError::Audit)
 }

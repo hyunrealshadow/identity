@@ -19,7 +19,9 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::Mutex;
 
-use crate::config::{KubernetesServiceAccountConfig, WorkloadConfig, WorkloadsConfig};
+use crate::config::{
+    KubernetesServiceAccountConfig, SecretSource, WorkloadConfig, WorkloadsConfig,
+};
 
 const JWKS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const KUBERNETES_HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -50,27 +52,20 @@ fn build_named_workload_authenticator(
 ) -> Result<Arc<dyn WorkloadAuthenticator>, String> {
     let mut adapters: Vec<Arc<dyn WorkloadAuthenticator>> = Vec::new();
     if !config.static_tokens.is_empty() {
-        let files = config
-            .static_tokens
-            .iter()
-            .filter_map(|source| source.file.as_deref())
-            .map(PathBuf::from)
-            .collect::<Vec<_>>();
-        let mut inline_tokens = config
-            .static_tokens
-            .iter()
-            .filter_map(|source| source.environment.as_deref())
-            .map(|name| {
-                env::var(name)
-                    .map_err(|error| format!("failed to read static token from {name}: {error}"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        inline_tokens.extend(
-            config
-                .static_tokens
-                .iter()
-                .filter_map(|source| source.token.clone()),
-        );
+        let mut files = Vec::new();
+        let mut inline_tokens = Vec::new();
+        for source in &config.static_tokens {
+            match source.source() {
+                Some(SecretSource::File(path)) => files.push(PathBuf::from(path)),
+                Some(SecretSource::Environment(name)) => {
+                    inline_tokens.push(env::var(name).map_err(|error| {
+                        format!("failed to read static token from {name}: {error}")
+                    })?);
+                }
+                Some(SecretSource::Inline(token)) => inline_tokens.push(token.to_owned()),
+                None => {}
+            }
+        }
         adapters.push(Arc::new(StaticTokenWorkloadAuthenticator::new(
             files,
             inline_tokens,
@@ -430,9 +425,9 @@ mod tests {
 
     #[tokio::test]
     async fn workload_credentials_are_isolated_and_ambiguous_sources_are_rejected() {
-        use crate::config::{StaticTokenConfig, WorkloadConfig, WorkloadsConfig};
+        use crate::config::{SecretSourceConfig, WorkloadConfig, WorkloadsConfig};
         let source = |token: &str| WorkloadConfig {
-            static_tokens: vec![StaticTokenConfig {
+            static_tokens: vec![SecretSourceConfig {
                 file: None,
                 environment: None,
                 token: Some(token.to_owned()),

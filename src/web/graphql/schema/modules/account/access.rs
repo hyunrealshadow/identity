@@ -14,31 +14,22 @@ use identity_application::{
 };
 use identity_domain::{
     pagination::{PageInput, cursor_kind},
-    rbac::{GroupOid, ResourceOid, RoleOid},
+    rbac::{GroupOid, RoleOid},
 };
 
 use super::super::{
-    group::{
-        integration as group_integration,
-        types::{GroupOrder, group_global_id},
-    },
+    group::types::GroupOrder,
     localized::LocalizedTextNode,
     relation::index_by,
-    resource::{
-        support::decode_oid,
-        types::{ResourceGlobalId, resource_global_id},
-    },
-    role::{
-        integration as role_integration,
-        types::role_global_id,
-        user_role::{AuthorizationSource, EffectivePermissionOrder, UserRoleOrder},
-    },
-    scope::types::scope_global_id,
+    role::user_role::{AuthorizationSource, EffectivePermissionOrder, UserRoleOrder},
 };
 use crate::graphql::schema::{
     RequestContext,
     connection::{self, ConnectionTotal, OpaqueCursor, define_connection},
     error::app_error,
+    global_id::{
+        decode_resource_oid, group_global_id, resource_global_id, role_global_id, scope_global_id,
+    },
 };
 
 const BATCH_LOOKUP_CHUNK: usize = 100;
@@ -356,7 +347,11 @@ async fn batch_find_roles(
     let unique = unique.into_iter().collect::<Vec<_>>();
     let mut all = Vec::with_capacity(unique.len());
     for chunk in unique.chunks(BATCH_LOOKUP_CHUNK) {
-        let found = role_integration::find_roles(request, chunk.to_vec()).await?;
+        let found = request
+            .services()
+            .rbac_management()
+            .find_roles(chunk.to_vec())
+            .await?;
         all.extend(found);
     }
     Ok(index_by(all, |role| role.oid))
@@ -373,7 +368,11 @@ async fn batch_find_groups(
     let unique = unique.into_iter().collect::<Vec<_>>();
     let mut all = Vec::with_capacity(unique.len());
     for chunk in unique.chunks(BATCH_LOOKUP_CHUNK) {
-        let found = group_integration::find_groups(request, chunk.to_vec()).await?;
+        let found = request
+            .services()
+            .group_management()
+            .find_groups(chunk.to_vec())
+            .await?;
         all.extend(found);
     }
     Ok(index_by(all, |group| group.oid))
@@ -387,7 +386,6 @@ pub(crate) async fn load_account_groups(
 ) -> Result<AccountGroupConnection> {
     let user_oid = request.user_oid()?;
     let page_result = request
-        .state
         .services()
         .group_management()
         .list_account_groups(AccountGroupPageRequest {
@@ -399,7 +397,6 @@ pub(crate) async fn load_account_groups(
         .map_err(|error| app_error(ctx, error))?;
     let total: ConnectionTotal = connection::connection_total(ctx, async {
         request
-            .state
             .services()
             .group_management()
             .count_account_groups(user_oid)
@@ -431,7 +428,6 @@ pub(crate) async fn load_account_roles(
     let user_oid = request.user_oid()?;
     let app_source = source.map(Into::into);
     let page_result = request
-        .state
         .services()
         .rbac_management()
         .list_account_roles(AccountRolePageRequest {
@@ -444,7 +440,6 @@ pub(crate) async fn load_account_roles(
         .map_err(|error| app_error(ctx, error))?;
     let total = connection::connection_total(ctx, async {
         request
-            .state
             .services()
             .rbac_management()
             .count_account_roles(user_oid, app_source)
@@ -516,11 +511,10 @@ pub(crate) async fn load_account_permissions(
     let user_oid = request.user_oid()?;
     let resource_oid = resource_id
         .as_ref()
-        .map(|id| decode_oid::<ResourceGlobalId>(ctx, id).map(ResourceOid))
+        .map(|id| decode_resource_oid(ctx, id))
         .transpose()?;
     let app_source = source.map(Into::into);
     let page_result = request
-        .state
         .services()
         .rbac_management()
         .list_account_permissions(AccountPermissionPageRequest {
@@ -534,7 +528,6 @@ pub(crate) async fn load_account_permissions(
         .map_err(|error| app_error(ctx, error))?;
     let total = connection::connection_total(ctx, async {
         request
-            .state
             .services()
             .rbac_management()
             .count_account_permissions(user_oid, resource_oid, app_source)

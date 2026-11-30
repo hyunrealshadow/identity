@@ -4,6 +4,7 @@
 
 use chrono::{Duration, Utc};
 use identity_application::{
+    authorization::ManagementAuthority,
     key::{
         asymmetric::KeyJwkGenerator,
         management::{
@@ -13,7 +14,6 @@ use identity_application::{
         },
         rotation::KeyRotationMaterialGenerator,
     },
-    rbac::RbacManagementAuthority,
     setting::{
         EmailDeliverySettings, EmailSecret, SettingChanges, SignInSettings, SmtpAuthentication,
         management::{
@@ -22,8 +22,8 @@ use identity_application::{
         },
     },
 };
-use identity_domain::audit::AuditAction;
 use identity_domain::{
+    audit::AuditAction,
     authorization::ManagementScope,
     key::{
         AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KeyData, KeyOid, SymmetricKeyAlgorithm,
@@ -67,7 +67,7 @@ async fn audit_count(db: &DatabaseConnection, action: AuditAction, target: Uuid)
 }
 
 fn enable_registration(
-    authority: &RbacManagementAuthority,
+    authority: &ManagementAuthority,
     expected_version: Uuid,
 ) -> UpdateInstanceSettingsTransaction {
     UpdateInstanceSettingsTransaction::for_section(
@@ -140,7 +140,7 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
         let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
         let section = InstanceSettingSection::Authentication;
         let before = load_state(&repo).await;
-        assert!(before.sign_in.identifier_enumeration_allowed);
+        assert!(before.authentication.sign_in.identifier_enumeration_allowed);
 
         let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
         let after = InstanceSettingsState::from(
@@ -162,7 +162,7 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
                 .await
                 .unwrap(),
         );
-        assert!(!after.sign_in.identifier_enumeration_allowed);
+        assert!(!after.authentication.sign_in.identifier_enumeration_allowed);
         assert_eq!(load_state(&repo).await, after);
         assert_ne!(section.version(&after), section.version(&before));
         assert_eq!(
@@ -302,7 +302,7 @@ async fn symmetric_key(db: &DatabaseConnection) -> KeyOid {
 
 async fn rotate(
     db: &DatabaseConnection,
-    authority: &RbacManagementAuthority,
+    authority: &ManagementAuthority,
     oid: KeyOid,
 ) -> Result<identity_application::key::management::KeyRotationResult, KeyManagementRepositoryError>
 {
@@ -319,7 +319,7 @@ async fn rotate(
     .await
 }
 
-fn revoke(authority: &RbacManagementAuthority, oid: KeyOid) -> RevokeKeyTransaction {
+fn revoke(authority: &ManagementAuthority, oid: KeyOid) -> RevokeKeyTransaction {
     RevokeKeyTransaction {
         authority: authority.clone(),
         key_oid: oid,

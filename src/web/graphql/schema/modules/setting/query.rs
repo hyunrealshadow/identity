@@ -23,7 +23,6 @@ impl SettingQuery {
     )]
     async fn instance_settings(&self, ctx: &Context<'_>) -> Result<Option<InstanceSettings>> {
         let view = request_context(ctx)?
-            .state
             .services()
             .instance_setting()
             .read()
@@ -43,7 +42,6 @@ impl SettingQuery {
         input: EmailTemplatePreviewInput,
     ) -> Result<Option<EmailTemplatePreview>> {
         let rendered = request_context(ctx)?
-            .state
             .services()
             .instance_setting()
             .preview_email_template(

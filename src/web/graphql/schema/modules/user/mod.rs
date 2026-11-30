@@ -1,5 +1,4 @@
 pub(super) mod access;
-pub(super) mod integration;
 mod mutation;
 mod query;
 mod types;

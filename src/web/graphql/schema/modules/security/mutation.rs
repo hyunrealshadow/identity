@@ -1,8 +1,7 @@
-use crate::graphql::schema::access::{AccessPolicy, access};
 use async_graphql::{Context, ID, Object, Result};
 use identity_application::error::codes::graphql;
-use identity_domain::global_id::{GlobalId, kind};
 use identity_domain::{
+    global_id::{GlobalId, kind},
     openid_connect::ApiScope,
     user::{MfaMethod, repository::UserProfilePatch},
 };
@@ -13,6 +12,7 @@ use super::types::{
     RecoveryCodeEnrollmentPayload, RecoveryCodesPayload, TotpChangedPayload,
 };
 use crate::graphql::schema::{
+    access::{AccessPolicy, access},
     authorization::{
         MfaRecentAuthenticationGuard, RecentAuthenticationGuard, ScopeGuard, UserPrincipalGuard,
         request_context,
@@ -46,7 +46,6 @@ impl SecurityMutation {
     ) -> Result<RecoveryCodeEnrollmentPayload> {
         let request = request_context(ctx)?;
         let enrollment = request
-            .state
             .services()
             .mfa()
             .prepare_recovery_code_enrollment(request.user_oid()?)
@@ -67,16 +66,12 @@ impl SecurityMutation {
     ) -> Result<bool> {
         let request = request_context(ctx)?;
         request
-            .state
             .services()
             .account()
             .update_profile(
                 request.user_oid()?,
                 UserProfilePatch {
-                    preferred_mfa_method: Some(match method {
-                        PreferredMfaMethod::Passkey => MfaMethod::Passkey,
-                        PreferredMfaMethod::Otp => MfaMethod::Otp,
-                    }),
+                    preferred_mfa_method: Some(method.into()),
                     ..Default::default()
                 },
             )
@@ -101,14 +96,12 @@ impl SecurityMutation {
             .session_oid
             .ok_or_else(|| app_error(ctx, graphql::error::BrowserSessionRequired))?;
         let recovery_codes = request
-            .state
             .services()
             .mfa()
             .registration_recovery_codes(request.user_oid()?, recovery_enrollment_token.as_deref())
             .await
             .map_err(|error| app_error(ctx, error))?;
         let options = request
-            .state
             .services()
             .passkey()
             .begin_registration(
@@ -145,7 +138,6 @@ impl SecurityMutation {
             .map_err(|_| app_error(ctx, graphql::error::InvalidPasskeyChallenge))?
             .oid();
         request
-            .state
             .services()
             .passkey()
             .finish_registration(
@@ -171,7 +163,6 @@ impl SecurityMutation {
             .map_err(|_| app_error(ctx, graphql::error::InvalidPasskeyId))?
             .oid();
         request
-            .state
             .services()
             .passkey()
             .delete(request.user_oid()?, id)
@@ -195,7 +186,6 @@ impl SecurityMutation {
             .session_oid
             .ok_or_else(|| app_error(ctx, graphql::error::BrowserSessionRequired))?;
         let outcome = request
-            .state
             .services()
             .login()
             .change_password_with_session_revocation(
@@ -224,13 +214,11 @@ impl SecurityMutation {
     ) -> Result<BeginTotpEnrollmentPayload> {
         let request = request_context(ctx)?;
         let issuer = request
-            .state
             .services()
             .oidc()
             .issuer()
             .map_err(|error| app_error(ctx, error))?;
         let enrollment = request
-            .state
             .services()
             .mfa()
             .begin_totp_enrollment(
@@ -261,7 +249,6 @@ impl SecurityMutation {
     ) -> Result<RecoveryCodesPayload> {
         let request = request_context(ctx)?;
         let confirmed = request
-            .state
             .services()
             .mfa()
             .confirm_totp_enrollment(request.user_oid()?, &input.enrollment_token, &input.code)
@@ -285,13 +272,11 @@ impl SecurityMutation {
     ) -> Result<BeginTotpEnrollmentPayload> {
         let request = request_context(ctx)?;
         let issuer = request
-            .state
             .services()
             .oidc()
             .issuer()
             .map_err(|error| app_error(ctx, error))?;
         let enrollment = request
-            .state
             .services()
             .mfa()
             .change_totp_enrollment_algorithm(
@@ -324,7 +309,6 @@ impl SecurityMutation {
     ) -> Result<TotpChangedPayload> {
         let request = request_context(ctx)?;
         request
-            .state
             .services()
             .mfa()
             .disable_totp(request.user_oid()?)
@@ -345,7 +329,6 @@ impl SecurityMutation {
     ) -> Result<RecoveryCodesPayload> {
         let request = request_context(ctx)?;
         let regenerated = request
-            .state
             .services()
             .mfa()
             .regenerate_recovery_codes(request.user_oid()?)
@@ -359,6 +342,7 @@ impl SecurityMutation {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, async_graphql::Enum)]
+#[graphql(remote = "MfaMethod")]
 pub(crate) enum PreferredMfaMethod {
     Passkey,
     Otp,

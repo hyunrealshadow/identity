@@ -10,13 +10,10 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use identity_application::{
-    key::management::{
-        CreateKeyTransaction, KeyManagementRepository, KeyManagementRepositoryError,
-        KeyRotationResult, ManagedKeyFilter, ManagedKeyPageData, ManagedKeyQuery, ManagedKeyRecord,
-        ManagedKeyStatus, ManagedKeyUse, RevokeKeyTransaction, RotateKeyTransaction,
-    },
-    rbac::RbacManagementRepositoryError,
+use identity_application::key::management::{
+    CreateKeyTransaction, KeyManagementRepository, KeyManagementRepositoryError, KeyRotationResult,
+    ManagedKeyFilter, ManagedKeyPageData, ManagedKeyQuery, ManagedKeyRecord, ManagedKeyStatus,
+    ManagedKeyUse, RevokeKeyTransaction, RotateKeyTransaction,
 };
 use identity_domain::{
     authorization::ManagementScope,
@@ -32,7 +29,7 @@ use uuid::Uuid;
 use super::{
     key::to_domain,
     key_rotation::{KEY_ROTATION_LOCK, insert_key, insert_successor},
-    rbac_management::{audit::append_semantic_audit, authority::recheck_authority},
+    management_authority::{append_guarded_audit, recheck_authority},
 };
 use crate::database::{
     entity::{
@@ -56,17 +53,6 @@ impl KeyManagementRepositoryImpl {
 
 fn storage(error: impl std::error::Error + Send + Sync + 'static) -> KeyManagementRepositoryError {
     KeyManagementRepositoryError::Storage(Box::new(error))
-}
-
-fn from_management(error: RbacManagementRepositoryError) -> KeyManagementRepositoryError {
-    use KeyManagementRepositoryError as Key;
-    use RbacManagementRepositoryError as Shared;
-    match error {
-        Shared::Authorization(source) => Key::Authorization(source),
-        Shared::AuditFailed(source) => Key::AuditFailed(source),
-        Shared::LastRecoverableAdministrator => Key::LastRecoverableAdministrator,
-        other => Key::Storage(Box::new(other)),
-    }
 }
 
 fn key_use(model: &key::Model) -> Result<ManagedKeyUse, KeyManagementRepositoryError> {
@@ -352,13 +338,9 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
             now,
         } = transaction;
         let txn = self.db.begin().await.map_err(storage)?;
-        recheck_authority(&txn, &authority, ManagementScope::KeysWrite, None)
-            .await
-            .map_err(from_management)?;
+        recheck_authority(&txn, &authority, ManagementScope::KeysWrite, None).await?;
         if revoke_previous {
-            recheck_authority(&txn, &authority, ManagementScope::KeysRevoke, None)
-                .await
-                .map_err(from_management)?;
+            recheck_authority(&txn, &authority, ManagementScope::KeysRevoke, None).await?;
         }
         txn.execute(&advisory_transaction_lock(KEY_ROTATION_LOCK))
             .await
@@ -378,13 +360,12 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
         let successor_oid = insert_successor(&txn, &previous, material, now)
             .await
             .map_err(storage)?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &authority,
             AuditRecord::success(AuditAction::KeyRotate, previous.oid),
         )
-        .await
-        .map_err(from_management)?;
+        .await?;
         if revoke_previous {
             KeyEntity::update_many()
                 .col_expr(KeyColumn::RevokedAt, Expr::value(Some(now.fixed_offset())))
@@ -393,13 +374,12 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
                 .exec(&txn)
                 .await
                 .map_err(storage)?;
-            append_semantic_audit(
+            append_guarded_audit(
                 &txn,
                 &authority,
                 AuditRecord::success(AuditAction::KeyRevoke, previous.oid),
             )
-            .await
-            .map_err(from_management)?;
+            .await?;
         }
         let previous_record = find_record(&txn, previous.oid).await?;
         let successor = find_record(&txn, successor_oid).await?;
@@ -422,9 +402,7 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
             now,
         } = transaction;
         let txn = self.db.begin().await.map_err(storage)?;
-        recheck_authority(&txn, &authority, ManagementScope::KeysWrite, None)
-            .await
-            .map_err(from_management)?;
+        recheck_authority(&txn, &authority, ManagementScope::KeysWrite, None).await?;
         txn.execute(&advisory_transaction_lock(KEY_ROTATION_LOCK))
             .await
             .map_err(storage)?;
@@ -432,13 +410,12 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
         let oid = insert_key(&txn, &key_type, data, jwks, None, now)
             .await
             .map_err(storage)?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &authority,
             AuditRecord::success(AuditAction::KeyCreate, oid),
         )
-        .await
-        .map_err(from_management)?;
+        .await?;
         let record = find_record(&txn, oid).await?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
@@ -455,9 +432,7 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
             now,
         } = transaction;
         let txn = self.db.begin().await.map_err(storage)?;
-        recheck_authority(&txn, &authority, ManagementScope::KeysRevoke, None)
-            .await
-            .map_err(from_management)?;
+        recheck_authority(&txn, &authority, ManagementScope::KeysRevoke, None).await?;
         txn.execute(&advisory_transaction_lock(KEY_ROTATION_LOCK))
             .await
             .map_err(storage)?;
@@ -486,13 +461,12 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
             .exec(&txn)
             .await
             .map_err(storage)?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &authority,
             AuditRecord::success(AuditAction::KeyRevoke, current.oid),
         )
-        .await
-        .map_err(from_management)?;
+        .await?;
         let record = find_record(&txn, current.oid).await?;
         txn.commit().await.map_err(storage)?;
         Ok(record)

@@ -6,79 +6,39 @@
 
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use identity_application::{
     authorization::{
-        CurrentManagementAuthority, ManagementAuthorizationError, ManagementAuthorizationRequest,
-        ManagementTarget, evaluate_management_authority,
+        CurrentManagementAuthority, ManagementAuthority, ManagementAuthorizationError,
     },
-    rbac::{GroupEntityKind, GroupManagementRepositoryError, RbacManagementAuthority},
+    rbac::{GroupEntityKind, GroupManagementRepositoryError},
 };
 use identity_domain::{
-    authorization::{ActorPrincipal, ManagementScope, policy_fingerprint},
+    authorization::{ActorPrincipal, ManagementScope},
     user::UserOid,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement};
 use uuid::Uuid;
 
 use super::support::{Binds, corrupt, not_found, storage};
-
-use crate::database::repository::management_authority::{
-    ManagementAuthorityCheckError, lock_and_load_user_authority, lock_and_recheck_issuing_client,
-    recent_authentication_ttl,
-};
-
-fn map_authority_check(error: ManagementAuthorityCheckError) -> GroupManagementRepositoryError {
-    match error {
-        ManagementAuthorityCheckError::Storage(error) => storage(error),
-        ManagementAuthorityCheckError::Authorization(error) => {
-            GroupManagementRepositoryError::Authorization(error)
-        }
-    }
-}
+use crate::database::repository::management_authority::recheck_authority;
 
 /// Re-check one exact group permission and return the actor's PRE-change
 /// management permission set for the delegation ceiling.
 pub(crate) async fn recheck_group_authority(
     txn: &DatabaseTransaction,
-    authority: &RbacManagementAuthority,
+    authority: &ManagementAuthority,
     required: ManagementScope,
 ) -> Result<BTreeSet<ManagementScope>, GroupManagementRepositoryError> {
-    lock_and_recheck_issuing_client(txn, authority.client_oid, authority.client_policy_version)
-        .await
-        .map_err(map_authority_check)?;
-    let ActorPrincipal::User { user_oid, .. } = &authority.actor.principal else {
+    let current = recheck_authority(txn, authority, required, None).await?;
+    let CurrentManagementAuthority::UserPermissions(current) = current else {
         return Err(GroupManagementRepositoryError::Authorization(
             ManagementAuthorizationError::HumanOnlyCapability { scope: required },
         ));
     };
-    let Some(current) = lock_and_load_user_authority(txn, *user_oid)
-        .await
-        .map_err(storage)?
-    else {
-        return Err(GroupManagementRepositoryError::Authorization(
-            ManagementAuthorizationError::NoCurrentGrant,
-        ));
-    };
-    let permissions =
-        effective_delegation_permissions(&current.permissions, &authority.token_scopes);
-    let current = CurrentManagementAuthority::UserPermissions(current);
-    let policy_version = policy_fingerprint();
-    let recent_aal2_ttl = recent_authentication_ttl(txn).await;
-    evaluate_management_authority(&ManagementAuthorizationRequest {
-        actor: &authority.actor,
-        token_scopes: &authority.token_scopes,
-        required,
-        target: ManagementTarget::instance(),
-        current_authority: Some(&current),
-        snapshot: authority.snapshot.as_ref(),
-        credential_client_boundary: Some(authority.client_policy_version),
-        current_policy_version: policy_version,
-        now: Utc::now(),
-        recent_aal2_ttl,
-    })
-    .map_err(GroupManagementRepositoryError::Authorization)?;
-    Ok(permissions)
+    Ok(effective_delegation_permissions(
+        &current.permissions,
+        &authority.token_scopes,
+    ))
 }
 
 /// Explicit delegation is a two-key capability.
@@ -332,7 +292,7 @@ pub(crate) async fn ensure_delegable_permission_ids(
 }
 
 pub(crate) fn require_actor_user(
-    authority: &RbacManagementAuthority,
+    authority: &ManagementAuthority,
     scope: ManagementScope,
 ) -> Result<UserOid, GroupManagementRepositoryError> {
     actor_user_id(authority).ok_or(GroupManagementRepositoryError::Authorization(
@@ -357,7 +317,7 @@ pub(crate) async fn lock_user_id<C: ConnectionTrait>(
         .map_err(storage)
 }
 
-pub(crate) fn actor_user_id(authority: &RbacManagementAuthority) -> Option<UserOid> {
+pub(crate) fn actor_user_id(authority: &ManagementAuthority) -> Option<UserOid> {
     match &authority.actor.principal {
         ActorPrincipal::User { user_oid, .. } => Some(*user_oid),
         ActorPrincipal::Client { .. } => None,

@@ -1,4 +1,3 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Object, Result};
 use identity_application::{
     authorization::ManagementTarget,
@@ -9,18 +8,16 @@ use identity_application::{
 };
 use identity_domain::authorization::ManagementScope;
 
-use super::{
-    integration,
-    types::{
-        AddGroupMemberInput, CreateGroupInput, DeleteGroupPayload, GroupMemberPayload,
-        GroupPayload, GroupRolesPayload, GroupStateInput, RemoveGroupMemberInput,
-        SetGroupEnabledInput, SetGroupRolesInput, UpdateGroupInput, decode_group_oid,
-        decode_role_oids, decode_user_oid,
-    },
+use super::types::{
+    AddGroupMemberInput, CreateGroupInput, DeleteGroupPayload, GroupMemberPayload, GroupPayload,
+    GroupRolesPayload, GroupStateInput, RemoveGroupMemberInput, SetGroupEnabledInput,
+    SetGroupRolesInput, UpdateGroupInput,
 };
 use crate::graphql::schema::{
-    authorization::{RecentAuthenticationGuard, request_context},
+    access::access,
+    authorization::{RecentAuthenticationGuard, request_authority, request_context},
     error::app_error,
+    global_id::{decode_group_oid, decode_role_oids, decode_user_oid},
     management_guard::ManagementGuard,
     modules::resource::support::normalize_reason,
 };
@@ -50,19 +47,22 @@ impl GroupMutation {
         } = input;
         let reason = normalize_reason(ctx, &reason)?;
         let request = request_context(ctx)?;
-        let record = integration::create_group(
-            request,
-            CreateGroupCommand {
-                name,
-                description,
-                names: super::super::localized::from_inputs(names),
-                descriptions: super::super::localized::from_inputs(descriptions),
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let record = request
+            .services()
+            .group_management()
+            .create_group(
+                &request_authority(ctx).await?,
+                CreateGroupCommand {
+                    name,
+                    description,
+                    names: super::super::localized::from_inputs(names),
+                    descriptions: super::super::localized::from_inputs(descriptions),
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(GroupPayload::new(record, client_mutation_id))
     }
 
@@ -89,21 +89,24 @@ impl GroupMutation {
         let group_oid = decode_group_oid(ctx, &id)?;
         let reason = reason.trim().to_owned();
         let request = request_context(ctx)?;
-        let record = integration::update_group(
-            request,
-            UpdateGroupCommand {
-                name,
-                description,
-                group_oid,
-                names: names.map(super::super::localized::from_inputs),
-                descriptions: descriptions.map(super::super::localized::from_inputs),
-                expected_version,
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let record = request
+            .services()
+            .group_management()
+            .update_group(
+                &request_authority(ctx).await?,
+                UpdateGroupCommand {
+                    name,
+                    description,
+                    group_oid,
+                    names: names.map(super::super::localized::from_inputs),
+                    descriptions: descriptions.map(super::super::localized::from_inputs),
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(GroupPayload::new(record, client_mutation_id))
     }
 
@@ -134,9 +137,17 @@ impl GroupMutation {
             client_mutation_id: client_mutation_id.clone(),
         };
         let record = if enabled {
-            integration::enable_group(request, command).await
+            request
+                .services()
+                .group_management()
+                .enable_group(&request_authority(ctx).await?, command)
+                .await
         } else {
-            integration::disable_group(request, command).await
+            request
+                .services()
+                .group_management()
+                .disable_group(&request_authority(ctx).await?, command)
+                .await
         }
         .map_err(|error| app_error(ctx, error))?;
         Ok(GroupPayload::new(record, client_mutation_id))
@@ -161,17 +172,20 @@ impl GroupMutation {
         let group_oid = decode_group_oid(ctx, &id)?;
         let reason = normalize_reason(ctx, &reason)?;
         let request = request_context(ctx)?;
-        let result = integration::delete_group(
-            request,
-            DeleteGroupCommand {
-                group_oid,
-                expected_version,
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .group_management()
+            .delete_group(
+                &request_authority(ctx).await?,
+                DeleteGroupCommand {
+                    group_oid,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(DeleteGroupPayload::new(
             result.group_oid,
             result.deleted,
@@ -200,18 +214,21 @@ impl GroupMutation {
         let user_oid = decode_user_oid(ctx, &user_id)?;
         let reason = normalize_reason(ctx, &reason)?;
         let request = request_context(ctx)?;
-        let result = integration::add_group_member(
-            request,
-            AddGroupMemberCommand {
-                group_oid,
-                user_oid,
-                expected_version,
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .group_management()
+            .add_group_member(
+                &request_authority(ctx).await?,
+                AddGroupMemberCommand {
+                    group_oid,
+                    user_oid,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(GroupMemberPayload::new(result, client_mutation_id))
     }
 
@@ -236,18 +253,21 @@ impl GroupMutation {
         let user_oid = decode_user_oid(ctx, &user_id)?;
         let reason = normalize_reason(ctx, &reason)?;
         let request = request_context(ctx)?;
-        let result = integration::remove_group_member(
-            request,
-            RemoveGroupMemberCommand {
-                group_oid,
-                user_oid,
-                expected_version,
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .group_management()
+            .remove_group_member(
+                &request_authority(ctx).await?,
+                RemoveGroupMemberCommand {
+                    group_oid,
+                    user_oid,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(GroupMemberPayload::new(result, client_mutation_id))
     }
 
@@ -272,18 +292,21 @@ impl GroupMutation {
         let role_oids = decode_role_oids(ctx, &role_ids)?;
         let reason = normalize_reason(ctx, &reason)?;
         let request = request_context(ctx)?;
-        let result = integration::set_group_roles(
-            request,
-            SetGroupRolesCommand {
-                group_oid,
-                role_oids,
-                expected_version,
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .group_management()
+            .set_group_roles(
+                &request_authority(ctx).await?,
+                SetGroupRolesCommand {
+                    group_oid,
+                    role_oids,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(GroupRolesPayload::new(result, client_mutation_id))
     }
 }

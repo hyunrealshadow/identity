@@ -82,7 +82,7 @@ impl RbacManagementRepositoryImpl {
         let page = finalize_rows(&query.window, rows, |row| {
             let id = row.try_get::<i64>("", "id").map_err(storage)?;
             let item = binding_from_row(&row)?;
-            Ok(PageItem {
+            Ok::<_, RbacManagementRepositoryError>(PageItem {
                 cursor: SortKey::created_at_id(item.created_at, id),
                 item,
             })

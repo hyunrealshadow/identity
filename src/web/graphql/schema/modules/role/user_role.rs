@@ -1,4 +1,3 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{
     Context, Enum, Guard, GuardExt, ID, InputObject, Object, Result as GraphqlResult,
     connection::EmptyFields,
@@ -13,7 +12,6 @@ use identity_application::{
         UserRolePageRequest, UserRoleRecord,
     },
 };
-use identity_domain::global_id::GlobalId;
 use identity_domain::{
     authorization::ManagementScope,
     openid_connect::ApiScope,
@@ -23,27 +21,18 @@ use identity_domain::{
 };
 use uuid::Uuid;
 
-use super::{
-    super::{
-        account::{UserGlobalId, UserNode},
-        group::{integration as group_integration, types as group_types, types::GroupNode},
-        resource::support::decode_oid,
-        resource::types as resource_types,
-        role::{integration, types::RoleNode},
-        scope::types as scope_types,
-    },
-    types,
-};
+use super::super::{account::UserNode, group::types::GroupNode, role::types::RoleNode};
 use crate::graphql::schema::{
     RequestContext,
+    access::access,
     authorization::{ScopeGuard, UserPrincipalGuard, request_context},
     connection::{PageConnectionExt, define_connection},
     error::app_error,
-    management_guard::ManagementGuard,
-    modules::{
-        relation::{RelationFacts, UserVersionFields, index_by},
-        user::integration as user_integration,
+    global_id::{
+        group_global_id, resource_global_id, role_global_id, scope_global_id, user_global_id,
     },
+    management_guard::ManagementGuard,
+    modules::relation::{RelationFacts, UserVersionFields, index_by},
 };
 
 define_connection!(
@@ -63,11 +52,8 @@ define_connection!(
         edge: RelationFacts;
 );
 
-fn user_global_id(oid: UserOid) -> ID {
-    ID(GlobalId::<UserGlobalId>::new(oid.0).encode())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "RbacUserRoleOrder")]
 pub(crate) enum UserRoleOrder {
     #[graphql(name = "CREATED_AT_ASC")]
     CreatedAtAsc,
@@ -81,17 +67,9 @@ impl UserRoleOrder {
     }
 }
 
-impl From<UserRoleOrder> for RbacUserRoleOrder {
-    fn from(order: UserRoleOrder) -> Self {
-        match order {
-            UserRoleOrder::CreatedAtAsc => Self::CreatedAtAsc,
-            UserRoleOrder::CreatedAtDesc => Self::CreatedAtDesc,
-        }
-    }
-}
-
 /// Where a user's role or permission comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "RbacAuthorizationSource")]
 pub(crate) enum AuthorizationSource {
     /// Assigned to the user directly.
     #[graphql(name = "DIRECT")]
@@ -99,15 +77,6 @@ pub(crate) enum AuthorizationSource {
     /// Inherited through an active membership in an enabled group.
     #[graphql(name = "GROUP")]
     Group,
-}
-
-impl From<AuthorizationSource> for RbacAuthorizationSource {
-    fn from(source: AuthorizationSource) -> Self {
-        match source {
-            AuthorizationSource::Direct => Self::Direct,
-            AuthorizationSource::Group => Self::Group,
-        }
-    }
 }
 
 /// Listing or filtering by group-derived access reveals memberships and group
@@ -183,7 +152,10 @@ impl UserRoleFacts {
         let Some(user_oid) = self.facts.granted_by_user_oid else {
             return Ok(None);
         };
-        let user = user_integration::find_user(request_context(ctx)?, user_oid)
+        let user = request_context(ctx)?
+            .services()
+            .user_management()
+            .find_user(user_oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(user.map(UserNode::managed))
@@ -192,7 +164,7 @@ impl UserRoleFacts {
     /// The group an inherited role comes from.
     #[graphql(complexity = 0)]
     async fn group_id(&self) -> Option<ID> {
-        self.group_oid.map(group_types::group_global_id)
+        self.group_oid.map(group_global_id)
     }
 
     #[graphql(
@@ -203,7 +175,10 @@ impl UserRoleFacts {
         let Some(group_oid) = self.group_oid else {
             return Ok(None);
         };
-        let record = group_integration::find_group(request_context(ctx)?, group_oid)
+        let record = request_context(ctx)?
+            .services()
+            .group_management()
+            .find_group(group_oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(GroupNode::new))
@@ -211,6 +186,7 @@ impl UserRoleFacts {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "RbacEffectivePermissionOrder")]
 pub(crate) enum EffectivePermissionOrder {
     #[graphql(name = "CODE_ASC")]
     CodeAsc,
@@ -221,15 +197,6 @@ pub(crate) enum EffectivePermissionOrder {
 impl EffectivePermissionOrder {
     pub(crate) const fn default_order() -> Self {
         Self::CodeAsc
-    }
-}
-
-impl From<EffectivePermissionOrder> for RbacEffectivePermissionOrder {
-    fn from(order: EffectivePermissionOrder) -> Self {
-        match order {
-            EffectivePermissionOrder::CodeAsc => Self::CodeAsc,
-            EffectivePermissionOrder::CodeDesc => Self::CodeDesc,
-        }
     }
 }
 
@@ -278,28 +245,30 @@ pub(crate) async fn load_user_roles(
     if source != Some(AuthorizationSource::Direct) {
         ensure_group_source_read(ctx).await?;
     }
-    let page = integration::list_user_roles(
-        request,
-        UserRolePageRequest {
+    let page = request
+        .services()
+        .rbac_management()
+        .list_user_roles(UserRolePageRequest {
             user_oid,
             source: source.map(Into::into),
             enabled,
             order: order.into(),
             page,
-        },
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
-    let roles = integration::find_roles(
-        request,
-        page.page
-            .items
-            .iter()
-            .map(|edge| edge.item.role_oid())
-            .collect(),
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
+        })
+        .await
+        .map_err(|error| app_error(ctx, error))?;
+    let roles = request
+        .services()
+        .rbac_management()
+        .find_roles(
+            page.page
+                .items
+                .iter()
+                .map(|edge| edge.item.role_oid())
+                .collect(),
+        )
+        .await
+        .map_err(|error| app_error(ctx, error))?;
     let roles = index_by(roles, |role| role.oid.0);
     Ok(page.page.into_edge_connection(
         UserVersionFields {
@@ -341,27 +310,29 @@ pub(crate) async fn load_role_users(
     order: UserRoleOrder,
     page: PageInput,
 ) -> GraphqlResult<RoleUserConnection> {
-    let page: UserRolePage = integration::list_role_users(
-        request,
-        RoleUserPageRequest {
+    let page: UserRolePage = request
+        .services()
+        .rbac_management()
+        .list_role_users(RoleUserPageRequest {
             role_oid,
             enabled,
             order: order.into(),
             page,
-        },
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
-    let users = user_integration::find_users(
-        request,
-        page.page
-            .items
-            .iter()
-            .map(|edge| edge.item.user_oid)
-            .collect(),
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
+        })
+        .await
+        .map_err(|error| app_error(ctx, error))?;
+    let users = request
+        .services()
+        .user_management()
+        .find_users(
+            page.page
+                .items
+                .iter()
+                .map(|edge| edge.item.user_oid)
+                .collect(),
+        )
+        .await
+        .map_err(|error| app_error(ctx, error))?;
     let mut users = index_by(users, |user| user.oid.0);
     Ok(page.page.into_edge_connection(EmptyFields, |record| {
         let user = users.remove(&record.user_oid.0)?;
@@ -384,7 +355,7 @@ impl From<EffectivePermissionSourceRecord> for EffectivePermissionSourceNode {
 impl EffectivePermissionSourceNode {
     #[graphql(complexity = 0)]
     async fn role_id(&self) -> ID {
-        types::role_global_id(self.record.role_oid)
+        role_global_id(self.record.role_oid)
     }
 
     #[graphql(
@@ -415,12 +386,12 @@ impl From<EffectiveGroupPermissionSourceRecord> for EffectiveGroupPermissionSour
 impl EffectiveGroupPermissionSourceNode {
     #[graphql(complexity = 0)]
     async fn group_id(&self) -> ID {
-        group_types::group_global_id(self.record.group_oid)
+        group_global_id(self.record.group_oid)
     }
 
     #[graphql(complexity = 0)]
     async fn role_id(&self) -> ID {
-        types::role_global_id(self.record.role_oid)
+        role_global_id(self.record.role_oid)
     }
 
     #[graphql(
@@ -428,7 +399,10 @@ impl EffectiveGroupPermissionSourceNode {
         directive = access::apply(ManagementGuard::policy(ManagementScope::GroupsRead))
     )]
     async fn group(&self, ctx: &Context<'_>) -> GraphqlResult<Option<GroupNode>> {
-        let record = group_integration::find_group(request_context(ctx)?, self.record.group_oid)
+        let record = request_context(ctx)?
+            .services()
+            .group_management()
+            .find_group(self.record.group_oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(GroupNode::new))
@@ -444,7 +418,10 @@ impl EffectiveGroupPermissionSourceNode {
 }
 
 async fn find_role(ctx: &Context<'_>, oid: RoleOid) -> GraphqlResult<Option<RoleNode>> {
-    let record = integration::find_role(request_context(ctx)?, oid)
+    let record = request_context(ctx)?
+        .services()
+        .rbac_management()
+        .find_role(oid)
         .await
         .map_err(|error| app_error(ctx, error))?;
     Ok(record.map(RoleNode::new))
@@ -461,12 +438,12 @@ impl EffectivePermissionNode {
     /// Canonical `Scope` identity; the field name retains authorization meaning.
     #[graphql(complexity = 0)]
     async fn permission_id(&self) -> ID {
-        scope_types::scope_global_id(ScopeOid(self.record.permission_oid.0))
+        scope_global_id(ScopeOid(self.record.permission_oid.0))
     }
 
     #[graphql(complexity = 0)]
     async fn resource_id(&self) -> ID {
-        resource_types::resource_global_id(self.record.resource_oid)
+        resource_global_id(self.record.resource_oid)
     }
 
     #[graphql(complexity = 0)]
@@ -552,7 +529,10 @@ impl UserRolesPayload {
         directive = access::apply(ManagementGuard::policy(ManagementScope::UsersRead))
     )]
     async fn user(&self, ctx: &Context<'_>) -> GraphqlResult<Option<UserNode>> {
-        let user = user_integration::find_user(request_context(ctx)?, self.user_oid)
+        let user = request_context(ctx)?
+            .services()
+            .user_management()
+            .find_user(self.user_oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(user.map(UserNode::managed))
@@ -585,8 +565,4 @@ pub(crate) struct RevokeUserRolesInput {
     pub reason: String,
     #[graphql(validator(chars_max_length = 255))]
     pub client_mutation_id: Option<String>,
-}
-
-pub(crate) fn decode_user_oid(ctx: &Context<'_>, id: &ID) -> GraphqlResult<UserOid> {
-    decode_oid::<UserGlobalId>(ctx, id).map(UserOid)
 }

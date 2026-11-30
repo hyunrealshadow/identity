@@ -6,6 +6,7 @@ pub(crate) mod authorization;
 pub(crate) mod connection;
 mod context;
 mod error;
+mod global_id;
 mod limits;
 pub(crate) mod management_guard;
 mod modules;

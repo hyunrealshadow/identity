@@ -6,12 +6,12 @@
 //! the client's authorization boundary changes, and append the semantic audit
 //! fact before committing.
 
-use identity_domain::audit::AuditAction;
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use identity_domain::{
+    audit::AuditAction,
     client::model::ClientOid,
     openid_connect::{OpenIdConnectCredentialData, OpenIdConnectCredentialOid},
     rbac::LocalizedText,
@@ -24,9 +24,8 @@ use super::model::{
     ClientSecretResult,
 };
 use crate::{
-    authorization::ManagementAuthorizationError,
+    authorization::{ManagementAuthority, ManagementAuthorizationError},
     pagination::{Page, PageWindow},
-    rbac::RbacManagementAuthority,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +94,7 @@ pub struct CreateClientTransaction {
     pub names: Vec<LocalizedText>,
     pub descriptions: Vec<LocalizedText>,
     pub settings: ClientProtocolSettings,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Debug, Clone)]
@@ -108,14 +107,14 @@ pub struct UpdateClientTransaction {
     pub descriptions: Option<Vec<LocalizedText>>,
     pub settings: Option<ClientProtocolSettings>,
     pub advanced: Option<ClientAdvancedSettings>,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Debug, Clone)]
 pub struct ClientStateTransaction {
     pub client_oid: ClientOid,
     pub expected_version: Uuid,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Debug, Clone)]
@@ -124,7 +123,7 @@ pub struct CreateClientSecretTransaction {
     pub expected_version: Uuid,
     pub replaces: Option<OpenIdConnectCredentialOid>,
     pub secret: NewClientSecret,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 /// Store an already validated key credential. `expires_at` of `None` never
@@ -139,7 +138,7 @@ pub struct AddClientCredentialTransaction {
     pub hint: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
     pub action: AuditAction,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Debug, Clone)]
@@ -147,7 +146,7 @@ pub struct RevokeClientCredentialTransaction {
     pub client_oid: ClientOid,
     pub credential_oid: OpenIdConnectCredentialOid,
     pub expected_version: Uuid,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[async_trait]

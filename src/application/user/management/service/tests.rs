@@ -6,9 +6,11 @@ use identity_domain::{
     authorization::{
         ActorContext, ActorPrincipal, HumanAuthenticationContext, PolicyVersion, RequestId,
     },
-    user::{RequiredAction, RequiredActions, UserManagementRecord, UserOid, UserTheme},
+    user::{RequiredAction, RequiredActions, User, UserOid},
 };
 use uuid::Uuid;
+
+use crate::authorization::ManagementAuthority;
 
 fn change_password() -> RequiredActions {
     [RequiredAction::ChangePassword].into()
@@ -29,10 +31,7 @@ use crate::{
     user::{
         Password,
         management::{
-            model::{
-                UserFilter, UserManagementAuthority, UserPageRequest, UserProfilePatch,
-                UserStateCommand,
-            },
+            model::{UserFilter, UserPageRequest, UserStateCommand},
             repository::{
                 CreateUserTransaction, UpdateUserTransaction, UserManagementMutationOutcome,
                 UserManagementPageData, UserManagementQuery, UserManagementRepository,
@@ -66,14 +65,14 @@ impl UserManagementRepository for StubRepository {
     async fn find_user(
         &self,
         _user_oid: UserOid,
-    ) -> Result<Option<UserManagementRecord>, UserManagementRepositoryError> {
+    ) -> Result<Option<User>, UserManagementRepositoryError> {
         Ok(None)
     }
 
     async fn find_users(
         &self,
         _user_oids: Vec<UserOid>,
-    ) -> Result<Vec<UserManagementRecord>, UserManagementRepositoryError> {
+    ) -> Result<Vec<User>, UserManagementRepositoryError> {
         Ok(Vec::new())
     }
 
@@ -223,8 +222,8 @@ fn service(outcome: UserManagementMutationOutcome) -> UserManagementService {
     )
 }
 
-fn authority() -> UserManagementAuthority {
-    UserManagementAuthority::new(
+fn authority() -> ManagementAuthority {
+    ManagementAuthority::new(
         ActorContext::for_user(
             UserOid(Uuid::new_v4()),
             HumanAuthenticationContext::aal2(None),
@@ -244,7 +243,7 @@ fn create_command(password: Option<&str>, send_invitation: bool) -> model::Creat
         email: "new-user@example.test".to_owned(),
         password: password.map(model::UserPassword::new),
         send_invitation,
-        profile: UserProfilePatch::default(),
+        profile: Default::default(),
         reason: String::new(),
         client_mutation_id: None,
     }
@@ -469,7 +468,7 @@ async fn self_credential_actions_are_refused_for_users_only() {
         email: None,
         email_verified: None,
         required_actions,
-        profile: UserProfilePatch::default(),
+        profile: Default::default(),
         expected_version: Uuid::new_v4(),
         reason: String::new(),
         client_mutation_id: None,
@@ -488,7 +487,7 @@ async fn self_credential_actions_are_refused_for_users_only() {
         assert_eq!(err.code(), not_found_code);
     }
 
-    let machine_auth = UserManagementAuthority::new(
+    let machine_auth = ManagementAuthority::new(
         ActorContext::for_client(
             Uuid::new_v4(),
             RequestId::new("request-client").unwrap(),
@@ -534,14 +533,6 @@ async fn conflicting_pagination_is_rejected_before_storage() {
         .await
         .unwrap_err();
     assert_eq!(error.code(), 16013);
-}
-
-#[test]
-fn profile_theme_validation_accepts_supported_values_and_rejects_unknown_values() {
-    let parsed = model::parse_theme(Some(Some("dark".to_owned()))).unwrap();
-    assert_eq!(parsed.flatten().map(UserTheme::as_str), Some("dark"));
-    assert!(model::parse_theme(Some(Some("sepia".to_owned()))).is_err());
-    assert!(model::domain_profile_patch(&UserProfilePatch::default()).is_ok());
 }
 
 trait ChildCode {

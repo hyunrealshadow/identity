@@ -10,9 +10,8 @@ pub mod service;
 
 pub use model::{
     CreateUserCommand, RevokeUserSessionsCommand, SendUserInvitationCommand, UpdateUserCommand,
-    UserFilter, UserManagementAuthority, UserManagementMutationResult, UserManagementPage,
-    UserManagementPageItem, UserOrder, UserPageRequest, UserPassword, UserPasswordResetResult,
-    UserProfilePatch, UserRecord, UserStateCommand,
+    UserFilter, UserManagementPage, UserManagementPageItem, UserOrder, UserPageRequest,
+    UserPassword, UserPasswordResetResult, UserStateCommand,
 };
 pub use repository::{
     CreateUserTransaction, RevokeUserSessionsTransaction, SendUserInvitationTransaction,

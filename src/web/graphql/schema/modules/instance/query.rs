@@ -1,11 +1,14 @@
-use crate::graphql::schema::access::{AccessPolicy, access};
 use async_graphql::{Context, Object, Result, SimpleObject};
 use chrono::Utc;
 use identity_application::error::codes::graphql;
 use tracing::error;
 
 use super::overview::InstanceOverview;
-use crate::graphql::schema::{authorization::request_context, error::app_error};
+use crate::graphql::schema::{
+    access::{AccessPolicy, access},
+    authorization::request_context,
+    error::app_error,
+};
 
 #[derive(Default)]
 pub(crate) struct InstanceQuery;
@@ -25,7 +28,7 @@ impl InstanceQuery {
     #[graphql(directive = access::apply(AccessPolicy::authenticated()))]
     async fn instance_info(&self, ctx: &Context<'_>) -> Result<InstanceInfo> {
         let request = request_context(ctx)?;
-        let issuer = request.state.services().oidc().issuer().map_err(|error| {
+        let issuer = request.services().oidc().issuer().map_err(|error| {
             error!(
                 target: "identity.graphql",
                 error = %error,
@@ -46,7 +49,7 @@ impl InstanceQuery {
     #[graphql(name = "instanceMetadata", directive = access::apply(AccessPolicy::authenticated()))]
     async fn instance_metadata(&self, ctx: &Context<'_>) -> Result<InstanceMetadata> {
         let request = request_context(ctx)?;
-        let provider = request.state.services().oidc();
+        let provider = request.services().oidc();
         let metadata = provider.discovery_metadata().await.map_err(|error| {
             error!(
                 target: "identity.graphql",

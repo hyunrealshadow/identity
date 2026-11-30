@@ -7,8 +7,6 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use super::model::MAX_SCOPE_ASSIGNMENTS;
-
 use identity_domain::{
     rbac,
     rbac::{
@@ -18,7 +16,9 @@ use identity_domain::{
     user::UserOid,
 };
 
+use super::model::MAX_SCOPE_ASSIGNMENTS;
 use crate::{
+    authorization::ManagementAuthority,
     data_protection::DataProtector,
     error::{
         AppError,
@@ -29,8 +29,8 @@ use crate::{
     rbac::{
         client::{ClientScopePageRequest, ClientScopeSetResult, SetClientScopesCommand},
         model::{
-            MAX_QUERY_FILTER_LENGTH, MAX_ROLE_PERMISSIONS, MAX_USER_ROLES, RbacManagementAuthority,
-            ScopeOid, dedupe_batch_lookups,
+            MAX_QUERY_FILTER_LENGTH, MAX_ROLE_PERMISSIONS, MAX_USER_ROLES, ScopeOid,
+            dedupe_batch_lookups,
         },
         repository::{
             AccountPermissionQuery, AccountRoleQuery, AssignUserRolesTransaction, ClientScopeQuery,
@@ -484,9 +484,10 @@ fn protected_error(kind: RbacProtectedKind) -> AppError {
 
 #[cfg(test)]
 mod tests {
+    use identity_domain::rbac::LocalizedText;
+
     use super::validate_descriptions;
     use crate::error::{code::AppErrorCode, codes::rbac::RbacErrorCode};
-    use identity_domain::rbac::LocalizedText;
 
     #[test]
     fn scope_descriptions_reject_duplicate_canonical_locales() {

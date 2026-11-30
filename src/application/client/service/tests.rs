@@ -4,6 +4,7 @@ use identity_domain::openid_connect::{
 
 use super::{new_secret, parse_jwks_uri, validate_settings};
 use crate::{
+    authorization::ManagementAuthority,
     client::model::{ClientPlatform, ClientProtocolSettings, derived_auth_methods},
     error::{code::AppErrorCode, codes::client::ClientErrorCode},
 };
@@ -269,7 +270,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
     };
     use crate::{
         data_protection::DataProtector, error::AppError, pagination::Page,
-        rbac::RbacManagementAuthority, setting::runtime::RefreshableSetting,
+        setting::runtime::RefreshableSetting,
     };
 
     struct StubClientRepo {
@@ -440,7 +441,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
     )
     .with_cors_origins_refresher(refresher.clone());
 
-    let authority = RbacManagementAuthority::new(
+    let authority = ManagementAuthority::new(
         ActorContext::for_user(
             UserOid(Uuid::new_v4()),
             HumanAuthenticationContext::aal2(Some(Utc::now())),

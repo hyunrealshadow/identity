@@ -4,8 +4,6 @@
 //! token issuance and resource projections. API scopes own `resource_id`;
 //! protocol/identity scopes leave it `NULL`.
 
-use identity_domain::audit::{AuditAction, AuditRecord};
-use identity_domain::audit::{AuditChanges, AuditField};
 use std::collections::BTreeSet;
 
 use identity_application::rbac::{
@@ -14,6 +12,7 @@ use identity_application::rbac::{
     ScopeStateTransaction, UpdateScopeTransaction,
 };
 use identity_domain::{
+    audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
     authorization::ManagementScope,
     rbac,
     rbac::{LocalizedMetadata, LocalizedText, PermissionCode, ResourceOid},
@@ -23,16 +22,14 @@ use uuid::Uuid;
 
 use super::{
     super::localized,
-    RbacManagementRepositoryImpl,
-    audit::append_semantic_audit,
-    authority::recheck_authority,
-    delegation,
+    RbacManagementRepositoryImpl, delegation,
     support::{
         Binds, Page, PageItem, SortKey, corrupt, escape_like, finalize_rows, not_found,
         parse_localized_metadata, push_keyset_window, storage, utc,
         withdraw_users_affected_by_scope,
     },
 };
+use crate::database::repository::management_authority::{append_guarded_audit, recheck_authority};
 
 const SCOPE_SELECT: &str = "SELECT s.id, s.oid, s.resource_id, s.code, s.name, s.names, \
             s.description, s.descriptions, s.built_in, s.enabled, s.version, \
@@ -293,7 +290,7 @@ impl RbacManagementRepositoryImpl {
                 RbacDuplicateKind::ScopeCode,
             ));
         }
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::ScopeCreate, command.scope_oid.0),
@@ -368,7 +365,7 @@ impl RbacManagementRepositoryImpl {
         ))
         .await
         .map_err(storage)?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::ScopeUpdate, command.scope_oid.0).changes(changes),
@@ -428,7 +425,7 @@ impl RbacManagementRepositoryImpl {
         .await
         .map_err(storage)?;
         withdraw_users_affected_by_scope(&txn, scope_id).await?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(

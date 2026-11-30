@@ -11,40 +11,17 @@
 //! The repository re-checks live authority, compares the version and appends
 //! the semantic audit record inside the write transaction.
 
-use identity_domain::audit::{AuditAction, AuditChanges, AuditField, AuditRecord};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use identity_domain::{openid_connect::OAuthProtocolVersion, rbac::builtin::deterministic_oid};
+use identity_domain::{
+    audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
+    rbac::builtin::deterministic_oid,
+};
 use serde::Serialize;
 use thiserror::Error;
 use uuid::Uuid;
-
-use super::{
-    AppSettings, EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSettings,
-    InstallationSettings, OpenIdConnectSettings, PasswordSettings, SessionSettings, SettingChanges,
-    SettingSection, SettingsSnapshot, SignInSettings,
-    email::{
-        EmailManagementDependencies, EmailSettingsView, email_delivery_audit_values,
-        email_delivery_secrets_changed, email_template_audit_values,
-    },
-    runtime::RefreshableSetting,
-};
-use crate::{
-    authentication::password::HashOptions,
-    authorization::ManagementAuthorizationError,
-    email::{EmailTemplateKind, EmailTemplates},
-    error::{
-        AppError,
-        codes::{authorization, instance},
-    },
-    observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
-    rbac::RbacManagementAuthority,
-    user::model::{Argon2Options, Argon2Variant, Argon2Version},
-};
-
-pub use crate::authorization::MAX_CLIENT_MUTATION_ID_LENGTH;
 
 pub use super::definitions::{
     ACCESS_TOKEN_LIFETIME_RANGE, ARGON2_MEMORY_COST_RANGE, ARGON2_PARALLELISM_RANGE,
@@ -56,7 +33,26 @@ pub use super::definitions::{
     RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE, REFRESH_TOKEN_LIFETIME_DAYS_RANGE,
     SESSION_LIFETIME_HOURS_RANGE,
 };
-pub use crate::setting::SettingRange;
+use super::{
+    AppSettings, EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSettings,
+    InstallationSettings, OpenIdConnectSettings, PasswordSettings, SessionSettings, SettingChanges,
+    SettingSection, SettingsSnapshot, SignInSettings,
+    email::{
+        EmailManagementDependencies, EmailSettingsView, email_delivery_audit_values,
+        email_delivery_secrets_changed, email_template_audit_values,
+    },
+    runtime::RefreshableSetting,
+};
+pub use crate::{authorization::MAX_CLIENT_MUTATION_ID_LENGTH, setting::SettingRange};
+use crate::{
+    authorization::{ManagementAuthority, ManagementAuthorizationError},
+    email::{EmailTemplateKind, EmailTemplates},
+    error::{
+        AppError,
+        codes::{authorization, instance},
+    },
+    observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
+};
 
 /// One editable group of instance settings, written and versioned as a unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,7 +114,7 @@ impl InstanceSettingSection {
     pub fn version(self, state: &InstanceSettingsState) -> Uuid {
         match self {
             Self::Protocol => content_version(self, &state.openid_connect),
-            Self::Authentication => content_version(self, &state.authentication_values()),
+            Self::Authentication => content_version(self, &state.authentication),
             Self::Session => content_version(self, &state.session),
             Self::Email => content_version(self, &state.email_delivery),
             Self::EmailPolicy => content_version(self, &state.email_policy),
@@ -146,8 +142,8 @@ impl InstanceSettingSection {
             Self::Authentication => {
                 audited.diff(
                     AuditField::Settings,
-                    &before.authentication_values(),
-                    &after.authentication_values(),
+                    &before.authentication,
+                    &after.authentication,
                 );
             }
             Self::Session => {
@@ -189,6 +185,13 @@ fn content_version<T: Serialize>(section: InstanceSettingSection, value: &T) -> 
     deterministic_oid(&format!("instance-setting-version:{encoded}"))
 }
 
+/// The password and sign-in settings edited as one section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuthenticationSettings {
+    pub password: PasswordSettings,
+    pub sign_in: SignInSettings,
+}
+
 /// Every instance setting this surface reads, as stored right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InstanceSettingsState {
@@ -196,46 +199,10 @@ pub struct InstanceSettingsState {
     pub installation: InstallationSettings,
     pub openid_connect: OpenIdConnectSettings,
     pub session: SessionSettings,
-    pub password: PasswordSettings,
-    pub sign_in: SignInSettings,
+    pub authentication: AuthenticationSettings,
     pub email_delivery: EmailDeliverySettings,
     pub email_policy: EmailPolicySettings,
     pub email_templates: EmailTemplates,
-}
-
-/// The stored values of the authentication section, as versioned and audited.
-#[derive(Debug, PartialEq, Serialize)]
-pub struct AuthenticationSectionValues<'a> {
-    pub password_hash: &'a HashOptions,
-    pub breached_password_check_enabled: bool,
-    pub identifier_enumeration_allowed: bool,
-    pub email_sign_in_enabled: bool,
-    pub password_reset_enabled: bool,
-    pub registration_enabled: bool,
-    pub password_max_age_days: u32,
-    pub password_history_count: u32,
-    pub password_min_length: u32,
-    pub max_failed_attempts: u32,
-    pub lockout_duration_minutes: u32,
-}
-
-impl InstanceSettingsState {
-    #[must_use]
-    pub fn authentication_values(&self) -> AuthenticationSectionValues<'_> {
-        AuthenticationSectionValues {
-            password_hash: &self.password.hash_options,
-            breached_password_check_enabled: self.password.breached_check_enabled,
-            identifier_enumeration_allowed: self.sign_in.identifier_enumeration_allowed,
-            email_sign_in_enabled: self.sign_in.email_sign_in_enabled,
-            password_reset_enabled: self.sign_in.password_reset_enabled,
-            registration_enabled: self.sign_in.registration_enabled,
-            password_max_age_days: self.password.max_age_days,
-            password_history_count: self.password.history_count,
-            password_min_length: self.password.min_length,
-            max_failed_attempts: self.sign_in.max_failed_attempts,
-            lockout_duration_minutes: self.sign_in.lockout_duration_minutes,
-        }
-    }
 }
 
 impl From<&SettingsSnapshot> for InstanceSettingsState {
@@ -245,8 +212,10 @@ impl From<&SettingsSnapshot> for InstanceSettingsState {
             installation: snapshot.section::<InstallationSettings>(),
             openid_connect: snapshot.section::<OpenIdConnectSettings>(),
             session: snapshot.section::<SessionSettings>(),
-            password: snapshot.section::<PasswordSettings>(),
-            sign_in: snapshot.section::<SignInSettings>(),
+            authentication: AuthenticationSettings {
+                password: snapshot.section::<PasswordSettings>(),
+                sign_in: snapshot.section::<SignInSettings>(),
+            },
             email_delivery: snapshot.section::<EmailDeliverySettings>(),
             email_policy: snapshot.section::<EmailPolicySettings>(),
             email_templates: snapshot.section::<EmailTemplatesSettings>().0,
@@ -262,66 +231,32 @@ pub struct GeneralSettingsView {
     pub initialized_at: Option<DateTime<Utc>>,
 }
 
+/// One editable section as stored, with its optimistic-lock version.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProtocolSettingsView {
-    pub oauth_version: OAuthProtocolVersion,
-    pub require_pushed_authorization_requests: bool,
-    pub pushed_authorization_request_lifetime_seconds: i64,
-    pub device_authorization_request_lifetime_seconds: i64,
-    pub device_authorization_polling_interval_seconds: i64,
-    pub dynamic_registration_enabled: bool,
-    pub access_token_lifetime_seconds: i64,
-    pub id_token_lifetime_seconds: i64,
-    pub refresh_token_lifetime_days: i64,
-    pub authorization_code_lifetime_seconds: i64,
+pub struct SettingSectionView<T> {
+    pub settings: T,
     pub version: Uuid,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PasswordHashingView {
-    pub time_cost: u32,
-    pub memory_cost_kib: u32,
-    pub parallelism: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthenticationSettingsView {
-    pub breached_password_check_enabled: bool,
-    pub identifier_enumeration_allowed: bool,
-    pub email_sign_in_enabled: bool,
-    pub password_reset_enabled: bool,
-    pub registration_enabled: bool,
-    pub password_max_age_days: u32,
-    pub password_history_count: u32,
-    pub password_min_length: u32,
-    pub max_failed_attempts: u32,
-    pub lockout_duration_minutes: u32,
-    pub password_hashing: PasswordHashingView,
-    pub version: Uuid,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionSettingsView {
-    pub session_lifetime_hours: u32,
-    pub elevated_authentication_lifetime_minutes: u32,
-    pub recent_authentication_lifetime_minutes: u32,
-    pub login_lifetime_minutes: u32,
-    pub version: Uuid,
+/// Replaces one editable section with `settings`.
+#[derive(Debug, Clone)]
+pub struct UpdateSettingSectionCommand<T> {
+    pub settings: T,
+    pub expected_version: Uuid,
+    pub client_mutation_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceSettingsView {
     pub general: GeneralSettingsView,
-    pub protocol: ProtocolSettingsView,
-    pub authentication: AuthenticationSettingsView,
-    pub session: SessionSettingsView,
+    pub protocol: SettingSectionView<OpenIdConnectSettings>,
+    pub authentication: SettingSectionView<AuthenticationSettings>,
+    pub session: SettingSectionView<SessionSettings>,
     pub email: EmailSettingsView,
 }
 
 impl From<&InstanceSettingsState> for InstanceSettingsView {
     fn from(state: &InstanceSettingsState) -> Self {
-        let oidc = &state.openid_connect;
-        let HashOptions::Argon2(argon2) = &state.password.hash_options;
         Self {
             general: GeneralSettingsView {
                 issuer: state.app.domain.clone(),
@@ -329,104 +264,21 @@ impl From<&InstanceSettingsState> for InstanceSettingsView {
                 console_url: state.app.console_domain.clone(),
                 initialized_at: state.installation.initialized_at,
             },
-            protocol: ProtocolSettingsView {
-                oauth_version: oidc.oauth_version,
-                require_pushed_authorization_requests: oidc
-                    .pushed_authorization
-                    .require_pushed_authorization_requests,
-                pushed_authorization_request_lifetime_seconds: oidc
-                    .pushed_authorization
-                    .request_ttl_seconds,
-                device_authorization_request_lifetime_seconds: oidc
-                    .device_authorization
-                    .request_ttl_seconds,
-                device_authorization_polling_interval_seconds: oidc
-                    .device_authorization
-                    .polling_interval_seconds,
-                dynamic_registration_enabled: oidc.dynamic_registration.enabled,
-                access_token_lifetime_seconds: oidc.tokens.access_token_lifetime_seconds,
-                id_token_lifetime_seconds: oidc.tokens.id_token_lifetime_seconds,
-                refresh_token_lifetime_days: oidc.tokens.refresh_token_lifetime_days,
-                authorization_code_lifetime_seconds: oidc
-                    .tokens
-                    .authorization_code_lifetime_seconds,
+            protocol: SettingSectionView {
+                settings: state.openid_connect.clone(),
                 version: InstanceSettingSection::Protocol.version(state),
             },
-            authentication: AuthenticationSettingsView {
-                breached_password_check_enabled: state.password.breached_check_enabled,
-                identifier_enumeration_allowed: state.sign_in.identifier_enumeration_allowed,
-                email_sign_in_enabled: state.sign_in.email_sign_in_enabled,
-                password_reset_enabled: state.sign_in.password_reset_enabled,
-                registration_enabled: state.sign_in.registration_enabled,
-                password_max_age_days: state.password.max_age_days,
-                password_history_count: state.password.history_count,
-                password_min_length: state.password.min_length,
-                max_failed_attempts: state.sign_in.max_failed_attempts,
-                lockout_duration_minutes: state.sign_in.lockout_duration_minutes,
-                password_hashing: PasswordHashingView {
-                    time_cost: argon2.time_cost,
-                    memory_cost_kib: argon2.memory_cost,
-                    parallelism: argon2.parallelism,
-                },
+            authentication: SettingSectionView {
+                settings: state.authentication.clone(),
                 version: InstanceSettingSection::Authentication.version(state),
             },
-            session: SessionSettingsView {
-                session_lifetime_hours: state.session.lifetime_hours,
-                elevated_authentication_lifetime_minutes: state
-                    .session
-                    .elevated_authentication_lifetime_minutes,
-                recent_authentication_lifetime_minutes: state
-                    .session
-                    .recent_authentication_lifetime_minutes,
-                login_lifetime_minutes: state.session.login_lifetime_minutes,
+            session: SettingSectionView {
+                settings: state.session,
                 version: InstanceSettingSection::Session.version(state),
             },
             email: EmailSettingsView::from(state),
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct UpdateProtocolSettingsCommand {
-    pub oauth_version: OAuthProtocolVersion,
-    pub require_pushed_authorization_requests: bool,
-    pub pushed_authorization_request_lifetime_seconds: i64,
-    pub device_authorization_request_lifetime_seconds: i64,
-    pub device_authorization_polling_interval_seconds: i64,
-    pub dynamic_registration_enabled: bool,
-    pub access_token_lifetime_seconds: i64,
-    pub id_token_lifetime_seconds: i64,
-    pub refresh_token_lifetime_days: i64,
-    pub authorization_code_lifetime_seconds: i64,
-    pub expected_version: Uuid,
-    pub client_mutation_id: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct UpdateAuthenticationSettingsCommand {
-    pub breached_password_check_enabled: bool,
-    pub identifier_enumeration_allowed: bool,
-    pub email_sign_in_enabled: bool,
-    pub password_reset_enabled: bool,
-    pub registration_enabled: bool,
-    pub password_max_age_days: u32,
-    pub password_history_count: u32,
-    pub password_min_length: u32,
-    pub max_failed_attempts: u32,
-    pub lockout_duration_minutes: u32,
-    pub password_hashing: PasswordHashingView,
-    pub expected_version: Uuid,
-    pub client_mutation_id: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct UpdateSessionSettingsCommand {
-    pub session_lifetime_hours: u32,
-    pub elevated_authentication_lifetime_minutes: u32,
-    pub recent_authentication_lifetime_minutes: u32,
-    pub login_lifetime_minutes: u32,
-    pub expected_version: Uuid,
-    pub client_mutation_id: Option<String>,
 }
 
 /// Derives the replacement settings from the state read in the write transaction.
@@ -453,7 +305,7 @@ pub type InstanceSettingUpdatePreparer = Box<
 /// invokes `prepare` to check optimistic-lock `version`, derive `changes`, and
 /// build the semantic `audit_record`.
 pub struct UpdateInstanceSettingsTransaction {
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
     pub section: InstanceSettingSection,
     pub prepare: InstanceSettingUpdatePreparer,
 }
@@ -461,7 +313,7 @@ pub struct UpdateInstanceSettingsTransaction {
 impl UpdateInstanceSettingsTransaction {
     #[must_use]
     pub fn for_section(
-        authority: RbacManagementAuthority,
+        authority: ManagementAuthority,
         section: InstanceSettingSection,
         expected_version: Uuid,
         build: SettingChangesBuilder,
@@ -565,54 +417,15 @@ impl InstanceSettingService {
     #[tracing::instrument(skip_all, name = "setting.protocol.update")]
     pub async fn update_protocol(
         &self,
-        authority: &RbacManagementAuthority,
-        command: UpdateProtocolSettingsCommand,
+        authority: &ManagementAuthority,
+        command: UpdateSettingSectionCommand<OpenIdConnectSettings>,
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
-            OpenIdConnectSettings {
-                oauth_version: command.oauth_version,
-                pushed_authorization: crate::setting::PushedAuthorizationSettings {
-                    require_pushed_authorization_requests: command
-                        .require_pushed_authorization_requests,
-                    request_ttl_seconds: command.pushed_authorization_request_lifetime_seconds,
-                },
-                device_authorization: crate::setting::DeviceAuthorizationSettings {
-                    request_ttl_seconds: command.device_authorization_request_lifetime_seconds,
-                    polling_interval_seconds: command.device_authorization_polling_interval_seconds,
-                },
-                dynamic_registration: crate::setting::DynamicRegistrationSettings {
-                    enabled: command.dynamic_registration_enabled,
-                },
-                tokens: crate::setting::TokenLifetimeSettings {
-                    access_token_lifetime_seconds: command.access_token_lifetime_seconds,
-                    id_token_lifetime_seconds: command.id_token_lifetime_seconds,
-                    refresh_token_lifetime_days: command.refresh_token_lifetime_days,
-                    authorization_code_lifetime_seconds: command
-                        .authorization_code_lifetime_seconds,
-                },
-            }
-            .validate()?;
-            let build = move |state: &InstanceSettingsState| {
-                let mut next = state.openid_connect.clone();
-                next.oauth_version = command.oauth_version;
-                next.pushed_authorization
-                    .require_pushed_authorization_requests =
-                    command.require_pushed_authorization_requests;
-                next.pushed_authorization.request_ttl_seconds =
-                    command.pushed_authorization_request_lifetime_seconds;
-                next.device_authorization.request_ttl_seconds =
-                    command.device_authorization_request_lifetime_seconds;
-                next.device_authorization.polling_interval_seconds =
-                    command.device_authorization_polling_interval_seconds;
-                next.dynamic_registration.enabled = command.dynamic_registration_enabled;
-                next.tokens.access_token_lifetime_seconds = command.access_token_lifetime_seconds;
-                next.tokens.id_token_lifetime_seconds = command.id_token_lifetime_seconds;
-                next.tokens.refresh_token_lifetime_days = command.refresh_token_lifetime_days;
-                next.tokens.authorization_code_lifetime_seconds =
-                    command.authorization_code_lifetime_seconds;
-                Ok(SettingChanges::default().set_section(&next)?)
-            };
+            let next = command.settings;
+            next.validate()?;
+            let build =
+                move |_: &InstanceSettingsState| Ok(SettingChanges::default().set_section(&next)?);
             self.write(
                 authority,
                 InstanceSettingSection::Protocol,
@@ -629,33 +442,15 @@ impl InstanceSettingService {
     #[tracing::instrument(skip_all, name = "setting.authentication.update")]
     pub async fn update_authentication(
         &self,
-        authority: &RbacManagementAuthority,
-        command: UpdateAuthenticationSettingsCommand,
+        authority: &ManagementAuthority,
+        command: UpdateSettingSectionCommand<AuthenticationSettings>,
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
-            let hashing = &command.password_hashing;
-            let next_password = PasswordSettings {
-                hash_options: HashOptions::Argon2(Argon2Options {
-                    variant: Argon2Variant::Argon2id,
-                    version: Argon2Version::Argon2013,
-                    time_cost: hashing.time_cost,
-                    memory_cost: hashing.memory_cost_kib,
-                    parallelism: hashing.parallelism,
-                }),
-                breached_check_enabled: command.breached_password_check_enabled,
-                max_age_days: command.password_max_age_days,
-                history_count: command.password_history_count,
-                min_length: command.password_min_length,
-            };
-            let next_sign_in = SignInSettings {
-                identifier_enumeration_allowed: command.identifier_enumeration_allowed,
-                email_sign_in_enabled: command.email_sign_in_enabled,
-                password_reset_enabled: command.password_reset_enabled,
-                registration_enabled: command.registration_enabled,
-                max_failed_attempts: command.max_failed_attempts,
-                lockout_duration_minutes: command.lockout_duration_minutes,
-            };
+            let AuthenticationSettings {
+                password: next_password,
+                sign_in: next_sign_in,
+            } = command.settings;
             next_password.validate()?;
             next_sign_in.validate()?;
             let build = move |state: &InstanceSettingsState| {
@@ -663,21 +458,21 @@ impl InstanceSettingService {
                 // it stays saved if delivery is later turned off; it is then
                 // simply not offered.
                 if next_sign_in.email_sign_in_enabled
-                    && !state.sign_in.email_sign_in_enabled
+                    && !state.authentication.sign_in.email_sign_in_enabled
                     && !state.email_delivery.is_configured()
                 {
                     return Err(instance::error::EmailDeliveryNotConfigured
                         .with_field("email_sign_in_enabled"));
                 }
                 if next_sign_in.password_reset_enabled
-                    && !state.sign_in.password_reset_enabled
+                    && !state.authentication.sign_in.password_reset_enabled
                     && !state.email_delivery.is_configured()
                 {
                     return Err(instance::error::EmailDeliveryNotConfigured
                         .with_field("password_reset_enabled"));
                 }
                 if next_sign_in.registration_enabled
-                    && !state.sign_in.registration_enabled
+                    && !state.authentication.sign_in.registration_enabled
                     && !state.email_delivery.is_configured()
                 {
                     return Err(instance::error::EmailDeliveryNotConfigured
@@ -703,19 +498,12 @@ impl InstanceSettingService {
     #[tracing::instrument(skip_all, name = "setting.session.update")]
     pub async fn update_session(
         &self,
-        authority: &RbacManagementAuthority,
-        command: UpdateSessionSettingsCommand,
+        authority: &ManagementAuthority,
+        command: UpdateSettingSectionCommand<SessionSettings>,
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
-            let next = SessionSettings {
-                lifetime_hours: command.session_lifetime_hours,
-                elevated_authentication_lifetime_minutes: command
-                    .elevated_authentication_lifetime_minutes,
-                recent_authentication_lifetime_minutes: command
-                    .recent_authentication_lifetime_minutes,
-                login_lifetime_minutes: command.login_lifetime_minutes,
-            };
+            let next = command.settings;
             next.validate()?;
             let build =
                 move |_: &InstanceSettingsState| Ok(SettingChanges::default().set_section(&next)?);
@@ -734,7 +522,7 @@ impl InstanceSettingService {
 
     pub(super) async fn write(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         section: InstanceSettingSection,
         expected_version: Uuid,
         build: SettingChangesBuilder,
@@ -779,7 +567,7 @@ impl InstanceSettingService {
     }
 }
 
-pub(crate) fn validate_client_mutation_id(value: Option<&str>) -> Result<(), AppError> {
+pub(super) fn validate_client_mutation_id(value: Option<&str>) -> Result<(), AppError> {
     crate::authorization::validate_client_mutation_id_with(value, |max| {
         instance::error::InvalidClientMutationId::new(max).with_field("client_mutation_id")
     })
@@ -801,7 +589,12 @@ pub(super) fn map_repository_error(error: InstanceSettingRepositoryError) -> App
 
 #[cfg(test)]
 mod tests {
+    use identity_domain::openid_connect::OAuthProtocolVersion;
+
     use super::*;
+    use crate::setting::{
+        DeviceAuthorizationSettings, PushedAuthorizationSettings, TokenLifetimeSettings,
+    };
 
     fn state() -> InstanceSettingsState {
         InstanceSettingsState {
@@ -809,8 +602,10 @@ mod tests {
             installation: InstallationSettings::default(),
             openid_connect: OpenIdConnectSettings::default(),
             session: SessionSettings::default(),
-            password: PasswordSettings::default(),
-            sign_in: SignInSettings::default(),
+            authentication: AuthenticationSettings {
+                password: PasswordSettings::default(),
+                sign_in: SignInSettings::default(),
+            },
             email_delivery: EmailDeliverySettings::default(),
             email_policy: EmailPolicySettings::default(),
             email_templates: EmailTemplates::new(),
@@ -823,9 +618,15 @@ mod tests {
         let mut protocol_changed = before.clone();
         protocol_changed.openid_connect.dynamic_registration.enabled = true;
         let mut authentication_changed = before.clone();
-        authentication_changed.password.breached_check_enabled = false;
+        authentication_changed
+            .authentication
+            .password
+            .breached_check_enabled = false;
         let mut enumeration_changed = before.clone();
-        enumeration_changed.sign_in.identifier_enumeration_allowed = false;
+        enumeration_changed
+            .authentication
+            .sign_in
+            .identifier_enumeration_allowed = false;
         let mut session_changed = before.clone();
         session_changed.session.lifetime_hours = 48;
 
@@ -859,8 +660,8 @@ mod tests {
             .with_section(&state.installation)
             .with_section(&state.openid_connect)
             .with_section(&state.session)
-            .with_section(&state.password)
-            .with_section(&state.sign_in)
+            .with_section(&state.authentication.password)
+            .with_section(&state.authentication.sign_in)
             .with_section(&state.email_delivery)
             .with_section(&state.email_policy)
             .with_section(&EmailTemplatesSettings(state.email_templates.clone()))
@@ -915,12 +716,14 @@ mod tests {
         }
     }
 
-    fn test_authority() -> RbacManagementAuthority {
-        use identity_domain::authorization::{
-            ActorContext, HumanAuthenticationContext, ManagementScope, PolicyVersion, RequestId,
+    fn test_authority() -> ManagementAuthority {
+        use identity_domain::{
+            authorization::{
+                ActorContext, HumanAuthenticationContext, ManagementScope, PolicyVersion, RequestId,
+            },
+            user::UserOid,
         };
-        use identity_domain::user::UserOid;
-        RbacManagementAuthority::new(
+        ManagementAuthority::new(
             ActorContext::for_user(
                 UserOid(Uuid::new_v4()),
                 HumanAuthenticationContext::aal2(Some(Utc::now())),
@@ -952,11 +755,13 @@ mod tests {
             let err = service
                 .update_session(
                     &authority,
-                    UpdateSessionSettingsCommand {
-                        session_lifetime_hours: hours,
-                        elevated_authentication_lifetime_minutes: elevated,
-                        recent_authentication_lifetime_minutes: recent,
-                        login_lifetime_minutes: login,
+                    UpdateSettingSectionCommand {
+                        settings: SessionSettings {
+                            lifetime_hours: hours,
+                            elevated_authentication_lifetime_minutes: elevated,
+                            recent_authentication_lifetime_minutes: recent,
+                            login_lifetime_minutes: login,
+                        },
                         expected_version,
                         client_mutation_id: None,
                     },
@@ -973,21 +778,24 @@ mod tests {
         let updated = service
             .update_session(
                 &authority,
-                UpdateSessionSettingsCommand {
-                    session_lifetime_hours: 72,
-                    elevated_authentication_lifetime_minutes: 30,
-                    recent_authentication_lifetime_minutes: 10,
-                    login_lifetime_minutes: 15,
+                UpdateSettingSectionCommand {
+                    settings: SessionSettings {
+                        lifetime_hours: 72,
+                        elevated_authentication_lifetime_minutes: 30,
+                        recent_authentication_lifetime_minutes: 10,
+                        login_lifetime_minutes: 15,
+                    },
                     expected_version,
                     client_mutation_id: Some("session-1".to_owned()),
                 },
             )
             .await
             .unwrap();
-        assert_eq!(updated.session.session_lifetime_hours, 72);
-        assert_eq!(updated.session.elevated_authentication_lifetime_minutes, 30);
-        assert_eq!(updated.session.recent_authentication_lifetime_minutes, 10);
-        assert_eq!(updated.session.login_lifetime_minutes, 15);
+        let session = updated.session.settings;
+        assert_eq!(session.lifetime_hours, 72);
+        assert_eq!(session.elevated_authentication_lifetime_minutes, 30);
+        assert_eq!(session.recent_authentication_lifetime_minutes, 10);
+        assert_eq!(session.login_lifetime_minutes, 15);
         assert_ne!(updated.session.version, expected_version);
         let recorded = repo.recorded.lock().unwrap();
         assert_eq!(recorded.len(), 1);
@@ -1012,17 +820,16 @@ mod tests {
             let err = service
                 .update_protocol(
                     &authority,
-                    UpdateProtocolSettingsCommand {
-                        oauth_version: OAuthProtocolVersion::V2_0,
-                        require_pushed_authorization_requests: false,
-                        pushed_authorization_request_lifetime_seconds: 90,
-                        device_authorization_request_lifetime_seconds: 600,
-                        device_authorization_polling_interval_seconds: 5,
-                        dynamic_registration_enabled: false,
-                        access_token_lifetime_seconds: access,
-                        id_token_lifetime_seconds: id,
-                        refresh_token_lifetime_days: refresh,
-                        authorization_code_lifetime_seconds: code,
+                    UpdateSettingSectionCommand {
+                        settings: OpenIdConnectSettings {
+                            tokens: TokenLifetimeSettings {
+                                access_token_lifetime_seconds: access,
+                                id_token_lifetime_seconds: id,
+                                refresh_token_lifetime_days: refresh,
+                                authorization_code_lifetime_seconds: code,
+                            },
+                            ..OpenIdConnectSettings::default()
+                        },
                         expected_version,
                         client_mutation_id: None,
                     },
@@ -1035,27 +842,43 @@ mod tests {
         let updated = service
             .update_protocol(
                 &authority,
-                UpdateProtocolSettingsCommand {
-                    oauth_version: OAuthProtocolVersion::V2_1,
-                    require_pushed_authorization_requests: true,
-                    pushed_authorization_request_lifetime_seconds: 120,
-                    device_authorization_request_lifetime_seconds: 900,
-                    device_authorization_polling_interval_seconds: 10,
-                    dynamic_registration_enabled: false,
-                    access_token_lifetime_seconds: 1_800,
-                    id_token_lifetime_seconds: 900,
-                    refresh_token_lifetime_days: 14,
-                    authorization_code_lifetime_seconds: 120,
+                UpdateSettingSectionCommand {
+                    settings: OpenIdConnectSettings {
+                        oauth_version: OAuthProtocolVersion::V2_1,
+                        pushed_authorization: PushedAuthorizationSettings {
+                            require_pushed_authorization_requests: true,
+                            request_ttl_seconds: 120,
+                        },
+                        device_authorization: DeviceAuthorizationSettings {
+                            request_ttl_seconds: 900,
+                            polling_interval_seconds: 10,
+                        },
+                        tokens: TokenLifetimeSettings {
+                            access_token_lifetime_seconds: 1_800,
+                            id_token_lifetime_seconds: 900,
+                            refresh_token_lifetime_days: 14,
+                            authorization_code_lifetime_seconds: 120,
+                        },
+                        ..OpenIdConnectSettings::default()
+                    },
                     expected_version,
                     client_mutation_id: None,
                 },
             )
             .await
             .unwrap();
-        assert_eq!(updated.protocol.access_token_lifetime_seconds, 1_800);
-        assert_eq!(updated.protocol.id_token_lifetime_seconds, 900);
-        assert_eq!(updated.protocol.refresh_token_lifetime_days, 14);
-        assert_eq!(updated.protocol.authorization_code_lifetime_seconds, 120);
+        let protocol = updated.protocol.settings;
+        assert_eq!(protocol.oauth_version, OAuthProtocolVersion::V2_1);
+        assert!(
+            protocol
+                .pushed_authorization
+                .require_pushed_authorization_requests
+        );
+        assert_eq!(protocol.device_authorization.request_ttl_seconds, 900);
+        assert_eq!(protocol.tokens.access_token_lifetime_seconds, 1_800);
+        assert_eq!(protocol.tokens.id_token_lifetime_seconds, 900);
+        assert_eq!(protocol.tokens.refresh_token_lifetime_days, 14);
+        assert_eq!(protocol.tokens.authorization_code_lifetime_seconds, 120);
         assert_ne!(updated.protocol.version, expected_version);
     }
 
@@ -1063,12 +886,7 @@ mod tests {
     async fn update_authentication_persists_lockout_and_min_length_and_rejects_out_of_range() {
         let initial = state();
         let expected_version = InstanceSettingSection::Authentication.version(&initial);
-        let HashOptions::Argon2(argon2) = &initial.password.hash_options;
-        let hashing = PasswordHashingView {
-            time_cost: argon2.time_cost,
-            memory_cost_kib: argon2.memory_cost,
-            parallelism: argon2.parallelism,
-        };
+        let initial_password = initial.authentication.password.clone();
         let repo = Arc::new(StubSettingRepository::new(initial));
         let service = InstanceSettingService::new(repo, Arc::new(NoopRuntimeSettings));
         let authority = test_authority();
@@ -1082,18 +900,18 @@ mod tests {
             let err = service
                 .update_authentication(
                     &authority,
-                    UpdateAuthenticationSettingsCommand {
-                        breached_password_check_enabled: true,
-                        identifier_enumeration_allowed: true,
-                        email_sign_in_enabled: false,
-                        password_reset_enabled: true,
-                        registration_enabled: false,
-                        password_max_age_days: 0,
-                        password_history_count: 0,
-                        password_min_length: min_length,
-                        max_failed_attempts: max_attempts,
-                        lockout_duration_minutes: lockout_minutes,
-                        password_hashing: hashing.clone(),
+                    UpdateSettingSectionCommand {
+                        settings: AuthenticationSettings {
+                            password: PasswordSettings {
+                                min_length,
+                                ..initial_password.clone()
+                            },
+                            sign_in: SignInSettings {
+                                max_failed_attempts: max_attempts,
+                                lockout_duration_minutes: lockout_minutes,
+                                ..SignInSettings::default()
+                            },
+                        },
                         expected_version,
                         client_mutation_id: None,
                     },
@@ -1106,34 +924,36 @@ mod tests {
         let updated = service
             .update_authentication(
                 &authority,
-                UpdateAuthenticationSettingsCommand {
-                    breached_password_check_enabled: true,
-                    identifier_enumeration_allowed: false,
-                    email_sign_in_enabled: false,
-                    password_reset_enabled: true,
-                    registration_enabled: false,
-                    password_max_age_days: 90,
-                    password_history_count: 3,
-                    password_min_length: 16,
-                    max_failed_attempts: 8,
-                    lockout_duration_minutes: 30,
-                    password_hashing: hashing,
+                UpdateSettingSectionCommand {
+                    settings: AuthenticationSettings {
+                        password: PasswordSettings {
+                            max_age_days: 90,
+                            history_count: 3,
+                            min_length: 16,
+                            ..initial_password
+                        },
+                        sign_in: SignInSettings {
+                            identifier_enumeration_allowed: false,
+                            max_failed_attempts: 8,
+                            lockout_duration_minutes: 30,
+                            ..SignInSettings::default()
+                        },
+                    },
                     expected_version,
                     client_mutation_id: None,
                 },
             )
             .await
             .unwrap();
-        assert_eq!(updated.authentication.password_min_length, 16);
-        assert_eq!(updated.authentication.max_failed_attempts, 8);
-        assert_eq!(updated.authentication.lockout_duration_minutes, 30);
+        let authentication = updated.authentication.settings;
+        assert_eq!(authentication.password.min_length, 16);
+        assert_eq!(authentication.sign_in.max_failed_attempts, 8);
+        assert_eq!(authentication.sign_in.lockout_duration_minutes, 30);
         assert_ne!(updated.authentication.version, expected_version);
     }
 
     #[tokio::test]
     async fn update_email_policy_persists_values_rotates_version_and_rejects_out_of_range() {
-        use crate::setting::email::UpdateEmailPolicyCommand;
-
         let initial = state();
         let expected_version = InstanceSettingSection::EmailPolicy.version(&initial);
         let repo = Arc::new(StubSettingRepository::new(initial));
@@ -1143,16 +963,11 @@ mod tests {
         let err = service
             .update_email_policy(
                 &authority,
-                UpdateEmailPolicyCommand {
-                    sign_in_code_lifetime_minutes: 0,
-                    password_reset_lifetime_minutes: 15,
-                    registration_lifetime_minutes: 15,
-                    email_verification_lifetime_hours: 24,
-                    user_invitation_lifetime_days: 7,
-                    resend_interval_seconds: 60,
-                    login_max_sends: 5,
-                    verification_max_sends: 5,
-                    verification_send_window_hours: 24,
+                UpdateSettingSectionCommand {
+                    settings: EmailPolicySettings {
+                        sign_in_code_lifetime_minutes: 0,
+                        ..EmailPolicySettings::default()
+                    },
                     expected_version,
                     client_mutation_id: None,
                 },
@@ -1168,34 +983,29 @@ mod tests {
             "sign_in_code_lifetime_minutes"
         );
 
+        let settings = EmailPolicySettings {
+            sign_in_code_lifetime_minutes: 20,
+            password_reset_lifetime_minutes: 30,
+            registration_lifetime_minutes: 45,
+            email_verification_lifetime_hours: 48,
+            user_invitation_lifetime_days: 14,
+            resend_interval_seconds: 90,
+            login_max_sends: 8,
+            verification_max_sends: 10,
+            verification_send_window_hours: 12,
+        };
         let updated = service
             .update_email_policy(
                 &authority,
-                UpdateEmailPolicyCommand {
-                    sign_in_code_lifetime_minutes: 20,
-                    password_reset_lifetime_minutes: 30,
-                    registration_lifetime_minutes: 45,
-                    email_verification_lifetime_hours: 48,
-                    user_invitation_lifetime_days: 14,
-                    resend_interval_seconds: 90,
-                    login_max_sends: 8,
-                    verification_max_sends: 10,
-                    verification_send_window_hours: 12,
+                UpdateSettingSectionCommand {
+                    settings,
                     expected_version,
                     client_mutation_id: Some("email-policy-1".to_owned()),
                 },
             )
             .await
             .unwrap();
-        assert_eq!(updated.email.policy.sign_in_code_lifetime_minutes, 20);
-        assert_eq!(updated.email.policy.password_reset_lifetime_minutes, 30);
-        assert_eq!(updated.email.policy.registration_lifetime_minutes, 45);
-        assert_eq!(updated.email.policy.email_verification_lifetime_hours, 48);
-        assert_eq!(updated.email.policy.user_invitation_lifetime_days, 14);
-        assert_eq!(updated.email.policy.resend_interval_seconds, 90);
-        assert_eq!(updated.email.policy.login_max_sends, 8);
-        assert_eq!(updated.email.policy.verification_max_sends, 10);
-        assert_eq!(updated.email.policy.verification_send_window_hours, 12);
+        assert_eq!(updated.email.policy.settings, settings);
         assert_ne!(updated.email.policy.version, expected_version);
         let recorded = repo.recorded.lock().unwrap();
         assert_eq!(recorded.len(), 1);

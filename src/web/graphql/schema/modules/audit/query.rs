@@ -1,7 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use async_graphql::{Context, Guard, ID, Object, Result};
-use identity_application::{authorization::ManagementTarget, client::ClientRecord};
+use identity_application::{
+    audit::{AuditEventCountRequest, AuditEventPageRequest},
+    authorization::ManagementTarget,
+    client::ClientRecord,
+};
 use identity_domain::{
     audit as domain,
     authorization::ManagementScope,
@@ -11,17 +15,14 @@ use identity_domain::{
 };
 use uuid::Uuid;
 
-use super::{
-    integration,
-    types::{AuditEventNode, AuditEventOrder, PreloadedActor, decode_audit_event_oid},
-};
+use super::types::{AuditEventNode, AuditEventOrder, PreloadedActor};
 use crate::graphql::schema::{
     access::access,
     authorization::request_context,
     connection::{PageConnectionExt, TotalConnection, page_args},
     error::app_error,
+    global_id::decode_audit_event_oid,
     management_guard::ManagementGuard,
-    modules::{client, user},
 };
 
 #[derive(Default)]
@@ -36,7 +37,10 @@ impl AuditQuery {
     async fn audit_event(&self, ctx: &Context<'_>, id: ID) -> Result<Option<AuditEventNode>> {
         let oid = decode_audit_event_oid(ctx, &id)?;
         let request = request_context(ctx)?;
-        let event = integration::find_event(request, oid)
+        let event = request
+            .services()
+            .audit_query()
+            .find_event(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(event.map(AuditEventNode::new))
@@ -63,10 +67,20 @@ impl AuditQuery {
         let request = request_context(ctx)?;
         let order = order_by.unwrap_or_else(AuditEventOrder::default_order);
 
-        let result =
-            integration::list_events(request, query.clone(), time_zone.clone(), order, page)
-                .await
-                .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .audit_query()
+            .list_events(AuditEventPageRequest {
+                query: query.clone(),
+                time_zone: time_zone.clone(),
+                order: order.into(),
+                first: page.first.map(|v| i32::try_from(v).unwrap_or(i32::MAX)),
+                after: page.after,
+                last: page.last.map(|v| i32::try_from(v).unwrap_or(i32::MAX)),
+                before: page.before,
+            })
+            .await
+            .map_err(|error| app_error(ctx, error))?;
 
         let want_users = connection_selects_actor(ctx, "user")
             && ManagementGuard::new(ManagementScope::UsersRead, ManagementTarget::instance())
@@ -93,7 +107,10 @@ impl AuditQuery {
             if user_oids.is_empty() {
                 HashMap::new()
             } else {
-                user::integration::find_users(request, user_oids)
+                request
+                    .services()
+                    .user_management()
+                    .find_users(user_oids)
                     .await
                     .map_err(|error| app_error(ctx, error))?
                     .into_iter()
@@ -117,7 +134,10 @@ impl AuditQuery {
             if client_oids.is_empty() {
                 HashMap::new()
             } else {
-                client::integration::find_clients(request, client_oids)
+                request
+                    .services()
+                    .client_management()
+                    .find_clients(client_oids)
                     .await
                     .map_err(|error| app_error(ctx, error))?
                     .into_iter()
@@ -133,7 +153,14 @@ impl AuditQuery {
             .page
             .into_total_connection(
                 ctx,
-                integration::count_events(request, query, time_zone, snapshot_at),
+                request
+                    .services()
+                    .audit_query()
+                    .count_events(AuditEventCountRequest {
+                        query,
+                        time_zone,
+                        snapshot_at: Some(snapshot_at),
+                    }),
                 |event| {
                     let preloaded = PreloadedActor {
                         user: event

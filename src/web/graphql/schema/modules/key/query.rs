@@ -49,7 +49,7 @@ impl KeyQuery {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         let filter = filter.unwrap_or_default().into_application();
-        let service = request.state.services().key_management();
+        let service = request.services().key_management();
         let result = service
             .list(ManagedKeyPageRequest {
                 filter: filter.clone(),

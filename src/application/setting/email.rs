@@ -27,10 +27,12 @@ use super::{
     Xoauth2Settings,
     management::{
         InstanceSettingSection, InstanceSettingService, InstanceSettingsState,
-        InstanceSettingsView, map_repository_error, validate_client_mutation_id,
+        InstanceSettingsView, SettingSectionView, UpdateSettingSectionCommand,
+        map_repository_error, validate_client_mutation_id,
     },
 };
 use crate::{
+    authorization::ManagementAuthority,
     email::{
         EmailMessage, EmailSender, EmailTemplate, EmailTemplateContent, EmailTemplateKind,
         EmailTemplatePreviewScenario, EmailTemplateRenderError, EmailTemplateRenderer,
@@ -41,7 +43,6 @@ use crate::{
         codes::{common, instance},
     },
     observability::{BusinessEvent, EventValue},
-    rbac::RbacManagementAuthority,
 };
 
 const MAX_HOST_LENGTH: usize = 253;
@@ -142,30 +143,15 @@ pub struct EmailTemplateView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EmailPolicyView {
-    pub sign_in_code_lifetime_minutes: u32,
-    pub password_reset_lifetime_minutes: u32,
-    pub registration_lifetime_minutes: u32,
-    pub email_verification_lifetime_hours: u32,
-    pub user_invitation_lifetime_days: u32,
-    pub resend_interval_seconds: u32,
-    pub login_max_sends: u32,
-    pub verification_max_sends: u32,
-    pub verification_send_window_hours: u32,
-    pub version: Uuid,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailSettingsView {
     pub delivery: EmailDeliveryView,
-    pub policy: EmailPolicyView,
+    pub policy: SettingSectionView<EmailPolicySettings>,
     pub templates: Vec<EmailTemplateView>,
 }
 
 impl From<&InstanceSettingsState> for EmailSettingsView {
     fn from(state: &InstanceSettingsState) -> Self {
         let delivery = &state.email_delivery;
-        let policy = &state.email_policy;
         Self {
             delivery: EmailDeliveryView {
                 enabled: delivery.enabled,
@@ -178,16 +164,8 @@ impl From<&InstanceSettingsState> for EmailSettingsView {
                 configured: delivery.is_configured(),
                 version: InstanceSettingSection::Email.version(state),
             },
-            policy: EmailPolicyView {
-                sign_in_code_lifetime_minutes: policy.sign_in_code_lifetime_minutes,
-                password_reset_lifetime_minutes: policy.password_reset_lifetime_minutes,
-                registration_lifetime_minutes: policy.registration_lifetime_minutes,
-                email_verification_lifetime_hours: policy.email_verification_lifetime_hours,
-                user_invitation_lifetime_days: policy.user_invitation_lifetime_days,
-                resend_interval_seconds: policy.resend_interval_seconds,
-                login_max_sends: policy.login_max_sends,
-                verification_max_sends: policy.verification_max_sends,
-                verification_send_window_hours: policy.verification_send_window_hours,
+            policy: SettingSectionView {
+                settings: state.email_policy,
                 version: InstanceSettingSection::EmailPolicy.version(state),
             },
             templates: EmailTemplateKind::iter()
@@ -325,21 +303,6 @@ pub struct UpdateEmailDeliveryCommand {
     pub sender_address: String,
     pub sender_name: Option<String>,
     pub authentication: EmailAuthenticationInput,
-    pub expected_version: Uuid,
-    pub client_mutation_id: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct UpdateEmailPolicyCommand {
-    pub sign_in_code_lifetime_minutes: u32,
-    pub password_reset_lifetime_minutes: u32,
-    pub registration_lifetime_minutes: u32,
-    pub email_verification_lifetime_hours: u32,
-    pub user_invitation_lifetime_days: u32,
-    pub resend_interval_seconds: u32,
-    pub login_max_sends: u32,
-    pub verification_max_sends: u32,
-    pub verification_send_window_hours: u32,
     pub expected_version: Uuid,
     pub client_mutation_id: Option<String>,
 }
@@ -559,7 +522,7 @@ impl InstanceSettingService {
     #[tracing::instrument(skip_all, name = "setting.email.update")]
     pub async fn update_email_delivery(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: UpdateEmailDeliveryCommand,
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
@@ -617,22 +580,12 @@ impl InstanceSettingService {
     #[tracing::instrument(skip_all, name = "setting.email_policy.update")]
     pub async fn update_email_policy(
         &self,
-        authority: &RbacManagementAuthority,
-        command: UpdateEmailPolicyCommand,
+        authority: &ManagementAuthority,
+        command: UpdateSettingSectionCommand<EmailPolicySettings>,
     ) -> Result<InstanceSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
-            let next = EmailPolicySettings {
-                sign_in_code_lifetime_minutes: command.sign_in_code_lifetime_minutes,
-                password_reset_lifetime_minutes: command.password_reset_lifetime_minutes,
-                registration_lifetime_minutes: command.registration_lifetime_minutes,
-                email_verification_lifetime_hours: command.email_verification_lifetime_hours,
-                user_invitation_lifetime_days: command.user_invitation_lifetime_days,
-                resend_interval_seconds: command.resend_interval_seconds,
-                login_max_sends: command.login_max_sends,
-                verification_max_sends: command.verification_max_sends,
-                verification_send_window_hours: command.verification_send_window_hours,
-            };
+            let next = command.settings;
             next.validate()?;
             let build =
                 move |_: &InstanceSettingsState| Ok(SettingChanges::default().set_section(&next)?);
@@ -652,7 +605,7 @@ impl InstanceSettingService {
     #[tracing::instrument(skip_all, name = "setting.email_template.update", fields(email.template = command.kind.as_str()))]
     pub async fn update_email_template(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: UpdateEmailTemplateCommand,
     ) -> Result<InstanceSettingsView, AppError> {
         let section = InstanceSettingSection::EmailTemplate(command.kind);

@@ -1,25 +1,24 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Object, Result};
 use identity_application::{
     authorization::ManagementTarget,
     error::codes::rbac,
     rbac::{CreateScopeCommand, ScopeStateCommand, UpdateScopeCommand},
 };
-use identity_domain::{authorization::ManagementScope, rbac::ResourceOid};
+use identity_domain::authorization::ManagementScope;
 
 use super::{
     super::{
         localized::{self, LocalizedTextInput},
-        resource::{
-            support::{decode_oid, normalize_reason},
-            types::ResourceGlobalId,
-        },
+        resource::support::normalize_reason,
     },
-    integration,
-    types::{CreateScopeInput, ScopePayload, ScopeStateInput, UpdateScopeInput, decode_scope_oid},
+    types::{CreateScopeInput, ScopePayload, ScopeStateInput, UpdateScopeInput},
 };
 use crate::graphql::schema::{
-    authorization::request_context, error::app_error, management_guard::ManagementGuard,
+    access::access,
+    authorization::{request_authority, request_context},
+    error::app_error,
+    global_id::{decode_resource_oid, decode_scope_oid},
+    management_guard::ManagementGuard,
 };
 
 #[derive(Default)]
@@ -46,25 +45,28 @@ impl ScopeMutation {
             reason,
             client_mutation_id,
         } = input;
-        let resource_oid = decode_oid::<ResourceGlobalId>(ctx, &resource_id)?;
+        let resource_oid = decode_resource_oid(ctx, &resource_id)?;
         check_localized(ctx, &names, &descriptions)?;
         let reason = normalize_reason(ctx, &reason)?;
         let request = request_context(ctx)?;
-        let record = integration::create_scope(
-            request,
-            CreateScopeCommand {
-                resource_oid: ResourceOid(resource_oid),
-                code,
-                name,
-                names: localized::from_inputs(names),
-                description,
-                descriptions: localized::from_inputs(descriptions.unwrap_or_default()),
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let record = request
+            .services()
+            .rbac_management()
+            .create_scope(
+                &request_authority(ctx).await?,
+                CreateScopeCommand {
+                    resource_oid,
+                    code,
+                    name,
+                    names: localized::from_inputs(names),
+                    description,
+                    descriptions: localized::from_inputs(descriptions.unwrap_or_default()),
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(ScopePayload::new(record, client_mutation_id))
     }
 
@@ -93,21 +95,24 @@ impl ScopeMutation {
         let descriptions = descriptions.map(localized::from_inputs);
         let names = names.map(localized::from_inputs);
         let request = request_context(ctx)?;
-        let record = integration::update_scope(
-            request,
-            UpdateScopeCommand {
-                scope_oid,
-                name,
-                names,
-                description,
-                descriptions,
-                expected_version,
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let record = request
+            .services()
+            .rbac_management()
+            .update_scope(
+                &request_authority(ctx).await?,
+                UpdateScopeCommand {
+                    scope_oid,
+                    name,
+                    names,
+                    description,
+                    descriptions,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(ScopePayload::new(record, client_mutation_id))
     }
 
@@ -153,9 +158,17 @@ async fn state(ctx: &Context<'_>, input: ScopeStateInput, enabled: bool) -> Resu
         client_mutation_id: client_mutation_id.clone(),
     };
     let record = if enabled {
-        integration::enable_scope(request, command).await
+        request
+            .services()
+            .rbac_management()
+            .enable_scope(&request_authority(ctx).await?, command)
+            .await
     } else {
-        integration::disable_scope(request, command).await
+        request
+            .services()
+            .rbac_management()
+            .disable_scope(&request_authority(ctx).await?, command)
+            .await
     }
     .map_err(|error| app_error(ctx, error))?;
     Ok(ScopePayload::new(record, client_mutation_id))

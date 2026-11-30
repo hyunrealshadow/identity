@@ -1,6 +1,8 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, ID, Object, Result};
-use identity_application::{authorization::ManagementTarget, rbac::EffectivePermissionPageRequest};
+use identity_application::{
+    authorization::ManagementTarget,
+    rbac::{EffectivePermissionPageRequest, RolePageRequest},
+};
 use identity_domain::{
     authorization::ManagementScope,
     pagination::{PageInput, cursor_kind},
@@ -10,8 +12,7 @@ use identity_domain::{
 
 use super::{
     connection::EffectivePermissionConnection,
-    integration,
-    types::{RoleFilter, RoleNode, RoleOrder, decode_role_oid},
+    types::{RoleFilter, RoleNode, RoleOrder},
     user_role::{
         AuthorizationSource, EffectivePermissionNode, EffectivePermissionOrder,
         ensure_group_source_read,
@@ -19,11 +20,12 @@ use super::{
 };
 use crate::graphql::schema::{
     RequestContext,
+    access::access,
     authorization::request_context,
     connection::{self, PageConnectionExt, TotalConnection, page_args},
     error::app_error,
+    global_id::decode_role_oid,
     management_guard::ManagementGuard,
-    modules::resource::{support::decode_oid, types::ResourceGlobalId},
 };
 
 #[derive(Default)]
@@ -38,7 +40,10 @@ impl RoleQuery {
     async fn role(&self, ctx: &Context<'_>, id: ID) -> Result<Option<RoleNode>> {
         let oid = decode_role_oid(ctx, &id)?;
         let request = request_context(ctx)?;
-        let record = integration::find_role(request, oid)
+        let record = request
+            .services()
+            .rbac_management()
+            .find_role(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(RoleNode::new))
@@ -81,16 +86,19 @@ pub(crate) async fn load_role_connection(
     page: PageInput,
 ) -> Result<TotalConnection<cursor_kind::Role, RoleNode>> {
     let filter = filter.into_application(ctx)?;
-    let page = integration::list_roles(request, filter.clone(), order.into(), page)
+    let page = request
+        .services()
+        .rbac_management()
+        .list_roles(RolePageRequest {
+            filter: filter.clone(),
+            order: order.into(),
+            page,
+        })
         .await
         .map_err(|error| app_error(ctx, error))?;
     page.into_total_connection(
         ctx,
-        request
-            .state
-            .services()
-            .rbac_management()
-            .count_roles(filter),
+        request.services().rbac_management().count_roles(filter),
         RoleNode::new,
     )
     .await
@@ -110,21 +118,20 @@ pub(crate) async fn load_effective_permission_connection(
         ensure_group_source_read(ctx).await?;
     }
     let source = source.map(Into::into);
-    let page = integration::list_effective_permissions(
-        request,
-        EffectivePermissionPageRequest {
+    let page = request
+        .services()
+        .rbac_management()
+        .list_user_permissions(EffectivePermissionPageRequest {
             user_oid,
             resource_oid,
             source,
             order: order.into(),
             page,
-        },
-    )
-    .await
-    .map_err(|error| app_error(ctx, error))?;
+        })
+        .await
+        .map_err(|error| app_error(ctx, error))?;
     let total = connection::connection_total(ctx, async {
         request
-            .state
             .services()
             .rbac_management()
             .count_user_permissions(user_oid, resource_oid, source)
@@ -138,8 +145,4 @@ pub(crate) async fn load_effective_permission_connection(
         total.total_count,
         EffectivePermissionNode::new,
     ))
-}
-
-pub(crate) fn decode_resource_oid(ctx: &Context<'_>, id: &ID) -> Result<ResourceOid> {
-    decode_oid::<ResourceGlobalId>(ctx, id).map(ResourceOid)
 }

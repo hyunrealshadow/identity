@@ -1,15 +1,9 @@
 use async_graphql::{Context, Object, Result};
 use identity_application::{
     authorization::ManagementTarget,
-    setting::{
-        email::{
-            SendTestEmailCommand, SendTestEmailTemplate, UpdateEmailDeliveryCommand,
-            UpdateEmailPolicyCommand, UpdateEmailTemplateCommand,
-        },
-        management::{
-            PasswordHashingView, UpdateAuthenticationSettingsCommand,
-            UpdateProtocolSettingsCommand, UpdateSessionSettingsCommand,
-        },
+    setting::email::{
+        SendTestEmailCommand, SendTestEmailTemplate, UpdateEmailDeliveryCommand,
+        UpdateEmailTemplateCommand,
     },
 };
 use identity_domain::authorization::ManagementScope;
@@ -25,8 +19,10 @@ use super::{
     },
 };
 use crate::graphql::schema::{
-    access::access, authorization::request_context, error::app_error,
-    management_guard::ManagementGuard, modules::resource::support::request_authority,
+    access::access,
+    authorization::{request_authority, request_context},
+    error::app_error,
+    management_guard::ManagementGuard,
 };
 
 #[derive(Default)]
@@ -46,44 +42,12 @@ impl SettingMutation {
     ) -> Result<InstanceSettingsPayload> {
         let request = request_context(ctx)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let result = async {
-            let authority = request_authority(request).await?;
-            request
-                .state
-                .services()
-                .instance_setting()
-                .update_protocol(
-                    &authority,
-                    UpdateProtocolSettingsCommand {
-                        oauth_version: input.oauth_version.into(),
-                        require_pushed_authorization_requests: input
-                            .require_pushed_authorization_requests,
-                        pushed_authorization_request_lifetime_seconds: i64::from(
-                            input.pushed_authorization_request_lifetime_seconds,
-                        ),
-                        device_authorization_request_lifetime_seconds: i64::from(
-                            input.device_authorization_request_lifetime_seconds,
-                        ),
-                        device_authorization_polling_interval_seconds: i64::from(
-                            input.device_authorization_polling_interval_seconds,
-                        ),
-                        dynamic_registration_enabled: input.dynamic_registration_enabled,
-                        access_token_lifetime_seconds: i64::from(
-                            input.access_token_lifetime_seconds,
-                        ),
-                        id_token_lifetime_seconds: i64::from(input.id_token_lifetime_seconds),
-                        refresh_token_lifetime_days: i64::from(input.refresh_token_lifetime_days),
-                        authorization_code_lifetime_seconds: i64::from(
-                            input.authorization_code_lifetime_seconds,
-                        ),
-                        expected_version: input.expected_version,
-                        client_mutation_id: input.client_mutation_id,
-                    },
-                )
-                .await
-        }
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .instance_setting()
+            .update_protocol(&request_authority(ctx).await?, input.into_command())
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
     }
 
@@ -100,39 +64,12 @@ impl SettingMutation {
     ) -> Result<InstanceSettingsPayload> {
         let request = request_context(ctx)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let hashing = input.password_hashing;
-        let result = async {
-            let authority = request_authority(request).await?;
-            request
-                .state
-                .services()
-                .instance_setting()
-                .update_authentication(
-                    &authority,
-                    UpdateAuthenticationSettingsCommand {
-                        breached_password_check_enabled: input.breached_password_check_enabled,
-                        identifier_enumeration_allowed: input.identifier_enumeration_allowed,
-                        email_sign_in_enabled: input.email_sign_in_enabled,
-                        password_reset_enabled: input.password_reset_enabled,
-                        registration_enabled: input.registration_enabled,
-                        password_max_age_days: input.password_max_age_days,
-                        password_history_count: input.password_history_count,
-                        password_min_length: input.password_min_length,
-                        max_failed_attempts: input.max_failed_attempts,
-                        lockout_duration_minutes: input.lockout_duration_minutes,
-                        password_hashing: PasswordHashingView {
-                            time_cost: hashing.time_cost,
-                            memory_cost_kib: hashing.memory_cost_kib,
-                            parallelism: hashing.parallelism,
-                        },
-                        expected_version: input.expected_version,
-                        client_mutation_id: input.client_mutation_id,
-                    },
-                )
-                .await
-        }
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .instance_setting()
+            .update_authentication(&request_authority(ctx).await?, input.into_command())
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
     }
 
@@ -149,29 +86,12 @@ impl SettingMutation {
     ) -> Result<InstanceSettingsPayload> {
         let request = request_context(ctx)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let result = async {
-            let authority = request_authority(request).await?;
-            request
-                .state
-                .services()
-                .instance_setting()
-                .update_session(
-                    &authority,
-                    UpdateSessionSettingsCommand {
-                        session_lifetime_hours: input.session_lifetime_hours,
-                        elevated_authentication_lifetime_minutes: input
-                            .elevated_authentication_lifetime_minutes,
-                        recent_authentication_lifetime_minutes: input
-                            .recent_authentication_lifetime_minutes,
-                        login_lifetime_minutes: input.login_lifetime_minutes,
-                        expected_version: input.expected_version,
-                        client_mutation_id: input.client_mutation_id,
-                    },
-                )
-                .await
-        }
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .instance_setting()
+            .update_session(&request_authority(ctx).await?, input.into_command())
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
     }
 
@@ -188,30 +108,25 @@ impl SettingMutation {
     ) -> Result<InstanceSettingsPayload> {
         let request = request_context(ctx)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let result = async {
-            let authority = request_authority(request).await?;
-            request
-                .state
-                .services()
-                .instance_setting()
-                .update_email_delivery(
-                    &authority,
-                    UpdateEmailDeliveryCommand {
-                        enabled: input.enabled,
-                        host: input.host,
-                        port: i64::from(input.port),
-                        security: input.security.into(),
-                        sender_address: input.sender_address,
-                        sender_name: input.sender_name,
-                        authentication: input.authentication.into(),
-                        expected_version: input.expected_version,
-                        client_mutation_id: input.client_mutation_id,
-                    },
-                )
-                .await
-        }
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .instance_setting()
+            .update_email_delivery(
+                &request_authority(ctx).await?,
+                UpdateEmailDeliveryCommand {
+                    enabled: input.enabled,
+                    host: input.host,
+                    port: i64::from(input.port),
+                    security: input.security.into(),
+                    sender_address: input.sender_address,
+                    sender_name: input.sender_name,
+                    authentication: input.authentication.into(),
+                    expected_version: input.expected_version,
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
     }
 
@@ -228,32 +143,12 @@ impl SettingMutation {
     ) -> Result<InstanceSettingsPayload> {
         let request = request_context(ctx)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let result = async {
-            let authority = request_authority(request).await?;
-            request
-                .state
-                .services()
-                .instance_setting()
-                .update_email_policy(
-                    &authority,
-                    UpdateEmailPolicyCommand {
-                        sign_in_code_lifetime_minutes: input.sign_in_code_lifetime_minutes,
-                        password_reset_lifetime_minutes: input.password_reset_lifetime_minutes,
-                        registration_lifetime_minutes: input.registration_lifetime_minutes,
-                        email_verification_lifetime_hours: input.email_verification_lifetime_hours,
-                        user_invitation_lifetime_days: input.user_invitation_lifetime_days,
-                        resend_interval_seconds: input.resend_interval_seconds,
-                        login_max_sends: input.login_max_sends,
-                        verification_max_sends: input.verification_max_sends,
-                        verification_send_window_hours: input.verification_send_window_hours,
-                        expected_version: input.expected_version,
-                        client_mutation_id: input.client_mutation_id,
-                    },
-                )
-                .await
-        }
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .instance_setting()
+            .update_email_policy(&request_authority(ctx).await?, input.into_command())
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
     }
 
@@ -271,25 +166,20 @@ impl SettingMutation {
     ) -> Result<InstanceSettingsPayload> {
         let request = request_context(ctx)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let result = async {
-            let authority = request_authority(request).await?;
-            request
-                .state
-                .services()
-                .instance_setting()
-                .update_email_template(
-                    &authority,
-                    UpdateEmailTemplateCommand {
-                        kind: input.kind.into(),
-                        template: input.content.map(Into::into),
-                        expected_version: input.expected_version,
-                        client_mutation_id: input.client_mutation_id,
-                    },
-                )
-                .await
-        }
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request
+            .services()
+            .instance_setting()
+            .update_email_template(
+                &request_authority(ctx).await?,
+                UpdateEmailTemplateCommand {
+                    kind: input.kind.into(),
+                    template: input.content.map(Into::into),
+                    expected_version: input.expected_version,
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
     }
 
@@ -305,7 +195,6 @@ impl SettingMutation {
     ) -> Result<SendTestEmailPayload> {
         let request = request_context(ctx)?;
         request
-            .state
             .services()
             .instance_setting()
             .send_test_email(SendTestEmailCommand {

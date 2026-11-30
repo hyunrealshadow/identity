@@ -4,7 +4,6 @@
 //! repository so group tables, locks and authority checks can evolve without
 //! changing A-owned role/permission internals.
 
-mod audit;
 mod authority;
 mod mutation;
 mod query;

@@ -3,8 +3,6 @@
 //! A resource is an authorization boundary only. It stores no accepted-scope
 //! JSON and no separate policy row; owned scope rows are the single catalog.
 
-use identity_domain::audit::{AuditAction, AuditRecord};
-use identity_domain::audit::{AuditChanges, AuditField};
 use std::collections::BTreeSet;
 
 use identity_application::rbac::{
@@ -13,22 +11,23 @@ use identity_application::rbac::{
     ResourceStateTransaction, UpdateResourceTransaction,
 };
 use identity_domain::{
-    authorization::ManagementScope, openid_connect::API_RESOURCE, rbac::ResourceOid,
+    audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
+    authorization::ManagementScope,
+    openid_connect::API_RESOURCE,
+    rbac::ResourceOid,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
 use uuid::Uuid;
 
 use super::{
     super::oauth_resource::withdraw_resource_authorization_artifacts,
-    RbacManagementRepositoryImpl,
-    audit::append_semantic_audit,
-    authority::recheck_authority,
-    delegation,
+    RbacManagementRepositoryImpl, delegation,
     support::{
         Binds, Page, PageItem, SortKey, escape_like, finalize_rows, not_found, parse_scope_names,
         push_keyset_window, storage, utc, withdraw_users_affected_by_resource,
     },
 };
+use crate::database::repository::management_authority::{append_guarded_audit, recheck_authority};
 
 const RESOURCE_SELECT: &str = "SELECT r.oid, r.uri, r.name, r.enabled, r.version, \
             r.created_at, r.updated_at, \
@@ -213,7 +212,7 @@ impl RbacManagementRepositoryImpl {
                 RbacDuplicateKind::ResourceUri,
             ));
         }
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(
@@ -259,7 +258,7 @@ impl RbacManagementRepositoryImpl {
         ))
         .await
         .map_err(storage)?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(
@@ -325,7 +324,7 @@ impl RbacManagementRepositoryImpl {
             .await
             .map_err(storage)?;
         withdraw_users_affected_by_resource(&txn, Uuid::from(command.resource_oid)).await?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(

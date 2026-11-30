@@ -39,7 +39,7 @@ pub use group_repository::{
     RemoveGroupMemberTransaction, SetGroupRolesTransaction, SharedGroupManagementRepository,
     UpdateGroupTransaction,
 };
-pub use model::{RbacManagementAuthority, ScopeOid};
+pub use model::ScopeOid;
 pub use repository::{
     AccountPermissionQuery, AccountRoleQuery, AssignUserRolesTransaction, ClientScopeQuery,
     CreateResourceTransaction, CreateRoleTransaction, CreateScopeTransaction,

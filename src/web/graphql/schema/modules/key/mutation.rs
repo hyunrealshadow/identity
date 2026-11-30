@@ -5,15 +5,13 @@ use identity_application::{
 };
 use identity_domain::authorization::ManagementScope;
 
-use super::types::{
-    CreateSigningKeyInput, KeyLifecycleInput, KeyPayload, RotateKeyPayload, decode_key_oid,
-};
+use super::types::{CreateSigningKeyInput, KeyLifecycleInput, KeyPayload, RotateKeyPayload};
 use crate::graphql::schema::{
     access::{AccessPolicy, access},
-    authorization::request_context,
+    authorization::{request_authority, request_context},
     error::app_error,
+    global_id::decode_key_oid,
     management_guard::ManagementGuard,
-    modules::resource::support::request_authority,
 };
 
 #[derive(Default)]
@@ -35,24 +33,19 @@ impl KeyMutation {
     ) -> Result<KeyPayload> {
         let request = request_context(ctx)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let view = async {
-            let authority = request_authority(request).await?;
-            request
-                .state
-                .services()
-                .key_management()
-                .create_signing_key(
-                    &authority,
-                    CreateSigningKeyCommand {
-                        algorithm: input.algorithm.into(),
-                        key_algorithm: input.key_algorithm.map(Into::into),
-                        client_mutation_id: input.client_mutation_id,
-                    },
-                )
-                .await
-        }
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let view = request
+            .services()
+            .key_management()
+            .create_signing_key(
+                &request_authority(ctx).await?,
+                CreateSigningKeyCommand {
+                    algorithm: input.algorithm.into(),
+                    key_algorithm: input.key_algorithm.map(Into::into),
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(KeyPayload::new(view, client_mutation_id))
     }
 
@@ -97,23 +90,18 @@ impl KeyMutation {
         let key_oid = decode_key_oid(ctx, &input.id)?;
         let request = request_context(ctx)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let view = async {
-            let authority = request_authority(request).await?;
-            request
-                .state
-                .services()
-                .key_management()
-                .revoke(
-                    &authority,
-                    KeyLifecycleCommand {
-                        key_oid,
-                        client_mutation_id: input.client_mutation_id,
-                    },
-                )
-                .await
-        }
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let view = request
+            .services()
+            .key_management()
+            .revoke(
+                &request_authority(ctx).await?,
+                KeyLifecycleCommand {
+                    key_oid,
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(KeyPayload::new(view, client_mutation_id))
     }
 }
@@ -126,20 +114,17 @@ async fn replace(
     let key_oid = decode_key_oid(ctx, &input.id)?;
     let request = request_context(ctx)?;
     let client_mutation_id = input.client_mutation_id.clone();
-    let (previous, successor) = async {
-        let authority = request_authority(request).await?;
-        let service = request.state.services().key_management();
-        let command = KeyLifecycleCommand {
-            key_oid,
-            client_mutation_id: input.client_mutation_id,
-        };
-        if revoke_previous {
-            service.rotate_and_revoke(&authority, command).await
-        } else {
-            service.rotate(&authority, command).await
-        }
+    let authority = request_authority(ctx).await?;
+    let service = request.services().key_management();
+    let command = KeyLifecycleCommand {
+        key_oid,
+        client_mutation_id: input.client_mutation_id,
+    };
+    let (previous, successor) = if revoke_previous {
+        service.rotate_and_revoke(&authority, command).await
+    } else {
+        service.rotate(&authority, command).await
     }
-    .await
     .map_err(|error| app_error(ctx, error))?;
     Ok(RotateKeyPayload::new(
         previous,

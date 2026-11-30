@@ -15,18 +15,14 @@ use identity_domain::{
 };
 use uuid::Uuid;
 
-use crate::{
-    authorization::ManagementAuthorizationError,
-    pagination::{Page, PageWindow},
+use super::group::{
+    AccountGroupRecord, DeleteGroupResult, GroupFilter, GroupMembershipFilter,
+    GroupMembershipMutationResult, GroupMembershipOrder, GroupMembershipRecord, GroupOrder,
+    GroupRecord, GroupRoleFilter, GroupRoleMutationResult, GroupRoleOrder, GroupRoleRecord,
 };
-
-use super::{
-    group::{
-        AccountGroupRecord, DeleteGroupResult, GroupFilter, GroupMembershipFilter,
-        GroupMembershipMutationResult, GroupMembershipOrder, GroupMembershipRecord, GroupOrder,
-        GroupRecord, GroupRoleFilter, GroupRoleMutationResult, GroupRoleOrder, GroupRoleRecord,
-    },
-    model::RbacManagementAuthority,
+use crate::{
+    authorization::{ManagementAuthority, ManagementAuthorizationError},
+    pagination::{Page, PageWindow},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,7 +107,7 @@ pub struct CreateGroupTransaction {
     pub group_oid: GroupOid,
     pub names: Vec<LocalizedText>,
     pub descriptions: Vec<LocalizedText>,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Clone)]
@@ -122,21 +118,21 @@ pub struct UpdateGroupTransaction {
     pub names: Option<Vec<LocalizedText>>,
     pub descriptions: Option<Vec<LocalizedText>>,
     pub expected_version: Uuid,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Clone)]
 pub struct GroupStateTransaction {
     pub group_oid: GroupOid,
     pub expected_version: Uuid,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Clone)]
 pub struct DeleteGroupTransaction {
     pub group_oid: GroupOid,
     pub expected_version: Uuid,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Clone)]
@@ -145,7 +141,7 @@ pub struct AddGroupMemberTransaction {
     pub user_oid: UserOid,
     pub expected_version: Uuid,
     pub reason: String,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Clone)]
@@ -153,7 +149,7 @@ pub struct RemoveGroupMemberTransaction {
     pub group_oid: GroupOid,
     pub user_oid: UserOid,
     pub expected_version: Uuid,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[derive(Clone)]
@@ -162,7 +158,7 @@ pub struct SetGroupRolesTransaction {
     pub role_oids: Vec<RoleOid>,
     pub expected_version: Uuid,
     pub reason: String,
-    pub authority: RbacManagementAuthority,
+    pub authority: ManagementAuthority,
 }
 
 #[async_trait]

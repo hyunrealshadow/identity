@@ -42,7 +42,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.resource.create")]
     pub async fn create_resource(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: CreateResourceCommand,
     ) -> Result<ApiResourceRecord, AppError> {
         let result = async {
@@ -81,7 +81,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.resource.update")]
     pub async fn update_resource(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: UpdateResourceCommand,
     ) -> Result<ApiResourceRecord, AppError> {
         let result = async {
@@ -116,7 +116,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.resource.enable")]
     pub async fn enable_resource(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ResourceStateCommand,
     ) -> Result<ApiResourceRecord, AppError> {
         self.set_resource_enabled(authority, command, true).await
@@ -125,7 +125,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.resource.disable")]
     pub async fn disable_resource(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ResourceStateCommand,
     ) -> Result<ApiResourceRecord, AppError> {
         self.set_resource_enabled(authority, command, false).await
@@ -133,7 +133,7 @@ impl RbacManagementService {
 
     async fn set_resource_enabled(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ResourceStateCommand,
         enabled: bool,
     ) -> Result<ApiResourceRecord, AppError> {

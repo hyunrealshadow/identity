@@ -1,6 +1,5 @@
 pub(crate) mod client;
 pub(crate) mod connection;
-pub(crate) mod integration;
 pub(crate) mod mutation;
 pub(crate) mod query;
 pub(crate) mod types;

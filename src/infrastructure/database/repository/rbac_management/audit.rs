@@ -1,41 +1,15 @@
-//! Semantic audit facts for RBAC mutations, on the caller's transaction.
+//! Audit references for RBAC objects, read on the caller's transaction.
 
-use identity_application::rbac::{RbacManagementAuthority, RbacManagementRepositoryError};
+use identity_application::rbac::RbacManagementRepositoryError;
 use std::collections::BTreeSet;
 
-use identity_domain::audit::{AuditRecord, AuditRef, AuditTargetKind};
+use identity_domain::audit::{AuditRef, AuditTargetKind};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
-use crate::database::{
-    audit,
-    entity::{role, scope, user},
-    repository::authorization_lifecycle::{self, RecoverableAdminError},
-};
-
-/// Rejects the change if it removed the last recoverable authorization
-/// administrator, then records it as performed by `authority`.
-pub(crate) async fn append_semantic_audit(
-    txn: &DatabaseTransaction,
-    authority: &RbacManagementAuthority,
-    record: AuditRecord,
-) -> Result<(), RbacManagementRepositoryError> {
-    authorization_lifecycle::ensure_recoverable_authorization_administrator(txn)
-        .await
-        .map_err(|error| match error {
-            RecoverableAdminError::LastRecoverableAdministrator => {
-                RbacManagementRepositoryError::LastRecoverableAdministrator
-            }
-            RecoverableAdminError::Storage(error) => {
-                RbacManagementRepositoryError::Storage(Box::new(error))
-            }
-        })?;
-    audit::record(txn, record.by(&authority.actor))
-        .await
-        .map_err(|error| RbacManagementRepositoryError::AuditFailed(Box::new(error)))
-}
+use crate::database::entity::{role, scope, user};
 
 /// Audit references for scopes identified by row id, in code order.
 pub(crate) async fn scope_refs(

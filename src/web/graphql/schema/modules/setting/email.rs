@@ -9,7 +9,8 @@ use identity_application::{
         EmailTemplatePreviewScenario as AppEmailTemplatePreviewScenario, RenderedEmail,
     },
     setting::{
-        SmtpSecurity as AppSmtpSecurity, Xoauth2Grant as AppXoauth2Grant,
+        EmailPolicySettings as AppEmailPolicySettings, SmtpSecurity as AppSmtpSecurity,
+        Xoauth2Grant as AppXoauth2Grant,
         email::{
             EMAIL_LOGIN_MAX_SENDS_RANGE, EMAIL_PASSWORD_RESET_LIFETIME_MINUTES_RANGE,
             EMAIL_REGISTRATION_LIFETIME_MINUTES_RANGE, EMAIL_RESEND_INTERVAL_SECONDS_RANGE,
@@ -18,9 +19,10 @@ use identity_application::{
             EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE,
             EmailAuthenticationInput as AppEmailAuthenticationInput,
             EmailAuthenticationMethod as AppEmailAuthenticationMethod, EmailAuthenticationView,
-            EmailDeliveryView, EmailPolicyView, EmailSettingsView, EmailTemplateDraft,
-            EmailTemplateView, SMTP_PORT_RANGE,
+            EmailDeliveryView, EmailSettingsView, EmailTemplateDraft, EmailTemplateView,
+            SMTP_PORT_RANGE,
         },
+        management::{SettingSectionView, UpdateSettingSectionCommand},
     },
 };
 use uuid::Uuid;
@@ -28,6 +30,7 @@ use uuid::Uuid;
 use super::types::IntRange;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "AppSmtpSecurity")]
 pub(crate) enum SmtpSecurity {
     /// TLS from the first byte, usually on port 465.
     Tls,
@@ -37,27 +40,8 @@ pub(crate) enum SmtpSecurity {
     None,
 }
 
-impl From<AppSmtpSecurity> for SmtpSecurity {
-    fn from(value: AppSmtpSecurity) -> Self {
-        match value {
-            AppSmtpSecurity::Tls => Self::Tls,
-            AppSmtpSecurity::StartTls => Self::StartTls,
-            AppSmtpSecurity::None => Self::None,
-        }
-    }
-}
-
-impl From<SmtpSecurity> for AppSmtpSecurity {
-    fn from(value: SmtpSecurity) -> Self {
-        match value {
-            SmtpSecurity::Tls => Self::Tls,
-            SmtpSecurity::StartTls => Self::StartTls,
-            SmtpSecurity::None => Self::None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "AppEmailAuthenticationMethod")]
 pub(crate) enum EmailAuthenticationMethod {
     /// An unauthenticated relay.
     None,
@@ -68,17 +52,8 @@ pub(crate) enum EmailAuthenticationMethod {
     Xoauth2,
 }
 
-impl From<AppEmailAuthenticationMethod> for EmailAuthenticationMethod {
-    fn from(value: AppEmailAuthenticationMethod) -> Self {
-        match value {
-            AppEmailAuthenticationMethod::None => Self::None,
-            AppEmailAuthenticationMethod::Password => Self::Password,
-            AppEmailAuthenticationMethod::Xoauth2 => Self::Xoauth2,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "AppXoauth2Grant")]
 pub(crate) enum Xoauth2Grant {
     /// Exchange a refresh token issued to the mailbox user.
     RefreshToken,
@@ -86,25 +61,8 @@ pub(crate) enum Xoauth2Grant {
     ClientCredentials,
 }
 
-impl From<AppXoauth2Grant> for Xoauth2Grant {
-    fn from(value: AppXoauth2Grant) -> Self {
-        match value {
-            AppXoauth2Grant::RefreshToken => Self::RefreshToken,
-            AppXoauth2Grant::ClientCredentials => Self::ClientCredentials,
-        }
-    }
-}
-
-impl From<Xoauth2Grant> for AppXoauth2Grant {
-    fn from(value: Xoauth2Grant) -> Self {
-        match value {
-            Xoauth2Grant::RefreshToken => Self::RefreshToken,
-            Xoauth2Grant::ClientCredentials => Self::ClientCredentials,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "AppEmailTemplateKind")]
 pub(crate) enum EmailTemplateKind {
     /// The one-time code and sign-in link of email sign-in.
     SignInCode,
@@ -118,33 +76,10 @@ pub(crate) enum EmailTemplateKind {
     Registration,
 }
 
-impl From<AppEmailTemplateKind> for EmailTemplateKind {
-    fn from(value: AppEmailTemplateKind) -> Self {
-        match value {
-            AppEmailTemplateKind::SignInCode => Self::SignInCode,
-            AppEmailTemplateKind::EmailVerification => Self::EmailVerification,
-            AppEmailTemplateKind::PasswordReset => Self::PasswordReset,
-            AppEmailTemplateKind::UserInvitation => Self::UserInvitation,
-            AppEmailTemplateKind::Registration => Self::Registration,
-        }
-    }
-}
-
-impl From<EmailTemplateKind> for AppEmailTemplateKind {
-    fn from(value: EmailTemplateKind) -> Self {
-        match value {
-            EmailTemplateKind::SignInCode => Self::SignInCode,
-            EmailTemplateKind::EmailVerification => Self::EmailVerification,
-            EmailTemplateKind::PasswordReset => Self::PasswordReset,
-            EmailTemplateKind::UserInvitation => Self::UserInvitation,
-            EmailTemplateKind::Registration => Self::Registration,
-        }
-    }
-}
-
 /// Conditional sample scenario rendered when previewing or test-sending an
 /// email template.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "AppEmailTemplatePreviewScenario")]
 pub(crate) enum EmailTemplatePreviewScenario {
     /// Sign-in code requested through an OAuth/OIDC client application.
     SignInCodeWithApplication,
@@ -158,52 +93,6 @@ pub(crate) enum EmailTemplatePreviewScenario {
     RegistrationNewAccount,
     /// Existing-account notice when the email address already has an account.
     RegistrationExistingAccount,
-}
-
-impl From<AppEmailTemplatePreviewScenario> for EmailTemplatePreviewScenario {
-    fn from(value: AppEmailTemplatePreviewScenario) -> Self {
-        match value {
-            AppEmailTemplatePreviewScenario::SignInCodeWithApplication => {
-                Self::SignInCodeWithApplication
-            }
-            AppEmailTemplatePreviewScenario::SignInCodeWithoutApplication => {
-                Self::SignInCodeWithoutApplication
-            }
-            AppEmailTemplatePreviewScenario::EmailVerificationChangeAddress => {
-                Self::EmailVerificationChangeAddress
-            }
-            AppEmailTemplatePreviewScenario::EmailVerificationCurrentAddress => {
-                Self::EmailVerificationCurrentAddress
-            }
-            AppEmailTemplatePreviewScenario::RegistrationNewAccount => Self::RegistrationNewAccount,
-            AppEmailTemplatePreviewScenario::RegistrationExistingAccount => {
-                Self::RegistrationExistingAccount
-            }
-        }
-    }
-}
-
-impl From<EmailTemplatePreviewScenario> for AppEmailTemplatePreviewScenario {
-    fn from(value: EmailTemplatePreviewScenario) -> Self {
-        match value {
-            EmailTemplatePreviewScenario::SignInCodeWithApplication => {
-                Self::SignInCodeWithApplication
-            }
-            EmailTemplatePreviewScenario::SignInCodeWithoutApplication => {
-                Self::SignInCodeWithoutApplication
-            }
-            EmailTemplatePreviewScenario::EmailVerificationChangeAddress => {
-                Self::EmailVerificationChangeAddress
-            }
-            EmailTemplatePreviewScenario::EmailVerificationCurrentAddress => {
-                Self::EmailVerificationCurrentAddress
-            }
-            EmailTemplatePreviewScenario::RegistrationNewAccount => Self::RegistrationNewAccount,
-            EmailTemplatePreviewScenario::RegistrationExistingAccount => {
-                Self::RegistrationExistingAccount
-            }
-        }
-    }
 }
 
 pub(crate) struct EmailSettings {
@@ -294,13 +183,13 @@ impl EmailDeliverySettings {
 }
 
 pub(crate) struct EmailPolicySettings {
-    view: EmailPolicyView,
+    view: SettingSectionView<AppEmailPolicySettings>,
 }
 
 #[Object]
 impl EmailPolicySettings {
     async fn sign_in_code_lifetime_minutes(&self) -> u32 {
-        self.view.sign_in_code_lifetime_minutes
+        self.view.settings.sign_in_code_lifetime_minutes
     }
 
     async fn sign_in_code_lifetime_minutes_range(&self) -> IntRange {
@@ -308,7 +197,7 @@ impl EmailPolicySettings {
     }
 
     async fn password_reset_lifetime_minutes(&self) -> u32 {
-        self.view.password_reset_lifetime_minutes
+        self.view.settings.password_reset_lifetime_minutes
     }
 
     async fn password_reset_lifetime_minutes_range(&self) -> IntRange {
@@ -316,7 +205,7 @@ impl EmailPolicySettings {
     }
 
     async fn registration_lifetime_minutes(&self) -> u32 {
-        self.view.registration_lifetime_minutes
+        self.view.settings.registration_lifetime_minutes
     }
 
     async fn registration_lifetime_minutes_range(&self) -> IntRange {
@@ -324,7 +213,7 @@ impl EmailPolicySettings {
     }
 
     async fn email_verification_lifetime_hours(&self) -> u32 {
-        self.view.email_verification_lifetime_hours
+        self.view.settings.email_verification_lifetime_hours
     }
 
     async fn email_verification_lifetime_hours_range(&self) -> IntRange {
@@ -332,7 +221,7 @@ impl EmailPolicySettings {
     }
 
     async fn user_invitation_lifetime_days(&self) -> u32 {
-        self.view.user_invitation_lifetime_days
+        self.view.settings.user_invitation_lifetime_days
     }
 
     async fn user_invitation_lifetime_days_range(&self) -> IntRange {
@@ -340,7 +229,7 @@ impl EmailPolicySettings {
     }
 
     async fn resend_interval_seconds(&self) -> u32 {
-        self.view.resend_interval_seconds
+        self.view.settings.resend_interval_seconds
     }
 
     async fn resend_interval_seconds_range(&self) -> IntRange {
@@ -348,7 +237,7 @@ impl EmailPolicySettings {
     }
 
     async fn login_max_sends(&self) -> u32 {
-        self.view.login_max_sends
+        self.view.settings.login_max_sends
     }
 
     async fn login_max_sends_range(&self) -> IntRange {
@@ -356,7 +245,7 @@ impl EmailPolicySettings {
     }
 
     async fn verification_max_sends(&self) -> u32 {
-        self.view.verification_max_sends
+        self.view.settings.verification_max_sends
     }
 
     async fn verification_max_sends_range(&self) -> IntRange {
@@ -364,7 +253,7 @@ impl EmailPolicySettings {
     }
 
     async fn verification_send_window_hours(&self) -> u32 {
-        self.view.verification_send_window_hours
+        self.view.settings.verification_send_window_hours
     }
 
     async fn verification_send_window_hours_range(&self) -> IntRange {
@@ -391,6 +280,26 @@ pub(crate) struct UpdateEmailPolicySettingsInput {
     pub expected_version: Uuid,
     #[graphql(validator(chars_max_length = 255))]
     pub client_mutation_id: Option<String>,
+}
+
+impl UpdateEmailPolicySettingsInput {
+    pub(super) fn into_command(self) -> UpdateSettingSectionCommand<AppEmailPolicySettings> {
+        UpdateSettingSectionCommand {
+            settings: AppEmailPolicySettings {
+                sign_in_code_lifetime_minutes: self.sign_in_code_lifetime_minutes,
+                password_reset_lifetime_minutes: self.password_reset_lifetime_minutes,
+                registration_lifetime_minutes: self.registration_lifetime_minutes,
+                email_verification_lifetime_hours: self.email_verification_lifetime_hours,
+                user_invitation_lifetime_days: self.user_invitation_lifetime_days,
+                resend_interval_seconds: self.resend_interval_seconds,
+                login_max_sends: self.login_max_sends,
+                verification_max_sends: self.verification_max_sends,
+                verification_send_window_hours: self.verification_send_window_hours,
+            },
+            expected_version: self.expected_version,
+            client_mutation_id: self.client_mutation_id,
+        }
+    }
 }
 
 /// SMTP authentication. Secrets are reported only as stored or not.

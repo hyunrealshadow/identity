@@ -18,6 +18,7 @@ use identity_domain::{
 
 use super::group::GroupFilter as GroupGroupFilter;
 use crate::{
+    authorization::ManagementAuthority,
     data_protection::DataProtector,
     error::{
         AppError,
@@ -41,7 +42,7 @@ use crate::{
             GroupStateTransaction, RemoveGroupMemberTransaction, SetGroupRolesTransaction,
             UpdateGroupTransaction,
         },
-        model::{MAX_QUERY_FILTER_LENGTH, RbacManagementAuthority, dedupe_batch_lookups},
+        model::{MAX_QUERY_FILTER_LENGTH, dedupe_batch_lookups},
     },
 };
 
@@ -217,7 +218,7 @@ impl GroupManagementService {
     #[tracing::instrument(skip_all, name = "rbac.group.create")]
     pub async fn create_group(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: CreateGroupCommand,
     ) -> Result<GroupRecord, AppError> {
         let result = async {
@@ -245,7 +246,7 @@ impl GroupManagementService {
     #[tracing::instrument(skip_all, name = "rbac.group.update")]
     pub async fn update_group(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: UpdateGroupCommand,
     ) -> Result<GroupRecord, AppError> {
         let result = async {
@@ -294,7 +295,7 @@ impl GroupManagementService {
     #[tracing::instrument(skip_all, name = "rbac.group.enable")]
     pub async fn enable_group(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: GroupStateCommand,
     ) -> Result<GroupRecord, AppError> {
         self.set_group_enabled(authority, command, true).await
@@ -303,7 +304,7 @@ impl GroupManagementService {
     #[tracing::instrument(skip_all, name = "rbac.group.disable")]
     pub async fn disable_group(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: GroupStateCommand,
     ) -> Result<GroupRecord, AppError> {
         self.set_group_enabled(authority, command, false).await
@@ -311,7 +312,7 @@ impl GroupManagementService {
 
     async fn set_group_enabled(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: GroupStateCommand,
         enabled: bool,
     ) -> Result<GroupRecord, AppError> {
@@ -344,7 +345,7 @@ impl GroupManagementService {
     #[tracing::instrument(skip_all, name = "rbac.group.delete")]
     pub async fn delete_group(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: DeleteGroupCommand,
     ) -> Result<DeleteGroupResult, AppError> {
         let result = async {
@@ -368,7 +369,7 @@ impl GroupManagementService {
     #[tracing::instrument(skip_all, name = "rbac.group.members.add")]
     pub async fn add_group_member(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: AddGroupMemberCommand,
     ) -> Result<GroupMembershipMutationResult, AppError> {
         let result = async {
@@ -394,7 +395,7 @@ impl GroupManagementService {
     #[tracing::instrument(skip_all, name = "rbac.group.members.remove")]
     pub async fn remove_group_member(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: RemoveGroupMemberCommand,
     ) -> Result<GroupMembershipMutationResult, AppError> {
         let result = async {
@@ -419,7 +420,7 @@ impl GroupManagementService {
     #[tracing::instrument(skip_all, name = "rbac.group.roles.set")]
     pub async fn set_group_roles(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: SetGroupRolesCommand,
     ) -> Result<GroupRoleMutationResult, AppError> {
         let result = async {

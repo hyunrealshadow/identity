@@ -1,4 +1,3 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Enum, ID, InputObject, Object, Result as GraphqlResult};
 use chrono::{DateTime, Utc};
 use identity_application::{
@@ -10,41 +9,28 @@ use identity_application::{
         GroupRoleMutationResult, GroupRoleOrder as RbacGroupRoleOrder,
     },
 };
-use identity_domain::global_id::GlobalId;
-use identity_domain::{
-    authorization::ManagementScope,
-    rbac::{GroupOid, RoleOid},
-    user::UserOid,
-};
+pub(crate) use identity_domain::global_id::kind::Group as GroupGlobalId;
+use identity_domain::{authorization::ManagementScope, rbac::GroupOid};
 use uuid::Uuid;
 
-use super::super::{
-    account::{UserGlobalId, UserNode},
-    localized::{LocalizedTextInput, LocalizedTextNode},
-    resource::support::{decode_oid, decode_oids},
-    role::types::{RoleNode, decode_role_oid as decode_role_oid_from_id},
+use super::{
+    super::{
+        account::UserNode,
+        localized::{LocalizedTextInput, LocalizedTextNode},
+        role::types::RoleNode,
+    },
+    query,
 };
 use crate::graphql::schema::{
+    access::access,
     authorization::request_context,
     connection::{define_connection, page_args},
+    global_id::{
+        decode_role_oid, decode_user_oid, group_global_id, role_global_id, user_global_id,
+    },
     management_guard::ManagementGuard,
     modules::relation::RelationFacts,
 };
-
-use super::{
-    super::role::{types, types::RoleGlobalId},
-    query,
-};
-
-pub(crate) use identity_domain::global_id::kind::Group as GroupGlobalId;
-
-pub(crate) fn group_global_id(oid: GroupOid) -> ID {
-    ID(GlobalId::<GroupGlobalId>::new(oid.0).encode())
-}
-
-pub(crate) fn group_user_global_id(oid: UserOid) -> ID {
-    ID(GlobalId::<UserGlobalId>::new(oid.0).encode())
-}
 
 define_connection!(
     /// `Group.members`: user nodes with the membership facts on each edge.
@@ -63,6 +49,7 @@ define_connection!(
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "RbacGroupOrder")]
 pub(crate) enum GroupOrder {
     #[graphql(name = "CREATED_AT_ASC")]
     CreatedAtAsc,
@@ -76,16 +63,8 @@ impl GroupOrder {
     }
 }
 
-impl From<GroupOrder> for RbacGroupOrder {
-    fn from(order: GroupOrder) -> Self {
-        match order {
-            GroupOrder::CreatedAtAsc => Self::CreatedAtAsc,
-            GroupOrder::CreatedAtDesc => Self::CreatedAtDesc,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "RbacGroupMembershipOrder")]
 pub(crate) enum GroupMembershipOrder {
     #[graphql(name = "CREATED_AT_ASC")]
     CreatedAtAsc,
@@ -99,16 +78,8 @@ impl GroupMembershipOrder {
     }
 }
 
-impl From<GroupMembershipOrder> for RbacGroupMembershipOrder {
-    fn from(order: GroupMembershipOrder) -> Self {
-        match order {
-            GroupMembershipOrder::CreatedAtAsc => Self::CreatedAtAsc,
-            GroupMembershipOrder::CreatedAtDesc => Self::CreatedAtDesc,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "RbacGroupRoleOrder")]
 pub(crate) enum GroupRoleOrder {
     #[graphql(name = "CREATED_AT_ASC")]
     CreatedAtAsc,
@@ -123,17 +94,6 @@ pub(crate) enum GroupRoleOrder {
 impl GroupRoleOrder {
     pub(crate) const fn default_order() -> Self {
         Self::CreatedAtDesc
-    }
-}
-
-impl From<GroupRoleOrder> for RbacGroupRoleOrder {
-    fn from(order: GroupRoleOrder) -> Self {
-        match order {
-            GroupRoleOrder::CreatedAtAsc => Self::CreatedAtAsc,
-            GroupRoleOrder::CreatedAtDesc => Self::CreatedAtDesc,
-            GroupRoleOrder::RoleNameAsc => Self::RoleNameAsc,
-            GroupRoleOrder::RoleNameDesc => Self::RoleNameDesc,
-        }
     }
 }
 
@@ -152,13 +112,12 @@ impl GroupFilter {
         let user_oid = self
             .user_id
             .as_ref()
-            .map(|id| decode_oid::<UserGlobalId>(ctx, id))
-            .transpose()?
-            .map(UserOid);
+            .map(|id| decode_user_oid(ctx, id))
+            .transpose()?;
         let role_oid = self
             .role_id
             .as_ref()
-            .map(|id| decode_role_oid_from_id(ctx, id))
+            .map(|id| decode_role_oid(ctx, id))
             .transpose()?;
         Ok(RbacGroupFilter {
             query: self.query,
@@ -303,9 +262,8 @@ impl GroupMembershipFilter {
         let user_oid = self
             .user_id
             .as_ref()
-            .map(|id| decode_oid::<UserGlobalId>(ctx, id))
-            .transpose()?
-            .map(UserOid);
+            .map(|id| decode_user_oid(ctx, id))
+            .transpose()?;
         Ok(RbacGroupMembershipFilter {
             enabled: self.enabled,
             user_oid,
@@ -324,7 +282,7 @@ impl GroupRoleFilter {
         let role_oid = self
             .role_id
             .as_ref()
-            .map(|id| decode_role_oid_from_id(ctx, id))
+            .map(|id| decode_role_oid(ctx, id))
             .transpose()?;
         Ok(RbacGroupRoleFilter {
             enabled: self.enabled,
@@ -502,7 +460,7 @@ impl GroupMemberPayload {
     ) -> Self {
         Self {
             group_id: group_global_id(result.group_oid),
-            user_id: group_user_global_id(result.membership.user_oid),
+            user_id: user_global_id(result.membership.user_oid),
             group_version: result.group_version,
             client_mutation_id,
         }
@@ -542,11 +500,7 @@ impl GroupRolesPayload {
         Self {
             group_id: group_global_id(result.group_oid),
             group_version: result.group_version,
-            role_ids: result
-                .role_oids
-                .into_iter()
-                .map(types::role_global_id)
-                .collect(),
+            role_ids: result.role_oids.into_iter().map(role_global_id).collect(),
             added_count: i32::try_from(result.added_count).unwrap_or(i32::MAX),
             removed_count: i32::try_from(result.removed_count).unwrap_or(i32::MAX),
             client_mutation_id,
@@ -579,16 +533,4 @@ impl GroupRolesPayload {
     async fn client_mutation_id(&self) -> Option<&str> {
         self.client_mutation_id.as_deref()
     }
-}
-
-pub(crate) fn decode_group_oid(ctx: &Context<'_>, id: &ID) -> GraphqlResult<GroupOid> {
-    decode_oid::<GroupGlobalId>(ctx, id).map(GroupOid)
-}
-
-pub(crate) fn decode_user_oid(ctx: &Context<'_>, id: &ID) -> GraphqlResult<UserOid> {
-    decode_oid::<UserGlobalId>(ctx, id).map(UserOid)
-}
-
-pub(crate) fn decode_role_oids(ctx: &Context<'_>, ids: &[ID]) -> GraphqlResult<Vec<RoleOid>> {
-    decode_oids::<RoleGlobalId>(ctx, ids).map(|ids| ids.into_iter().map(RoleOid).collect())
 }

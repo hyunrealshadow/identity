@@ -7,5 +7,5 @@ mod types;
 pub(crate) use mutation::AccountMutation;
 pub(crate) use query::AccountQuery;
 pub(crate) use types::{
-    UserGlobalId, UserInvitation, UserNode, UserRequiredAction, user_global_id,
+    UserGlobalId, UserInvitation, UserNode, UserProfilePatchInput, UserRequiredAction,
 };

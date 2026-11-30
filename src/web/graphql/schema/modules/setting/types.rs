@@ -1,18 +1,25 @@
 use async_graphql::{InputObject, Object, SimpleObject};
 use chrono::{DateTime, Utc};
 use identity_application::{
+    authentication::password::HashOptions,
     authorization::ManagementTarget,
-    setting::management::{
-        ACCESS_TOKEN_LIFETIME_RANGE, ARGON2_MEMORY_COST_RANGE, ARGON2_PARALLELISM_RANGE,
-        ARGON2_TIME_COST_RANGE, AUTHORIZATION_CODE_LIFETIME_RANGE, AuthenticationSettingsView,
-        DEVICE_AUTHORIZATION_LIFETIME_RANGE, DEVICE_POLLING_INTERVAL_RANGE,
-        ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE, GeneralSettingsView,
-        ID_TOKEN_LIFETIME_RANGE, InstanceSettingsView, LOCKOUT_DURATION_MINUTES_RANGE,
-        LOGIN_LIFETIME_MINUTES_RANGE, MAX_FAILED_ATTEMPTS_RANGE, PASSWORD_HISTORY_COUNT_RANGE,
-        PASSWORD_MAX_AGE_DAYS_RANGE, PASSWORD_MIN_LENGTH_RANGE,
-        PUSHED_AUTHORIZATION_LIFETIME_RANGE, ProtocolSettingsView,
-        RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE, REFRESH_TOKEN_LIFETIME_DAYS_RANGE,
-        SESSION_LIFETIME_HOURS_RANGE, SessionSettingsView, SettingRange,
+    setting::{
+        DeviceAuthorizationSettings, DynamicRegistrationSettings, OpenIdConnectSettings,
+        PasswordSettings, PushedAuthorizationSettings, SessionSettings as AppSessionSettings,
+        SignInSettings, TokenLifetimeSettings,
+        management::{
+            ACCESS_TOKEN_LIFETIME_RANGE, ARGON2_MEMORY_COST_RANGE, ARGON2_PARALLELISM_RANGE,
+            ARGON2_TIME_COST_RANGE, AUTHORIZATION_CODE_LIFETIME_RANGE,
+            AuthenticationSettings as AppAuthenticationSettings,
+            DEVICE_AUTHORIZATION_LIFETIME_RANGE, DEVICE_POLLING_INTERVAL_RANGE,
+            ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE, GeneralSettingsView,
+            ID_TOKEN_LIFETIME_RANGE, InstanceSettingsView, LOCKOUT_DURATION_MINUTES_RANGE,
+            LOGIN_LIFETIME_MINUTES_RANGE, MAX_FAILED_ATTEMPTS_RANGE, PASSWORD_HISTORY_COUNT_RANGE,
+            PASSWORD_MAX_AGE_DAYS_RANGE, PASSWORD_MIN_LENGTH_RANGE,
+            PUSHED_AUTHORIZATION_LIFETIME_RANGE, RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE,
+            REFRESH_TOKEN_LIFETIME_DAYS_RANGE, SESSION_LIFETIME_HOURS_RANGE, SettingRange,
+            SettingSectionView, UpdateSettingSectionCommand,
+        },
     },
 };
 use identity_domain::authorization::ManagementScope;
@@ -97,11 +104,11 @@ fn int(value: i64) -> i32 {
 }
 
 pub(crate) struct ProtocolSettings {
-    view: ProtocolSettingsView,
+    view: SettingSectionView<OpenIdConnectSettings>,
 }
 
-impl From<&ProtocolSettingsView> for ProtocolSettings {
-    fn from(view: &ProtocolSettingsView) -> Self {
+impl From<&SettingSectionView<OpenIdConnectSettings>> for ProtocolSettings {
+    fn from(view: &SettingSectionView<OpenIdConnectSettings>) -> Self {
         Self { view: view.clone() }
     }
 }
@@ -110,15 +117,18 @@ impl From<&ProtocolSettingsView> for ProtocolSettings {
 impl ProtocolSettings {
     /// OAuth rules for clients without their own override.
     async fn oauth_version(&self) -> ClientOAuthVersion {
-        self.view.oauth_version.into()
+        self.view.settings.oauth_version.into()
     }
 
     async fn require_pushed_authorization_requests(&self) -> bool {
-        self.view.require_pushed_authorization_requests
+        self.view
+            .settings
+            .pushed_authorization
+            .require_pushed_authorization_requests
     }
 
     async fn pushed_authorization_request_lifetime_seconds(&self) -> i32 {
-        int(self.view.pushed_authorization_request_lifetime_seconds)
+        int(self.view.settings.pushed_authorization.request_ttl_seconds)
     }
 
     async fn pushed_authorization_request_lifetime_range(&self) -> IntRange {
@@ -126,7 +136,7 @@ impl ProtocolSettings {
     }
 
     async fn device_authorization_request_lifetime_seconds(&self) -> i32 {
-        int(self.view.device_authorization_request_lifetime_seconds)
+        int(self.view.settings.device_authorization.request_ttl_seconds)
     }
 
     async fn device_authorization_request_lifetime_range(&self) -> IntRange {
@@ -134,7 +144,11 @@ impl ProtocolSettings {
     }
 
     async fn device_authorization_polling_interval_seconds(&self) -> i32 {
-        int(self.view.device_authorization_polling_interval_seconds)
+        int(self
+            .view
+            .settings
+            .device_authorization
+            .polling_interval_seconds)
     }
 
     async fn device_authorization_polling_interval_range(&self) -> IntRange {
@@ -143,11 +157,11 @@ impl ProtocolSettings {
 
     /// Whether anyone may register a client at the registration endpoint.
     async fn dynamic_registration_enabled(&self) -> bool {
-        self.view.dynamic_registration_enabled
+        self.view.settings.dynamic_registration.enabled
     }
 
     async fn access_token_lifetime_seconds(&self) -> i32 {
-        int(self.view.access_token_lifetime_seconds)
+        int(self.view.settings.tokens.access_token_lifetime_seconds)
     }
 
     async fn access_token_lifetime_range(&self) -> IntRange {
@@ -155,7 +169,7 @@ impl ProtocolSettings {
     }
 
     async fn id_token_lifetime_seconds(&self) -> i32 {
-        int(self.view.id_token_lifetime_seconds)
+        int(self.view.settings.tokens.id_token_lifetime_seconds)
     }
 
     async fn id_token_lifetime_range(&self) -> IntRange {
@@ -163,7 +177,7 @@ impl ProtocolSettings {
     }
 
     async fn refresh_token_lifetime_days(&self) -> i32 {
-        int(self.view.refresh_token_lifetime_days)
+        int(self.view.settings.tokens.refresh_token_lifetime_days)
     }
 
     async fn refresh_token_lifetime_days_range(&self) -> IntRange {
@@ -171,7 +185,11 @@ impl ProtocolSettings {
     }
 
     async fn authorization_code_lifetime_seconds(&self) -> i32 {
-        int(self.view.authorization_code_lifetime_seconds)
+        int(self
+            .view
+            .settings
+            .tokens
+            .authorization_code_lifetime_seconds)
     }
 
     async fn authorization_code_lifetime_range(&self) -> IntRange {
@@ -185,11 +203,11 @@ impl ProtocolSettings {
 }
 
 pub(crate) struct AuthenticationSettings {
-    view: AuthenticationSettingsView,
+    view: SettingSectionView<AppAuthenticationSettings>,
 }
 
-impl From<&AuthenticationSettingsView> for AuthenticationSettings {
-    fn from(view: &AuthenticationSettingsView) -> Self {
+impl From<&SettingSectionView<AppAuthenticationSettings>> for AuthenticationSettings {
+    fn from(view: &SettingSectionView<AppAuthenticationSettings>) -> Self {
         Self { view: view.clone() }
     }
 }
@@ -198,7 +216,7 @@ impl From<&AuthenticationSettingsView> for AuthenticationSettings {
 impl AuthenticationSettings {
     /// Reject passwords that appear in known breaches.
     async fn breached_password_check_enabled(&self) -> bool {
-        self.view.breached_password_check_enabled
+        self.view.settings.password.breached_check_enabled
     }
 
     /// Whether sign-in may reveal that an entered email or username has no
@@ -206,34 +224,34 @@ impl AuthenticationSettings {
     /// and a failure does not say whether the account or the password was
     /// wrong.
     async fn identifier_enumeration_allowed(&self) -> bool {
-        self.view.identifier_enumeration_allowed
+        self.view.settings.sign_in.identifier_enumeration_allowed
     }
 
     /// Whether an account with a verified email address may sign in with a
     /// code or link sent to it. Offered only while email delivery is
     /// configured.
     async fn email_sign_in_enabled(&self) -> bool {
-        self.view.email_sign_in_enabled
+        self.view.settings.sign_in.email_sign_in_enabled
     }
 
     /// Whether someone who forgot their password may replace it from the
     /// sign-in flow with a link sent to the account's verified email address.
     /// Offered only while email delivery is configured.
     async fn password_reset_enabled(&self) -> bool {
-        self.view.password_reset_enabled
+        self.view.settings.sign_in.password_reset_enabled
     }
 
     /// Whether someone without an account may create one from the sign-in
     /// flow after verifying their email address. Offered only while email
     /// delivery is configured.
     async fn registration_enabled(&self) -> bool {
-        self.view.registration_enabled
+        self.view.settings.sign_in.registration_enabled
     }
 
     /// Days a password stays usable before the next sign-in must replace it.
     /// `0` means passwords do not expire.
     async fn password_max_age_days(&self) -> u32 {
-        self.view.password_max_age_days
+        self.view.settings.password.max_age_days
     }
 
     async fn password_max_age_days_range(&self) -> IntRange {
@@ -243,7 +261,7 @@ impl AuthenticationSettings {
     /// How many recent passwords, the current one included, a new password
     /// may not repeat. `0` turns the check off.
     async fn password_history_count(&self) -> u32 {
-        self.view.password_history_count
+        self.view.settings.password.history_count
     }
 
     async fn password_history_count_range(&self) -> IntRange {
@@ -251,7 +269,7 @@ impl AuthenticationSettings {
     }
 
     async fn password_min_length(&self) -> u32 {
-        self.view.password_min_length
+        self.view.settings.password.min_length
     }
 
     async fn password_min_length_range(&self) -> IntRange {
@@ -259,7 +277,7 @@ impl AuthenticationSettings {
     }
 
     async fn max_failed_attempts(&self) -> u32 {
-        self.view.max_failed_attempts
+        self.view.settings.sign_in.max_failed_attempts
     }
 
     async fn max_failed_attempts_range(&self) -> IntRange {
@@ -267,7 +285,7 @@ impl AuthenticationSettings {
     }
 
     async fn lockout_duration_minutes(&self) -> u32 {
-        self.view.lockout_duration_minutes
+        self.view.settings.sign_in.lockout_duration_minutes
     }
 
     async fn lockout_duration_minutes_range(&self) -> IntRange {
@@ -276,11 +294,11 @@ impl AuthenticationSettings {
 
     /// Argon2id cost for newly stored password hashes.
     async fn password_hashing(&self) -> PasswordHashing {
-        let hashing = &self.view.password_hashing;
+        let HashOptions::Argon2(argon2) = &self.view.settings.password.hash_options;
         PasswordHashing {
-            time_cost: hashing.time_cost,
-            memory_cost_kib: hashing.memory_cost_kib,
-            parallelism: hashing.parallelism,
+            time_cost: argon2.time_cost,
+            memory_cost_kib: argon2.memory_cost,
+            parallelism: argon2.parallelism,
         }
     }
 
@@ -324,11 +342,11 @@ impl PasswordHashing {
 }
 
 pub(crate) struct SessionSettings {
-    view: SessionSettingsView,
+    view: SettingSectionView<AppSessionSettings>,
 }
 
-impl From<&SessionSettingsView> for SessionSettings {
-    fn from(view: &SessionSettingsView) -> Self {
+impl From<&SettingSectionView<AppSessionSettings>> for SessionSettings {
+    fn from(view: &SettingSectionView<AppSessionSettings>) -> Self {
         Self { view: view.clone() }
     }
 }
@@ -336,7 +354,7 @@ impl From<&SessionSettingsView> for SessionSettings {
 #[Object]
 impl SessionSettings {
     async fn session_lifetime_hours(&self) -> u32 {
-        self.view.session_lifetime_hours
+        self.view.settings.lifetime_hours
     }
 
     async fn session_lifetime_hours_range(&self) -> IntRange {
@@ -344,7 +362,7 @@ impl SessionSettings {
     }
 
     async fn elevated_authentication_lifetime_minutes(&self) -> u32 {
-        self.view.elevated_authentication_lifetime_minutes
+        self.view.settings.elevated_authentication_lifetime_minutes
     }
 
     async fn elevated_authentication_lifetime_minutes_range(&self) -> IntRange {
@@ -352,7 +370,7 @@ impl SessionSettings {
     }
 
     async fn recent_authentication_lifetime_minutes(&self) -> u32 {
-        self.view.recent_authentication_lifetime_minutes
+        self.view.settings.recent_authentication_lifetime_minutes
     }
 
     async fn recent_authentication_lifetime_minutes_range(&self) -> IntRange {
@@ -360,7 +378,7 @@ impl SessionSettings {
     }
 
     async fn login_lifetime_minutes(&self) -> u32 {
-        self.view.login_lifetime_minutes
+        self.view.settings.login_lifetime_minutes
     }
 
     async fn login_lifetime_minutes_range(&self) -> IntRange {
@@ -390,6 +408,40 @@ pub(crate) struct UpdateProtocolSettingsInput {
     pub client_mutation_id: Option<String>,
 }
 
+impl UpdateProtocolSettingsInput {
+    pub(super) fn into_command(self) -> UpdateSettingSectionCommand<OpenIdConnectSettings> {
+        UpdateSettingSectionCommand {
+            settings: OpenIdConnectSettings {
+                oauth_version: self.oauth_version.into(),
+                pushed_authorization: PushedAuthorizationSettings {
+                    require_pushed_authorization_requests: self
+                        .require_pushed_authorization_requests,
+                    request_ttl_seconds: self.pushed_authorization_request_lifetime_seconds.into(),
+                },
+                device_authorization: DeviceAuthorizationSettings {
+                    request_ttl_seconds: self.device_authorization_request_lifetime_seconds.into(),
+                    polling_interval_seconds: self
+                        .device_authorization_polling_interval_seconds
+                        .into(),
+                },
+                dynamic_registration: DynamicRegistrationSettings {
+                    enabled: self.dynamic_registration_enabled,
+                },
+                tokens: TokenLifetimeSettings {
+                    access_token_lifetime_seconds: self.access_token_lifetime_seconds.into(),
+                    id_token_lifetime_seconds: self.id_token_lifetime_seconds.into(),
+                    refresh_token_lifetime_days: self.refresh_token_lifetime_days.into(),
+                    authorization_code_lifetime_seconds: self
+                        .authorization_code_lifetime_seconds
+                        .into(),
+                },
+            },
+            expected_version: self.expected_version,
+            client_mutation_id: self.client_mutation_id,
+        }
+    }
+}
+
 #[derive(Clone, InputObject)]
 pub(crate) struct PasswordHashingInput {
     pub time_cost: u32,
@@ -415,6 +467,37 @@ pub(crate) struct UpdateAuthenticationSettingsInput {
     pub client_mutation_id: Option<String>,
 }
 
+impl UpdateAuthenticationSettingsInput {
+    pub(super) fn into_command(self) -> UpdateSettingSectionCommand<AppAuthenticationSettings> {
+        let hashing = self.password_hashing;
+        UpdateSettingSectionCommand {
+            settings: AppAuthenticationSettings {
+                password: PasswordSettings {
+                    hash_options: HashOptions::argon2id(
+                        hashing.time_cost,
+                        hashing.memory_cost_kib,
+                        hashing.parallelism,
+                    ),
+                    breached_check_enabled: self.breached_password_check_enabled,
+                    max_age_days: self.password_max_age_days,
+                    history_count: self.password_history_count,
+                    min_length: self.password_min_length,
+                },
+                sign_in: SignInSettings {
+                    identifier_enumeration_allowed: self.identifier_enumeration_allowed,
+                    email_sign_in_enabled: self.email_sign_in_enabled,
+                    password_reset_enabled: self.password_reset_enabled,
+                    registration_enabled: self.registration_enabled,
+                    max_failed_attempts: self.max_failed_attempts,
+                    lockout_duration_minutes: self.lockout_duration_minutes,
+                },
+            },
+            expected_version: self.expected_version,
+            client_mutation_id: self.client_mutation_id,
+        }
+    }
+}
+
 #[derive(Clone, InputObject)]
 pub(crate) struct UpdateSessionSettingsInput {
     pub session_lifetime_hours: u32,
@@ -424,6 +507,22 @@ pub(crate) struct UpdateSessionSettingsInput {
     pub expected_version: Uuid,
     #[graphql(validator(chars_max_length = 255))]
     pub client_mutation_id: Option<String>,
+}
+
+impl UpdateSessionSettingsInput {
+    pub(super) fn into_command(self) -> UpdateSettingSectionCommand<AppSessionSettings> {
+        UpdateSettingSectionCommand {
+            settings: AppSessionSettings {
+                lifetime_hours: self.session_lifetime_hours,
+                elevated_authentication_lifetime_minutes: self
+                    .elevated_authentication_lifetime_minutes,
+                recent_authentication_lifetime_minutes: self.recent_authentication_lifetime_minutes,
+                login_lifetime_minutes: self.login_lifetime_minutes,
+            },
+            expected_version: self.expected_version,
+            client_mutation_id: self.client_mutation_id,
+        }
+    }
 }
 
 pub(crate) struct InstanceSettingsPayload {

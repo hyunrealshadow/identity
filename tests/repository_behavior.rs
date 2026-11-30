@@ -545,7 +545,7 @@ async fn postgres_relation_node_batches_return_only_existing_records() {
             .await
             .unwrap()
             .into_iter()
-            .map(|record| record.user.oid.0)
+            .map(|record| record.oid.0)
             .collect::<Vec<_>>();
         found.sort();
         let mut expected = vec![first_user, second_user];

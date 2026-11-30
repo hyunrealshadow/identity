@@ -11,7 +11,7 @@ use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
     auth::workload::build_workload_authenticator,
     config::{
-        AppConfig, AppEnvironment, HealthChecksConfig, StaticTokenConfig, WorkloadConfig,
+        AppConfig, AppEnvironment, HealthChecksConfig, SecretSourceConfig, WorkloadConfig,
         WorkloadsConfig,
     },
     database::{
@@ -63,7 +63,7 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
             Arc::new(AppLifecycle::new()), settings.clone(), services.clone());
         let login_token = "installation-login-workload-test-0123456789";
         let console_token = "installation-console-workload-test-0123456789";
-        let credential = |token: &str| WorkloadConfig { static_tokens: vec![StaticTokenConfig {
+        let credential = |token: &str| WorkloadConfig { static_tokens: vec![SecretSourceConfig {
             token: Some(token.to_owned()), file: None, environment: None,
         }], ..Default::default() };
         let authenticator = build_workload_authenticator(&WorkloadsConfig {

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use chrono::{Duration, Utc};
 use identity_application::{
+    authorization::ManagementAuthority,
     client::{
         AddClientCredentialTransaction, ClientAdvancedSettings, ClientManagementRepository,
         ClientManagementRepositoryError, ClientPlatform, ClientProtocolSettings,
@@ -12,8 +13,8 @@ use identity_application::{
         NewClientSecret, RevokeClientCredentialTransaction, UpdateClientTransaction,
     },
     rbac::{
-        ClientScopeAssignment, RbacManagementAuthority, RbacManagementRepository,
-        RbacManagementRepositoryError, ScopeOid, SetClientScopesTransaction,
+        ClientScopeAssignment, RbacManagementRepository, RbacManagementRepositoryError, ScopeOid,
+        SetClientScopesTransaction,
     },
 };
 use identity_domain::{
@@ -78,7 +79,7 @@ pub(super) async fn owner(db: &DatabaseConnection) {
 pub(super) async fn machine(
     db: &DatabaseConnection,
     scopes: &[ManagementScope],
-) -> RbacManagementAuthority {
+) -> ManagementAuthority {
     let oid = Uuid::new_v4();
     let codes = scopes
         .iter()
@@ -98,7 +99,7 @@ pub(super) async fn machine(
         .await
         .unwrap()
         .unwrap();
-    RbacManagementAuthority::new(
+    ManagementAuthority::new(
         ActorContext::for_client(oid, RequestId::new("client-management-test").unwrap(), None),
         scopes.iter().copied().collect::<BTreeSet<_>>(),
         None,
@@ -785,7 +786,7 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
 pub(super) async fn administrator(
     db: &DatabaseConnection,
     scopes: &[ManagementScope],
-) -> RbacManagementAuthority {
+) -> ManagementAuthority {
     let machine = machine(db, scopes).await;
     let user =
         UserOid(scalar::<Uuid>(db, r#"SELECT oid AS value FROM "user" WHERE name='owner'"#).await);
@@ -796,7 +797,7 @@ pub(super) async fn administrator(
         .unwrap()
         .expect("owner has management permissions");
     let policy = authorization.current_policy_version().await.unwrap();
-    RbacManagementAuthority::new(
+    ManagementAuthority::new(
         ActorContext::for_user(
             user,
             HumanAuthenticationContext::aal2(Some(Utc::now())),

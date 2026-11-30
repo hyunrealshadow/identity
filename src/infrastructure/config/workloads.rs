@@ -1,5 +1,6 @@
 use serde::Deserialize;
-use std::fmt;
+
+use super::SecretSourceConfig;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,7 +42,7 @@ pub struct WorkloadsConfig {
 #[serde(deny_unknown_fields)]
 pub struct WorkloadConfig {
     #[serde(default)]
-    pub static_tokens: Vec<StaticTokenConfig>,
+    pub static_tokens: Vec<SecretSourceConfig>,
     #[serde(default)]
     pub kubernetes_service_account: KubernetesServiceAccountConfig,
 }
@@ -50,42 +51,6 @@ impl WorkloadConfig {
     #[must_use]
     pub fn has_any_authentication(&self) -> bool {
         !self.static_tokens.is_empty() || self.kubernetes_service_account.enabled
-    }
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StaticTokenConfig {
-    #[serde(default)]
-    pub file: Option<String>,
-    #[serde(default)]
-    pub environment: Option<String>,
-    #[serde(default)]
-    pub token: Option<String>,
-}
-
-impl fmt::Debug for StaticTokenConfig {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("StaticTokenConfig")
-            .field("file", &self.file)
-            .field("environment", &self.environment)
-            .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
-            .finish()
-    }
-}
-
-impl StaticTokenConfig {
-    pub(super) fn has_exactly_one_source(&self) -> bool {
-        [
-            self.file.as_deref(),
-            self.environment.as_deref(),
-            self.token.as_deref(),
-        ]
-        .into_iter()
-        .filter(|value| value.is_some_and(|value| !value.trim().is_empty()))
-        .count()
-            == 1
     }
 }
 

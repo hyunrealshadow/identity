@@ -4,7 +4,6 @@
 //! protected aggregate is a nullable nested field whose native management
 //! guard runs before the resolver loads its own aggregate.
 
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Object, Result, SimpleObject};
 use chrono::{DateTime, NaiveDate, Utc};
 use identity_application::{
@@ -17,7 +16,8 @@ use identity_application::{
 use identity_domain::authorization::ManagementScope;
 
 use crate::graphql::schema::{
-    authorization::request_context, error::app_error, management_guard::ManagementGuard,
+    access::access, authorization::request_context, error::app_error,
+    management_guard::ManagementGuard,
 };
 
 pub(crate) struct InstanceOverview {
@@ -49,7 +49,6 @@ impl InstanceOverview {
     ) -> Result<Option<InstanceUserOverview>> {
         let request = request_context(ctx)?;
         let view = request
-            .state
             .services()
             .instance_overview()
             .user_overview(self.generated_at, &time_zone)
@@ -66,7 +65,6 @@ impl InstanceOverview {
     async fn clients(&self, ctx: &Context<'_>) -> Result<Option<InstanceClientOverview>> {
         let request = request_context(ctx)?;
         let view = request
-            .state
             .services()
             .instance_overview()
             .client_overview()
@@ -83,7 +81,6 @@ impl InstanceOverview {
     async fn sessions(&self, ctx: &Context<'_>) -> Result<Option<InstanceSessionOverview>> {
         let request = request_context(ctx)?;
         let view = request
-            .state
             .services()
             .instance_overview()
             .session_overview(self.generated_at)
@@ -100,7 +97,6 @@ impl InstanceOverview {
     async fn resources(&self, ctx: &Context<'_>) -> Result<Option<InstanceResourceOverview>> {
         let request = request_context(ctx)?;
         let view = request
-            .state
             .services()
             .instance_overview()
             .resource_overview()

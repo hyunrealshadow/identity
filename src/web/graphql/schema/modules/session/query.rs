@@ -1,4 +1,3 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Object, Result};
 use identity_domain::{
     auth::SessionOid,
@@ -9,6 +8,7 @@ use uuid::Uuid;
 
 use super::types::SessionNode;
 use crate::graphql::schema::{
+    access::access,
     authorization::{ScopeGuard, UserPrincipalGuard, request_context},
     connection::{PageConnectionExt, PagedConnection, validate_page_with_max},
     error::app_error,
@@ -71,7 +71,6 @@ pub(crate) async fn session_connection(
     )?;
 
     let page = request
-        .state
         .services()
         .session()
         .list_active_sessions_connection(user_oid, validated)

@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn reject_self_credential_action(
-    authority: &UserManagementAuthority,
+    authority: &ManagementAuthority,
     target: UserOid,
 ) -> Result<(), AppError> {
     if matches!(
@@ -103,9 +103,9 @@ pub(super) fn normalize_filter_text(
 
 pub(super) fn map_mutation_outcome(
     outcome: UserManagementMutationOutcome,
-) -> Result<UserManagementRecord, AppError> {
+) -> Result<User, AppError> {
     match outcome {
-        UserManagementMutationOutcome::Success(record) => Ok(*record),
+        UserManagementMutationOutcome::Success(user) => Ok(*user),
         UserManagementMutationOutcome::UserNotFound => {
             Err(user_management::error::UserNotFound.into())
         }

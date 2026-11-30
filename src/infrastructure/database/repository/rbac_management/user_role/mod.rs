@@ -1,7 +1,5 @@
 //! User-role binding persistence and effective-permission projection.
 
-use identity_domain::audit::{AuditAction, AuditRecord};
-use identity_domain::audit::{AuditField, AuditRef, AuditTargetKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 use identity_application::rbac::{
@@ -14,6 +12,7 @@ use identity_application::rbac::{
     UserRoleQuery, UserRoleRecord,
 };
 use identity_domain::{
+    audit::{AuditAction, AuditField, AuditRecord, AuditRef, AuditTargetKind},
     authorization::{ActorPrincipal, ManagementScope},
     openid_connect::API_RESOURCE,
     rbac,
@@ -30,15 +29,14 @@ use uuid::Uuid;
 
 use super::{
     super::authorization_lifecycle,
-    RbacManagementRepositoryImpl,
-    audit::append_semantic_audit,
-    authority::{recheck_authority, user_id_by_oid},
-    delegation,
+    RbacManagementRepositoryImpl, delegation,
     support::{
         Binds, Page, PageDirection, PageItem, SortKey, VersionedPage, corrupt, finalize_rows,
-        not_found, page_flags, parse_localized_metadata, push_keyset_window, storage, utc,
+        not_found, page_flags, parse_localized_metadata, push_keyset_window, storage,
+        user_id_by_oid, utc,
     },
 };
+use crate::database::repository::management_authority::{append_guarded_audit, recheck_authority};
 
 const BINDING_SELECT: &str = "SELECT urb.id, urb.oid, urb.user_id, u.oid AS user_oid, urb.role_id, r.oid AS role_oid, \
             urb.granted_by_user_id, gbu.oid AS granted_by_user_oid, urb.reason, urb.enabled, \

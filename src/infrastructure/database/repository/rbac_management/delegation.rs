@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use identity_application::{
-    authorization::ManagementAuthorizationError,
-    rbac::{RbacManagementAuthority, RbacManagementRepositoryError, ScopeOid},
+    authorization::{ManagementAuthority, ManagementAuthorizationError},
+    rbac::{RbacManagementRepositoryError, ScopeOid},
 };
 use identity_domain::{
     authorization::{ActorPrincipal, ManagementScope},
@@ -28,7 +28,7 @@ use crate::database::repository::{authorization, management_authority::recent_au
 /// direct bindings or active group paths.
 pub(crate) async fn actor_effective_permission_ids(
     txn: &DatabaseTransaction,
-    authority: &RbacManagementAuthority,
+    authority: &ManagementAuthority,
 ) -> Result<BTreeSet<i64>, RbacManagementRepositoryError> {
     let user_oid = match &authority.actor.principal {
         ActorPrincipal::User { user_oid, .. } => *user_oid,
@@ -81,7 +81,7 @@ WHERE subject.oid = $1
 /// effective permission set. Removing authority is not gated by this ceiling.
 pub(crate) async fn ensure_delegable_permissions(
     txn: &DatabaseTransaction,
-    authority: &RbacManagementAuthority,
+    authority: &ManagementAuthority,
     added_permission_ids: &BTreeSet<i64>,
 ) -> Result<(), RbacManagementRepositoryError> {
     if added_permission_ids.is_empty() {

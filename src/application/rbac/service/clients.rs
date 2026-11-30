@@ -43,7 +43,7 @@ impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "client.scopes.set")]
     pub async fn set_client_scopes(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: SetClientScopesCommand,
     ) -> Result<ClientScopeSetResult, AppError> {
         let result = async {

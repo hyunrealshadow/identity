@@ -1,9 +1,9 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Object, Result};
 use identity_domain::openid_connect::ApiScope;
 
 use super::types::{AccountSecurity, PasskeyNode};
 use crate::graphql::schema::{
+    access::access,
     authorization::{ScopeGuard, UserPrincipalGuard, request_context},
     error::app_error,
 };
@@ -18,7 +18,6 @@ impl SecurityQuery {
     async fn passkeys(&self, ctx: &Context<'_>) -> Result<Vec<PasskeyNode>> {
         let request = request_context(ctx)?;
         let keys = request
-            .state
             .services()
             .passkey()
             .list(request.user_oid()?)
@@ -32,14 +31,12 @@ impl SecurityQuery {
     async fn security(&self, ctx: &Context<'_>) -> Result<AccountSecurity> {
         let request = request_context(ctx)?;
         let status = request
-            .state
             .services()
             .mfa()
             .status(request.user_oid()?)
             .await
             .map_err(|error| app_error(ctx, error))?;
         let passkey_enabled = !request
-            .state
             .services()
             .passkey()
             .list(request.user_oid()?)

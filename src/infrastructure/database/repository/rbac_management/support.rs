@@ -1,7 +1,7 @@
 //! Shared SQL, mapping and keyset helpers for unified RBAC management.
 
 use identity_application::rbac::{RbacEntityKind, RbacManagementRepositoryError};
-use identity_domain::rbac::LocalizedMetadata;
+use identity_domain::{rbac::LocalizedMetadata, user::UserOid};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
@@ -28,6 +28,24 @@ pub(crate) fn corrupt() -> RbacManagementRepositoryError {
 
 pub(crate) fn not_found(kind: RbacEntityKind) -> RbacManagementRepositoryError {
     RbacManagementRepositoryError::NotFound(kind)
+}
+
+pub(crate) async fn user_id_by_oid<C: ConnectionTrait>(
+    db: &C,
+    oid: UserOid,
+) -> Result<Option<i64>, RbacManagementRepositoryError> {
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id FROM \"user\" WHERE oid = $1",
+            [Uuid::from(oid).into()],
+        ))
+        .await
+        .map_err(storage)?;
+    match row {
+        Some(row) => row.try_get::<i64>("", "id").map(Some).map_err(storage),
+        None => Ok(None),
+    }
 }
 
 pub(crate) fn parse_scope_names(

@@ -1,18 +1,18 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, ID, Object, Result};
-use identity_application::authorization::ManagementTarget;
+use identity_application::{authorization::ManagementTarget, rbac::ScopePageRequest};
 use identity_domain::{authorization::ManagementScope, pagination::PageInput};
 
 use super::{
     connection::ScopeConnection,
-    integration,
-    types::{ScopeFilter, ScopeNode, ScopeOrder, decode_scope_oid},
+    types::{ScopeFilter, ScopeNode, ScopeOrder},
 };
 use crate::graphql::schema::{
     RequestContext,
+    access::access,
     authorization::request_context,
     connection::{self, page_args},
     error::app_error,
+    global_id::decode_scope_oid,
     management_guard::ManagementGuard,
 };
 
@@ -28,7 +28,10 @@ impl ScopeQuery {
     async fn scope(&self, ctx: &Context<'_>, id: ID) -> Result<Option<ScopeNode>> {
         let oid = decode_scope_oid(ctx, &id)?;
         let request = request_context(ctx)?;
-        let record = integration::find_scope(request, oid)
+        let record = request
+            .services()
+            .rbac_management()
+            .find_scope(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(ScopeNode::new))
@@ -71,12 +74,18 @@ pub(crate) async fn load_scope_connection(
     page: PageInput,
 ) -> Result<ScopeConnection> {
     let filter = filter.into_application(ctx)?;
-    let page = integration::list_scopes(request, filter.clone(), order.into(), page)
+    let page = request
+        .services()
+        .rbac_management()
+        .list_scopes(ScopePageRequest {
+            filter: filter.clone(),
+            order: order.into(),
+            page,
+        })
         .await
         .map_err(|error| app_error(ctx, error))?;
     let additional = connection::connection_total(ctx, async {
         request
-            .state
             .services()
             .rbac_management()
             .count_scopes(filter)

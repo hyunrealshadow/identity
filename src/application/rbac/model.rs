@@ -1,54 +1,9 @@
 //! Shared application values for unified RBAC management.
-//!
-//! Management authority is accepted as immutable request facts but is never
-//! treated as proof. The repository re-loads authoritative state inside each
-//! write transaction.
 
 use std::{collections::BTreeSet, fmt, str::FromStr};
 
-use identity_domain::{
-    authorization::{
-        ActorContext, ManagementAuthorizationSnapshot, ManagementScope, PolicyVersion,
-    },
-    client::model::ClientOid,
-};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-/// Immutable request authority accepted by every RBAC write.
-///
-/// The issuing client identity and the original client-authority fingerprint
-/// are verified credential facts. The repository re-locks the live client and
-/// policy, derives the fingerprint from the same transaction and compares it
-/// before any grant/owner check; it never substitutes the current value or a
-/// record optimistic-lock version into this value.
-#[derive(Debug, Clone)]
-pub struct RbacManagementAuthority {
-    pub actor: ActorContext,
-    pub token_scopes: BTreeSet<ManagementScope>,
-    pub snapshot: Option<ManagementAuthorizationSnapshot>,
-    pub client_oid: ClientOid,
-    pub client_policy_version: PolicyVersion,
-}
-
-impl RbacManagementAuthority {
-    #[must_use]
-    pub fn new(
-        actor: ActorContext,
-        token_scopes: BTreeSet<ManagementScope>,
-        snapshot: Option<ManagementAuthorizationSnapshot>,
-        client_oid: ClientOid,
-        client_policy_version: PolicyVersion,
-    ) -> Self {
-        Self {
-            actor,
-            token_scopes,
-            snapshot,
-            client_oid,
-            client_policy_version,
-        }
-    }
-}
 
 /// Typed OID for one global scope catalog entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

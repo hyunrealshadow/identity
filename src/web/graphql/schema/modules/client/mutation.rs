@@ -1,4 +1,3 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Object, Result};
 use identity_application::{
     authorization::ManagementTarget,
@@ -10,17 +9,17 @@ use identity_application::{
 };
 use identity_domain::authorization::ManagementScope;
 
-use super::{
-    integration,
-    types::{
-        AddClientJwksUriInput, AddClientPublicKeyInput, ClientCredentialPayload, ClientPayload,
-        ClientSecretPayload, ClientStateInput, CreateClientInput, CreateClientSecretInput,
-        DeleteClientPayload, RevokeClientCredentialInput, RotateClientSecretInput,
-        UpdateClientInput, decode_client_oid, decode_credential_oid,
-    },
+use super::types::{
+    AddClientJwksUriInput, AddClientPublicKeyInput, ClientCredentialPayload, ClientPayload,
+    ClientSecretPayload, ClientStateInput, CreateClientInput, CreateClientSecretInput,
+    DeleteClientPayload, RevokeClientCredentialInput, RotateClientSecretInput, UpdateClientInput,
 };
 use crate::graphql::schema::{
-    authorization::request_context, error::app_error, management_guard::ManagementGuard,
+    access::access,
+    authorization::{request_authority, request_context},
+    error::app_error,
+    global_id::{decode_client_oid, decode_credential_oid},
+    management_guard::ManagementGuard,
 };
 
 #[derive(Default)]
@@ -39,20 +38,23 @@ impl ClientMutation {
         input: CreateClientInput,
     ) -> Result<ClientPayload> {
         let client_mutation_id = input.client_mutation_id.clone();
-        let record = integration::create_client(
-            request_context(ctx)?,
-            CreateClientCommand {
-                name: input.name,
-                description: input.description,
-                names: super::super::localized::from_inputs(input.names),
-                descriptions: super::super::localized::from_inputs(input.descriptions),
-                settings: input.settings.into(),
-                reason: input.reason,
-                client_mutation_id: input.client_mutation_id,
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let record = request_context(ctx)?
+            .services()
+            .client_management()
+            .create_client(
+                &request_authority(ctx).await?,
+                CreateClientCommand {
+                    name: input.name,
+                    description: input.description,
+                    names: super::super::localized::from_inputs(input.names),
+                    descriptions: super::super::localized::from_inputs(input.descriptions),
+                    settings: input.settings.into(),
+                    reason: input.reason,
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(ClientPayload::new(record, client_mutation_id))
     }
 
@@ -69,23 +71,26 @@ impl ClientMutation {
     ) -> Result<ClientPayload> {
         let client_oid = decode_client_oid(ctx, &input.id)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let record = integration::update_client(
-            request_context(ctx)?,
-            UpdateClientCommand {
-                client_oid,
-                expected_version: input.expected_version,
-                name: input.name,
-                description: input.description,
-                names: input.names.map(super::super::localized::from_inputs),
-                descriptions: input.descriptions.map(super::super::localized::from_inputs),
-                settings: input.settings.map(Into::into),
-                advanced: input.advanced_settings.map(Into::into),
-                reason: input.reason,
-                client_mutation_id: input.client_mutation_id,
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let record = request_context(ctx)?
+            .services()
+            .client_management()
+            .update_client(
+                &request_authority(ctx).await?,
+                UpdateClientCommand {
+                    client_oid,
+                    expected_version: input.expected_version,
+                    name: input.name,
+                    description: input.description,
+                    names: input.names.map(super::super::localized::from_inputs),
+                    descriptions: input.descriptions.map(super::super::localized::from_inputs),
+                    settings: input.settings.map(Into::into),
+                    advanced: input.advanced_settings.map(Into::into),
+                    reason: input.reason,
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(ClientPayload::new(record, client_mutation_id))
     }
 
@@ -126,7 +131,10 @@ impl ClientMutation {
     ) -> Result<DeleteClientPayload> {
         let client_mutation_id = input.client_mutation_id.clone();
         let command = state_command(ctx, input)?;
-        let client_oid = integration::delete_client(request_context(ctx)?, command)
+        let client_oid = request_context(ctx)?
+            .services()
+            .client_management()
+            .delete_client(&request_authority(ctx).await?, command)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(DeleteClientPayload {
@@ -200,19 +208,22 @@ impl ClientMutation {
     ) -> Result<ClientCredentialPayload> {
         let client_oid = decode_client_oid(ctx, &input.client_id)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let result = integration::add_client_public_key(
-            request_context(ctx)?,
-            AddClientPublicKeyCommand {
-                client_oid,
-                expected_version: input.expected_version,
-                key: input.key,
-                expires_at: input.expires_at,
-                reason: input.reason,
-                client_mutation_id: input.client_mutation_id,
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request_context(ctx)?
+            .services()
+            .client_management()
+            .add_client_public_key(
+                &request_authority(ctx).await?,
+                AddClientPublicKeyCommand {
+                    client_oid,
+                    expected_version: input.expected_version,
+                    key: input.key,
+                    expires_at: input.expires_at,
+                    reason: input.reason,
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(ClientCredentialPayload {
             client_oid,
             version: result.client.version,
@@ -234,18 +245,21 @@ impl ClientMutation {
     ) -> Result<ClientCredentialPayload> {
         let client_oid = decode_client_oid(ctx, &input.client_id)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let result = integration::add_client_jwks_uri(
-            request_context(ctx)?,
-            AddClientJwksUriCommand {
-                client_oid,
-                expected_version: input.expected_version,
-                jwks_uri: input.jwks_uri,
-                reason: input.reason,
-                client_mutation_id: input.client_mutation_id,
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request_context(ctx)?
+            .services()
+            .client_management()
+            .add_client_jwks_uri(
+                &request_authority(ctx).await?,
+                AddClientJwksUriCommand {
+                    client_oid,
+                    expected_version: input.expected_version,
+                    jwks_uri: input.jwks_uri,
+                    reason: input.reason,
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(ClientCredentialPayload {
             client_oid,
             version: result.client.version,
@@ -267,18 +281,21 @@ impl ClientMutation {
         let client_oid = decode_client_oid(ctx, &input.client_id)?;
         let credential_oid = decode_credential_oid(ctx, &input.credential_id)?;
         let client_mutation_id = input.client_mutation_id.clone();
-        let result = integration::revoke_client_credential(
-            request_context(ctx)?,
-            RevokeClientCredentialCommand {
-                client_oid,
-                credential_oid,
-                expected_version: input.expected_version,
-                reason: input.reason,
-                client_mutation_id: input.client_mutation_id,
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let result = request_context(ctx)?
+            .services()
+            .client_management()
+            .revoke_client_credential(
+                &request_authority(ctx).await?,
+                RevokeClientCredentialCommand {
+                    client_oid,
+                    credential_oid,
+                    expected_version: input.expected_version,
+                    reason: input.reason,
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(ClientCredentialPayload {
             client_oid,
             version: result.client.version,
@@ -304,9 +321,14 @@ async fn set_enabled(
 ) -> Result<ClientPayload> {
     let client_mutation_id = input.client_mutation_id.clone();
     let command = state_command(ctx, input)?;
-    let record = integration::set_client_enabled(request_context(ctx)?, command, enabled)
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+    let authority = request_authority(ctx).await?;
+    let service = request_context(ctx)?.services().client_management();
+    let record = if enabled {
+        service.enable_client(&authority, command).await
+    } else {
+        service.disable_client(&authority, command).await
+    }
+    .map_err(|error| app_error(ctx, error))?;
     Ok(ClientPayload::new(record, client_mutation_id))
 }
 
@@ -316,7 +338,10 @@ async fn issue_secret(
 ) -> Result<ClientSecretPayload> {
     let client_mutation_id = command.client_mutation_id.clone();
     let client_oid = command.client_oid;
-    let result = integration::create_client_secret(request_context(ctx)?, command)
+    let result = request_context(ctx)?
+        .services()
+        .client_management()
+        .create_client_secret(&request_authority(ctx).await?, command)
         .await
         .map_err(|error| app_error(ctx, error))?;
     Ok(ClientSecretPayload {

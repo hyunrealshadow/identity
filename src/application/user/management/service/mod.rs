@@ -1,7 +1,7 @@
 //! Instance user management use cases.
 //!
 //! Entry guards only establish that a caller had a scope when the request
-//! started. Every write therefore passes an immutable [`UserManagementAuthority`]
+//! started. Every write therefore passes an immutable [`ManagementAuthority`]
 //! to the repository, which re-loads the authoritative binding/grant, policy
 //! version, owner state and target row inside the mutation transaction.
 //!
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use identity_domain::{
     authorization::{ActorPrincipal, OwnerProtectionError},
     user::{
-        UserManagementRecord, UserOid,
+        User, UserOid,
         normalization::{
             EmailNormalizationError, UsernameValidationError, normalize_email, validate_username,
         },
@@ -21,6 +21,7 @@ use identity_domain::{
 };
 use uuid::Uuid;
 
+pub use crate::authorization::{MAX_CLIENT_MUTATION_ID_LENGTH, MAX_REASON_LENGTH};
 use crate::{
     authentication::{
         hash::PasswordHasher,
@@ -29,6 +30,7 @@ use crate::{
             BreachedPasswordChecker, validate_breached_password, validate_password_for_settings,
         },
     },
+    authorization::ManagementAuthority,
     data_protection::DataProtector,
     error::{
         AppError,
@@ -37,25 +39,23 @@ use crate::{
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     pagination::{cursor_kind, paginate},
     setting::{EmailPolicySettings, PasswordSettings, Setting},
-    user::invitation::{
-        InvitationDelivery, Invitee, UserInvitationRepository, UserInvitationStatus,
-    },
-    user::management::{
-        model::{
-            CreateUserCommand, RevokeUserSessionsCommand, SendUserInvitationCommand,
-            UpdateUserCommand, UserFilter, UserManagementAuthority, UserManagementPage,
-            UserPageRequest, UserPasswordResetResult, UserStateCommand, domain_profile_patch,
-        },
-        repository::{
-            CreateUserTransaction, RevokeUserSessionsTransaction, SendUserInvitationTransaction,
-            UpdateUserTransaction, UserIdentifierValue, UserInvitationOutcome,
-            UserManagementMutationOutcome, UserManagementQuery, UserManagementRepository,
-            UserManagementRepositoryError, UserStateTransaction,
+    user::{
+        invitation::{InvitationDelivery, Invitee, UserInvitationRepository, UserInvitationStatus},
+        management::{
+            model::{
+                CreateUserCommand, RevokeUserSessionsCommand, SendUserInvitationCommand,
+                UpdateUserCommand, UserFilter, UserManagementPage, UserPageRequest,
+                UserPasswordResetResult, UserStateCommand, normalize_profile_patch,
+            },
+            repository::{
+                CreateUserTransaction, RevokeUserSessionsTransaction,
+                SendUserInvitationTransaction, UpdateUserTransaction, UserIdentifierValue,
+                UserInvitationOutcome, UserManagementMutationOutcome, UserManagementQuery,
+                UserManagementRepository, UserManagementRepositoryError, UserStateTransaction,
+            },
         },
     },
 };
-
-pub use crate::authorization::{MAX_CLIENT_MUTATION_ID_LENGTH, MAX_REASON_LENGTH};
 
 pub const DEFAULT_PAGE_SIZE: u32 = 20;
 pub const MAX_PAGE_SIZE: u32 = 100;
@@ -142,27 +142,27 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.send_invitation")]
     pub async fn send_user_invitation(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: SendUserInvitationCommand,
-    ) -> Result<(UserManagementRecord, UserInvitationStatus), AppError> {
+    ) -> Result<(User, UserInvitationStatus), AppError> {
         let result = self.send_user_invitation_inner(authority, command).await;
         self.emit_mutation_ref(
             "user.management.send_invitation",
-            result.as_ref().map(|(record, _)| record),
+            result.as_ref().map(|(user, _)| user),
         );
         result
     }
 
     async fn send_user_invitation_inner(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: SendUserInvitationCommand,
-    ) -> Result<(UserManagementRecord, UserInvitationStatus), AppError> {
+    ) -> Result<(User, UserInvitationStatus), AppError> {
         validate_reason(&command.reason)?;
         validate_client_mutation_id(command.client_mutation_id.as_deref())?;
         let invitations = self.available_invitations()?;
         let now = chrono::Utc::now();
-        let Some(current) = self
+        let Some(user) = self
             .repository
             .find_user(command.user_oid)
             .await
@@ -170,7 +170,6 @@ impl UserManagementService {
         else {
             return Err(user_management::error::UserNotFound::new().into());
         };
-        let user = &current.user;
         let issue = invitations.delivery.issue(
             &Invitee {
                 name: &user.name,
@@ -191,8 +190,8 @@ impl UserManagementService {
             })
             .await
             .map_err(map_repository_error)?;
-        let (record, status) = match outcome {
-            UserInvitationOutcome::Sent { record, invitation } => (*record, invitation),
+        let (user, status) = match outcome {
+            UserInvitationOutcome::Sent { user, invitation } => (*user, invitation),
             UserInvitationOutcome::UserNotFound => {
                 return Err(user_management::error::UserNotFound.into());
             }
@@ -211,7 +210,7 @@ impl UserManagementService {
                 return Err(user_management::error::VersionConflict::new(current_version).into());
             }
         };
-        Ok((record, status))
+        Ok((user, status))
     }
 
     #[must_use]
@@ -230,13 +229,10 @@ impl UserManagementService {
             .map_err(map_repository_error)
     }
 
-    /// Read one management record for a root already admitted with
+    /// Read one user for a root already admitted with
     /// `management.user.read`.
     #[tracing::instrument(skip_all, name = "user.management.find")]
-    pub async fn find_user(
-        &self,
-        user_oid: UserOid,
-    ) -> Result<Option<UserManagementRecord>, AppError> {
+    pub async fn find_user(&self, user_oid: UserOid) -> Result<Option<User>, AppError> {
         self.repository
             .find_user(user_oid)
             .await
@@ -246,10 +242,7 @@ impl UserManagementService {
     /// Users referenced by one page of relation edges, for a field already
     /// admitted with `management.user.read`.
     #[tracing::instrument(skip_all, name = "user.management.find_many")]
-    pub async fn find_users(
-        &self,
-        user_oids: Vec<UserOid>,
-    ) -> Result<Vec<UserManagementRecord>, AppError> {
+    pub async fn find_users(&self, user_oids: Vec<UserOid>) -> Result<Vec<User>, AppError> {
         let user_oids = user_oids
             .into_iter()
             .map(Uuid::from)
@@ -293,9 +286,9 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.create")]
     pub async fn create_user(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: CreateUserCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         let result = self.create_user_inner(authority, command).await;
         self.emit_mutation_ref("user.management.create", result.as_ref());
         result
@@ -304,9 +297,9 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.update")]
     pub async fn update_user(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UpdateUserCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         let result = self.update_user_inner(authority, command).await;
         self.emit_mutation("user.management.update", &result);
         result
@@ -315,9 +308,9 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.enable")]
     pub async fn enable_user(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UserStateCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         let result = self.state_user_inner(authority, command, true).await;
         self.emit_mutation("user.management.enable", &result);
         result
@@ -326,9 +319,9 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.disable")]
     pub async fn disable_user(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UserStateCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         let result = self.state_user_inner(authority, command, false).await;
         self.emit_mutation("user.management.disable", &result);
         result
@@ -339,7 +332,7 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.reset_password")]
     pub async fn reset_user_password(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UserStateCommand,
     ) -> Result<UserPasswordResetResult, AppError> {
         let result = async {
@@ -358,14 +351,14 @@ impl UserManagementService {
                 .await
                 .map_err(map_repository_error)?;
             Ok(UserPasswordResetResult {
-                record: map_mutation_outcome(outcome)?,
+                user: map_mutation_outcome(outcome)?,
                 temporary_password,
             })
         }
         .await;
         self.emit_mutation_ref(
             "user.management.reset_password",
-            result.as_ref().map(|result| &result.record),
+            result.as_ref().map(|result| &result.user),
         );
         result
     }
@@ -375,9 +368,9 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.reset_mfa")]
     pub async fn reset_user_mfa(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UserStateCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         let result = async {
             reject_self_credential_action(authority, command.user_oid)?;
             let transaction = self.state_transaction(authority, &command)?;
@@ -397,9 +390,9 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.revoke_sessions")]
     pub async fn revoke_user_sessions(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: RevokeUserSessionsCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -423,9 +416,9 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.delete")]
     pub async fn delete_user(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UserStateCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         let result = async {
             let transaction = self.state_transaction(authority, &command)?;
             let outcome = self
@@ -442,7 +435,7 @@ impl UserManagementService {
 
     fn state_transaction(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: &UserStateCommand,
     ) -> Result<UserStateTransaction, AppError> {
         validate_reason(&command.reason)?;
@@ -457,9 +450,9 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.unlock")]
     pub async fn unlock_user(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UserStateCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         let result = self.unlock_user_inner(authority, command).await;
         self.emit_mutation("user.management.unlock", &result);
         result
@@ -467,14 +460,14 @@ impl UserManagementService {
 
     async fn create_user_inner(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: CreateUserCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         validate_reason(&command.reason)?;
         validate_client_mutation_id(command.client_mutation_id.as_deref())?;
         let (username, username_normalized) = validate_username_field(&command.username)?;
         let (email, email_normalized) = validate_email_field(&command.email)?;
-        let profile = domain_profile_patch(&command.profile)?;
+        let profile = normalize_profile_patch(command.profile)?;
 
         let (password, invitation) = match (command.password, command.send_invitation) {
             (Some(password), false) => {
@@ -541,9 +534,9 @@ impl UserManagementService {
 
     async fn update_user_inner(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UpdateUserCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         // Clearing is harmless; requiring anything of one's own next sign-in
         // belongs in the account center.
         if command
@@ -568,7 +561,7 @@ impl UserManagementService {
             .map(validate_email_field)
             .transpose()?
             .map(|(value, normalized)| UserIdentifierValue { value, normalized });
-        let profile = domain_profile_patch(&command.profile)?;
+        let profile = normalize_profile_patch(command.profile)?;
 
         let outcome = self
             .repository
@@ -589,10 +582,10 @@ impl UserManagementService {
 
     async fn state_user_inner(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UserStateCommand,
         enabled: bool,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         validate_reason(&command.reason)?;
         validate_client_mutation_id(command.client_mutation_id.as_deref())?;
 
@@ -613,9 +606,9 @@ impl UserManagementService {
 
     async fn unlock_user_inner(
         &self,
-        authority: &UserManagementAuthority,
+        authority: &ManagementAuthority,
         command: UserStateCommand,
-    ) -> Result<UserManagementRecord, AppError> {
+    ) -> Result<User, AppError> {
         validate_reason(&command.reason)?;
         validate_client_mutation_id(command.client_mutation_id.as_deref())?;
 
@@ -631,23 +624,19 @@ impl UserManagementService {
         map_mutation_outcome(outcome)
     }
 
-    fn emit_mutation(&self, name: &'static str, result: &Result<UserManagementRecord, AppError>) {
+    fn emit_mutation(&self, name: &'static str, result: &Result<User, AppError>) {
         self.emit_mutation_ref(name, result.as_ref());
     }
 
-    fn emit_mutation_ref(
-        &self,
-        name: &'static str,
-        result: Result<&UserManagementRecord, &AppError>,
-    ) {
+    fn emit_mutation_ref(&self, name: &'static str, result: Result<&User, &AppError>) {
         let mut event = BusinessEvent::business(name);
         match result {
-            Ok(record) => {
+            Ok(user) => {
                 event = event.outcome("success").attribute(
                     "user_oid",
                     EventValue::Pseudonymized {
                         purpose: "user_oid",
-                        value: Uuid::from(record.oid()).to_string(),
+                        value: Uuid::from(user.oid).to_string(),
                     },
                 );
             }

@@ -5,12 +5,12 @@
 //! passes the immutable request authority to the repository, which re-checks
 //! live authority inside the mutation transaction.
 
-use identity_domain::audit::AuditAction;
 use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, Utc};
 use identity_domain::{
+    audit::AuditAction,
     client::model::ClientOid,
     key::PublicJwk,
     openid_connect::{
@@ -43,21 +43,21 @@ use super::{
     },
 };
 use crate::{
+    authorization::ManagementAuthority,
     data_protection::DataProtector,
     error::{
         AppError,
         codes::{authorization, client},
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
-    openid_connect::provider::{
-        ClientMetadataOptions, OpenIdProviderCapabilities, OpenIdProviderService,
-    },
-    openid_connect::remote::{
-        DEFAULT_REMOTE_DOCUMENT_MAX_BYTES, RemoteDocumentFetcher,
-        UnconfiguredRemoteDocumentFetcher, validate_https_public_url,
+    openid_connect::{
+        provider::{ClientMetadataOptions, OpenIdProviderCapabilities, OpenIdProviderService},
+        remote::{
+            DEFAULT_REMOTE_DOCUMENT_MAX_BYTES, RemoteDocumentFetcher,
+            UnconfiguredRemoteDocumentFetcher, validate_https_public_url,
+        },
     },
     pagination::{cursor_kind, paginate},
-    rbac::RbacManagementAuthority,
     setting::runtime::RefreshableSetting,
 };
 
@@ -210,7 +210,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.create")]
     pub async fn create_client(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: CreateClientCommand,
     ) -> Result<ClientRecord, AppError> {
         let result = async {
@@ -243,7 +243,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.update")]
     pub async fn update_client(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: UpdateClientCommand,
     ) -> Result<ClientRecord, AppError> {
         let cors_may_have_changed = command.settings.is_some() || command.advanced.is_some();
@@ -328,7 +328,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.enable")]
     pub async fn enable_client(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ClientStateCommand,
     ) -> Result<ClientRecord, AppError> {
         self.set_client_enabled(authority, command, true).await
@@ -337,7 +337,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.disable")]
     pub async fn disable_client(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ClientStateCommand,
     ) -> Result<ClientRecord, AppError> {
         self.set_client_enabled(authority, command, false).await
@@ -345,7 +345,7 @@ impl ClientManagementService {
 
     async fn set_client_enabled(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ClientStateCommand,
         enabled: bool,
     ) -> Result<ClientRecord, AppError> {
@@ -374,7 +374,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.delete")]
     pub async fn delete_client(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: ClientStateCommand,
     ) -> Result<ClientOid, AppError> {
         let result = async {
@@ -397,7 +397,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.secret.create")]
     pub async fn create_client_secret(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: CreateClientSecretCommand,
     ) -> Result<ClientSecretResult, AppError> {
         let action = if command.replaces.is_some() {
@@ -432,7 +432,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.public_key.create")]
     pub async fn add_client_public_key(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: AddClientPublicKeyCommand,
     ) -> Result<ClientCredentialResult, AppError> {
         let result = async {
@@ -477,7 +477,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.jwks_uri.create")]
     pub async fn add_client_jwks_uri(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: AddClientJwksUriCommand,
     ) -> Result<ClientCredentialResult, AppError> {
         let result = async {
@@ -524,7 +524,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.credential.revoke")]
     pub async fn revoke_client_credential(
         &self,
-        authority: &RbacManagementAuthority,
+        authority: &ManagementAuthority,
         command: RevokeClientCredentialCommand,
     ) -> Result<ClientCredentialRevokeResult, AppError> {
         let result = async {
@@ -576,7 +576,7 @@ fn new_secret(lifetime_days: u32) -> NewClientSecret {
 }
 
 fn state_transaction(
-    authority: &RbacManagementAuthority,
+    authority: &ManagementAuthority,
     command: ClientStateCommand,
 ) -> Result<ClientStateTransaction, AppError> {
     validate_reason(&command.reason)?;

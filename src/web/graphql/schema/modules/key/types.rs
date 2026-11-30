@@ -1,30 +1,18 @@
-use async_graphql::{
-    Context, Enum, ID, InputObject, Object, Result as GraphqlResult, SimpleObject,
-};
+use async_graphql::{Enum, ID, InputObject, Object, SimpleObject};
 use chrono::{DateTime, Utc};
 use identity_application::{
     authorization::ManagementTarget,
     key::management::{ManagedKeyFilter, ManagedKeyStatus, ManagedKeyUse, ManagedKeyView},
 };
-use identity_domain::global_id::GlobalId;
-use identity_domain::{authorization::ManagementScope, key::KeyOid};
+pub(crate) use identity_domain::global_id::kind::Key as KeyGlobalId;
+use identity_domain::{authorization::ManagementScope, global_id::GlobalId};
 
 use crate::graphql::schema::{
-    access::access, management_guard::ManagementGuard, modules::resource::support::decode_oid,
+    access::access, global_id::key_global_id, management_guard::ManagementGuard,
 };
 
-pub(crate) use identity_domain::global_id::kind::Key as KeyGlobalId;
-
-fn key_global_id(oid: KeyOid) -> ID {
-    ID(GlobalId::<KeyGlobalId>::new(oid.0).encode())
-}
-
-pub(crate) fn decode_key_oid(ctx: &Context<'_>, id: &ID) -> GraphqlResult<KeyOid> {
-    decode_oid::<KeyGlobalId>(ctx, id).map(KeyOid)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
-#[graphql(name = "KeyUse")]
+#[graphql(name = "KeyUse", remote = "ManagedKeyUse")]
 pub(crate) enum KeyUseValue {
     /// Signs tokens; its public part is published in the JWKS.
     Signing,
@@ -32,26 +20,8 @@ pub(crate) enum KeyUseValue {
     Encryption,
 }
 
-impl From<ManagedKeyUse> for KeyUseValue {
-    fn from(value: ManagedKeyUse) -> Self {
-        match value {
-            ManagedKeyUse::Signing => Self::Signing,
-            ManagedKeyUse::Encryption => Self::Encryption,
-        }
-    }
-}
-
-impl From<KeyUseValue> for ManagedKeyUse {
-    fn from(value: KeyUseValue) -> Self {
-        match value {
-            KeyUseValue::Signing => Self::Signing,
-            KeyUseValue::Encryption => Self::Encryption,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
-#[graphql(name = "KeyStatus")]
+#[graphql(name = "KeyStatus", remote = "ManagedKeyStatus")]
 pub(crate) enum KeyStatusValue {
     /// Used for new signatures or new encryption.
     Active,
@@ -59,28 +29,6 @@ pub(crate) enum KeyStatusValue {
     Retired,
     Expired,
     Revoked,
-}
-
-impl From<ManagedKeyStatus> for KeyStatusValue {
-    fn from(value: ManagedKeyStatus) -> Self {
-        match value {
-            ManagedKeyStatus::Active => Self::Active,
-            ManagedKeyStatus::Retired => Self::Retired,
-            ManagedKeyStatus::Expired => Self::Expired,
-            ManagedKeyStatus::Revoked => Self::Revoked,
-        }
-    }
-}
-
-impl From<KeyStatusValue> for ManagedKeyStatus {
-    fn from(value: KeyStatusValue) -> Self {
-        match value {
-            KeyStatusValue::Active => Self::Active,
-            KeyStatusValue::Retired => Self::Retired,
-            KeyStatusValue::Expired => Self::Expired,
-            KeyStatusValue::Revoked => Self::Revoked,
-        }
-    }
 }
 
 #[derive(Clone, Default, InputObject)]

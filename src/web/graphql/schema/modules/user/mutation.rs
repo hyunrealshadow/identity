@@ -1,9 +1,11 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Guard, MaybeUndefined, Object, Result};
 use identity_application::{
     authorization::ManagementTarget,
     error::codes::{common, graphql},
-    user::management::{CreateUserCommand, UpdateUserCommand, UserPassword},
+    user::management::{
+        CreateUserCommand, RevokeUserSessionsCommand, SendUserInvitationCommand, UpdateUserCommand,
+        UserPassword, UserPasswordResetResult, UserStateCommand,
+    },
 };
 use identity_domain::{
     authorization::ManagementScope,
@@ -11,20 +13,19 @@ use identity_domain::{
     user::{RequiredAction, UserOid},
 };
 
-use crate::graphql::schema::modules::session::SessionGlobalId;
-
-use super::{
-    integration,
-    query::decode_user_oid,
-    types::{
-        CreateUserInput, CreateUserPayload, DeleteUserPayload, ResetUserPasswordPayload,
-        RevokeUserSessionsInput, SendUserInvitationInput, SendUserInvitationPayload,
-        UnlockUserInput, UpdateUserInput, UpdateUserPayload, UserProfilePatchInput, UserStateInput,
-        UserStatePayload, normalize_reason, optional_identifier,
-    },
+use super::types::{
+    CreateUserInput, CreateUserPayload, DeleteUserPayload, ResetUserPasswordPayload,
+    RevokeUserSessionsInput, SendUserInvitationInput, SendUserInvitationPayload, UnlockUserInput,
+    UpdateUserInput, UpdateUserPayload, UserStateInput, UserStatePayload, normalize_reason,
+    optional_identifier, profile_patch,
 };
 use crate::graphql::schema::{
-    authorization::request_context, error::app_error, management_guard::ManagementGuard,
+    access::access,
+    authorization::{request_authority, request_context},
+    error::app_error,
+    global_id::decode_user_oid,
+    management_guard::ManagementGuard,
+    modules::session::SessionGlobalId,
 };
 
 #[derive(Default)]
@@ -51,24 +52,25 @@ impl UserManagementMutation {
             client_mutation_id,
         } = input;
         let reason = reason_or_error(ctx, &reason)?;
-        let profile = profile
-            .map(UserProfilePatchInput::into_patch)
-            .unwrap_or_default();
+        let profile = profile_patch(ctx, profile)?;
         let request = request_context(ctx)?;
-        let user = integration::create_user(
-            request,
-            CreateUserCommand {
-                username,
-                email,
-                password: password.map(UserPassword::new),
-                send_invitation,
-                profile,
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let user = request
+            .services()
+            .user_management()
+            .create_user(
+                &request_authority(ctx).await?,
+                CreateUserCommand {
+                    username,
+                    email,
+                    password: password.map(UserPassword::new),
+                    send_invitation,
+                    profile,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(CreateUserPayload::new(user, client_mutation_id))
     }
 
@@ -96,10 +98,19 @@ impl UserManagementMutation {
         )
         .check(ctx)
         .await?;
-        let (user, invitation) =
-            integration::send_user_invitation(request, user, reason, client_mutation_id.clone())
-                .await
-                .map_err(|error| app_error(ctx, error))?;
+        let (user, invitation) = request
+            .services()
+            .user_management()
+            .send_user_invitation(
+                &request_authority(ctx).await?,
+                SendUserInvitationCommand {
+                    user_oid: user,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(SendUserInvitationPayload::new(
             user,
             invitation,
@@ -133,9 +144,7 @@ impl UserManagementMutation {
         let reason = reason.trim().to_owned();
         let username = identifier(username, ctx)?;
         let email = identifier(email, ctx)?;
-        let profile = profile
-            .map(UserProfilePatchInput::into_patch)
-            .unwrap_or_default();
+        let profile = profile_patch(ctx, profile)?;
 
         let request = request_context(ctx)?;
         ManagementGuard::new(
@@ -144,22 +153,25 @@ impl UserManagementMutation {
         )
         .check(ctx)
         .await?;
-        let user = integration::update_user(
-            request,
-            UpdateUserCommand {
-                user_oid: user,
-                username,
-                email,
-                email_verified,
-                required_actions,
-                profile,
-                expected_version,
-                reason,
-                client_mutation_id: client_mutation_id.clone(),
-            },
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let user = request
+            .services()
+            .user_management()
+            .update_user(
+                &request_authority(ctx).await?,
+                UpdateUserCommand {
+                    user_oid: user,
+                    username,
+                    email,
+                    email_verified,
+                    required_actions,
+                    profile,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(UpdateUserPayload::new(user, client_mutation_id))
     }
 
@@ -186,15 +198,20 @@ impl UserManagementMutation {
         )
         .check(ctx)
         .await?;
-        let user = integration::enable_user(
-            request,
-            user,
-            expected_version,
-            reason,
-            client_mutation_id.clone(),
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let user = request
+            .services()
+            .user_management()
+            .enable_user(
+                &request_authority(ctx).await?,
+                UserStateCommand {
+                    user_oid: user,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(UserStatePayload::new(user, client_mutation_id))
     }
 
@@ -221,15 +238,20 @@ impl UserManagementMutation {
         )
         .check(ctx)
         .await?;
-        let user = integration::disable_user(
-            request,
-            user,
-            expected_version,
-            reason,
-            client_mutation_id.clone(),
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let user = request
+            .services()
+            .user_management()
+            .disable_user(
+                &request_authority(ctx).await?,
+                UserStateCommand {
+                    user_oid: user,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(UserStatePayload::new(user, client_mutation_id))
     }
 
@@ -256,15 +278,20 @@ impl UserManagementMutation {
         )
         .check(ctx)
         .await?;
-        let user = integration::unlock_user(
-            request,
-            user,
-            expected_version,
-            reason,
-            client_mutation_id.clone(),
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let user = request
+            .services()
+            .user_management()
+            .unlock_user(
+                &request_authority(ctx).await?,
+                UserStateCommand {
+                    user_oid: user,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(UserStatePayload::new(user, client_mutation_id))
     }
 
@@ -293,15 +320,23 @@ impl UserManagementMutation {
         )
         .check(ctx)
         .await?;
-        let (user, temporary_password) = integration::reset_user_password(
-            request,
+        let UserPasswordResetResult {
             user,
-            expected_version,
-            reason,
-            client_mutation_id.clone(),
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+            temporary_password,
+        } = request
+            .services()
+            .user_management()
+            .reset_user_password(
+                &request_authority(ctx).await?,
+                UserStateCommand {
+                    user_oid: user,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(ResetUserPasswordPayload::new(
             user,
             temporary_password,
@@ -334,15 +369,20 @@ impl UserManagementMutation {
         )
         .check(ctx)
         .await?;
-        let user = integration::reset_user_mfa(
-            request,
-            user,
-            expected_version,
-            reason,
-            client_mutation_id.clone(),
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let user = request
+            .services()
+            .user_management()
+            .reset_user_mfa(
+                &request_authority(ctx).await?,
+                UserStateCommand {
+                    user_oid: user,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(UserStatePayload::new(user, client_mutation_id))
     }
 
@@ -381,15 +421,20 @@ impl UserManagementMutation {
         )
         .check(ctx)
         .await?;
-        let user = integration::revoke_user_sessions(
-            request,
-            user,
-            sessions,
-            reason,
-            client_mutation_id.clone(),
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let user = request
+            .services()
+            .user_management()
+            .revoke_user_sessions(
+                &request_authority(ctx).await?,
+                RevokeUserSessionsCommand {
+                    user_oid: user,
+                    sessions,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(UserStatePayload::new(user, client_mutation_id))
     }
 
@@ -418,15 +463,20 @@ impl UserManagementMutation {
         )
         .check(ctx)
         .await?;
-        let user = integration::delete_user(
-            request,
-            user,
-            expected_version,
-            reason,
-            client_mutation_id.clone(),
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let user = request
+            .services()
+            .user_management()
+            .delete_user(
+                &request_authority(ctx).await?,
+                UserStateCommand {
+                    user_oid: user,
+                    expected_version,
+                    reason,
+                    client_mutation_id: client_mutation_id.clone(),
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         Ok(DeleteUserPayload::new(&user, client_mutation_id))
     }
 }

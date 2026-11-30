@@ -9,11 +9,13 @@ mod instance_management;
 #[path = "repository_security/onboarding.rs"]
 mod onboarding;
 use chrono::{Duration as ChronoDuration, Utc};
-use identity_application::user::repository::{PasswordReplacement, PasswordReplacementKind};
-use identity_application::user::{
-    CredentialData, CredentialType,
-    model::{Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password},
-    repository::UserCredentialRepository,
+use identity_application::{
+    authorization::ManagementAuthority,
+    user::{
+        CredentialData, CredentialType,
+        model::{Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password},
+        repository::{PasswordReplacement, PasswordReplacementKind, UserCredentialRepository},
+    },
 };
 use identity_domain::{
     audit::AuditAction,
@@ -1454,17 +1456,13 @@ async fn required_password_change_keeps_active_interaction() {
     }
 }
 
-async fn user_mgmt_authority(
-    db: &DatabaseConnection,
-    request_id: &str,
-) -> identity_application::user::management::UserManagementAuthority {
-    use identity_application::user::management::UserManagementAuthority;
+async fn user_mgmt_authority(db: &DatabaseConnection, request_id: &str) -> ManagementAuthority {
     use identity_domain::authorization::ManagementScope;
 
     let admin = client_management::administrator(db, &[ManagementScope::UsersWrite]).await;
     let mut actor = admin.actor;
     actor.request_id = RequestId::new(request_id).unwrap();
-    UserManagementAuthority::new(
+    ManagementAuthority::new(
         actor,
         admin.token_scopes,
         admin.snapshot,
@@ -1701,7 +1699,7 @@ async fn user_management_credential_and_delete_transactions() {
         let authority = user_mgmt_authority(&db, "user-mgmt-creds").await;
 
         // Passwordless user refuses MFA clear.
-        let pwl_version = users.find_user(passwordless.into()).await.unwrap().unwrap().user.version;
+        let pwl_version = users.find_user(passwordless.into()).await.unwrap().unwrap().version;
         let outcome = users
             .reset_user_mfa(UserStateTransaction {
                 user_oid: passwordless.into(),
@@ -1713,7 +1711,7 @@ async fn user_management_credential_and_delete_transactions() {
         assert!(matches!(outcome, UserManagementMutationOutcome::NoPassword));
 
         // Reset MFA removes otp/recovery/passkey, keeps password, revokes sessions/tokens.
-        let target_version = users.find_user(target.into()).await.unwrap().unwrap().user.version;
+        let target_version = users.find_user(target.into()).await.unwrap().unwrap().version;
         let outcome = users
             .reset_user_mfa(UserStateTransaction {
                 user_oid: target.into(),
@@ -1725,7 +1723,7 @@ async fn user_management_credential_and_delete_transactions() {
         let UserManagementMutationOutcome::Success(record) = outcome else {
             panic!("expected reset_user_mfa success");
         };
-        assert_ne!(record.user.version, target_version);
+        assert_ne!(record.version, target_version);
         assert_eq!(
             scalar(&db, &format!("SELECT count(*)::bigint n FROM user_credential uc JOIN \"user\" u ON u.id=uc.user_id WHERE u.oid='{target}' AND uc.type IN ('otp','recovery_code','passkey')")).await,
             0
@@ -1787,7 +1785,7 @@ async fn user_management_credential_and_delete_transactions() {
         assert_eq!(semantic_count_for_target(&db, target, Some(AuditAction::UserSessionRevoke)).await, 2);
 
         // Delete requires disabled user; audit failure rolls back deletion.
-        let version = users.find_user(target.into()).await.unwrap().unwrap().user.version;
+        let version = users.find_user(target.into()).await.unwrap().unwrap().version;
         let outcome = users
             .delete_user(UserStateTransaction {
                 user_oid: target.into(),
@@ -1825,7 +1823,7 @@ async fn user_management_credential_and_delete_transactions() {
         let failed = users
             .delete_user(UserStateTransaction {
                 user_oid: target.into(),
-                expected_version: disabled.user.version,
+                expected_version: disabled.version,
                 authority: failing_authority,
             })
             .await
@@ -1837,7 +1835,7 @@ async fn user_management_credential_and_delete_transactions() {
         let outcome = users
             .delete_user(UserStateTransaction {
                 user_oid: target.into(),
-                expected_version: disabled.user.version,
+                expected_version: disabled.version,
                 authority: authority.clone(),
             })
             .await
@@ -1859,7 +1857,7 @@ async fn user_management_credential_and_delete_transactions() {
             .unwrap()
             .try_get("", "oid")
             .unwrap();
-        let owner_version = users.find_user(owner_oid.into()).await.unwrap().unwrap().user.version;
+        let owner_version = users.find_user(owner_oid.into()).await.unwrap().unwrap().version;
         let protected = users
             .set_user_enabled(
                 UserStateTransaction {

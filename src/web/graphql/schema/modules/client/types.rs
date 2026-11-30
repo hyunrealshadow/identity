@@ -1,4 +1,3 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{
     Context, Enum, ID, InputObject, Object, Result as GraphqlResult, SimpleObject,
 };
@@ -10,80 +9,44 @@ use identity_application::{
         ClientOrder as ApplicationOrder, ClientPlatform, ClientProtocolSettings, ClientRecord,
     },
 };
-use identity_domain::global_id::GlobalId;
+pub(crate) use identity_domain::global_id::kind::Client as ClientGlobalId;
 use identity_domain::{
     authorization::ManagementScope,
     client::model::ClientOid,
     openid_connect::{
         GrantType, OAuthProtocolVersion, OpenIdConnectClientPlatformType,
-        OpenIdConnectCredentialOid, OpenIdConnectCredentialType, SubjectType,
-        TokenEndpointAuthMethod,
+        OpenIdConnectCredentialType, SubjectType, TokenEndpointAuthMethod,
     },
 };
 use uuid::Uuid;
 
-use super::{
-    super::{
-        localized::{LocalizedTextInput, LocalizedTextNode},
-        resource::support::decode_oid,
-        scope::{
-            client::{ClientScopeConnection, load_client_scopes},
-            types::ScopeOrder,
-        },
+use super::super::{
+    localized::{LocalizedTextInput, LocalizedTextNode},
+    scope::{
+        client::{ClientScopeConnection, load_client_scopes},
+        types::ScopeOrder,
     },
-    integration,
 };
 use crate::graphql::schema::{
-    authorization::request_context, connection::page_args, error::app_error,
+    access::access,
+    authorization::request_context,
+    connection::page_args,
+    error::app_error,
+    global_id::{client_global_id, credential_global_id},
     management_guard::ManagementGuard,
 };
 
-pub(crate) use identity_domain::global_id::kind::Client as ClientGlobalId;
-
-pub(crate) fn client_global_id(oid: ClientOid) -> ID {
-    ID(GlobalId::<ClientGlobalId>::new(oid).encode())
-}
-
-pub(crate) fn decode_client_oid(ctx: &Context<'_>, id: &ID) -> GraphqlResult<ClientOid> {
-    decode_oid::<ClientGlobalId>(ctx, id)
-}
-
-pub(crate) use identity_domain::global_id::kind::ClientCredential as ClientCredentialGlobalId;
-
-pub(crate) fn decode_credential_oid(
-    ctx: &Context<'_>,
-    id: &ID,
-) -> GraphqlResult<OpenIdConnectCredentialOid> {
-    decode_oid::<ClientCredentialGlobalId>(ctx, id)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "OpenIdConnectClientPlatformType")]
 pub(crate) enum ClientPlatformType {
     Web,
     Native,
 }
 
-impl From<OpenIdConnectClientPlatformType> for ClientPlatformType {
-    fn from(value: OpenIdConnectClientPlatformType) -> Self {
-        match value {
-            OpenIdConnectClientPlatformType::Web => Self::Web,
-            OpenIdConnectClientPlatformType::Native => Self::Native,
-        }
-    }
-}
-
-impl From<ClientPlatformType> for OpenIdConnectClientPlatformType {
-    fn from(value: ClientPlatformType) -> Self {
-        match value {
-            ClientPlatformType::Web => Self::Web,
-            ClientPlatformType::Native => Self::Native,
-        }
-    }
-}
-
 /// OAuth grant type. `IMPLICIT` is shown for existing registrations only and
 /// cannot be newly selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "GrantType")]
 pub(crate) enum ClientGrantType {
     AuthorizationCode,
     RefreshToken,
@@ -92,33 +55,10 @@ pub(crate) enum ClientGrantType {
     Implicit,
 }
 
-impl From<GrantType> for ClientGrantType {
-    fn from(value: GrantType) -> Self {
-        match value {
-            GrantType::AuthorizationCode => Self::AuthorizationCode,
-            GrantType::RefreshToken => Self::RefreshToken,
-            GrantType::ClientCredentials => Self::ClientCredentials,
-            GrantType::DeviceCode => Self::DeviceCode,
-            GrantType::Implicit => Self::Implicit,
-        }
-    }
-}
-
-impl From<ClientGrantType> for GrantType {
-    fn from(value: ClientGrantType) -> Self {
-        match value {
-            ClientGrantType::AuthorizationCode => Self::AuthorizationCode,
-            ClientGrantType::RefreshToken => Self::RefreshToken,
-            ClientGrantType::ClientCredentials => Self::ClientCredentials,
-            ClientGrantType::DeviceCode => Self::DeviceCode,
-            ClientGrantType::Implicit => Self::Implicit,
-        }
-    }
-}
-
 /// Token endpoint client authentication. Derived from the client's active
 /// credentials and its public flow switch; it is never set directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "TokenEndpointAuthMethod")]
 pub(crate) enum ClientAuthMethod {
     ClientSecretBasic,
     ClientSecretPost,
@@ -127,21 +67,10 @@ pub(crate) enum ClientAuthMethod {
     None,
 }
 
-impl From<TokenEndpointAuthMethod> for ClientAuthMethod {
-    fn from(value: TokenEndpointAuthMethod) -> Self {
-        match value {
-            TokenEndpointAuthMethod::ClientSecretBasic => Self::ClientSecretBasic,
-            TokenEndpointAuthMethod::ClientSecretPost => Self::ClientSecretPost,
-            TokenEndpointAuthMethod::ClientSecretJwt => Self::ClientSecretJwt,
-            TokenEndpointAuthMethod::PrivateKeyJwt => Self::PrivateKeyJwt,
-            TokenEndpointAuthMethod::None => Self::None,
-        }
-    }
-}
-
 /// OAuth rules for this client's authorization-code exchanges. Omitting the
 /// input inherits the live global `openid_connect.oauth_version` setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "OAuthProtocolVersion")]
 pub(crate) enum ClientOAuthVersion {
     #[graphql(name = "OAUTH_2_0")]
     V2_0,
@@ -149,50 +78,15 @@ pub(crate) enum ClientOAuthVersion {
     V2_1,
 }
 
-impl From<OAuthProtocolVersion> for ClientOAuthVersion {
-    fn from(value: OAuthProtocolVersion) -> Self {
-        match value {
-            OAuthProtocolVersion::V2_0 => Self::V2_0,
-            OAuthProtocolVersion::V2_1 => Self::V2_1,
-        }
-    }
-}
-
-impl From<ClientOAuthVersion> for OAuthProtocolVersion {
-    fn from(value: ClientOAuthVersion) -> Self {
-        match value {
-            ClientOAuthVersion::V2_0 => Self::V2_0,
-            ClientOAuthVersion::V2_1 => Self::V2_1,
-        }
-    }
-}
-
 /// How the `sub` claim is formed for this client's users.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "SubjectType")]
 pub(crate) enum ClientSubjectType {
     /// The same identifier for every client.
     Public,
     /// An identifier unique to the client's sector, so separate parties cannot
     /// correlate one user.
     Pairwise,
-}
-
-impl From<SubjectType> for ClientSubjectType {
-    fn from(value: SubjectType) -> Self {
-        match value {
-            SubjectType::Public => Self::Public,
-            SubjectType::Pairwise => Self::Pairwise,
-        }
-    }
-}
-
-impl From<ClientSubjectType> for SubjectType {
-    fn from(value: ClientSubjectType) -> Self {
-        match value {
-            ClientSubjectType::Public => Self::Public,
-            ClientSubjectType::Pairwise => Self::Pairwise,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
@@ -213,6 +107,7 @@ impl From<&OpenIdConnectCredentialType> for ClientCredentialKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "ApplicationOrder")]
 pub(crate) enum ClientOrder {
     #[graphql(name = "CREATED_AT_ASC")]
     CreatedAtAsc,
@@ -222,17 +117,6 @@ pub(crate) enum ClientOrder {
     NameAsc,
     #[graphql(name = "NAME_DESC")]
     NameDesc,
-}
-
-impl From<ClientOrder> for ApplicationOrder {
-    fn from(order: ClientOrder) -> Self {
-        match order {
-            ClientOrder::CreatedAtAsc => Self::CreatedAtAsc,
-            ClientOrder::CreatedAtDesc => Self::CreatedAtDesc,
-            ClientOrder::NameAsc => Self::NameAsc,
-            ClientOrder::NameDesc => Self::NameDesc,
-        }
-    }
 }
 
 #[derive(Clone, Default, InputObject)]
@@ -273,7 +157,7 @@ pub(crate) struct ClientCredentialNode {
 impl ClientCredentialNode {
     pub(crate) fn new(record: ClientCredentialRecord) -> Self {
         Self {
-            id: ID(GlobalId::<ClientCredentialGlobalId>::new(record.oid).encode()),
+            id: credential_global_id(record.oid),
             record,
         }
     }
@@ -465,7 +349,10 @@ impl ClientNode {
     )]
     /// Credentials not revoked, expired ones included, newest first.
     async fn credentials(&self, ctx: &Context<'_>) -> GraphqlResult<Vec<ClientCredentialNode>> {
-        let records = integration::list_credentials(request_context(ctx)?, self.record.oid)
+        let records = request_context(ctx)?
+            .services()
+            .client_management()
+            .list_client_credentials(self.record.oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(records.into_iter().map(ClientCredentialNode::new).collect())
@@ -480,7 +367,7 @@ impl ClientNode {
         directive = access::apply(ManagementGuard::policy(ManagementScope::ClientCredentialsRead))
     )]
     async fn key_coverage(&self, ctx: &Context<'_>) -> GraphqlResult<ClientKeyCoverageNode> {
-        let services = request_context(ctx)?.state.services();
+        let services = request_context(ctx)?.services();
         let options = services.oidc().client_metadata_options();
         let union = |lists: [&Vec<String>; 2]| {
             let mut values = Vec::<String>::new();

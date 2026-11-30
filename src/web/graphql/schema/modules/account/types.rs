@@ -1,12 +1,16 @@
 use std::result::Result as StdResult;
 
-use crate::graphql::schema::access::access;
 use async_graphql::{
     Context, Enum, ID, InputObject, MaybeUndefined, Object, Result as GraphqlResult,
 };
 use chrono::{DateTime, Utc};
-use identity_domain::global_id::GlobalId;
-use identity_domain::user::{RequiredAction, User, UserTheme, repository::UserProfilePatch};
+use identity_application::{authorization::ManagementTarget, user::CredentialType};
+use identity_domain::{
+    authorization::ManagementScope,
+    user::{
+        ParseUserThemeError, RequiredAction, User, UserOid, UserTheme, repository::UserProfilePatch,
+    },
+};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
@@ -27,13 +31,12 @@ use super::super::{
     user::access::ensure_user_management_read,
 };
 use crate::graphql::schema::{
+    access::access,
     authorization::request_context,
     connection::{self, PagedConnection, TotalConnection},
+    global_id::{decode_resource_oid, user_global_id},
     management_guard::ManagementGuard,
 };
-use identity_application::authorization::ManagementTarget;
-use identity_application::user::CredentialType;
-use identity_domain::{authorization::ManagementScope, user::UserOid};
 
 /// Something the user must do at their next sign-in before it completes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
@@ -55,13 +58,9 @@ pub(crate) struct UserNode {
     management_read: OnceCell<()>,
 }
 
-pub(crate) fn user_global_id(user: &User) -> ID {
-    ID(GlobalId::<UserGlobalId>::new(Uuid::from(user.oid)).encode())
-}
-
 impl From<User> for UserNode {
     fn from(user: User) -> Self {
-        let id = user_global_id(&user);
+        let id = user_global_id(user.oid);
         Self {
             id,
             user,
@@ -74,7 +73,7 @@ impl UserNode {
     /// Management reads expose the core user UUID version. Fields still require
     /// `management.user.read` when selected.
     pub(crate) fn managed(user: User) -> Self {
-        let id = user_global_id(&user);
+        let id = user_global_id(user.oid);
         Self {
             id,
             user,
@@ -188,7 +187,7 @@ impl UserNode {
         before: Option<String>,
     ) -> GraphqlResult<EffectivePermissionConnection> {
         let page = connection::page_args(ctx, first, after, last, before)?;
-        let resource = role_query::decode_resource_oid(ctx, &resource_id)?;
+        let resource = decode_resource_oid(ctx, &resource_id)?;
         role_query::load_effective_permission_connection(
             ctx,
             request_context(ctx)?,
@@ -364,7 +363,6 @@ impl UserNode {
         self.ensure_management_metadata(ctx).await?;
         let request = request_context(ctx)?;
         let types = request
-            .state
             .services()
             .login()
             .credential_types(self.user.oid)
@@ -385,7 +383,6 @@ impl UserNode {
         self.ensure_management_metadata(ctx).await?;
         let request = request_context(ctx)?;
         let status = request
-            .state
             .services()
             .user_management()
             .invitation_status(self.user.oid)
@@ -513,8 +510,9 @@ pub(crate) struct UserAuthenticationMethods {
     pub passkey: bool,
 }
 
-#[derive(Clone, InputObject)]
-pub(super) struct UpdateProfileInput {
+// A sparse profile change: omitted keeps, null clears, a value sets.
+#[derive(Clone, Default, InputObject)]
+pub(crate) struct UserProfilePatchInput {
     #[graphql(validator(chars_max_length = 255))]
     pub given_name: MaybeUndefined<String>,
     #[graphql(validator(chars_max_length = 255))]
@@ -551,17 +549,14 @@ pub(super) struct UpdateProfileInput {
     pub address_postal_code: MaybeUndefined<String>,
     #[graphql(validator(chars_max_length = 255))]
     pub address_country: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub client_mutation_id: Option<String>,
 }
 
-impl UpdateProfileInput {
-    /// Theme is the only semantic value rule in this patch. It is validated in
-    /// the resolver so the failure is localized; the returned error type keeps
-    /// the raw English out of the input adapter.
-    pub(super) fn into_patch(self) -> StdResult<UserProfilePatch, ()> {
+impl UserProfilePatchInput {
+    /// Theme is the only semantic value rule in this patch; the resolver maps
+    /// the failure to its own localized error.
+    pub(crate) fn into_patch(self) -> StdResult<UserProfilePatch, ParseUserThemeError> {
         let theme = patch_value(self.theme)
-            .map(|value| value.map(|theme| theme.parse()).transpose().map_err(|_| ()))
+            .map(|value| value.map(|theme| theme.parse()).transpose())
             .transpose()?;
         Ok(UserProfilePatch {
             given_name: patch_value(self.given_name),
@@ -585,6 +580,14 @@ impl UpdateProfileInput {
             address_country: patch_value(self.address_country),
         })
     }
+}
+
+#[derive(Clone, InputObject)]
+pub(super) struct UpdateProfileInput {
+    #[graphql(flatten)]
+    pub profile: UserProfilePatchInput,
+    #[graphql(validator(chars_max_length = 255))]
+    pub client_mutation_id: Option<String>,
 }
 
 #[derive(Clone, InputObject)]

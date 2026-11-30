@@ -1,16 +1,14 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, ID, Object, Result, SimpleObject};
-use identity_application::authorization::ManagementTarget;
+use identity_application::{authorization::ManagementTarget, client::ClientPageRequest};
 use identity_domain::{authorization::ManagementScope, pagination::cursor_kind};
 
-use super::{
-    integration,
-    types::{ClientFilter, ClientNode, ClientOrder, decode_client_oid},
-};
+use super::types::{ClientFilter, ClientNode, ClientOrder};
 use crate::graphql::schema::{
+    access::access,
     authorization::request_context,
     connection::{PageConnectionExt, TotalConnection, page_args},
     error::app_error,
+    global_id::decode_client_oid,
     management_guard::ManagementGuard,
 };
 
@@ -25,7 +23,10 @@ impl ClientQuery {
     )]
     async fn client(&self, ctx: &Context<'_>, id: ID) -> Result<Option<ClientNode>> {
         let oid = decode_client_oid(ctx, &id)?;
-        let record = integration::find_client(request_context(ctx)?, oid)
+        let record = request_context(ctx)?
+            .services()
+            .client_management()
+            .find_client(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(ClientNode::new))
@@ -50,17 +51,22 @@ impl ClientQuery {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         let filter = filter.unwrap_or_default();
-        let page = integration::list_clients(
-            request,
-            filter.clone().into(),
-            order_by.unwrap_or(ClientOrder::CreatedAtDesc).into(),
-            page,
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let page = request
+            .services()
+            .client_management()
+            .list_clients(ClientPageRequest {
+                filter: filter.clone().into(),
+                order: order_by.unwrap_or(ClientOrder::CreatedAtDesc).into(),
+                page,
+            })
+            .await
+            .map_err(|error| app_error(ctx, error))?;
         page.into_total_connection(
             ctx,
-            integration::count_clients(request, filter.into()),
+            request
+                .services()
+                .client_management()
+                .count_clients(filter.into()),
             ClientNode::new,
         )
         .await
@@ -74,7 +80,7 @@ impl ClientQuery {
         directive = access::apply(ManagementGuard::policy(ManagementScope::ClientsRead))
     )]
     async fn client_metadata_options(&self, ctx: &Context<'_>) -> Result<ClientMetadataOptions> {
-        let provider = request_context(ctx)?.state.services().oidc();
+        let provider = request_context(ctx)?.services().oidc();
         let options = provider.client_metadata_options();
         let active = provider
             .active_key_algorithms()

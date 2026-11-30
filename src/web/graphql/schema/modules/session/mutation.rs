@@ -1,8 +1,6 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, ID, Object, Result};
 use identity_application::error::codes::graphql;
-use identity_domain::global_id::GlobalId;
-use identity_domain::{auth::SessionOid, openid_connect::ApiScope};
+use identity_domain::{auth::SessionOid, global_id::GlobalId, openid_connect::ApiScope};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -11,6 +9,7 @@ use super::{
     types::{RevokeOtherSessionsPayload, RevokeSessionPayload, SessionNode},
 };
 use crate::graphql::schema::{
+    access::access,
     authorization::{ScopeGuard, UserPrincipalGuard, request_context},
     error::{app_error, internal_error},
 };
@@ -33,7 +32,6 @@ impl SessionMutation {
             .map_err(|_| app_error(ctx, graphql::error::InvalidSessionId))?
             .oid();
         let session = request
-            .state
             .services()
             .session()
             .revoke_for_user(SessionOid(oid), Uuid::from(request.user_oid()?))
@@ -58,7 +56,6 @@ impl SessionMutation {
             .session_oid
             .ok_or_else(|| app_error(ctx, graphql::error::BrowserSessionRequired))?;
         let outcome = request
-            .state
             .services()
             .session()
             .revoke_other_sessions(Uuid::from(request.user_oid()?), session_oid)

@@ -1,12 +1,11 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Enum, ID, InputObject, Object, Result as GraphqlResult};
 use chrono::{DateTime, Utc};
 use identity_application::{
     authorization::ManagementTarget,
-    rbac::{RoleFilter as RbacRoleFilter, RoleOrder as RbacRoleOrder, RoleRecord, ScopeOid},
+    rbac::{RoleFilter as RbacRoleFilter, RoleOrder as RbacRoleOrder, RoleRecord},
 };
-use identity_domain::global_id::GlobalId;
-use identity_domain::{authorization::ManagementScope, rbac::RoleOid};
+use identity_domain::authorization::ManagementScope;
+pub(crate) use identity_domain::global_id::kind::Role as RoleGlobalId;
 use uuid::Uuid;
 
 use super::super::{
@@ -15,27 +14,23 @@ use super::super::{
         types::{GroupFilter, GroupNode, GroupOrder},
     },
     localized::{self, LocalizedTextInput, LocalizedTextNode},
-    resource::support::{decode_oid, decode_oids},
     role::user_role::{RoleUserConnection, UserRoleOrder, load_role_users},
     scope::{
         connection::ScopeConnection,
         query::load_scope_connection,
-        types::{ScopeFilter, ScopeGlobalId, ScopeOrder, decode_scope_oid},
+        types::{ScopeFilter, ScopeOrder},
     },
 };
 use crate::graphql::schema::{
+    access::access,
     authorization::request_context,
     connection::{TotalConnection, page_args},
+    global_id::{decode_scope_oid, role_global_id},
     management_guard::ManagementGuard,
 };
 
-pub(crate) use identity_domain::global_id::kind::Role as RoleGlobalId;
-
-pub(crate) fn role_global_id(oid: RoleOid) -> ID {
-    ID(GlobalId::<RoleGlobalId>::new(oid.0).encode())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "RbacRoleOrder")]
 pub(crate) enum RoleOrder {
     #[graphql(name = "CREATED_AT_ASC")]
     CreatedAtAsc,
@@ -50,17 +45,6 @@ pub(crate) enum RoleOrder {
 impl RoleOrder {
     pub(crate) const fn default_order() -> Self {
         Self::CreatedAtDesc
-    }
-}
-
-impl From<RoleOrder> for RbacRoleOrder {
-    fn from(order: RoleOrder) -> Self {
-        match order {
-            RoleOrder::CreatedAtAsc => Self::CreatedAtAsc,
-            RoleOrder::CreatedAtDesc => Self::CreatedAtDesc,
-            RoleOrder::NameAsc => Self::NameAsc,
-            RoleOrder::NameDesc => Self::NameDesc,
-        }
     }
 }
 
@@ -338,12 +322,4 @@ impl RolePayload {
     async fn client_mutation_id(&self) -> Option<&str> {
         self.client_mutation_id.as_deref()
     }
-}
-
-pub(crate) fn decode_role_oid(ctx: &Context<'_>, id: &ID) -> GraphqlResult<RoleOid> {
-    decode_oid::<RoleGlobalId>(ctx, id).map(RoleOid)
-}
-
-pub(crate) fn decode_scope_ids(ctx: &Context<'_>, ids: &[ID]) -> GraphqlResult<Vec<ScopeOid>> {
-    decode_oids::<ScopeGlobalId>(ctx, ids).map(|ids| ids.into_iter().map(ScopeOid).collect())
 }

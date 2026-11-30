@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use noyalib::compat::serde_yaml::from_str;
 
-use super::{AppConfig, AppEnvironment, StaticTokenConfig, render_config_template_with};
+use super::{AppConfig, AppEnvironment, SecretSourceConfig, render_config_template_with};
 
 fn env_lookup<'a>(
     vars: &'a [(&'a str, &'a str)],
@@ -81,10 +81,10 @@ fn render_template_reads_inline_workload_token() {
         env_lookup(&[("TEST_WORKLOAD_TOKEN", TOKEN)]),
     )
     .unwrap();
-    let config = from_str::<StaticTokenConfig>(&rendered).unwrap();
+    let config = from_str::<SecretSourceConfig>(&rendered).unwrap();
 
     assert_eq!(config.token.as_deref(), Some(TOKEN));
-    assert!(config.has_exactly_one_source());
+    config.validate("token").unwrap();
     assert!(!format!("{config:?}").contains(TOKEN));
 }
 

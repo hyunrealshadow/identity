@@ -2,20 +2,31 @@ use async_graphql::{
     Context, Enum, ID, InputObject, MaybeUndefined, Object, Result as GraphqlResult,
 };
 use chrono::{DateTime, Utc};
-use identity_application::user::management::UserProfilePatch;
-use identity_domain::user::User;
+use identity_application::{
+    error::codes::user_management,
+    user::management::{UserFilter as ManagementFilter, UserOrder as ManagementOrder},
+};
+use identity_domain::{
+    authorization::ManagementScope,
+    user::{User, repository::UserProfilePatch},
+};
 use uuid::Uuid;
 
 use super::{
-    super::{account, account::UserNode},
+    super::{
+        account,
+        account::{UserNode, UserProfilePatchInput},
+    },
     access::ensure_user_management_read,
 };
-use crate::graphql::schema::{access::access, management_guard::ManagementGuard};
-use identity_domain::authorization::ManagementScope;
+use crate::graphql::schema::{
+    access::access, error::app_error, global_id::user_global_id, management_guard::ManagementGuard,
+};
 
 /// Stable user-management ordering. Explicit SDL names keep consumers and the
 /// persisted cursor contract independent from Rust identifier conventions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "ManagementOrder")]
 pub(super) enum UserOrder {
     #[graphql(name = "CREATED_AT_ASC")]
     CreatedAtAsc,
@@ -47,77 +58,32 @@ pub(super) struct UserFilter {
     pub created_before: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone, InputObject)]
-pub(super) struct UserProfilePatchInput {
-    #[graphql(validator(chars_max_length = 255))]
-    pub given_name: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub family_name: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub middle_name: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub nickname: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 2048))]
-    pub profile: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 2048))]
-    pub picture: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 2048))]
-    pub website: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub gender: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 64))]
-    pub birthdate: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub zone_info: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 35))]
-    pub locale: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 16))]
-    pub theme: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub address_formatted: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub address_street_address: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub address_locality: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub address_region: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 32))]
-    pub address_postal_code: MaybeUndefined<String>,
-    #[graphql(validator(chars_max_length = 255))]
-    pub address_country: MaybeUndefined<String>,
-}
-
-impl UserProfilePatchInput {
-    pub(super) fn into_patch(self) -> UserProfilePatch {
-        UserProfilePatch {
-            given_name: patch_value(self.given_name),
-            family_name: patch_value(self.family_name),
-            middle_name: patch_value(self.middle_name),
-            nickname: patch_value(self.nickname),
-            profile: patch_value(self.profile),
-            picture: patch_value(self.picture),
-            website: patch_value(self.website),
-            gender: patch_value(self.gender),
-            birthdate: patch_value(self.birthdate),
-            zone_info: patch_value(self.zone_info),
-            locale: patch_value(self.locale),
-            theme: patch_value(self.theme),
-            address_formatted: patch_value(self.address_formatted),
-            address_street_address: patch_value(self.address_street_address),
-            address_locality: patch_value(self.address_locality),
-            address_region: patch_value(self.address_region),
-            address_postal_code: patch_value(self.address_postal_code),
-            address_country: patch_value(self.address_country),
+impl From<UserFilter> for ManagementFilter {
+    fn from(filter: UserFilter) -> Self {
+        Self {
+            query: filter.query,
+            username: filter.username,
+            email: filter.email,
+            enabled: filter.enabled,
+            locked: filter.locked,
+            created_from: filter.created_from,
+            created_before: filter.created_before,
         }
     }
 }
 
-fn patch_value(value: MaybeUndefined<String>) -> Option<Option<String>> {
-    match value {
-        MaybeUndefined::Undefined => None,
-        MaybeUndefined::Null => Some(None),
-        MaybeUndefined::Value(value) => Some(Some(value.trim().to_owned())),
-    }
+/// Convert an optional profile patch, reporting an unknown theme on its field.
+pub(super) fn profile_patch(
+    ctx: &Context<'_>,
+    profile: Option<UserProfilePatchInput>,
+) -> GraphqlResult<UserProfilePatch> {
+    profile.unwrap_or_default().into_patch().map_err(|_| {
+        app_error(
+            ctx,
+            user_management::error::ValidationFailed::new()
+                .with_field_error("theme", user_management::error::InvalidTheme),
+        )
+    })
 }
 
 async fn payload_user<'a>(
@@ -227,7 +193,7 @@ impl CreateUserPayload {
     pub(super) fn new(user: User, client_mutation_id: Option<String>) -> Self {
         let version = user.version;
         Self {
-            user_id: account::user_global_id(&user),
+            user_id: user_global_id(user.oid),
             version,
             user: Some(UserNode::managed(user)),
             client_mutation_id,
@@ -266,7 +232,7 @@ impl UpdateUserPayload {
     pub(super) fn new(user: User, client_mutation_id: Option<String>) -> Self {
         let version = user.version;
         Self {
-            user_id: account::user_global_id(&user),
+            user_id: user_global_id(user.oid),
             version,
             user: Some(UserNode::managed(user)),
             client_mutation_id,
@@ -305,7 +271,7 @@ impl UserStatePayload {
     pub(super) fn new(user: User, client_mutation_id: Option<String>) -> Self {
         let version = user.version;
         Self {
-            user_id: account::user_global_id(&user),
+            user_id: user_global_id(user.oid),
             version,
             user: Some(UserNode::managed(user)),
             client_mutation_id,
@@ -336,31 +302,9 @@ impl UserStatePayload {
 #[cfg(test)]
 mod tests {
     use async_graphql::MaybeUndefined;
+    use identity_domain::user::UserTheme;
 
     use super::{UserProfilePatchInput, normalize_reason, optional_identifier};
-
-    fn empty_patch() -> UserProfilePatchInput {
-        UserProfilePatchInput {
-            given_name: MaybeUndefined::Undefined,
-            family_name: MaybeUndefined::Undefined,
-            middle_name: MaybeUndefined::Undefined,
-            nickname: MaybeUndefined::Undefined,
-            profile: MaybeUndefined::Undefined,
-            picture: MaybeUndefined::Undefined,
-            website: MaybeUndefined::Undefined,
-            gender: MaybeUndefined::Undefined,
-            birthdate: MaybeUndefined::Undefined,
-            zone_info: MaybeUndefined::Undefined,
-            locale: MaybeUndefined::Undefined,
-            theme: MaybeUndefined::Undefined,
-            address_formatted: MaybeUndefined::Undefined,
-            address_street_address: MaybeUndefined::Undefined,
-            address_locality: MaybeUndefined::Undefined,
-            address_region: MaybeUndefined::Undefined,
-            address_postal_code: MaybeUndefined::Undefined,
-            address_country: MaybeUndefined::Undefined,
-        }
-    }
 
     #[test]
     fn omitted_cleared_and_set_profile_values_keep_their_distinct_meaning() {
@@ -368,9 +312,10 @@ mod tests {
             given_name: MaybeUndefined::Undefined,
             nickname: MaybeUndefined::Null,
             middle_name: MaybeUndefined::Value("  Ada  ".to_owned()),
-            ..empty_patch()
+            ..Default::default()
         }
-        .into_patch();
+        .into_patch()
+        .unwrap();
 
         assert_eq!(patch.given_name, None);
         assert_eq!(patch.nickname, Some(None));
@@ -378,25 +323,22 @@ mod tests {
     }
 
     #[test]
-    fn theme_stays_a_raw_sparse_string_for_application_normalization() {
-        assert_eq!(
+    fn theme_is_parsed_and_unknown_values_are_rejected() {
+        let theme = |theme| {
             UserProfilePatchInput {
-                theme: MaybeUndefined::Value(" dark ".to_owned()),
-                ..empty_patch()
+                theme,
+                ..Default::default()
             }
             .into_patch()
-            .theme,
-            Some(Some("dark".to_owned()))
-        );
+            .map(|patch| patch.theme)
+        };
         assert_eq!(
-            UserProfilePatchInput {
-                theme: MaybeUndefined::Null,
-                ..empty_patch()
-            }
-            .into_patch()
-            .theme,
-            Some(None)
+            theme(MaybeUndefined::Value(" dark ".to_owned())).unwrap(),
+            Some(Some(UserTheme::Dark))
         );
+        assert_eq!(theme(MaybeUndefined::Null).unwrap(), Some(None));
+        assert_eq!(theme(MaybeUndefined::Undefined).unwrap(), None);
+        assert!(theme(MaybeUndefined::Value("sepia".to_owned())).is_err());
     }
 
     #[test]
@@ -489,7 +431,7 @@ pub(super) struct DeleteUserPayload {
 impl DeleteUserPayload {
     pub(super) fn new(user: &User, client_mutation_id: Option<String>) -> Self {
         Self {
-            deleted_user_id: account::user_global_id(user),
+            deleted_user_id: user_global_id(user.oid),
             client_mutation_id,
         }
     }

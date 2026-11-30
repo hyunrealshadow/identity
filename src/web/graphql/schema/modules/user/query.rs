@@ -1,19 +1,16 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, ID, Object, Result};
-use identity_application::{authorization::ManagementTarget, error::codes::graphql};
-use identity_domain::global_id::GlobalId;
-use identity_domain::{authorization::ManagementScope, pagination::cursor_kind, user::UserOid};
+use identity_application::{authorization::ManagementTarget, user::management::UserPageRequest};
+use identity_domain::{authorization::ManagementScope, pagination::cursor_kind};
 
-use super::{
-    integration,
-    types::{UserFilter, UserOrder},
-};
+use super::types::{UserFilter, UserOrder};
 use crate::graphql::schema::{
+    access::access,
     authorization::request_context,
     connection::{PageConnectionExt, TotalConnection, page_args},
     error::app_error,
+    global_id::decode_user_oid,
     management_guard::ManagementGuard,
-    modules::account::{UserGlobalId, UserNode},
+    modules::account::UserNode,
 };
 
 #[derive(Default)]
@@ -29,11 +26,7 @@ impl UserManagementQuery {
     )]
     async fn user_invitations_available(&self, ctx: &Context<'_>) -> Result<bool> {
         let request = request_context(ctx)?;
-        Ok(request
-            .state
-            .services()
-            .user_management()
-            .invitations_available())
+        Ok(request.services().user_management().invitations_available())
     }
 
     #[graphql(
@@ -43,7 +36,10 @@ impl UserManagementQuery {
     async fn user(&self, ctx: &Context<'_>, id: ID) -> Result<Option<UserNode>> {
         let oid = decode_user_oid(ctx, &id)?;
         let request = request_context(ctx)?;
-        let record = integration::find_user(request, oid)
+        let record = request
+            .services()
+            .user_management()
+            .find_user(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(UserNode::managed))
@@ -68,25 +64,25 @@ impl UserManagementQuery {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
         let filter = filter.unwrap_or_default();
-        let page = integration::list_users(
-            request,
-            filter.clone(),
-            order_by.unwrap_or_else(UserOrder::default_order),
-            page,
+        let page = request
+            .services()
+            .user_management()
+            .list_users(UserPageRequest {
+                filter: filter.clone().into(),
+                order: order_by.unwrap_or_else(UserOrder::default_order).into(),
+                page,
+            })
+            .await
+            .map_err(|error| app_error(ctx, error))?;
+
+        page.into_total_connection(
+            ctx,
+            request
+                .services()
+                .user_management()
+                .count_users(filter.into()),
+            UserNode::managed,
         )
         .await
-        .map_err(|error| app_error(ctx, error))?;
-
-        page.into_total_connection(ctx, integration::count_users(request, filter), |record| {
-            UserNode::managed(record.user)
-        })
-        .await
     }
-}
-
-pub(super) fn decode_user_oid(ctx: &Context<'_>, id: &ID) -> Result<UserOid> {
-    let oid = GlobalId::<UserGlobalId>::decode(id.as_str())
-        .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?
-        .oid();
-    Ok(UserOid(oid))
 }

@@ -1,16 +1,14 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, ID, Object, Result};
-use identity_application::authorization::ManagementTarget;
+use identity_application::{authorization::ManagementTarget, rbac::ResourcePageRequest};
 use identity_domain::{authorization::ManagementScope, pagination::cursor_kind};
 
-use super::{
-    integration,
-    types::{ResourceFilter, ResourceNode, ResourceOrder, decode_resource_oid},
-};
+use super::types::{ResourceFilter, ResourceNode, ResourceOrder};
 use crate::graphql::schema::{
+    access::access,
     authorization::request_context,
     connection::{PageConnectionExt, PagedConnection, page_args},
     error::app_error,
+    global_id::decode_resource_oid,
     management_guard::ManagementGuard,
 };
 
@@ -26,7 +24,10 @@ impl ResourceQuery {
     async fn resource(&self, ctx: &Context<'_>, id: ID) -> Result<Option<ResourceNode>> {
         let oid = decode_resource_oid(ctx, &id)?;
         let request = request_context(ctx)?;
-        let record = integration::find_resource(request, oid)
+        let record = request
+            .services()
+            .rbac_management()
+            .find_resource(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(ResourceNode::new))
@@ -50,14 +51,16 @@ impl ResourceQuery {
     ) -> Result<PagedConnection<cursor_kind::Resource, ResourceNode>> {
         let page = page_args(ctx, first, after, last, before)?;
         let request = request_context(ctx)?;
-        let page = integration::list_resources(
-            request,
-            filter.unwrap_or_default().into_application(),
-            order_by.unwrap_or_else(ResourceOrder::default_order).into(),
-            page,
-        )
-        .await
-        .map_err(|error| app_error(ctx, error))?;
+        let page = request
+            .services()
+            .rbac_management()
+            .list_resources(ResourcePageRequest {
+                filter: filter.unwrap_or_default().into_application(),
+                order: order_by.unwrap_or_else(ResourceOrder::default_order).into(),
+                page,
+            })
+            .await
+            .map_err(|error| app_error(ctx, error))?;
 
         Ok(page.into_connection(ResourceNode::new))
     }

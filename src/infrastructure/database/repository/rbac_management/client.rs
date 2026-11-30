@@ -4,8 +4,6 @@
 //! protocol/identity assignments (`resource_id IS NULL`) are preserved. Built-in
 //! definitions may be referenced but never edited here.
 
-use identity_domain::audit::{AuditAction, AuditRecord};
-use identity_domain::audit::{AuditChanges, AuditField};
 use std::collections::{BTreeMap, BTreeSet};
 
 use identity_application::rbac::{
@@ -13,14 +11,17 @@ use identity_application::rbac::{
     RbacEntityKind, RbacManagementRepositoryError, RbacProtectedKind, ScopeOrder,
     SetClientScopesTransaction,
 };
-use identity_domain::{authorization::ManagementScope, client::model::ClientOid};
+use identity_domain::{
+    audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
+    authorization::ManagementScope,
+    client::model::ClientOid,
+};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use uuid::Uuid;
 
 use super::{
     RbacManagementRepositoryImpl,
-    audit::{append_semantic_audit, scope_refs},
-    authority::recheck_authority,
+    audit::scope_refs,
     catalog::{ensure_assignable_api_scope, ensure_assignable_protocol_scope, resolve_scopes},
     delegation,
     scope::scope_from_row,
@@ -29,7 +30,10 @@ use super::{
         storage,
     },
 };
-use crate::database::client_authorization_boundary;
+use crate::database::{
+    client_authorization_boundary,
+    repository::management_authority::{append_guarded_audit, recheck_authority},
+};
 
 const CLIENT_SCOPE_SELECT: &str = "SELECT s.id, s.oid, s.resource_id, s.code, s.name, s.names, \
             s.description, s.descriptions, s.built_in, s.enabled, s.version, s.created_at, s.updated_at, \
@@ -282,7 +286,7 @@ impl RbacManagementRepositoryImpl {
         client_authorization_boundary::withdraw_client_authorizations(&txn, client_id)
             .await
             .map_err(storage)?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::ClientScopeUpdate, command.client_oid)

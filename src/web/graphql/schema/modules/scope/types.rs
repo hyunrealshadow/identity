@@ -1,44 +1,32 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Enum, ID, InputObject, Object, Result as GraphqlResult};
 use chrono::{DateTime, Utc};
 use identity_application::{
     authorization::ManagementTarget,
-    rbac::{ScopeFilter as ApplicationFilter, ScopeOid, ScopeOrder as RbacScopeOrder, ScopeRecord},
+    rbac::{ScopeFilter as ApplicationFilter, ScopeOrder as RbacScopeOrder, ScopeRecord},
 };
-use identity_domain::global_id::GlobalId;
-use identity_domain::{
-    authorization::ManagementScope,
-    rbac::{ResourceOid, RoleOid},
-};
+use identity_domain::authorization::ManagementScope;
+pub(crate) use identity_domain::global_id::kind::Scope as ScopeGlobalId;
 use uuid::Uuid;
 
 use super::super::{
     localized::{LocalizedTextInput, LocalizedTextNode},
-    resource::{
-        integration,
-        support::decode_oid,
-        types,
-        types::{ResourceGlobalId, ResourceNode},
-    },
+    resource::types::ResourceNode,
     role::{
         query::load_role_connection,
-        types::{RoleFilter, RoleGlobalId, RoleNode, RoleOrder},
+        types::{RoleFilter, RoleNode, RoleOrder},
     },
 };
 use crate::graphql::schema::{
+    access::access,
     authorization::request_context,
     connection::{TotalConnection, page_args},
     error::app_error,
+    global_id::{decode_resource_oid, decode_role_oid, resource_global_id, scope_global_id},
     management_guard::ManagementGuard,
 };
 
-pub(crate) use identity_domain::global_id::kind::Scope as ScopeGlobalId;
-
-pub(crate) fn scope_global_id(oid: ScopeOid) -> ID {
-    ID(GlobalId::<ScopeGlobalId>::new(oid.0).encode())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(remote = "RbacScopeOrder")]
 pub(crate) enum ScopeOrder {
     #[graphql(name = "CREATED_AT_ASC")]
     CreatedAtAsc,
@@ -53,17 +41,6 @@ pub(crate) enum ScopeOrder {
 impl ScopeOrder {
     pub(crate) const fn default_order() -> Self {
         Self::CreatedAtDesc
-    }
-}
-
-impl From<ScopeOrder> for RbacScopeOrder {
-    fn from(order: ScopeOrder) -> Self {
-        match order {
-            ScopeOrder::CreatedAtAsc => Self::CreatedAtAsc,
-            ScopeOrder::CreatedAtDesc => Self::CreatedAtDesc,
-            ScopeOrder::CodeAsc => Self::CodeAsc,
-            ScopeOrder::CodeDesc => Self::CodeDesc,
-        }
     }
 }
 
@@ -87,15 +64,13 @@ impl ScopeFilter {
         let resource_oid = self
             .resource_id
             .as_ref()
-            .map(|id| decode_oid::<ResourceGlobalId>(ctx, id))
-            .transpose()?
-            .map(ResourceOid);
+            .map(|id| decode_resource_oid(ctx, id))
+            .transpose()?;
         let role_oid = self
             .role_id
             .as_ref()
-            .map(|id| decode_oid::<RoleGlobalId>(ctx, id))
-            .transpose()?
-            .map(RoleOid);
+            .map(|id| decode_role_oid(ctx, id))
+            .transpose()?;
         Ok(ApplicationFilter {
             query: self.query,
             built_in: self.built_in,
@@ -132,7 +107,7 @@ impl ScopeNode {
     /// Owning API resource id. `null` marks a protocol/identity scope.
     #[graphql(complexity = 0)]
     async fn resource_id(&self) -> Option<ID> {
-        self.record.resource_oid.map(types::resource_global_id)
+        self.record.resource_oid.map(resource_global_id)
     }
 
     /// Stable machine token used in protocol requests and assignments.
@@ -196,7 +171,10 @@ impl ScopeNode {
             return Ok(None);
         };
         let request = request_context(ctx)?;
-        let resource = integration::find_resource(request, oid)
+        let resource = request
+            .services()
+            .rbac_management()
+            .find_resource(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(resource.map(ResourceNode::new))
@@ -318,8 +296,4 @@ impl ScopePayload {
     async fn client_mutation_id(&self) -> Option<&str> {
         self.client_mutation_id.as_deref()
     }
-}
-
-pub(crate) fn decode_scope_oid(ctx: &Context<'_>, id: &ID) -> GraphqlResult<ScopeOid> {
-    decode_oid::<ScopeGlobalId>(ctx, id).map(ScopeOid)
 }

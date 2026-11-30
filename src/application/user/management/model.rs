@@ -4,22 +4,12 @@
 //! Global-ID decoding. The application service re-validates domain rules and
 //! keeps secrets out of `Debug` output.
 
-use std::{
-    collections::BTreeSet,
-    fmt::{Debug, Formatter, Result as FmtResult},
-};
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 use chrono::{DateTime, Utc};
 use identity_domain::{
-    authorization::{
-        ActorContext, ManagementAuthorizationSnapshot, ManagementScope, PolicyVersion,
-    },
-    client::model::ClientOid,
     time_zone::TimeZone,
-    user::{
-        RequiredActions, UserManagementRecord, UserOid, UserTheme,
-        repository::UserProfilePatch as RepositoryUserProfilePatch,
-    },
+    user::{RequiredActions, User, UserOid, repository::UserProfilePatch},
 };
 use uuid::Uuid;
 
@@ -27,43 +17,6 @@ use crate::error::{
     AppError,
     codes::{common, user_management},
 };
-
-/// Immutable request authority accepted by every write method.
-///
-/// It contains the authenticated actor, the exact management scopes carried by
-/// the access token, the non-reusable authorization snapshot from that
-/// credential, the issuing client identity and the original derived
-/// client-authority fingerprint. The repository re-locks the live issuing
-/// client/policy, derives the current fingerprint and re-loads authoritative
-/// bindings/grants, policy version and owner facts inside the write
-/// transaction; this value is never treated as proof by itself.
-#[derive(Debug, Clone)]
-pub struct UserManagementAuthority {
-    pub actor: ActorContext,
-    pub token_scopes: BTreeSet<ManagementScope>,
-    pub snapshot: Option<ManagementAuthorizationSnapshot>,
-    pub client_oid: ClientOid,
-    pub client_policy_version: PolicyVersion,
-}
-
-impl UserManagementAuthority {
-    #[must_use]
-    pub fn new(
-        actor: ActorContext,
-        token_scopes: BTreeSet<ManagementScope>,
-        snapshot: Option<ManagementAuthorizationSnapshot>,
-        client_oid: ClientOid,
-        client_policy_version: PolicyVersion,
-    ) -> Self {
-        Self {
-            actor,
-            token_scopes,
-            snapshot,
-            client_oid,
-            client_policy_version,
-        }
-    }
-}
 
 /// Password input for user creation. It never appears in `Debug` output and is
 /// never returned by a service method.
@@ -90,41 +43,6 @@ impl UserPassword {
 impl Debug for UserPassword {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str("[REDACTED]")
-    }
-}
-
-/// Sparse management profile patch. `None` preserves, `Some(None)` clears and
-/// `Some(Some(value))` sets the field.
-///
-/// `theme` stays a raw string so normalization/validation happens in the
-/// application layer. MFA preference is intentionally absent: management
-/// updates cannot override a user's preferred factor.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct UserProfilePatch {
-    pub given_name: Option<Option<String>>,
-    pub family_name: Option<Option<String>>,
-    pub middle_name: Option<Option<String>>,
-    pub nickname: Option<Option<String>>,
-    pub profile: Option<Option<String>>,
-    pub picture: Option<Option<String>>,
-    pub website: Option<Option<String>>,
-    pub gender: Option<Option<String>>,
-    pub birthdate: Option<Option<String>>,
-    pub zone_info: Option<Option<String>>,
-    pub locale: Option<Option<String>>,
-    pub theme: Option<Option<String>>,
-    pub address_formatted: Option<Option<String>>,
-    pub address_street_address: Option<Option<String>>,
-    pub address_locality: Option<Option<String>>,
-    pub address_region: Option<Option<String>>,
-    pub address_postal_code: Option<Option<String>>,
-    pub address_country: Option<Option<String>>,
-}
-
-impl UserProfilePatch {
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self == &Self::default()
     }
 }
 
@@ -188,7 +106,7 @@ pub struct RevokeUserSessionsCommand {
 /// A user whose password an administrator replaced, with the generated
 /// temporary password. The password is returned once and never stored.
 pub struct UserPasswordResetResult {
-    pub record: UserManagementRecord,
+    pub user: User,
     pub temporary_password: String,
 }
 
@@ -253,39 +171,13 @@ pub struct UserPageRequest {
 
 /// One management list item with its protected cursor.
 pub type UserManagementPageItem = crate::pagination::PageItem<
-    UserManagementRecord,
+    User,
     crate::pagination::Cursor<crate::pagination::cursor_kind::User>,
 >;
 
 /// Relay-style page with accurate boundary flags and no fabricated count.
-pub type UserManagementPage = crate::pagination::Page<
-    UserManagementRecord,
-    crate::pagination::Cursor<crate::pagination::cursor_kind::User>,
->;
-
-/// Bundle returned by the service after a successful mutation.
-pub type UserManagementMutationResult = UserManagementRecord;
-
-/// Parsed theme for the domain patch.
-pub(crate) fn parse_theme(
-    value: Option<Option<String>>,
-) -> Result<Option<Option<UserTheme>>, AppError> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    match value {
-        None => Ok(Some(None)),
-        Some(raw) => raw
-            .trim()
-            .parse::<UserTheme>()
-            .map(Some)
-            .map(Some)
-            .map_err(|_| {
-                user_management::error::ValidationFailed::new()
-                    .with_field_error("theme", user_management::error::InvalidTheme)
-            }),
-    }
-}
+pub type UserManagementPage =
+    crate::pagination::Page<User, crate::pagination::Cursor<crate::pagination::cursor_kind::User>>;
 
 /// Omitted stays omitted, null clears, empty/whitespace clears, and a valid
 /// IANA identifier is stored under its canonical name.
@@ -308,39 +200,20 @@ fn invalid_time_zone() -> AppError {
         .with_field_error("zone_info", common::error::InvalidTimeZone)
 }
 
-/// Convert the management patch into the existing domain patch.
-pub(crate) fn domain_profile_patch(
-    patch: &UserProfilePatch,
-) -> Result<RepositoryUserProfilePatch, AppError> {
-    Ok(RepositoryUserProfilePatch {
-        given_name: patch.given_name.clone(),
-        family_name: patch.family_name.clone(),
-        middle_name: patch.middle_name.clone(),
-        nickname: patch.nickname.clone(),
-        profile: patch.profile.clone(),
-        picture: patch.picture.clone(),
-        website: patch.website.clone(),
-        gender: patch.gender.clone(),
-        birthdate: patch.birthdate.clone(),
-        zone_info: normalize_zone_info(patch.zone_info.clone())?,
-        locale: patch.locale.clone(),
-        theme: parse_theme(patch.theme.clone())?,
-        preferred_mfa_method: None,
-        address_formatted: patch.address_formatted.clone(),
-        address_street_address: patch.address_street_address.clone(),
-        address_locality: patch.address_locality.clone(),
-        address_region: patch.address_region.clone(),
-        address_postal_code: patch.address_postal_code.clone(),
-        address_country: patch.address_country.clone(),
-    })
+/// Validate and canonicalize a management profile patch.
+///
+/// Management updates cannot override a user's preferred second factor.
+pub(crate) fn normalize_profile_patch(
+    mut patch: UserProfilePatch,
+) -> Result<UserProfilePatch, AppError> {
+    patch.zone_info = normalize_zone_info(patch.zone_info)?;
+    patch.preferred_mfa_method = None;
+    Ok(patch)
 }
-
-/// User management record, re-exported for adapter convenience.
-pub type UserRecord = UserManagementRecord;
 
 #[cfg(test)]
 mod tests {
-    use super::{UserProfilePatch, domain_profile_patch};
+    use super::{UserProfilePatch, normalize_profile_patch};
 
     fn patch_with_zone(zone_info: Option<Option<String>>) -> UserProfilePatch {
         UserProfilePatch {
@@ -352,31 +225,31 @@ mod tests {
     #[test]
     fn zone_info_patch_preserves_omission_clears_empty_and_canonicalizes_valid_input() {
         assert_eq!(
-            domain_profile_patch(&patch_with_zone(None))
+            normalize_profile_patch(patch_with_zone(None))
                 .unwrap()
                 .zone_info,
             None
         );
         assert_eq!(
-            domain_profile_patch(&patch_with_zone(Some(None)))
+            normalize_profile_patch(patch_with_zone(Some(None)))
                 .unwrap()
                 .zone_info,
             Some(None)
         );
         assert_eq!(
-            domain_profile_patch(&patch_with_zone(Some(Some(String::new()))))
+            normalize_profile_patch(patch_with_zone(Some(Some(String::new()))))
                 .unwrap()
                 .zone_info,
             Some(None)
         );
         assert_eq!(
-            domain_profile_patch(&patch_with_zone(Some(Some(" \t ".to_owned()))))
+            normalize_profile_patch(patch_with_zone(Some(Some(" \t ".to_owned()))))
                 .unwrap()
                 .zone_info,
             Some(None)
         );
         assert_eq!(
-            domain_profile_patch(&patch_with_zone(Some(Some("asia/tokyo".to_owned()))))
+            normalize_profile_patch(patch_with_zone(Some(Some("asia/tokyo".to_owned()))))
                 .unwrap()
                 .zone_info,
             Some(Some("Asia/Tokyo".to_owned()))
@@ -386,7 +259,7 @@ mod tests {
     #[test]
     fn invalid_zone_info_is_a_localized_zone_info_field_error() {
         let error =
-            domain_profile_patch(&patch_with_zone(Some(Some("+02:00".to_owned())))).unwrap_err();
+            normalize_profile_patch(patch_with_zone(Some(Some("+02:00".to_owned())))).unwrap_err();
 
         assert_eq!(error.code(), 16000);
         let field = &error.validation().unwrap().fields()[0];

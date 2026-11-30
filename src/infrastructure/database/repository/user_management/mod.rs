@@ -12,25 +12,19 @@ use chrono::Utc;
 use identity_application::user::{
     Password,
     invitation::{USER_INVITATION_DELIVERY, UserInvitationStatus},
-};
-use identity_application::{
-    authorization::{
-        CurrentManagementAuthority, ManagementAuthorizationError, ManagementAuthorizationRequest,
-        ManagementTarget, evaluate_management_authority,
-    },
-    user::management::{
+    management::{
         CreateUserTransaction, SendUserInvitationTransaction, UpdateUserTransaction, UserFilter,
-        UserInvitationOutcome, UserManagementAuthority, UserManagementMutationOutcome,
-        UserManagementPageData, UserManagementQuery, UserManagementRepository,
-        UserManagementRepositoryError, UserOrder as ManagementUserOrder, UserStateTransaction,
+        UserInvitationOutcome, UserManagementMutationOutcome, UserManagementPageData,
+        UserManagementQuery, UserManagementRepository, UserManagementRepositoryError,
+        UserOrder as ManagementUserOrder, UserStateTransaction,
         repository::RevokeUserSessionsTransaction,
     },
 };
-use identity_domain::audit::{AuditAction, AuditField, AuditRecord};
 use identity_domain::{
-    authorization::{ActorPrincipal, ManagementScope, policy_fingerprint},
+    audit::{AuditAction, AuditField, AuditRecord},
+    authorization::ManagementScope,
     pagination::{CursorComparison, Page, PageItem, SortKey, Tie, finalize_keyset_page},
-    user::{RequiredAction, UserManagementRecord, UserOid, repository::UserRepositoryError},
+    user::{RequiredAction, User, UserOid, repository::UserRepositoryError},
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
@@ -41,13 +35,12 @@ use serde_json::{json, to_value};
 use uuid::Uuid;
 
 use super::{
-    authorization,
-    authorization::load_user_permission_authority,
     authorization_lifecycle::{
         RecoverableAdminError, ensure_recoverable_authorization_administrator,
         lock_owner_lifecycle, renew_user_version_in_txn, sync_user_authority_in_txn,
     },
     email_verification::discard_for_user_in_txn,
+    management_authority::{append_semantic_audit, recheck_authority, recheck_issuing_client},
     session_security::lock_account_sessions,
     shared::lock_user_credentials,
     user::{
@@ -60,13 +53,10 @@ use super::{
     },
 };
 use crate::{
-    database::{
-        audit,
-        entity::{
-            user,
-            user::{Column as UserColumn, Entity as UserEntity},
-            user_credential,
-        },
+    database::entity::{
+        user,
+        user::{Column as UserColumn, Entity as UserEntity},
+        user_credential,
     },
     email::EmailQueue,
 };
@@ -148,9 +138,8 @@ async fn finish_user_write(
     updated: user::Model,
 ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
     let user = to_domain(updated).map_err(map_domain_user)?;
-    let record = UserManagementRecord::new(user);
     txn.commit().await.map_err(storage)?;
-    Ok(UserManagementMutationOutcome::Success(Box::new(record)))
+    Ok(UserManagementMutationOutcome::Success(Box::new(user)))
 }
 
 #[async_trait]
@@ -227,8 +216,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                     SortKey::text_id(model.name_normalized.clone(), model.id)
                 }
             };
-            let user = to_domain(model).map_err(map_domain_user)?;
-            let item = UserManagementRecord::new(user);
+            let item = to_domain(model).map_err(map_domain_user)?;
             items.push(PageItem { cursor, item });
         }
 
@@ -243,14 +231,14 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
     async fn find_user(
         &self,
         user_oid: UserOid,
-    ) -> Result<Option<UserManagementRecord>, UserManagementRepositoryError> {
+    ) -> Result<Option<User>, UserManagementRepositoryError> {
         let model = UserEntity::find()
             .filter(UserColumn::Oid.eq(Uuid::from(user_oid)))
             .one(&self.db)
             .await
             .map_err(storage)?;
         match model {
-            Some(model) => record_from_model(model).map(Some),
+            Some(model) => to_domain(model).map(Some).map_err(map_domain_user),
             None => Ok(None),
         }
     }
@@ -259,7 +247,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
     async fn find_users(
         &self,
         user_oids: Vec<UserOid>,
-    ) -> Result<Vec<UserManagementRecord>, UserManagementRepositoryError> {
+    ) -> Result<Vec<User>, UserManagementRepositoryError> {
         if user_oids.is_empty() {
             return Ok(Vec::new());
         }
@@ -269,7 +257,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             .await
             .map_err(storage)?
             .into_iter()
-            .map(record_from_model)
+            .map(|model| to_domain(model).map_err(map_domain_user))
             .collect()
     }
 
@@ -430,9 +418,8 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             .await?;
         }
         let user = to_domain(model).map_err(map_domain_user)?;
-        let record = UserManagementRecord::new(user);
         txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(record)))
+        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.update"))]
@@ -608,9 +595,8 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         )
         .await?;
         let user = to_domain(updated).map_err(map_domain_user)?;
-        let record = UserManagementRecord::new(user);
         txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(record)))
+        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.state"))]
@@ -664,9 +650,8 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             )
             .await?;
             let user = to_domain(model).map_err(map_domain_user)?;
-            let record = UserManagementRecord::new(user);
             txn.commit().await.map_err(storage)?;
-            return Ok(UserManagementMutationOutcome::Success(Box::new(record)));
+            return Ok(UserManagementMutationOutcome::Success(Box::new(user)));
         }
 
         let mut active: user::ActiveModel = model.clone().into();
@@ -699,9 +684,8 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         )
         .await?;
         let user = to_domain(updated).map_err(map_domain_user)?;
-        let record = UserManagementRecord::new(user);
         txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(record)))
+        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.unlock"))]
@@ -752,9 +736,8 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             )
             .await?;
             let user = to_domain(model).map_err(map_domain_user)?;
-            let record = UserManagementRecord::new(user);
             txn.commit().await.map_err(storage)?;
-            return Ok(UserManagementMutationOutcome::Success(Box::new(record)));
+            return Ok(UserManagementMutationOutcome::Success(Box::new(user)));
         }
 
         let was_permanently_locked = model.locked && model.locked_until.is_none();
@@ -782,9 +765,8 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         )
         .await?;
         let user = to_domain(updated).map_err(map_domain_user)?;
-        let record = UserManagementRecord::new(user);
         txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(record)))
+        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.reset_password"))]
@@ -1042,9 +1024,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         .await?;
         let user = to_domain(model).map_err(map_domain_user)?;
         txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(
-            UserManagementRecord::new(user),
-        )))
+        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.send_invitation"))]
@@ -1110,7 +1090,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         let user = to_domain(model).map_err(map_domain_user)?;
         txn.commit().await.map_err(storage)?;
         Ok(UserInvitationOutcome::Sent {
-            record: Box::new(UserManagementRecord::new(user)),
+            user: Box::new(user),
             invitation: UserInvitationStatus {
                 sent_at: command.invitation.sent_at,
                 expires_at: command.invitation.expires_at,
@@ -1176,9 +1156,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         }
         let user = to_domain(model).map_err(map_domain_user)?;
         txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(
-            UserManagementRecord::new(user),
-        )))
+        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
     }
 }
 

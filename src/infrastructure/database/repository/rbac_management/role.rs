@@ -1,7 +1,5 @@
 //! Role persistence and explicit role-permission membership.
 
-use identity_domain::audit::{AuditAction, AuditRecord};
-use identity_domain::audit::{AuditChanges, AuditField};
 use std::collections::BTreeSet;
 
 use identity_application::rbac::{
@@ -10,6 +8,7 @@ use identity_application::rbac::{
     SetRolePermissionsTransaction, UpdateRoleTransaction,
 };
 use identity_domain::{
+    audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
     authorization::ManagementScope,
     rbac::{LocalizedMetadata, RoleOid, RolePermissionOid},
 };
@@ -19,14 +18,14 @@ use uuid::Uuid;
 use super::{
     super::authorization_lifecycle,
     RbacManagementRepositoryImpl,
-    audit::{append_semantic_audit, scope_refs},
-    authority::recheck_authority,
+    audit::scope_refs,
     delegation,
     support::{
         Binds, Page, PageItem, SortKey, corrupt, escape_like, finalize_rows, metadata_json,
         not_found, parse_localized_metadata, push_keyset_window, storage, utc,
     },
 };
+use crate::database::repository::management_authority::{append_guarded_audit, recheck_authority};
 
 const ROLE_SELECT: &str = "SELECT r.id, r.oid, r.name, r.description, r.built_in, \
             r.names, r.descriptions, r.enabled, r.version, \
@@ -292,7 +291,7 @@ impl RbacManagementRepositoryImpl {
         .await
         .map_err(storage)?
         .ok_or_else(corrupt)?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::RoleCreate, Uuid::from(command.role_oid)),
@@ -367,7 +366,7 @@ impl RbacManagementRepositoryImpl {
         ))
         .await
         .map_err(storage)?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::RoleUpdate, Uuid::from(command.role_oid))
@@ -436,7 +435,7 @@ impl RbacManagementRepositoryImpl {
         .await
         .map_err(storage)?;
         renew_users_affected_by_role(&txn, role_id).await?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(
@@ -571,7 +570,7 @@ impl RbacManagementRepositoryImpl {
         .await
         .map_err(storage)?;
         renew_users_affected_by_role(&txn, role_id).await?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(

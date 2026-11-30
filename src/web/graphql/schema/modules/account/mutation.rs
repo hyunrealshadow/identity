@@ -1,18 +1,20 @@
-use crate::graphql::schema::access::access;
 use async_graphql::{Context, Object, Result};
-use identity_application::error::codes::graphql;
+use identity_application::{
+    authentication::email_verification::EmailChange, error::codes::graphql,
+};
 use identity_domain::openid_connect::ApiScope;
 
-use identity_application::authentication::email_verification::EmailChange;
-
-use super::email_verification::{
-    CancelEmailVerificationInput, CancelEmailVerificationPayload, EmailVerificationRequest,
-    SendEmailVerificationInput, SendEmailVerificationPayload, UpdateEmailPayload,
-};
-use super::types::{
-    UpdateEmailInput, UpdateProfileInput, UpdateProfilePayload, UpdateUsernameInput, UserNode,
+use super::{
+    email_verification::{
+        CancelEmailVerificationInput, CancelEmailVerificationPayload, EmailVerificationRequest,
+        SendEmailVerificationInput, SendEmailVerificationPayload, UpdateEmailPayload,
+    },
+    types::{
+        UpdateEmailInput, UpdateProfileInput, UpdateProfilePayload, UpdateUsernameInput, UserNode,
+    },
 };
 use crate::graphql::schema::{
+    access::access,
     authorization::{RecentAuthenticationGuard, ScopeGuard, UserPrincipalGuard, request_context},
     error::app_error,
 };
@@ -34,7 +36,6 @@ impl AccountMutation {
     ) -> Result<UpdateProfilePayload> {
         let request = request_context(ctx)?;
         let user = request
-            .state
             .services()
             .account()
             .update_username(request.user_oid()?, &input.username)
@@ -62,7 +63,6 @@ impl AccountMutation {
     ) -> Result<UpdateEmailPayload> {
         let request = request_context(ctx)?;
         let change = request
-            .state
             .services()
             .account()
             .update_email(
@@ -99,7 +99,6 @@ impl AccountMutation {
     ) -> Result<SendEmailVerificationPayload> {
         let request = request_context(ctx)?;
         let sent = request
-            .state
             .services()
             .account()
             .send_email_verification(request.user_oid()?, vec![request.locale.to_string()])
@@ -124,7 +123,6 @@ impl AccountMutation {
     ) -> Result<CancelEmailVerificationPayload> {
         let request = request_context(ctx)?;
         let cancelled = request
-            .state
             .services()
             .account()
             .cancel_email_verification(request.user_oid()?)
@@ -144,12 +142,11 @@ impl AccountMutation {
         input: UpdateProfileInput,
     ) -> Result<UpdateProfilePayload> {
         let patch = input
-            .clone()
+            .profile
             .into_patch()
-            .map_err(|()| app_error(ctx, graphql::error::InvalidTheme))?;
+            .map_err(|_| app_error(ctx, graphql::error::InvalidTheme))?;
         let request = request_context(ctx)?;
         let user = request
-            .state
             .services()
             .account()
             .update_profile(request.user_oid()?, patch)

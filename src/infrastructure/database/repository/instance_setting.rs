@@ -8,14 +8,11 @@
 use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
-use identity_application::{
-    rbac::RbacManagementRepositoryError,
-    setting::{
-        SettingsSnapshot,
-        management::{
-            InstanceSettingRepository, InstanceSettingRepositoryError,
-            UpdateInstanceSettingsTransaction,
-        },
+use identity_application::setting::{
+    SettingsSnapshot,
+    management::{
+        InstanceSettingRepository, InstanceSettingRepositoryError,
+        UpdateInstanceSettingsTransaction,
     },
 };
 use identity_domain::authorization::ManagementScope;
@@ -23,7 +20,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, TransactionTrait
 use serde_json::Value;
 
 use super::{
-    rbac_management::{audit::append_semantic_audit, authority::recheck_authority},
+    management_authority::{append_guarded_audit, recheck_authority},
     setting::write_settings,
 };
 use crate::{
@@ -57,17 +54,6 @@ fn storage(
     InstanceSettingRepositoryError::Storage(Box::new(error))
 }
 
-fn from_management(error: RbacManagementRepositoryError) -> InstanceSettingRepositoryError {
-    use InstanceSettingRepositoryError as Setting;
-    use RbacManagementRepositoryError as Shared;
-    match error {
-        Shared::Authorization(source) => Setting::Authorization(source),
-        Shared::AuditFailed(source) => Setting::AuditFailed(source),
-        Shared::LastRecoverableAdministrator => Setting::LastRecoverableAdministrator,
-        other => Setting::Storage(Box::new(other)),
-    }
-}
-
 async fn load_raw_and_snapshot<C: ConnectionTrait>(
     db: &C,
     registry: &SettingRegistry,
@@ -96,9 +82,7 @@ impl InstanceSettingRepository for InstanceSettingRepositoryImpl {
             prepare,
         } = transaction;
         let txn = self.db.begin().await.map_err(storage)?;
-        recheck_authority(&txn, &authority, ManagementScope::SettingsWrite, None)
-            .await
-            .map_err(from_management)?;
+        recheck_authority(&txn, &authority, ManagementScope::SettingsWrite, None).await?;
         txn.execute(&advisory_transaction_lock(INSTANCE_SETTINGS_LOCK))
             .await
             .map_err(storage)?;
@@ -116,9 +100,7 @@ impl InstanceSettingRepository for InstanceSettingRepositoryImpl {
         };
         write_settings(&txn, changes).await.map_err(storage)?;
 
-        append_semantic_audit(&txn, &authority, prepared.audit_record)
-            .await
-            .map_err(from_management)?;
+        append_guarded_audit(&txn, &authority, prepared.audit_record).await?;
         txn.commit().await.map_err(storage)?;
         Ok(next)
     }
