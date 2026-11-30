@@ -4,7 +4,7 @@ import { cn } from "cn"
 
 import { Spinner } from "@identity/ui/components/spinner"
 
-const buttonVariants = cva(
+const buttonRecipe = cva(
   "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 not-disabled:not-data-disabled:not-aria-disabled:active:not-aria-[haspopup]:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 data-disabled:cursor-not-allowed data-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
@@ -42,6 +42,12 @@ const buttonVariants = cva(
   }
 )
 
+// Merged here so links styled as buttons resolve conflicting utilities
+// (e.g. border-transparent vs border-border) exactly as Button does.
+function buttonVariants(props?: Parameters<typeof buttonRecipe>[0]) {
+  return cn(buttonRecipe(props))
+}
+
 function Button({
   className,
   variant = "default",
@@ -52,7 +58,7 @@ function Button({
   children,
   ...props
 }: ButtonPrimitive.Props &
-  VariantProps<typeof buttonVariants> & {
+  VariantProps<typeof buttonRecipe> & {
     loading?: boolean
   }) {
   const isLoading = Boolean(loading)
@@ -68,7 +74,7 @@ function Button({
       disabled={isDisabled}
       aria-busy={ariaBusy ?? (isLoading || undefined)}
       data-loading={isLoading ? "" : undefined}
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={buttonVariants({ variant, size, className })}
       {...props}
     >
       {isLoading ? (
