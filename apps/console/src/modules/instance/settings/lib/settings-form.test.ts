@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   authenticationDraft,
   authenticationInput,
+  hashingChanged,
   parseWholeNumber,
   protocolDraft,
   protocolInput,
@@ -43,6 +44,33 @@ const session = {
   version: 's1',
 }
 
+const authentication = {
+  breachedPasswordCheckEnabled: true,
+  identifierEnumerationAllowed: true,
+  emailSignInEnabled: false,
+  passwordResetEnabled: true,
+  registrationEnabled: false,
+  passwordMaxAgeDays: 0,
+  passwordMaxAgeDaysRange: { min: 0, max: 3650 },
+  passwordHistoryCount: 0,
+  passwordHistoryCountRange: { min: 0, max: 24 },
+  passwordMinLength: 12,
+  passwordMinLengthRange: { min: 8, max: 128 },
+  maxFailedAttempts: 5,
+  maxFailedAttemptsRange: { min: 3, max: 20 },
+  lockoutDurationMinutes: 15,
+  lockoutDurationMinutesRange: { min: 1, max: 1440 },
+  passwordHashing: {
+    timeCost: 3,
+    timeCostRange: { min: 1, max: 10 },
+    memoryCostKib: 65536,
+    memoryCostKibRange: { min: 19456, max: 1048576 },
+    parallelism: 4,
+    parallelismRange: { min: 1, max: 16 },
+  },
+  version: 'v2',
+}
+
 describe('settings form', () => {
   it('accepts only whole numbers inside the server range', () => {
     const range = { min: 1, max: 60 }
@@ -74,32 +102,6 @@ describe('settings form', () => {
   })
 
   it('reports every invalid field instead of submitting', () => {
-    const authentication = {
-      breachedPasswordCheckEnabled: true,
-      identifierEnumerationAllowed: true,
-      emailSignInEnabled: false,
-      passwordResetEnabled: true,
-      registrationEnabled: false,
-      passwordMaxAgeDays: 0,
-      passwordMaxAgeDaysRange: { min: 0, max: 3650 },
-      passwordHistoryCount: 0,
-      passwordHistoryCountRange: { min: 0, max: 24 },
-      passwordMinLength: 12,
-      passwordMinLengthRange: { min: 8, max: 128 },
-      maxFailedAttempts: 5,
-      maxFailedAttemptsRange: { min: 3, max: 20 },
-      lockoutDurationMinutes: 15,
-      lockoutDurationMinutesRange: { min: 1, max: 1440 },
-      passwordHashing: {
-        timeCost: 3,
-        timeCostRange: { min: 1, max: 10 },
-        memoryCostKib: 65536,
-        memoryCostKibRange: { min: 19456, max: 1048576 },
-        parallelism: 4,
-        parallelismRange: { min: 1, max: 16 },
-      },
-      version: 'v2',
-    }
     const result = authenticationInput(authentication, {
       ...authenticationDraft(authentication),
       timeCost: '0',
@@ -139,5 +141,11 @@ describe('settings form', () => {
         loginLifetimeMinutes: { key: 'settingsOutOfRange', values: { min: 1, max: 60 } },
       },
     })
+  })
+
+  it('reports a hashing change only for the hashing parameters', () => {
+    const draft = authenticationDraft(authentication)
+    expect(hashingChanged(authentication, { ...draft, passwordMinLength: '13' })).toBe(false)
+    expect(hashingChanged(authentication, { ...draft, memoryCostKib: '131072' })).toBe(true)
   })
 })

@@ -23,6 +23,7 @@ import { mutationFeedback, networkFeedback } from '../lib/feedback'
 import {
   authenticationDraft,
   authenticationInput,
+  hashingChanged,
   hashingRange,
   type AuthenticationDraft,
   type AuthenticationSettings,
@@ -339,7 +340,7 @@ function AuthenticationSettingsForm({ settings }: { settings: AuthenticationSett
               setServerErrors({})
               setFeedback(null)
             }}
-            note={t('settingsHashingAppliesLater')}
+            note={hashingChanged(settings, draft) ? t('settingsHashingAppliesLater') : undefined}
           />
         ) : null}
       </form>

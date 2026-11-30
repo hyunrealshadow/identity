@@ -174,6 +174,16 @@ export function authenticationDraft(settings: AuthenticationSettings): Authentic
   }
 }
 
+/** Whether the draft changes how password hashes are stored. */
+export function hashingChanged(settings: AuthenticationSettings, draft: AuthenticationDraft): boolean {
+  const saved = authenticationDraft(settings)
+  return (
+    draft.timeCost !== saved.timeCost ||
+    draft.memoryCostKib !== saved.memoryCostKib ||
+    draft.parallelism !== saved.parallelism
+  )
+}
+
 export function hashingRange(settings: AuthenticationSettings, field: HashingField): SettingRange {
   if (field === 'passwordMaxAgeDays') return settings.passwordMaxAgeDaysRange
   if (field === 'passwordHistoryCount') return settings.passwordHistoryCountRange

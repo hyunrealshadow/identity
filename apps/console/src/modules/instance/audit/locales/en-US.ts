@@ -56,6 +56,8 @@ const auditMessages = {
   auditChangeAdded: 'Added',
   auditChangeRemoved: 'Removed',
   auditChangeRedacted: 'Changed (value not recorded)',
+  auditChangeOn: 'On',
+  auditChangeOff: 'Off',
   auditChangeEmpty: 'Empty',
   auditTargetUnknown: 'an unknown object',
   auditActorNone: 'None',

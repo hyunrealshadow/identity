@@ -56,6 +56,8 @@ const auditMessages = {
   auditChangeAdded: '新增',
   auditChangeRemoved: '移除',
   auditChangeRedacted: '已更改（不记录内容）',
+  auditChangeOn: '开启',
+  auditChangeOff: '关闭',
   auditChangeEmpty: '空',
   auditTargetUnknown: '未知对象',
   auditActorNone: '无',

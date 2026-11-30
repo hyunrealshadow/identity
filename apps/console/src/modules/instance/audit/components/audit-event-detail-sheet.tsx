@@ -50,6 +50,7 @@ import {
   AUDIT_TARGET_KIND_LABELS,
 } from '../lib/audit-labels'
 import { auditActorName, auditChangeValueText, auditSentenceText } from '../lib/audit-presentation'
+import { auditSettingChanges } from '../lib/audit-settings'
 import { AuditEventSentence, AuditOutcomeBadge } from './audit-event-parts'
 
 type LoadedDetail = NonNullable<AuditEventDetailQueryQuery['auditEvent']>
@@ -251,18 +252,58 @@ function ChangeValue({ change, t }: { change: AuditEventDetail['changes'][number
     )
   }
   return (
+    <BeforeAfter
+      before={auditChangeValueText(change.oldValue, empty)}
+      after={auditChangeValueText(change.newValue, empty)}
+      t={t}
+    />
+  )
+}
+
+function BeforeAfter({ before, after, t }: { before: string; after: string; t: Translate }) {
+  return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <span className="text-muted-foreground line-through decoration-muted-foreground/60">
         <span className="sr-only">{t('auditChangeBefore')} </span>
-        {auditChangeValueText(change.oldValue, empty)}
+        {before}
       </span>
       <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span>
         <span className="sr-only">{t('auditChangeAfter')} </span>
-        {auditChangeValueText(change.newValue, empty)}
+        {after}
       </span>
     </div>
   )
+}
+
+/** One recorded change; a group of settings lists each setting that changed. */
+function ChangeFields({
+  change,
+  t,
+}: {
+  change: AuditEventDetail['changes'][number]
+  t: Translate
+}) {
+  const settings =
+    change.field === 'SETTINGS' && change.kind === 'VALUE'
+      ? auditSettingChanges(change.oldValue, change.newValue, t)
+      : []
+  if (settings.length === 0) {
+    return (
+      <Field label={t(AUDIT_FIELD_LABELS[change.field])}>
+        <ChangeValue change={change} t={t} />
+      </Field>
+    )
+  }
+  return settings.map((setting) => (
+    <Field key={setting.path} label={setting.label}>
+      {setting.redacted ? (
+        <span className="text-muted-foreground">{t('auditChangeRedacted')}</span>
+      ) : (
+        <BeforeAfter before={setting.before} after={setting.after} t={t} />
+      )}
+    </Field>
+  ))
 }
 
 function deviceText(device: AuditEventDetail['device']): string | null {
@@ -369,9 +410,7 @@ function DetailBody({ event, t }: { event: AuditEventDetail; t: Translate }) {
       {event.changes.length > 0 ? (
         <Section title={t('auditDetailSectionChanges')}>
           {event.changes.map((change) => (
-            <Field key={change.field} label={t(AUDIT_FIELD_LABELS[change.field])}>
-              <ChangeValue change={change} t={t} />
-            </Field>
+            <ChangeFields key={change.field} change={change} t={t} />
           ))}
         </Section>
       ) : null}
