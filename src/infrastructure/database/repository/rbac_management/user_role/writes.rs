@@ -1,6 +1,71 @@
 //! Assigning and revoking user roles under the delegation and recovery guards.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use identity_application::authorization::ManagementAuthority;
+
 use super::*;
+use crate::database::repository::authorization_graph::lock_roles;
+
+/// User and role rows locked for one change of a user's direct roles.
+struct LockedGrants {
+    user_id: i64,
+    user_version: Uuid,
+    roles: Vec<LockedRole>,
+    /// Live direct bindings of `roles`, by role row id.
+    bindings: BTreeMap<i64, user_role::Model>,
+}
+
+/// Re-check role-assignment authority for the target, then lock the user, the
+/// requested roles and their live bindings.
+async fn lock_grants(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+    user_oid: UserOid,
+    expected_user_version: Uuid,
+    role_oids: &[RoleOid],
+) -> Result<LockedGrants, RbacManagementRepositoryError> {
+    recheck_authority(
+        txn,
+        authority,
+        ManagementScope::RoleAssignmentsWrite,
+        Some(user_oid),
+    )
+    .await?;
+    let user = user::Entity::find()
+        .filter(user::Column::Oid.eq(Uuid::from(user_oid)))
+        .lock_exclusive()
+        .one(txn)
+        .await
+        .map_err(storage)?
+        .ok_or_else(|| not_found(RbacEntityKind::User))?;
+    if user.version != expected_user_version {
+        return Err(RbacManagementRepositoryError::UserVersionStale {
+            current_version: user.version,
+        });
+    }
+    let roles = lock_roles(txn, role_oids)
+        .await
+        .map_err(storage)?
+        .ok_or_else(|| not_found(RbacEntityKind::Role))?;
+    let bindings = user_role::Entity::find()
+        .filter(user_role::Column::UserId.eq(user.id))
+        .filter(live_user_role())
+        .filter(user_role::Column::RoleId.is_in(roles.iter().map(|role| role.id)))
+        .lock_exclusive()
+        .all(txn)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(|binding| (binding.role_id, binding))
+        .collect();
+    Ok(LockedGrants {
+        user_id: user.id,
+        user_version: user.version,
+        roles,
+        bindings,
+    })
+}
 
 impl RbacManagementRepositoryImpl {
     pub(crate) async fn user_role_assign(
@@ -8,120 +73,71 @@ impl RbacManagementRepositoryImpl {
         command: AssignUserRolesTransaction,
     ) -> Result<UserRoleMutationResult, RbacManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
-        recheck_authority(
+        let LockedGrants {
+            user_id,
+            user_version: current,
+            roles,
+            bindings,
+        } = lock_grants(
             &txn,
             &command.authority,
-            ManagementScope::RoleAssignmentsWrite,
-            Some(command.user_oid),
+            command.user_oid,
+            command.expected_user_version,
+            &command.role_oids,
         )
         .await?;
-        let user_row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id, version FROM \"user\" WHERE oid = $1 FOR UPDATE",
-                [Uuid::from(command.user_oid).into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(RbacEntityKind::User))?;
-        let user_id = user_row.try_get::<i64>("", "id").map_err(storage)?;
-        let current = user_row.try_get::<Uuid>("", "version").map_err(storage)?;
-        if current != command.expected_user_version {
-            return Err(RbacManagementRepositoryError::UserVersionStale {
-                current_version: current,
-            });
-        }
-        let roles = lock_roles(&txn, &command.role_oids).await?;
         if let Some(disabled) = roles.iter().find(|role| !role.enabled) {
             return Err(RbacManagementRepositoryError::RoleDisabled {
                 role_oid: disabled.oid,
             });
         }
-        let mut existing: BTreeMap<i64, UserRoleOid> = BTreeMap::new();
-        if !roles.is_empty() {
-            let mut binds = Binds::new();
-            let user_placeholder = binds.push(user_id);
-            let placeholders = roles
-                .iter()
-                .map(|role| binds.push(role.id))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let rows = txn
-                .query_all_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    format!(
-                        "SELECT oid, role_id FROM user_role \
-                         WHERE user_id = {user_placeholder} AND enabled = true \
-                           AND revoked_at IS NULL AND role_id IN ({placeholders}) FOR UPDATE"
-                    ),
-                    binds.into_values(),
-                ))
-                .await
-                .map_err(storage)?;
-            for row in rows {
-                existing.insert(
-                    row.try_get::<i64>("", "role_id").map_err(storage)?,
-                    UserRoleOid(row.try_get::<Uuid>("", "oid").map_err(storage)?),
-                );
-            }
-        }
         // Delegation ceiling is evaluated against the actor's authority before
         // this transaction adds any binding.
-        if roles.iter().any(|role| !existing.contains_key(&role.id)) {
-            let mut added_ids = BTreeSet::new();
-            let mut binds = Binds::new();
-            let placeholders = roles
-                .iter()
-                .filter(|role| !existing.contains_key(&role.id))
-                .map(|role| binds.push(role.id))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let rows = txn
-                .query_all_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    format!(
-                        "SELECT scope_id FROM role_permission WHERE role_id IN ({placeholders})"
-                    ),
-                    binds.into_values(),
-                ))
+        let added: Vec<&LockedRole> = roles
+            .iter()
+            .filter(|role| !bindings.contains_key(&role.id))
+            .collect();
+        if !added.is_empty() {
+            let added_permissions: BTreeSet<i64> = role_permission::Entity::find()
+                .select_only()
+                .column(role_permission::Column::ScopeId)
+                .filter(role_permission::Column::RoleId.is_in(added.iter().map(|role| role.id)))
+                .into_tuple::<i64>()
+                .all(&txn)
                 .await
-                .map_err(storage)?;
-            for row in rows {
-                added_ids.insert(row.try_get::<i64>("", "scope_id").map_err(storage)?);
-            }
-            delegation::ensure_delegable_permissions(&txn, &command.authority, &added_ids).await?;
+                .map_err(storage)?
+                .into_iter()
+                .collect();
+            delegation::ensure_delegable_permissions(&txn, &command.authority, &added_permissions)
+                .await?;
         }
-        let actor_user_id = match &command.authority.actor.principal {
-            ActorPrincipal::User { user_oid, .. } => user_id_by_oid(&txn, *user_oid).await?,
-            ActorPrincipal::Client { .. } => None,
-        };
-        let mut created = Vec::new();
+        let granted_by = actor_user_id(&txn, &command.authority)
+            .await
+            .map_err(storage)?;
+        let mut granted: Vec<AuditRef> = Vec::with_capacity(added.len());
         let mut user_role_oids = Vec::with_capacity(roles.len());
         for role in &roles {
-            if let Some(user_role_oid) = existing.get(&role.id) {
-                user_role_oids.push(*user_role_oid);
+            if let Some(binding) = bindings.get(&role.id) {
+                user_role_oids.push(UserRoleOid(binding.oid));
                 continue;
             }
             let user_role_oid = UserRoleOid::new();
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO user_role(oid, user_id, role_id, granted_by_user_id, reason, \
-                    enabled, version, created_at) \
-                 VALUES($1, $2, $3, $4, $5, true, gen_random_uuid(), now())",
-                [
-                    Uuid::from(user_role_oid).into(),
-                    user_id.into(),
-                    role.id.into(),
-                    Value::BigInt(actor_user_id),
-                    command.reason.clone().into(),
-                ],
-            ))
+            user_role::ActiveModel {
+                oid: Set(Uuid::from(user_role_oid)),
+                user_id: Set(user_id),
+                role_id: Set(role.id),
+                granted_by_user_id: Set(granted_by),
+                reason: Set(command.reason.clone()),
+                enabled: Set(true),
+                ..Default::default()
+            }
+            .insert(&txn)
             .await
             .map_err(storage)?;
-            created.push((user_role_oid, role.audit_ref()));
+            granted.push(role.audit_ref());
             user_role_oids.push(user_role_oid);
         }
-        let version = if created.is_empty() {
+        let version = if granted.is_empty() {
             current
         } else {
             // A real direct-grant change rotates the CAS token and permanently
@@ -131,7 +147,6 @@ impl RbacManagementRepositoryImpl {
                 .map_err(storage)?
                 .as_uuid()
         };
-        let granted: Vec<AuditRef> = created.iter().map(|(_, role)| role.clone()).collect();
         append_guarded_audit(
             &txn,
             &command.authority,
@@ -146,7 +161,7 @@ impl RbacManagementRepositoryImpl {
             user_oid: command.user_oid,
             user_version: version,
             user_role_oids,
-            created_count: created.len() as u32,
+            created_count: granted.len() as u32,
             revoked_count: 0,
         })
     }
@@ -156,56 +171,32 @@ impl RbacManagementRepositoryImpl {
         command: RevokeUserRolesTransaction,
     ) -> Result<UserRoleMutationResult, RbacManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
-        recheck_authority(
+        let LockedGrants {
+            user_id,
+            user_version: current,
+            roles,
+            mut bindings,
+        } = lock_grants(
             &txn,
             &command.authority,
-            ManagementScope::RoleAssignmentsWrite,
-            Some(command.user_oid),
+            command.user_oid,
+            command.expected_user_version,
+            &command.role_oids,
         )
         .await?;
-        let user_row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id, version FROM \"user\" WHERE oid = $1 FOR UPDATE",
-                [Uuid::from(command.user_oid).into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(RbacEntityKind::User))?;
-        let user_id = user_row.try_get::<i64>("", "id").map_err(storage)?;
-        let current = user_row.try_get::<Uuid>("", "version").map_err(storage)?;
-        if current != command.expected_user_version {
-            return Err(RbacManagementRepositoryError::UserVersionStale {
-                current_version: current,
-            });
-        }
-        let roles = lock_roles(&txn, &command.role_oids).await?;
         let mut user_role_oids = Vec::with_capacity(roles.len());
         for role in &roles {
-            let row = txn
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT oid FROM user_role \
-                     WHERE user_id = $1 AND role_id = $2 AND enabled = true \
-                       AND revoked_at IS NULL FOR UPDATE",
-                    [user_id.into(), role.id.into()],
-                ))
-                .await
-                .map_err(storage)?;
-            let Some(row) = row else {
+            let Some(binding) = bindings.remove(&role.id) else {
                 return Err(RbacManagementRepositoryError::RoleNotAssigned { role_oid: role.oid });
             };
-            let user_role_oid = UserRoleOid(row.try_get::<Uuid>("", "oid").map_err(storage)?);
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE user_role SET enabled = false, revoked_at = now(), \
-                  version = gen_random_uuid(), updated_at = now() \
-                 WHERE oid = $1",
-                [Uuid::from(user_role_oid).into()],
-            ))
-            .await
-            .map_err(storage)?;
-            user_role_oids.push(user_role_oid);
+            user_role_oids.push(UserRoleOid(binding.oid));
+            let now = chrono::Utc::now().into();
+            let mut active: user_role::ActiveModel = binding.into();
+            active.enabled = Set(false);
+            active.revoked_at = Set(Some(now));
+            active.version = Set(Uuid::new_v4());
+            active.updated_at = Set(Some(now));
+            active.update(&txn).await.map_err(storage)?;
         }
         let version = if user_role_oids.is_empty() {
             current

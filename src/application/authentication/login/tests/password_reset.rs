@@ -124,7 +124,7 @@ fn reset_flow(user: User, login: Login) -> ResetFlow {
 }
 
 impl ResetFlow {
-    async fn send(&self) -> Result<crate::authentication::login::PasswordResetSent, AppError> {
+    async fn send(&self) -> Result<crate::authentication::login::LoginEmailSent, AppError> {
         self.service
             .send_password_reset(PasswordResetRequest {
                 login_oid: self.login_oid,

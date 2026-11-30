@@ -14,90 +14,81 @@ use identity_application::rbac::{
 use identity_domain::{
     audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
     authorization::ManagementScope,
+    pagination::{Page, PageItem, SortKey},
     rbac,
     rbac::{LocalizedMetadata, LocalizedText, PermissionCode, ResourceOid},
 };
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
+    QuerySelect, QueryTrait, Set, TransactionTrait,
+    sea_query::{Expr, ExprTrait, Func, OnConflict},
+};
 use uuid::Uuid;
 
 use super::{
-    super::localized,
     RbacManagementRepositoryImpl, delegation,
-    support::{
-        Binds, Page, PageItem, SortKey, corrupt, escape_like, finalize_rows, not_found,
-        parse_localized_metadata, push_keyset_window, storage, utc,
-        withdraw_users_affected_by_scope,
+    support::{check_version, corrupt, not_found, parse_localized_metadata, storage},
+};
+use crate::database::{
+    entity::{resource, role, role_permission, scope},
+    repository::{
+        authorization_lifecycle::{AuthorityChange, withdraw_affected_users_in_txn},
+        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        localized,
+        management_authority::{append_guarded_audit, recheck_authority},
+        sql_support::{contains_text, utc},
     },
 };
-use crate::database::repository::management_authority::{append_guarded_audit, recheck_authority};
 
-const SCOPE_SELECT: &str = "SELECT s.id, s.oid, s.resource_id, s.code, s.name, s.names, \
-            s.description, s.descriptions, s.built_in, s.enabled, s.version, \
-            s.created_at, s.updated_at FROM \"scope\" s";
-
-pub(crate) fn scope_from_row(
-    row: &sea_orm::QueryResult,
-) -> Result<ScopeRecord, RbacManagementRepositoryError> {
-    let metadata = parse_localized_metadata(
-        row.try_get::<serde_json::Value>("", "names")
-            .map_err(storage)?,
-        row.try_get::<serde_json::Value>("", "descriptions")
-            .map_err(storage)?,
-    )?;
+pub(crate) fn to_record(model: scope::Model) -> Result<ScopeRecord, RbacManagementRepositoryError> {
+    let metadata = parse_localized_metadata(model.names, model.descriptions)?;
     Ok(ScopeRecord {
-        oid: ScopeOid(row.try_get::<Uuid>("", "oid").map_err(storage)?),
-        resource_oid: row
-            .try_get::<Option<Uuid>>("", "resource_id")
-            .map_err(storage)?
-            .map(ResourceOid),
-        code: row.try_get::<String>("", "code").map_err(storage)?,
-        name: row.try_get::<String>("", "name").map_err(storage)?,
+        oid: ScopeOid(model.oid),
+        resource_oid: model.resource_id.map(ResourceOid),
+        code: model.code,
+        name: model.name,
         names: metadata.names,
-        description: row.try_get::<String>("", "description").map_err(storage)?,
+        description: model.description,
         descriptions: metadata.descriptions,
-        built_in: row.try_get::<bool>("", "built_in").map_err(storage)?,
-        enabled: row.try_get::<bool>("", "enabled").map_err(storage)?,
-        version: row.try_get::<Uuid>("", "version").map_err(storage)?,
-        created_at: utc(row
-            .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "created_at")
-            .map_err(storage)?),
-        updated_at: row
-            .try_get::<Option<chrono::DateTime<chrono::FixedOffset>>>("", "updated_at")
-            .map_err(storage)?
-            .map(utc),
+        built_in: model.built_in,
+        enabled: model.enabled,
+        version: model.version,
+        created_at: utc(model.created_at),
+        updated_at: model.updated_at.map(utc),
     })
 }
 
-async fn load_scope_unlocked(
-    txn: &DatabaseTransaction,
-    oid: ScopeOid,
-) -> Result<ScopeRecord, RbacManagementRepositoryError> {
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!("{SCOPE_SELECT} WHERE s.oid = $1"),
-            [oid.0.into()],
-        ))
-        .await
-        .map_err(storage)?
-        .ok_or_else(|| not_found(RbacEntityKind::Scope))?;
-    scope_from_row(&row)
+fn find_by_oid(oid: ScopeOid) -> sea_orm::Select<scope::Entity> {
+    scope::Entity::find().filter(scope::Column::Oid.eq(oid.0))
 }
 
-async fn load_scope_locked(
+/// Lock a custom scope for a definition or state change.
+async fn lock_custom_scope(
     txn: &DatabaseTransaction,
     oid: ScopeOid,
-) -> Result<ScopeRecord, RbacManagementRepositoryError> {
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!("{SCOPE_SELECT} WHERE s.oid = $1 FOR UPDATE"),
-            [oid.0.into()],
-        ))
+    expected_version: Uuid,
+) -> Result<scope::Model, RbacManagementRepositoryError> {
+    let scope = find_by_oid(oid)
+        .lock_exclusive()
+        .one(txn)
         .await
         .map_err(storage)?
         .ok_or_else(|| not_found(RbacEntityKind::Scope))?;
-    scope_from_row(&row)
+    if scope.built_in {
+        return Err(RbacManagementRepositoryError::Protected(
+            RbacProtectedKind::BuiltInScope,
+        ));
+    }
+    check_version(scope.version, expected_version)?;
+    Ok(scope)
+}
+
+/// A locked scope with its change token and modification time renewed.
+fn renewed(scope: scope::Model) -> scope::ActiveModel {
+    let mut active: scope::ActiveModel = scope.into();
+    active.version = Set(Uuid::new_v4());
+    active.updated_at = Set(Some(chrono::Utc::now().into()));
+    active
 }
 
 fn scope_metadata(
@@ -107,41 +98,57 @@ fn scope_metadata(
     LocalizedMetadata::canonicalize(names, descriptions).map_err(|_| corrupt())
 }
 
-fn scope_filter_conditions(filter: &ScopeFilter, binds: &mut Binds) -> Vec<String> {
-    let mut conditions = vec!["1=1".to_owned()];
+/// Whether the code names one exact scope rather than a selector.
+fn is_concrete_code() -> Expr {
+    Expr::expr(Func::cust("strpos").args([
+        Expr::col((scope::Entity, scope::Column::Code)),
+        Expr::val("*"),
+    ]))
+    .eq(0)
+}
+
+fn filtered(filter: &ScopeFilter) -> sea_orm::Select<scope::Entity> {
+    let mut select = scope::Entity::find();
     if let Some(term) = &filter.query {
-        let pattern = format!("%{}%", escape_like(term));
-        conditions.push(format!("s.code ILIKE {}", binds.push(pattern)));
+        select = select.filter(contains_text(
+            Expr::col((scope::Entity, scope::Column::Code)),
+            term,
+        ));
     }
     if let Some(built_in) = filter.built_in {
-        conditions.push(format!("s.built_in = {}", binds.push(built_in)));
+        select = select.filter(scope::Column::BuiltIn.eq(built_in));
     }
     if let Some(enabled) = filter.enabled {
-        conditions.push(format!("s.enabled = {}", binds.push(enabled)));
+        select = select.filter(scope::Column::Enabled.eq(enabled));
     }
     if filter.api_only {
         // Console pickers show only concrete resource API permissions, not
         // protocol scopes or wildcard selector definitions.
-        conditions.push("s.resource_id IS NOT NULL AND position('*' in s.code) = 0".to_owned());
+        select = select
+            .filter(scope::Column::ResourceId.is_not_null())
+            .filter(is_concrete_code());
     }
     if filter.protocol_only {
-        conditions.push("s.resource_id IS NULL AND position('*' in s.code) = 0".to_owned());
+        select = select
+            .filter(scope::Column::ResourceId.is_null())
+            .filter(is_concrete_code());
     }
     if let Some(resource_oid) = filter.resource_oid {
-        conditions.push(format!(
-            "s.resource_id = {}",
-            binds.push(Uuid::from(resource_oid))
-        ));
+        select = select.filter(scope::Column::ResourceId.eq(Uuid::from(resource_oid)));
     }
     if let Some(role_oid) = filter.role_oid {
-        let role_placeholder = binds.push(Uuid::from(role_oid));
-        conditions.push(format!(
-            "EXISTS (SELECT 1 FROM role_permission membership \
-                  JOIN \"role\" role_row ON role_row.id = membership.role_id \
-                  WHERE role_row.oid = {role_placeholder} AND membership.scope_id = s.id)"
-        ));
+        select = select.filter(
+            scope::Column::Id.in_subquery(
+                role_permission::Entity::find()
+                    .select_only()
+                    .column(role_permission::Column::ScopeId)
+                    .inner_join(role::Entity)
+                    .filter(role::Column::Oid.eq(Uuid::from(role_oid)))
+                    .into_query(),
+            ),
+        );
     }
-    conditions
+    select
 }
 
 impl RbacManagementRepositoryImpl {
@@ -150,40 +157,19 @@ impl RbacManagementRepositoryImpl {
         &self,
         filter: ScopeFilter,
     ) -> Result<u64, RbacManagementRepositoryError> {
-        let mut binds = Binds::new();
-        let conditions = scope_filter_conditions(&filter, &mut binds);
-        let sql = format!(
-            "SELECT count(*)::bigint AS total_count FROM scope s WHERE {}",
-            conditions.join(" AND ")
-        );
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(corrupt)?;
-        let value = row.try_get::<i64>("", "total_count").map_err(storage)?;
-        u64::try_from(value).map_err(|_| corrupt())
+        filtered(&filter).count(&self.db).await.map_err(storage)
     }
 
     pub(crate) async fn scope_find(
         &self,
         oid: ScopeOid,
     ) -> Result<Option<ScopeRecord>, RbacManagementRepositoryError> {
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!("{SCOPE_SELECT} WHERE s.oid = $1"),
-                [oid.0.into()],
-            ))
+        find_by_oid(oid)
+            .one(&self.db)
             .await
-            .map_err(storage)?;
-        row.as_ref().map(scope_from_row).transpose()
+            .map_err(storage)?
+            .map(to_record)
+            .transpose()
     }
 
     pub(crate) async fn scope_list(
@@ -191,37 +177,23 @@ impl RbacManagementRepositoryImpl {
         query: ScopeQuery,
     ) -> Result<Page<ScopeRecord>, RbacManagementRepositoryError> {
         let column = match query.order {
-            ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => "s.created_at",
-            ScopeOrder::CodeAsc | ScopeOrder::CodeDesc => "s.code",
+            ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => scope::Column::CreatedAt,
+            ScopeOrder::CodeAsc | ScopeOrder::CodeDesc => scope::Column::Code,
         };
-        let mut binds = Binds::new();
-        let mut conditions = scope_filter_conditions(&query.filter, &mut binds);
-        let (direction_sql, limit_placeholder) = push_keyset_window(
-            column,
-            "s.id",
-            &query.window,
+        let order = KeysetOrder::new(
+            (scope::Entity, column),
+            (scope::Entity, scope::Column::Id),
             query.order.is_descending(),
-            &mut conditions,
-            &mut binds,
-        )
-        .map_err(storage)?;
-        let where_sql = conditions.join(" AND ");
-        let sql = format!(
-            "{SCOPE_SELECT} WHERE {where_sql} \
-             ORDER BY {column} {direction_sql}, s.id {direction_sql} LIMIT {limit_placeholder}"
         );
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
+        let models = filtered(&query.filter)
+            .keyset(&order, &query.window)
+            .map_err(storage)?
+            .all(&self.db)
             .await
             .map_err(storage)?;
-        finalize_rows(&query.window, rows, |row| {
-            let item = scope_from_row(&row)?;
-            let id = row.try_get::<i64>("", "id").map_err(storage)?;
+        KeysetRows::from_fetched(&query.window, models).into_page(|model| {
+            let id = model.id;
+            let item = to_record(model)?;
             let cursor = match query.order {
                 ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => {
                     SortKey::created_at_id(item.created_at, id)
@@ -251,41 +223,31 @@ impl RbacManagementRepositoryImpl {
                 scope: code.clone(),
             }
         })?;
-        let resource_row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT oid FROM resource WHERE oid = $1 FOR UPDATE",
-                [Uuid::from(command.resource_oid).into()],
-            ))
+        resource::Entity::find_by_id(Uuid::from(command.resource_oid))
+            .lock_exclusive()
+            .one(&txn)
             .await
             .map_err(storage)?
             .ok_or_else(|| not_found(RbacEntityKind::Resource))?;
-        let _ = resource_row;
         let metadata = scope_metadata(command.names, command.descriptions)?;
         let (names, descriptions) = localized::encode_metadata(&metadata);
-        let name = command.name;
-        let description = command.description;
-        let row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO \"scope\"(oid, resource_id, code, name, names, description, \
-                    descriptions, built_in, enabled, version, created_at) \
-                 VALUES($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, false, true, \
-                    gen_random_uuid(), now()) \
-                 ON CONFLICT DO NOTHING RETURNING oid",
-                [
-                    command.scope_oid.0.into(),
-                    Uuid::from(command.resource_oid).into(),
-                    code.into(),
-                    name.into(),
-                    names.to_string().into(),
-                    description.into(),
-                    descriptions.to_string().into(),
-                ],
-            ))
-            .await
-            .map_err(storage)?;
-        if row.is_none() {
+        let inserted = scope::Entity::insert(scope::ActiveModel {
+            oid: Set(command.scope_oid.0),
+            resource_id: Set(Some(Uuid::from(command.resource_oid))),
+            code: Set(code),
+            name: Set(command.name),
+            names: Set(names),
+            description: Set(command.description),
+            descriptions: Set(descriptions),
+            built_in: Set(false),
+            enabled: Set(true),
+            ..Default::default()
+        })
+        .on_conflict(OnConflict::new().do_nothing().to_owned())
+        .exec_without_returning(&txn)
+        .await
+        .map_err(storage)?;
+        if inserted == 0 {
             return Err(RbacManagementRepositoryError::Duplicate(
                 RbacDuplicateKind::ScopeCode,
             ));
@@ -296,7 +258,12 @@ impl RbacManagementRepositoryImpl {
             AuditRecord::success(AuditAction::ScopeCreate, command.scope_oid.0),
         )
         .await?;
-        let record = load_scope_unlocked(&txn, command.scope_oid).await?;
+        let scope = find_by_oid(command.scope_oid)
+            .one(&txn)
+            .await
+            .map_err(storage)?
+            .ok_or_else(|| not_found(RbacEntityKind::Scope))?;
+        let record = to_record(scope)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }
@@ -307,17 +274,8 @@ impl RbacManagementRepositoryImpl {
     ) -> Result<ScopeRecord, RbacManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
         recheck_authority(&txn, &command.authority, ManagementScope::ScopesWrite, None).await?;
-        let current = load_scope_locked(&txn, command.scope_oid).await?;
-        if current.built_in {
-            return Err(RbacManagementRepositoryError::Protected(
-                RbacProtectedKind::BuiltInScope,
-            ));
-        }
-        if current.version != command.expected_version {
-            return Err(RbacManagementRepositoryError::VersionConflict {
-                current_version: current.version,
-            });
-        }
+        let scope = lock_custom_scope(&txn, command.scope_oid, command.expected_version).await?;
+        let current = to_record(scope.clone())?;
         if command.name.is_none()
             && command.names.is_none()
             && command.description.is_none()
@@ -350,28 +308,19 @@ impl RbacManagementRepositoryImpl {
                 &serde_json::to_value(&current.descriptions).ok(),
                 &serde_json::to_value(&metadata.descriptions).ok(),
             );
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE \"scope\" SET name = $2, names = $3::jsonb, description = $4, \
-              descriptions = $5::jsonb, version = gen_random_uuid(), updated_at = now() \
-              WHERE oid = $1",
-            [
-                command.scope_oid.0.into(),
-                name.into(),
-                names.to_string().into(),
-                description.into(),
-                descriptions.to_string().into(),
-            ],
-        ))
-        .await
-        .map_err(storage)?;
+        let mut active = renewed(scope);
+        active.name = Set(name);
+        active.names = Set(names);
+        active.description = Set(description);
+        active.descriptions = Set(descriptions);
+        let scope = active.update(&txn).await.map_err(storage)?;
         append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::ScopeUpdate, command.scope_oid.0).changes(changes),
         )
         .await?;
-        let record = load_scope_unlocked(&txn, command.scope_oid).await?;
+        let record = to_record(scope)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }
@@ -383,48 +332,28 @@ impl RbacManagementRepositoryImpl {
     ) -> Result<ScopeRecord, RbacManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
         recheck_authority(&txn, &command.authority, ManagementScope::ScopesWrite, None).await?;
-        let current = load_scope_locked(&txn, command.scope_oid).await?;
-        if current.built_in {
-            return Err(RbacManagementRepositoryError::Protected(
-                RbacProtectedKind::BuiltInScope,
-            ));
-        }
-        if current.version != command.expected_version {
-            return Err(RbacManagementRepositoryError::VersionConflict {
-                current_version: current.version,
-            });
-        }
-        if current.enabled == enabled {
+        let scope = lock_custom_scope(&txn, command.scope_oid, command.expected_version).await?;
+        if scope.enabled == enabled {
             txn.commit().await.map_err(storage)?;
-            return Ok(current);
+            return to_record(scope);
         }
-        let scope_row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM \"scope\" WHERE oid = $1",
-                [command.scope_oid.0.into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(RbacEntityKind::Scope))?;
-        let scope_id = scope_row.try_get::<i64>("", "id").map_err(storage)?;
         if enabled {
             delegation::ensure_delegable_permissions(
                 &txn,
                 &command.authority,
-                &BTreeSet::from([scope_id]),
+                &BTreeSet::from([scope.id]),
             )
             .await?;
         }
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE \"scope\" SET enabled = $2, version = gen_random_uuid(), \
-              updated_at = now() WHERE oid = $1",
-            [command.scope_oid.0.into(), enabled.into()],
-        ))
-        .await
-        .map_err(storage)?;
-        withdraw_users_affected_by_scope(&txn, scope_id).await?;
+        let mut active = renewed(scope);
+        active.enabled = Set(enabled);
+        let scope = active.update(&txn).await.map_err(storage)?;
+        // Scope enable/disable is a real authority change: the durable
+        // withdrawal marker prevents a disable/enable cycle from reviving an
+        // older credential.
+        withdraw_affected_users_in_txn(&txn, AuthorityChange::Scope(scope.id))
+            .await
+            .map_err(storage)?;
         append_guarded_audit(
             &txn,
             &command.authority,
@@ -434,7 +363,7 @@ impl RbacManagementRepositoryImpl {
             ),
         )
         .await?;
-        let record = load_scope_unlocked(&txn, command.scope_oid).await?;
+        let record = to_record(scope)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }

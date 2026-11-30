@@ -9,38 +9,47 @@
 
 use async_trait::async_trait;
 use chrono::Utc;
-use identity_application::user::{
-    Password,
-    invitation::{USER_INVITATION_DELIVERY, UserInvitationStatus},
-    management::{
-        CreateUserTransaction, SendUserInvitationTransaction, UpdateUserTransaction, UserFilter,
-        UserInvitationOutcome, UserManagementMutationOutcome, UserManagementPageData,
-        UserManagementQuery, UserManagementRepository, UserManagementRepositoryError,
-        UserOrder as ManagementUserOrder, UserStateTransaction,
-        repository::RevokeUserSessionsTransaction,
+use identity_application::{
+    authorization::ManagementAuthority,
+    user::{
+        Password,
+        invitation::{USER_INVITATION_DELIVERY, UserInvitationStatus},
+        management::{
+            CreateUserTransaction, SendUserInvitationTransaction, UpdateUserTransaction,
+            UserFilter, UserInvitationOutcome, UserManagementMutationOutcome,
+            UserManagementPageData, UserManagementQuery, UserManagementRepository,
+            UserManagementRepositoryError, UserOrder as ManagementUserOrder, UserStateTransaction,
+            repository::RevokeUserSessionsTransaction,
+        },
     },
 };
 use identity_domain::{
     audit::{AuditAction, AuditField, AuditRecord},
+    auth::SessionStatus,
     authorization::ManagementScope,
-    pagination::{CursorComparison, Page, PageItem, SortKey, Tie, finalize_keyset_page},
+    pagination::{PageItem, SortKey},
     user::{RequiredAction, User, UserOid, repository::UserRepositoryError},
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbBackend, DbErr, EntityTrait, Order, QueryFilter, QueryOrder,
-    QuerySelect, Set, Statement, TransactionTrait,
+    DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    TransactionTrait,
+    sea_query::{Expr, ExprTrait},
 };
 use serde_json::{json, to_value};
 use uuid::Uuid;
 
 use super::{
+    authorization_graph::user_version,
     authorization_lifecycle::{
         RecoverableAdminError, ensure_recoverable_authorization_administrator,
-        lock_owner_lifecycle, renew_user_version_in_txn, sync_user_authority_in_txn,
+        renew_user_version_in_txn, sync_user_authority_in_txn,
     },
     email_verification::discard_for_user_in_txn,
-    management_authority::{append_semantic_audit, recheck_authority, recheck_issuing_client},
+    keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+    management_authority::{
+        append_semantic_audit, lock_management_write, recheck_actor_authority, recheck_authority,
+    },
     session_security::lock_account_sessions,
     shared::lock_user_credentials,
     user::{
@@ -50,13 +59,18 @@ use super::{
     user_credential::prune_password_history,
     user_invitation::{
         InvitationIssueOutcome, discard_invitation_in_txn, has_password, issue_in_txn,
+        live_passwords,
     },
 };
 use crate::{
-    database::entity::{
-        user,
-        user::{Column as UserColumn, Entity as UserEntity},
-        user_credential,
+    database::{
+        entity::{
+            authentication_challenge, client_authorization, group_membership, group_role, login,
+            session, user,
+            user::{Column as UserColumn, Entity as UserEntity},
+            user_credential, user_role,
+        },
+        query::json_text,
     },
     email::EmailQueue,
 };
@@ -93,38 +107,48 @@ impl UserManagementRepositoryImpl {
 
 impl UserManagementRepositoryImpl {
     /// Open a user write: lifecycle, client, credential and user locks in the
-    /// documented order, live authority for the target, and the expected
-    /// version. A business outcome ends the write before any change.
-    async fn begin_user_write(
+    /// documented order, then live authority for the target. `None` when the
+    /// user does not exist.
+    async fn lock_user_write(
         &self,
-        command: &UserStateTransaction,
-    ) -> Result<
-        Result<(DatabaseTransaction, user::Model), UserManagementMutationOutcome>,
-        UserManagementRepositoryError,
-    > {
+        authority: &ManagementAuthority,
+        user_oid: UserOid,
+    ) -> Result<Option<(DatabaseTransaction, user::Model)>, UserManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        recheck_issuing_client(&txn, &command.authority).await?;
-        lock_user_credentials(&txn, command.user_oid)
+        lock_management_write(&txn, authority).await?;
+        // Issuance takes the credential lock before the user row lock.
+        lock_user_credentials(&txn, user_oid)
             .await
             .map_err(storage)?;
         let Some(model) = UserEntity::find()
-            .filter(UserColumn::Oid.eq(Uuid::from(command.user_oid)))
+            .filter(UserColumn::Oid.eq(Uuid::from(user_oid)))
             .lock_exclusive()
             .one(&txn)
             .await
             .map_err(storage)?
         else {
+            return Ok(None);
+        };
+        recheck_actor_authority(&txn, authority, ManagementScope::UsersWrite, Some(user_oid))
+            .await?;
+        Ok(Some((txn, model)))
+    }
+
+    /// [`Self::lock_user_write`] for the expected version. A business outcome
+    /// ends the write before any change.
+    async fn begin_user_write(
+        &self,
+        authority: &ManagementAuthority,
+        user_oid: UserOid,
+        expected_version: Uuid,
+    ) -> Result<
+        Result<(DatabaseTransaction, user::Model), UserManagementMutationOutcome>,
+        UserManagementRepositoryError,
+    > {
+        let Some((txn, model)) = self.lock_user_write(authority, user_oid).await? else {
             return Ok(Err(UserManagementMutationOutcome::UserNotFound));
         };
-        recheck_authority(
-            &txn,
-            &command.authority,
-            ManagementScope::UsersWrite,
-            Some(command.user_oid),
-        )
-        .await?;
-        if model.version != command.expected_version {
+        if model.version != expected_version {
             return Ok(Err(UserManagementMutationOutcome::VersionConflict {
                 current_version: model.version,
             }));
@@ -158,56 +182,26 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         &self,
         query: UserManagementQuery,
     ) -> Result<UserManagementPageData, UserManagementRepositoryError> {
-        let mut select = filtered_users(&query.filter);
-        if let Some(after) = &query.window.after {
-            select = select.filter(cursor_condition(
-                after,
-                CursorComparison::After,
-                query.order,
-            ));
-        }
-        if let Some(before) = &query.window.before {
-            select = select.filter(cursor_condition(
-                before,
-                CursorComparison::Before,
-                query.order,
-            ));
-        }
-
-        let descending = query
-            .window
-            .order_is_descending(query.order.is_descending());
-        let (created_order, id_order, name_order) = if descending {
-            (Order::Desc, Order::Desc, Order::Desc)
-        } else {
-            (Order::Asc, Order::Asc, Order::Asc)
+        let column = match query.order {
+            ManagementUserOrder::CreatedAtAsc | ManagementUserOrder::CreatedAtDesc => {
+                UserColumn::CreatedAt
+            }
+            ManagementUserOrder::UsernameAsc | ManagementUserOrder::UsernameDesc => {
+                UserColumn::NameNormalized
+            }
         };
-        select = match query.order {
-            ManagementUserOrder::CreatedAtAsc | ManagementUserOrder::CreatedAtDesc => select
-                .order_by(UserColumn::CreatedAt, created_order)
-                .order_by(UserColumn::Id, id_order),
-            ManagementUserOrder::UsernameAsc | ManagementUserOrder::UsernameDesc => select
-                .order_by(UserColumn::NameNormalized, name_order)
-                .order_by(UserColumn::Id, id_order),
-        };
-        let fetch_limit =
-            crate::database::repository::shared::page_fetch_limit_u64(query.window.limit)
-                .map_err(storage)?;
-        let rows = select
-            .limit(fetch_limit)
+        let order = KeysetOrder::new(
+            (UserEntity, column),
+            (UserEntity, UserColumn::Id),
+            query.order.is_descending(),
+        );
+        let models = filtered_users(&query.filter)
+            .keyset(&order, &query.window)
+            .map_err(storage)?
             .all(&self.db)
             .await
             .map_err(storage)?;
-        let (rows, has_previous_page, has_next_page) = finalize_keyset_page(
-            query.window.direction,
-            rows,
-            query.window.limit,
-            query.window.after.is_some(),
-            query.window.before.is_some(),
-        );
-
-        let mut items = Vec::with_capacity(rows.len());
-        for model in rows {
+        KeysetRows::from_fetched(&query.window, models).into_page(|model| {
             let cursor = match query.order {
                 ManagementUserOrder::CreatedAtAsc | ManagementUserOrder::CreatedAtDesc => {
                     SortKey::created_at_id(model.created_at.with_timezone(&Utc), model.id)
@@ -217,13 +211,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                 }
             };
             let item = to_domain(model).map_err(map_domain_user)?;
-            items.push(PageItem { cursor, item });
-        }
-
-        Ok(Page {
-            items,
-            has_previous_page,
-            has_next_page,
+            Ok(PageItem { cursor, item })
         })
     }
 
@@ -309,34 +297,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             created_at: Set(now.into()),
             ..Default::default()
         };
-        macro_rules! apply_create_profile {
-            ($($field:ident),+ $(,)?) => {
-                $(
-                    if let Some(value) = command.profile.$field.clone() {
-                        active.$field = Set(value);
-                    }
-                )+
-            };
-        }
-        apply_create_profile!(
-            given_name,
-            family_name,
-            middle_name,
-            nickname,
-            profile,
-            picture,
-            website,
-            gender,
-            birthdate,
-            zone_info,
-            locale,
-            address_formatted,
-            address_street_address,
-            address_locality,
-            address_region,
-            address_postal_code,
-            address_country
-        );
+        apply_profile(&mut active, &command.profile);
         let inserted = active.insert(&txn).await;
         let model = match inserted {
             Ok(model) => model,
@@ -367,20 +328,8 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         };
 
         if let Some(password) = &command.password {
-            let data = to_value(password)
-                .map_err(|error| UserManagementRepositoryError::Storage(Box::new(error)))?;
-            user_credential::ActiveModel {
-                oid: Set(Uuid::new_v4()),
-                user_id: Set(model.id),
-                r#type: Set("password".to_owned()),
-                data: Set(data),
-                expires_at: Set(None),
-                created_at: Set(now.into()),
-                ..Default::default()
-            }
-            .insert(&txn)
-            .await
-            .map_err(storage)?;
+            let data = to_value(password).map_err(storage_any)?;
+            insert_password(&txn, model.id, data).await?;
         }
 
         append_semantic_audit(
@@ -417,9 +366,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             )
             .await?;
         }
-        let user = to_domain(model).map_err(map_domain_user)?;
-        txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
+        finish_user_write(txn, model).await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.update"))]
@@ -427,37 +374,17 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         &self,
         command: UpdateUserTransaction,
     ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        // Reject a client disabled/reconfigured while this write waited for the
-        // global lifecycle lock, before any credential/user lock or business
-        // write. Lock order: lifecycle -> client -> policy -> user.
-        recheck_issuing_client(&txn, &command.authority).await?;
-        // Issuance takes the credential lock before the user row lock.
-        lock_user_credentials(&txn, command.user_oid)
-            .await
-            .map_err(storage)?;
-        let Some(model) = UserEntity::find()
-            .filter(UserColumn::Oid.eq(Uuid::from(command.user_oid)))
-            .lock_exclusive()
-            .one(&txn)
-            .await
-            .map_err(storage)?
-        else {
-            return Ok(UserManagementMutationOutcome::UserNotFound);
+        let (txn, model) = match self
+            .begin_user_write(
+                &command.authority,
+                command.user_oid,
+                command.expected_version,
+            )
+            .await?
+        {
+            Ok(locked) => locked,
+            Err(outcome) => return Ok(outcome),
         };
-        recheck_authority(
-            &txn,
-            &command.authority,
-            ManagementScope::UsersWrite,
-            Some(command.user_oid),
-        )
-        .await?;
-        if model.version != command.expected_version {
-            return Ok(UserManagementMutationOutcome::VersionConflict {
-                current_version: model.version,
-            });
-        }
         if let Some(username) = &command.username
             && identifier_exists(
                 &txn,
@@ -500,43 +427,12 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         if let Some(actions) = &command.required_actions {
             active.required_actions = Set(required_actions_value(actions));
         }
-        let mut preferences = model.preferences.clone();
-        let mut preferences_changed = false;
         if let Some(theme) = command.profile.theme {
+            let mut preferences = model.preferences.clone();
             update_theme_preference(&mut preferences, theme);
-            preferences_changed = true;
-        }
-        if preferences_changed {
             active.preferences = Set(preferences);
         }
-        macro_rules! apply_profile {
-            ($($field:ident),+ $(,)?) => {
-                $(
-                    if let Some(value) = command.profile.$field.clone() {
-                        active.$field = Set(value);
-                    }
-                )+
-            };
-        }
-        apply_profile!(
-            given_name,
-            family_name,
-            middle_name,
-            nickname,
-            profile,
-            picture,
-            website,
-            gender,
-            birthdate,
-            zone_info,
-            locale,
-            address_formatted,
-            address_street_address,
-            address_locality,
-            address_region,
-            address_postal_code,
-            address_country
-        );
+        apply_profile(&mut active, &command.profile);
         active.updated_at = Set(Some(Utc::now().into()));
 
         let updated = match active.update(&txn).await {
@@ -594,9 +490,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                 .with_changes(|changes| user_attribute_changes(changes, &model, &updated)),
         )
         .await?;
-        let user = to_domain(updated).map_err(map_domain_user)?;
-        txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
+        finish_user_write(txn, updated).await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.state"))]
@@ -605,36 +499,17 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         command: UserStateTransaction,
         enabled: bool,
     ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        // Reject a client disabled/reconfigured while this write waited for the
-        // global lifecycle lock, before any credential/user lock or business
-        // write. Lock order: lifecycle -> client -> policy -> user.
-        recheck_issuing_client(&txn, &command.authority).await?;
-        lock_user_credentials(&txn, command.user_oid)
-            .await
-            .map_err(storage)?;
-        let Some(model) = UserEntity::find()
-            .filter(UserColumn::Oid.eq(Uuid::from(command.user_oid)))
-            .lock_exclusive()
-            .one(&txn)
-            .await
-            .map_err(storage)?
-        else {
-            return Ok(UserManagementMutationOutcome::UserNotFound);
+        let (txn, model) = match self
+            .begin_user_write(
+                &command.authority,
+                command.user_oid,
+                command.expected_version,
+            )
+            .await?
+        {
+            Ok(locked) => locked,
+            Err(outcome) => return Ok(outcome),
         };
-        recheck_authority(
-            &txn,
-            &command.authority,
-            ManagementScope::UsersWrite,
-            Some(command.user_oid),
-        )
-        .await?;
-        if model.version != command.expected_version {
-            return Ok(UserManagementMutationOutcome::VersionConflict {
-                current_version: model.version,
-            });
-        }
 
         let action =
             AuditAction::toggle(enabled, AuditAction::UserEnable, AuditAction::UserDisable);
@@ -649,9 +524,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                 AuditRecord::success(action, Uuid::from(command.user_oid)),
             )
             .await?;
-            let user = to_domain(model).map_err(map_domain_user)?;
-            txn.commit().await.map_err(storage)?;
-            return Ok(UserManagementMutationOutcome::Success(Box::new(user)));
+            return finish_user_write(txn, model).await;
         }
 
         let mut active: user::ActiveModel = model.clone().into();
@@ -667,15 +540,10 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             invalidate_access_in_txn(&txn, command.user_oid, updated.id).await?;
             // Capability-based last recoverable authorization administrator:
             // the proposed disablement is already visible in this transaction.
-            if let Err(error) = ensure_recoverable_authorization_administrator(&txn).await {
-                return match error {
-                    RecoverableAdminError::LastRecoverableAdministrator => {
-                        Ok(UserManagementMutationOutcome::LastOwnerProtected)
-                    }
-                    RecoverableAdminError::Storage(error) => Err(storage(error)),
-                };
+            if !keeps_recoverable_administrator(&txn).await? {
+                return Ok(UserManagementMutationOutcome::LastOwnerProtected);
             }
-            updated.version = stored_user_version(&txn, updated.id).await?;
+            updated.version = user_version(&txn, updated.id).await.map_err(storage)?;
         }
         append_semantic_audit(
             &txn,
@@ -683,9 +551,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             AuditRecord::success(action, Uuid::from(command.user_oid)),
         )
         .await?;
-        let user = to_domain(updated).map_err(map_domain_user)?;
-        txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
+        finish_user_write(txn, updated).await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.unlock"))]
@@ -693,36 +559,17 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         &self,
         command: UserStateTransaction,
     ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        // Reject a client disabled/reconfigured while this write waited for the
-        // global lifecycle lock, before any credential/user lock or business
-        // write. Lock order: lifecycle -> client -> policy -> user.
-        recheck_issuing_client(&txn, &command.authority).await?;
-        lock_user_credentials(&txn, command.user_oid)
-            .await
-            .map_err(storage)?;
-        let Some(model) = UserEntity::find()
-            .filter(UserColumn::Oid.eq(Uuid::from(command.user_oid)))
-            .lock_exclusive()
-            .one(&txn)
-            .await
-            .map_err(storage)?
-        else {
-            return Ok(UserManagementMutationOutcome::UserNotFound);
+        let (txn, model) = match self
+            .begin_user_write(
+                &command.authority,
+                command.user_oid,
+                command.expected_version,
+            )
+            .await?
+        {
+            Ok(locked) => locked,
+            Err(outcome) => return Ok(outcome),
         };
-        recheck_authority(
-            &txn,
-            &command.authority,
-            ManagementScope::UsersWrite,
-            Some(command.user_oid),
-        )
-        .await?;
-        if model.version != command.expected_version {
-            return Ok(UserManagementMutationOutcome::VersionConflict {
-                current_version: model.version,
-            });
-        }
 
         if !model.locked && model.locked_until.is_none() && model.failed_attempts == 0 {
             // Already fully unlocked. Authority re-verification and the
@@ -735,9 +582,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                 AuditRecord::success(AuditAction::UserUnlock, Uuid::from(command.user_oid)),
             )
             .await?;
-            let user = to_domain(model).map_err(map_domain_user)?;
-            txn.commit().await.map_err(storage)?;
-            return Ok(UserManagementMutationOutcome::Success(Box::new(user)));
+            return finish_user_write(txn, model).await;
         }
 
         let was_permanently_locked = model.locked && model.locked_until.is_none();
@@ -764,9 +609,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             AuditRecord::success(AuditAction::UserUnlock, Uuid::from(command.user_oid)),
         )
         .await?;
-        let user = to_domain(updated).map_err(map_domain_user)?;
-        txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
+        finish_user_write(txn, updated).await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.reset_password"))]
@@ -776,7 +619,14 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         password: Password,
         keep_history: u32,
     ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
-        let (txn, model) = match self.begin_user_write(&command).await? {
+        let (txn, model) = match self
+            .begin_user_write(
+                &command.authority,
+                command.user_oid,
+                command.expected_version,
+            )
+            .await?
+        {
             Ok(locked) => locked,
             Err(outcome) => return Ok(outcome),
         };
@@ -784,46 +634,37 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         if let Some(object) = data.as_object_mut() {
             object.insert("temporary".to_owned(), json!(true));
         }
-        let current = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT oid FROM user_credential WHERE user_id = $1 AND type = 'password' \
-                 AND (expires_at IS NULL OR expires_at > now()) ORDER BY id DESC LIMIT 1",
-                [model.id.into()],
-            ))
+        let current = live_passwords(model.id)
+            .order_by_desc(user_credential::Column::Id)
+            .one(&txn)
             .await
             .map_err(storage)?;
         match current {
-            Some(row) => {
-                let oid: Uuid = row.try_get("", "oid").map_err(storage)?;
-                if keep_history > 0 {
-                    txn.execute_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        "INSERT INTO user_credential (oid, user_id, type, data, expires_at, created_at, updated_at) \
-                         SELECT gen_random_uuid(), user_id, type, data, now(), created_at, updated_at \
-                         FROM user_credential WHERE oid = $1 AND COALESCE(data->>'temporary', 'false') <> 'true'",
-                        [oid.into()],
-                    ))
+            Some(current) => {
+                if keep_history > 0 && current.data.get("temporary") != Some(&json!(true)) {
+                    user_credential::ActiveModel {
+                        oid: Set(Uuid::new_v4()),
+                        user_id: Set(current.user_id),
+                        r#type: Set(current.r#type.clone()),
+                        data: Set(current.data.clone()),
+                        expires_at: Set(Some(Utc::now().into())),
+                        created_at: Set(current.created_at),
+                        updated_at: Set(current.updated_at),
+                        ..Default::default()
+                    }
+                    .insert(&txn)
                     .await
                     .map_err(storage)?;
                 }
                 // A new credential OID marks a semantic replacement.
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "UPDATE user_credential SET oid = gen_random_uuid(), data = $1::jsonb, updated_at = now() WHERE oid = $2",
-                    [data.into(), oid.into()],
-                ))
-                .await
-                .map_err(storage)?;
+                let mut active: user_credential::ActiveModel = current.into();
+                active.oid = Set(Uuid::new_v4());
+                active.data = Set(data);
+                active.updated_at = Set(Some(Utc::now().into()));
+                active.update(&txn).await.map_err(storage)?;
             }
             None => {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "INSERT INTO user_credential (oid, user_id, type, data) VALUES (gen_random_uuid(), $1, 'password', $2::jsonb)",
-                    [model.id.into(), data.into()],
-                ))
-                .await
-                .map_err(storage)?;
+                insert_password(&txn, model.id, data).await?;
             }
         }
         prune_password_history(&txn, model.id, keep_history)
@@ -846,7 +687,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         active.updated_at = Set(Some(Utc::now().into()));
         let mut updated = active.update(&txn).await.map_err(storage)?;
         invalidate_access_in_txn(&txn, command.user_oid, updated.id).await?;
-        updated.version = stored_user_version(&txn, updated.id).await?;
+        updated.version = user_version(&txn, updated.id).await.map_err(storage)?;
         append_semantic_audit(
             &txn,
             &command.authority,
@@ -871,45 +712,35 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         &self,
         command: UserStateTransaction,
     ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
-        let (txn, model) = match self.begin_user_write(&command).await? {
+        let (txn, model) = match self
+            .begin_user_write(
+                &command.authority,
+                command.user_oid,
+                command.expected_version,
+            )
+            .await?
+        {
             Ok(locked) => locked,
             Err(outcome) => return Ok(outcome),
         };
-        let has_password = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT 1 AS present FROM user_credential WHERE user_id = $1 AND type = 'password' \
-                 AND (expires_at IS NULL OR expires_at > now()) LIMIT 1",
-                [model.id.into()],
-            ))
-            .await
-            .map_err(storage)?
-            .is_some();
-        if !has_password {
+        if !has_password(&txn, model.id).await.map_err(storage)? {
             return Ok(UserManagementMutationOutcome::NoPassword);
         }
-        let removed = txn
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "DELETE FROM user_credential WHERE user_id = $1 AND type IN ('otp', 'recovery_code', 'passkey') RETURNING type",
-                [model.id.into()],
-            ))
+        let removed = user_credential::Entity::delete_many()
+            .filter(user_credential::Column::UserId.eq(model.id))
+            .filter(user_credential::Column::Type.is_in(["otp", "recovery_code", "passkey"]))
+            .exec_with_returning(&txn)
             .await
             .map_err(storage)?
             .into_iter()
-            .filter_map(|row| row.try_get::<String>("", "type").ok())
+            .map(|credential| credential.r#type)
             .collect::<Vec<_>>();
         invalidate_access_in_txn(&txn, command.user_oid, model.id).await?;
-        if let Err(error) = ensure_recoverable_authorization_administrator(&txn).await {
-            return match error {
-                RecoverableAdminError::LastRecoverableAdministrator => {
-                    Ok(UserManagementMutationOutcome::LastOwnerProtected)
-                }
-                RecoverableAdminError::Storage(error) => Err(storage(error)),
-            };
+        if !keeps_recoverable_administrator(&txn).await? {
+            return Ok(UserManagementMutationOutcome::LastOwnerProtected);
         }
         let mut updated = model.clone();
-        updated.version = stored_user_version(&txn, updated.id).await?;
+        updated.version = user_version(&txn, updated.id).await.map_err(storage)?;
         append_semantic_audit(
             &txn,
             &command.authority,
@@ -935,85 +766,50 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         &self,
         command: RevokeUserSessionsTransaction,
     ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        recheck_issuing_client(&txn, &command.authority).await?;
-        lock_user_credentials(&txn, command.user_oid)
-            .await
-            .map_err(storage)?;
-        let Some(model) = UserEntity::find()
-            .filter(UserColumn::Oid.eq(Uuid::from(command.user_oid)))
-            .lock_exclusive()
-            .one(&txn)
-            .await
-            .map_err(storage)?
+        let Some((txn, model)) = self
+            .lock_user_write(&command.authority, command.user_oid)
+            .await?
         else {
             return Ok(UserManagementMutationOutcome::UserNotFound);
         };
-        recheck_authority(
-            &txn,
-            &command.authority,
-            ManagementScope::UsersWrite,
-            Some(command.user_oid),
-        )
-        .await?;
         lock_account_sessions(&txn, model.id)
             .await
             .map_err(storage)?;
-        let targets: Vec<Uuid> = match &command.sessions {
-            Some(sessions) => {
-                let rows = txn
-                    .query_all_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        "SELECT oid FROM session WHERE user_id = $1 AND oid = ANY($2) \
-                         AND status = 'active' AND revoked_at IS NULL",
-                        [model.id.into(), sessions.clone().into()],
-                    ))
-                    .await
-                    .map_err(storage)?;
-                if rows.len() != sessions.len() {
-                    return Ok(UserManagementMutationOutcome::SessionNotFound);
-                }
-                sessions.clone()
-            }
-            None => txn
-                .query_all_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT oid FROM session WHERE user_id = $1 AND status = 'active' AND revoked_at IS NULL",
-                    [model.id.into()],
-                ))
-                .await
-                .map_err(storage)?
-                .into_iter()
-                .map(|row| row.try_get::<Uuid>("", "oid"))
-                .collect::<Result<_, _>>()
-                .map_err(storage)?,
-        };
+        let mut active = session::Entity::find()
+            .filter(session::Column::UserId.eq(model.id))
+            .filter(session::Column::Status.eq(SessionStatus::ACTIVE.as_str()))
+            .filter(session::Column::RevokedAt.is_null());
+        if let Some(sessions) = &command.sessions {
+            active = active.filter(session::Column::Oid.is_in(sessions.iter().copied()));
+        }
+        let targets = active.all(&txn).await.map_err(storage)?;
+        if command
+            .sessions
+            .as_ref()
+            .is_some_and(|sessions| sessions.len() != targets.len())
+        {
+            return Ok(UserManagementMutationOutcome::SessionNotFound);
+        }
         if !targets.is_empty() {
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE session SET status = 'revoked', revoked_at = now(), updated_at = now() WHERE oid = ANY($1)",
-                [targets.clone().into()],
-            ))
-            .await
-            .map_err(storage)?;
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "DELETE FROM authentication_challenge WHERE session_id IN (SELECT id FROM session WHERE oid = ANY($1))",
-                [targets.clone().into()],
-            ))
-            .await
-            .map_err(storage)?;
-            let texts: Vec<String> = targets.iter().map(Uuid::to_string).collect();
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE client_authorization SET revoked_at = now(), updated_at = now() \
-                 WHERE revoked_at IS NULL AND type IN ('authorization_code', 'access_token', 'refresh_token') \
-                 AND data->>'session_oid' = ANY($1)",
-                [texts.into()],
-            ))
-            .await
-            .map_err(storage)?;
+            let ids = || targets.iter().map(|session| session.id);
+            revoke_sessions(&txn, session::Column::Id.is_in(ids())).await?;
+            authentication_challenge::Entity::delete_many()
+                .filter(authentication_challenge::Column::SessionId.is_in(ids()))
+                .exec(&txn)
+                .await
+                .map_err(storage)?;
+            let session_oids = targets.iter().map(|session| session.oid.to_string());
+            revoke_authorizations(
+                &txn,
+                Condition::all()
+                    .add(client_authorization::Column::Type.is_in([
+                        "authorization_code",
+                        "access_token",
+                        "refresh_token",
+                    ]))
+                    .add(authorization_data("session_oid").is_in(session_oids)),
+            )
+            .await?;
         }
         append_semantic_audit(
             &txn,
@@ -1022,9 +818,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                 .label(model.name.clone()),
         )
         .await?;
-        let user = to_domain(model).map_err(map_domain_user)?;
-        txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
+        finish_user_write(txn, model).await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.send_invitation"))]
@@ -1032,28 +826,12 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         &self,
         command: SendUserInvitationTransaction,
     ) -> Result<UserInvitationOutcome, UserManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        recheck_issuing_client(&txn, &command.authority).await?;
-        lock_user_credentials(&txn, command.user_oid)
-            .await
-            .map_err(storage)?;
-        let Some(model) = UserEntity::find()
-            .filter(UserColumn::Oid.eq(Uuid::from(command.user_oid)))
-            .lock_exclusive()
-            .one(&txn)
-            .await
-            .map_err(storage)?
+        let Some((txn, model)) = self
+            .lock_user_write(&command.authority, command.user_oid)
+            .await?
         else {
             return Ok(UserInvitationOutcome::UserNotFound);
         };
-        recheck_authority(
-            &txn,
-            &command.authority,
-            ManagementScope::UsersWrite,
-            Some(command.user_oid),
-        )
-        .await?;
         if !model.enabled {
             return Ok(UserInvitationOutcome::UserDisabled);
         }
@@ -1106,7 +884,14 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         &self,
         command: UserStateTransaction,
     ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
-        let (txn, model) = match self.begin_user_write(&command).await? {
+        let (txn, model) = match self
+            .begin_user_write(
+                &command.authority,
+                command.user_oid,
+                command.expected_version,
+            )
+            .await?
+        {
             Ok(locked) => locked,
             Err(outcome) => return Ok(outcome),
         };
@@ -1115,26 +900,30 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         }
         invalidate_access_in_txn(&txn, command.user_oid, model.id).await?;
         // Grants this user made to others stay; only the granter is dropped.
-        for table in ["user_role", "group_membership", "group_role"] {
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!(
-                    "UPDATE {table} SET granted_by_user_id = NULL WHERE granted_by_user_id = $1"
-                ),
-                [model.id.into()],
-            ))
+        macro_rules! drop_granter {
+            ($($relation:ident),+) => {$(
+                $relation::Entity::update_many()
+                    .col_expr(
+                        $relation::Column::GrantedByUserId,
+                        Expr::value(Option::<i64>::None),
+                    )
+                    .filter($relation::Column::GrantedByUserId.eq(model.id))
+                    .exec(&txn)
+                    .await
+                    .map_err(storage)?;
+            )+};
+        }
+        drop_granter!(user_role, group_membership, group_role);
+        user_role::Entity::delete_many()
+            .filter(user_role::Column::UserId.eq(model.id))
+            .exec(&txn)
             .await
             .map_err(storage)?;
-        }
-        for table in ["user_role", "group_membership"] {
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!("DELETE FROM {table} WHERE user_id = $1"),
-                [model.id.into()],
-            ))
+        group_membership::Entity::delete_many()
+            .filter(group_membership::Column::UserId.eq(model.id))
+            .exec(&txn)
             .await
             .map_err(storage)?;
-        }
         append_semantic_audit(
             &txn,
             &command.authority,
@@ -1146,17 +935,10 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             .exec(&txn)
             .await
             .map_err(storage)?;
-        if let Err(error) = ensure_recoverable_authorization_administrator(&txn).await {
-            return match error {
-                RecoverableAdminError::LastRecoverableAdministrator => {
-                    Ok(UserManagementMutationOutcome::LastOwnerProtected)
-                }
-                RecoverableAdminError::Storage(error) => Err(storage(error)),
-            };
+        if !keeps_recoverable_administrator(&txn).await? {
+            return Ok(UserManagementMutationOutcome::LastOwnerProtected);
         }
-        let user = to_domain(model).map_err(map_domain_user)?;
-        txn.commit().await.map_err(storage)?;
-        Ok(UserManagementMutationOutcome::Success(Box::new(user)))
+        finish_user_write(txn, model).await
     }
 }
 

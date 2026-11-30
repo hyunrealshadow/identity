@@ -42,6 +42,12 @@ pub enum Relation {
     ClientScope,
     #[sea_orm(has_many = "super::user_client_consent::Entity")]
     UserClientConsent,
+    #[sea_orm(
+        belongs_to = "super::resource::Entity",
+        from = "Column::ResourceId",
+        to = "super::resource::Column::Oid"
+    )]
+    Resource,
 }
 
 impl Related<ClientScopeEntity> for Entity {
@@ -53,6 +59,12 @@ impl Related<ClientScopeEntity> for Entity {
 impl Related<UserClientConsentEntity> for Entity {
     fn to() -> RelationDef {
         Relation::UserClientConsent.def()
+    }
+}
+
+impl Related<super::resource::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Resource.def()
     }
 }
 

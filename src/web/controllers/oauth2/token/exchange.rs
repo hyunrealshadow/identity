@@ -24,9 +24,9 @@ use crate::controllers::response::{
 #[cfg(test)]
 use super::super::error::Rfc6749Error;
 #[cfg(test)]
-use super::error::token_error_response;
+use super::super::error::protocol_error_response;
 #[cfg(test)]
-use crate::infrastructure::i18n::resolve_locale_from_headers;
+use crate::{error::RequestMessages, infrastructure::i18n::resolve_locale_from_headers};
 
 enum PreparedGrant {
     AuthorizationCode(AuthorizationCodeGrantParams),
@@ -147,11 +147,14 @@ mod tests {
         let ctx = test_app_state_with_mock_settings().await;
         let mut headers = HeaderMap::new();
         headers.insert(header::ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9".parse().unwrap());
-        let locale = resolve_locale_from_headers(&headers);
-        let mut response = token_error_response(
-            token_codes::error::RevokeRefreshFailed.into_error(),
-            ctx.resources().i18n(),
-            &locale,
+        let messages = RequestMessages {
+            i18n: ctx.resources().i18n().clone(),
+            locale: resolve_locale_from_headers(&headers),
+        };
+        let mut response = protocol_error_response(
+            &TokenWebError(token_codes::error::RevokeRefreshFailed.into_error()),
+            &messages,
+            &headers,
         );
         assert_eq!(
             response.status_code,

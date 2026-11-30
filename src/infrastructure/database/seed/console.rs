@@ -14,24 +14,23 @@
 //!   system-managed client usable;
 //! - the GraphQL resource covers those scopes.
 
-use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
+use identity_domain::audit::AuditAction;
 use identity_domain::{
     authorization::catalog::{ManagementScope, validate_catalog},
     openid_connect::{ApiScope, ScopeSet, model::claim::StandardScopes},
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, EntityTrait, QueryFilter, Set, Statement, TransactionTrait, Value,
+    EntityTrait, QueryFilter, Set, TransactionTrait, sea_query::OnConflict,
 };
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
 
 use super::{
-    Seed,
     oauth_resource::{ensure_graphql_resource_coverage, graphql_resource_oid},
+    reconcile::{record_client_change, record_system_audit},
     scope::resolve_builtin_scope_ids,
 };
 use crate::{
@@ -40,13 +39,16 @@ use crate::{
         setting::AppSettings,
     },
     database::{
-        audit, client_authorization_boundary,
         entity::{
             client,
             client::{Column as ClientColumn, Entity as ClientEntity},
             client_openid_connect,
             client_openid_connect::{
                 Column as ClientOpenIdConnectColumn, Entity as ClientOpenIdConnectEntity,
+            },
+            client_openid_connect_cors_origin,
+            client_openid_connect_cors_origin::{
+                Column as ClientCorsOriginColumn, Entity as ClientCorsOriginEntity,
             },
             client_openid_connect_platform,
             client_openid_connect_platform::{
@@ -165,77 +167,68 @@ pub enum ConsoleSeedConfigError {
     OriginMismatch,
 }
 
-/// Seed helper. Construct with explicit validated inputs; it carries no secret.
-pub struct ConsoleClientSeed {
-    config: ConsoleClientSeedConfig,
-}
-
-impl ConsoleClientSeed {
-    pub fn new(config: ConsoleClientSeedConfig) -> Self {
-        Self { config }
+/// Reconcile the installed Console client with the current catalog and the
+/// addresses in the instance settings. Without a Console address only its scope
+/// ceiling is reconciled. Does nothing before installation.
+pub async fn ensure_installed_console_client(db: &DatabaseConnection) -> Result<(), AppError> {
+    let app = read_section::<AppSettings, _>(db).await?;
+    let Some(oid) = app.console_client_id else {
+        return Ok(());
+    };
+    if let Some(config) = installed_config(&app)? {
+        return ensure_console_client(db, &config).await;
     }
-
-    #[must_use]
-    pub fn config(&self) -> &ConsoleClientSeedConfig {
-        &self.config
-    }
-}
-
-#[async_trait]
-impl Seed for ConsoleClientSeed {
-    fn name(&self) -> &'static str {
-        "console_client"
-    }
-
-    async fn run(&self, db: &DatabaseConnection) -> Result<(), AppError> {
-        ensure_console_client(db, &self.config).await
-    }
-}
-
-/// Reconcile only the installed Console client's scope ceiling against the
-/// current catalog. Does nothing before installation.
-pub async fn ensure_console_client_scopes(db: &DatabaseConnection) -> Result<(), AppError> {
     let txn = db.begin().await.map_err(AppError::internal)?;
-    ensure_console_client_scopes_in_transaction(&txn).await?;
+    ensure_console_client_scopes(&txn, oid).await?;
     txn.commit().await.map_err(AppError::internal)
 }
 
-async fn ensure_console_client_scopes_in_transaction(
-    db: &DatabaseTransaction,
-) -> Result<(), AppError> {
-    let Some(oid) = read_section::<AppSettings, _>(db).await?.console_client_id else {
-        return Ok(());
+/// Installed Console client addresses come only from database settings.
+fn installed_config(app: &AppSettings) -> Result<Option<ConsoleClientSeedConfig>, AppError> {
+    let Some(base) = app.console_domain.as_deref() else {
+        return Ok(None);
     };
-    let existing = ClientEntity::find()
+    let base =
+        Url::parse(&format!("{}/", base.trim_end_matches('/'))).map_err(AppError::internal)?;
+    let issuer = app
+        .domain
+        .as_deref()
+        .ok_or_else(|| common::error::InternalError.into_error())?;
+    let issuer = if issuer.contains("://") {
+        issuer.to_owned()
+    } else {
+        format!("https://{issuer}")
+    };
+    ConsoleClientSeedConfig::new(
+        &base.origin().ascii_serialization(),
+        &issuer,
+        base.join("callback").map_err(AppError::internal)?.as_str(),
+    )
+    .map(Some)
+    .map_err(AppError::internal)
+}
+
+/// Load the protected Console client row.
+async fn console_client(db: &DatabaseTransaction, oid: Uuid) -> Result<client::Model, AppError> {
+    let client = ClientEntity::find()
         .filter(ClientColumn::Oid.eq(oid))
         .one(db)
         .await
         .map_err(AppError::internal)?
         .ok_or_else(|| common::error::InternalError.into_error())?;
-    if !existing.built_in || existing.protocol != CONSOLE_CLIENT_PROTOCOL {
+    if !client.built_in || client.protocol != CONSOLE_CLIENT_PROTOCOL {
         return Err(common::error::Forbidden.into());
     }
+    Ok(client)
+}
+
+async fn ensure_console_client_scopes(db: &DatabaseTransaction, oid: Uuid) -> Result<(), AppError> {
+    let client = console_client(db, oid).await?;
     validate_catalog().map_err(AppError::internal)?;
     let graphql_resource_oid = graphql_resource_oid(db).await?;
-    let scope_names = console_scope_names();
-    let scope_ids = ensure_scope_rows(db, &scope_names, graphql_resource_oid).await?;
-    if replace_client_scopes(db, existing.id, &scope_ids).await? {
-        db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE client SET version = gen_random_uuid(), updated_at = now() WHERE id = $1",
-            [existing.id.into()],
-        ))
-        .await
-        .map_err(AppError::internal)?;
-        client_authorization_boundary::withdraw_client_authorizations(db, existing.id)
-            .await
-            .map_err(AppError::internal)?;
-        audit::record(
-            db,
-            AuditRecord::success(AuditAction::ClientScopeUpdate, oid).actor(AuditActor::system()),
-        )
-        .await
-        .map_err(AppError::internal)?;
+    let scope_ids = ensure_scope_rows(db, &console_scope_names(), graphql_resource_oid).await?;
+    if replace_client_scopes(db, client.id, &scope_ids).await? {
+        record_client_change(db, client.id, oid, AuditAction::ClientScopeUpdate).await?;
     }
     Ok(())
 }
@@ -253,7 +246,7 @@ pub async fn ensure_console_client(
     Ok(())
 }
 
-pub async fn ensure_console_client_in_transaction(
+async fn ensure_console_client_in_transaction(
     db: &DatabaseTransaction,
     config: &ConsoleClientSeedConfig,
 ) -> Result<(), AppError> {
@@ -261,16 +254,8 @@ pub async fn ensure_console_client_in_transaction(
         .await?
         .console_client_id
         .ok_or_else(|| common::error::InternalError.into_error())?;
-    let existing = ClientEntity::find()
-        .filter(ClientColumn::Oid.eq(oid))
-        .one(db)
-        .await
-        .map_err(AppError::internal)?
-        .ok_or_else(|| common::error::InternalError.into_error())?;
-    if !existing.built_in || existing.protocol != CONSOLE_CLIENT_PROTOCOL {
-        return Err(common::error::Forbidden.into());
-    }
-    configure_console_client(db, config, existing.id, oid, false).await
+    let client = console_client(db, oid).await?;
+    configure_console_client(db, config, client.id, oid, false).await
 }
 
 /// Called only by installation, inside its transaction and provisioning lock.
@@ -309,44 +294,36 @@ async fn configure_console_client(
     let now = Utc::now();
     let scope_names = console_scope_names();
     let scope_ids = ensure_scope_rows(db, &scope_names, graphql_resource_oid).await?;
-    let mut material_change = created;
-    material_change |= ensure_oidc_metadata(db, client_id, &config.redirect_uri, now).await?;
+    let mut material_change =
+        ensure_oidc_metadata(db, client_id, &config.redirect_uri, now).await?;
     material_change |= ensure_web_platform(db, client_id, &config.redirect_uri, now).await?;
     // The Console is system-managed: every start reconciles its ceiling to the
     // current catalog, so an upgrade that needs a new scope keeps it usable.
     material_change |= replace_client_scopes(db, client_id, &scope_ids).await?;
     // CORS origins are derived only from the explicitly configured Console origin.
     let origin = config.origin.origin().ascii_serialization();
-    let cors = db
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO client_openid_connect_cors_origin(client_id,origin) VALUES($1,$2) ON CONFLICT(client_id,origin) DO NOTHING",
-            [Value::from(client_id), Value::from(origin)],
-        ))
-        .await
-        .map_err(AppError::internal)?;
-    material_change |= cors.rows_affected() > 0;
+    let cors = ClientCorsOriginEntity::insert(client_openid_connect_cors_origin::ActiveModel {
+        client_id: Set(client_id),
+        origin: Set(origin),
+        ..Default::default()
+    })
+    .on_conflict(
+        OnConflict::columns([
+            ClientCorsOriginColumn::ClientId,
+            ClientCorsOriginColumn::Origin,
+        ])
+        .do_nothing()
+        .to_owned(),
+    )
+    .exec_without_returning(db)
+    .await
+    .map_err(AppError::internal)?;
+    material_change |= cors > 0;
 
-    if material_change {
-        if !created {
-            db.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE client SET version = gen_random_uuid(), updated_at = now() WHERE id = $1",
-                [client_id.into()],
-            ))
-            .await
-            .map_err(AppError::internal)?;
-            client_authorization_boundary::withdraw_client_authorizations(db, client_id)
-                .await
-                .map_err(AppError::internal)?;
-        }
-        audit::record(
-            db,
-            AuditRecord::success(AuditAction::ClientUpdate, console_oid)
-                .actor(AuditActor::system()),
-        )
-        .await
-        .map_err(AppError::internal)?;
+    if created {
+        record_system_audit(db, AuditAction::ClientUpdate, console_oid).await?;
+    } else if material_change {
+        record_client_change(db, client_id, console_oid, AuditAction::ClientUpdate).await?;
     }
     Ok(())
 }

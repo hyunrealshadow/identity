@@ -16,6 +16,7 @@ pub mod console;
 pub mod login;
 pub mod oauth_resource;
 pub mod rbac;
+mod reconcile;
 pub mod scope;
 pub mod setting;
 type SeedResult<T> = Result<T, Box<dyn Error + Send + Sync + 'static>>;
@@ -27,17 +28,18 @@ pub trait Seed: Send + Sync {
     async fn run(&self, db: &DatabaseConnection) -> Result<(), AppError>;
 }
 
-pub struct BuiltInClientScopesSeed;
+/// Both first-party clients are system-managed and reconciled on start.
+pub struct BuiltInClientsSeed;
 
 #[async_trait]
-impl Seed for BuiltInClientScopesSeed {
+impl Seed for BuiltInClientsSeed {
     fn name(&self) -> &'static str {
-        "built_in_client_scopes"
+        "built_in_clients"
     }
 
     async fn run(&self, db: &DatabaseConnection) -> Result<(), AppError> {
         login::ensure_login_client(db).await?;
-        console::ensure_console_client_scopes(db).await
+        console::ensure_installed_console_client(db).await
     }
 }
 
@@ -49,7 +51,7 @@ pub async fn run_all(db: &DatabaseConnection) -> Result<(), AppError> {
         Box::new(oauth_resource::OAuthResourceDefaultsSeed),
         Box::new(scope::BuiltInScopeSeed),
         Box::new(UnifiedRbacSeed::new()),
-        Box::new(BuiltInClientScopesSeed),
+        Box::new(BuiltInClientsSeed),
         #[cfg(feature = "oidc-conformance")]
         Box::new(conformance::ConformanceSeed),
     ];

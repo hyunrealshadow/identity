@@ -10,20 +10,11 @@ use sea_orm::sqlx::{self, PgPool};
 use tracing::{debug, error};
 use uuid::Uuid;
 
-use super::{BackgroundWorkers, schedule, spawn_until_shutdown};
+use super::{BackgroundWorkers, MAINTENANCE, periodic::schedule, spawn_until_shutdown};
 use crate::{email::EMAIL_QUEUE, state::AppState};
 
-/// The queues whose finished runs are kept for a day.
-const MAINTENANCE_QUEUES: [&str; 2] = [
-    super::rotation::ROTATION_QUEUE,
-    super::authorization_expiration::EXPIRATION_QUEUE,
-];
-
 async fn purge(_: Tick, pool: Data<PgPool>) -> Result<(), BoxDynError> {
-    let maintenance: Vec<String> = MAINTENANCE_QUEUES
-        .iter()
-        .map(|&queue| queue.to_owned())
-        .collect();
+    let maintenance: Vec<String> = MAINTENANCE.iter().map(|job| job.queue.to_owned()).collect();
     let removed = sqlx::query(
         "DELETE FROM apalis.jobs \
          WHERE (status IN ('Done', 'Killed') OR (status = 'Failed' AND attempts >= max_attempts)) \

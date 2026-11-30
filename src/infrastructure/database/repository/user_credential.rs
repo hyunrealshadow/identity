@@ -888,8 +888,13 @@ mod passkey_tests {
                 last_insert_id: 0,
             }];
             if count < MAX_PASSKEYS_PER_USER {
-                // Permanent authority withdrawal writes the client_authorization
-                // tombstone before the semantic audit insert.
+                // Permanent authority withdrawal rotates the user CAS UUID and
+                // writes the client_authorization tombstone before the
+                // semantic audit insert.
+                exec_results.push(MockExecResult {
+                    rows_affected: 1,
+                    last_insert_id: 0,
+                });
                 exec_results.push(MockExecResult {
                     rows_affected: 0,
                     last_insert_id: 0,
@@ -919,12 +924,6 @@ mod passkey_tests {
                     created_at: Utc::now().into(),
                     updated_at: None,
                 }]])
-                // The withdrawal rotates the user CAS UUID before tombstoning
-                // artifacts.
-                .append_query_results([[BTreeMap::from([(
-                    "version".to_owned(),
-                    Value::from(Uuid::new_v4()),
-                )])]])
                 .into_connection();
             let result = PasskeyCredentialRepository::insert(
                 &UserCredentialRepositoryImpl::new(db.clone()),

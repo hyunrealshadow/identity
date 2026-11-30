@@ -32,6 +32,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 mod challenge;
 mod email;
+mod email_delivery;
 mod enrollment;
 mod otp;
 mod passkey;
@@ -45,17 +46,15 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use email::{
-    EmailCodeRequest, EmailCodeSent, LoginEmailDependencies, can_receive_email_code,
-    email_sign_in_available,
-};
+pub use email::{EmailCodeRequest, can_receive_email_code, email_sign_in_available};
+pub use email_delivery::{LoginEmailDependencies, LoginEmailSent};
 pub use enrollment::{LoginMfaEnrollmentDependencies, LoginPasskeyEnrollment, LoginTotpEnrollment};
 pub use password_reset::{
-    PasswordResetRequest, PasswordResetSent, can_receive_password_reset, password_reset_available,
+    PasswordResetRequest, can_receive_password_reset, password_reset_available,
 };
 pub use registration::{
     NewAccount, RegistrationLink, RegistrationOutcome, RegistrationRepository, RegistrationRequest,
-    RegistrationSent, registration_available,
+    registration_available,
 };
 
 // ─── Input/Output Types ──────────────────────────────────────────────────────

@@ -1,29 +1,12 @@
 //! Locks, live-authority rechecks, cursor conditions and access invalidation shared by user writes.
 
+use identity_domain::user::repository::UserProfilePatch;
+
 use super::*;
+use crate::database::repository::sql_support::contains_pattern;
 
 pub(super) fn storage(error: DbErr) -> UserManagementRepositoryError {
     UserManagementRepositoryError::Storage(Box::new(error))
-}
-
-pub(super) fn corrupt() -> UserManagementRepositoryError {
-    UserManagementRepositoryError::CorruptRecord
-}
-
-pub(super) async fn stored_user_version<C: ConnectionTrait>(
-    db: &C,
-    user_id: i64,
-) -> Result<Uuid, UserManagementRepositoryError> {
-    let row = db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT version FROM \"user\" WHERE id = $1",
-            [user_id.into()],
-        ))
-        .await
-        .map_err(storage)?
-        .ok_or_else(corrupt)?;
-    row.try_get::<Uuid>("", "version").map_err(storage)
 }
 
 pub(super) fn map_domain_user(error: UserRepositoryError) -> UserManagementRepositoryError {
@@ -50,92 +33,107 @@ pub(super) async fn identifier_exists<C: ConnectionTrait>(
         .map_err(storage)
 }
 
-pub(super) use crate::database::repository::sql_support::escape_like;
+/// Values of one key in the stored authorization state.
+pub(super) fn authorization_data(key: &str) -> Expr {
+    json_text(
+        (
+            client_authorization::Entity,
+            client_authorization::Column::Data,
+        ),
+        key,
+    )
+}
 
-pub(super) fn cursor_condition(
-    cursor: &SortKey,
-    comparison: CursorComparison,
-    order: ManagementUserOrder,
-) -> Condition {
-    use identity_application::user::management::UserOrder;
-    match (cursor, order) {
-        (
-            SortKey::Timestamp {
-                at,
-                tie: Tie::Id(id),
-            },
-            UserOrder::CreatedAtAsc,
-        ) => column_cursor_condition(
-            UserColumn::CreatedAt,
-            at.fixed_offset(),
-            *id,
-            comparison,
-            true,
-        ),
-        (
-            SortKey::Timestamp {
-                at,
-                tie: Tie::Id(id),
-            },
-            UserOrder::CreatedAtDesc,
-        ) => column_cursor_condition(
-            UserColumn::CreatedAt,
-            at.fixed_offset(),
-            *id,
-            comparison,
-            false,
-        ),
-        (
-            SortKey::Text {
-                value,
-                tie: Tie::Id(id),
-            },
-            UserOrder::UsernameAsc,
-        ) => column_cursor_condition(
-            UserColumn::NameNormalized,
-            value.clone(),
-            *id,
-            comparison,
-            true,
-        ),
-        (
-            SortKey::Text {
-                value,
-                tie: Tie::Id(id),
-            },
-            UserOrder::UsernameDesc,
-        ) => column_cursor_condition(
-            UserColumn::NameNormalized,
-            value.clone(),
-            *id,
-            comparison,
-            false,
-        ),
-        _ => Condition::all().add(UserColumn::Id.eq(-1_i64)),
+pub(super) async fn revoke_sessions(
+    txn: &DatabaseTransaction,
+    condition: impl sea_orm::sea_query::IntoCondition,
+) -> Result<(), UserManagementRepositoryError> {
+    session::Entity::update_many()
+        .col_expr(session::Column::Status, Expr::value("revoked"))
+        .col_expr(session::Column::RevokedAt, Expr::current_timestamp())
+        .col_expr(session::Column::UpdatedAt, Expr::current_timestamp())
+        .filter(condition)
+        .exec(txn)
+        .await
+        .map_err(storage)?;
+    Ok(())
+}
+
+/// Revoke the matching authorizations that are not already revoked.
+pub(super) async fn revoke_authorizations(
+    txn: &DatabaseTransaction,
+    condition: Condition,
+) -> Result<(), UserManagementRepositoryError> {
+    use client_authorization::Column;
+    client_authorization::Entity::update_many()
+        .col_expr(Column::RevokedAt, Expr::current_timestamp())
+        .col_expr(Column::UpdatedAt, Expr::current_timestamp())
+        .filter(Column::RevokedAt.is_null())
+        .filter(condition)
+        .exec(txn)
+        .await
+        .map_err(storage)?;
+    Ok(())
+}
+
+pub(super) async fn insert_password(
+    txn: &DatabaseTransaction,
+    user_id: i64,
+    data: serde_json::Value,
+) -> Result<(), UserManagementRepositoryError> {
+    user_credential::ActiveModel {
+        oid: Set(Uuid::new_v4()),
+        user_id: Set(user_id),
+        r#type: Set("password".to_owned()),
+        data: Set(data),
+        ..Default::default()
+    }
+    .insert(txn)
+    .await
+    .map_err(storage)?;
+    Ok(())
+}
+
+/// Whether the change, already visible in this transaction, leaves a
+/// recoverable authorization administrator.
+pub(super) async fn keeps_recoverable_administrator(
+    txn: &DatabaseTransaction,
+) -> Result<bool, UserManagementRepositoryError> {
+    match ensure_recoverable_authorization_administrator(txn).await {
+        Ok(()) => Ok(true),
+        Err(RecoverableAdminError::LastRecoverableAdministrator) => Ok(false),
+        Err(RecoverableAdminError::Storage(error)) => Err(storage(error)),
     }
 }
 
-fn column_cursor_condition<V: Clone + Into<sea_orm::Value>>(
-    column: user::Column,
-    value: V,
-    id: i64,
-    comparison: CursorComparison,
-    ascending: bool,
-) -> Condition {
-    let forward = matches!(comparison, CursorComparison::After) == ascending;
-    if forward {
-        Condition::any().add(column.gt(value.clone())).add(
-            Condition::all()
-                .add(column.eq(value))
-                .add(UserColumn::Id.gt(id)),
-        )
-    } else {
-        Condition::any().add(column.lt(value.clone())).add(
-            Condition::all()
-                .add(column.eq(value))
-                .add(UserColumn::Id.lt(id)),
-        )
+/// Set every profile attribute the patch carries.
+pub(super) fn apply_profile(active: &mut user::ActiveModel, profile: &UserProfilePatch) {
+    macro_rules! apply {
+        ($($field:ident),+ $(,)?) => {$(
+            if let Some(value) = &profile.$field {
+                active.$field = Set(value.clone());
+            }
+        )+};
     }
+    apply!(
+        given_name,
+        family_name,
+        middle_name,
+        nickname,
+        profile,
+        picture,
+        website,
+        gender,
+        birthdate,
+        zone_info,
+        locale,
+        address_formatted,
+        address_street_address,
+        address_locality,
+        address_region,
+        address_postal_code,
+        address_country
+    );
 }
 
 pub(super) async fn invalidate_access_in_txn(
@@ -149,41 +147,48 @@ pub(super) async fn invalidate_access_in_txn(
         .map_err(storage)?;
     lock_account_sessions(txn, user_id).await.map_err(storage)?;
     // Sessions and pending login flows.
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "UPDATE session SET status = 'revoked', revoked_at = now(), updated_at = now() \
-         WHERE user_id = $1 AND status = 'active' AND revoked_at IS NULL",
-        [user_id.into()],
-    ))
-    .await
-    .map_err(storage)?;
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "UPDATE login SET status = 'failed', updated_at = now() \
-         WHERE user_id = $1 AND status IN ('created', 'identifier_verified', 'mfa_required', 'mfa_enrollment_required', 'password_change_required')",
-        [user_id.into()],
-    ))
-    .await
-    .map_err(storage)?;
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        // Challenges of the account's logins and sessions; an email
-        // verification or invitation followed without either stays.
-        "DELETE FROM authentication_challenge WHERE user_id = $1 \
-         AND (login_id IS NOT NULL OR session_id IS NOT NULL)",
-        [user_id.into()],
-    ))
-    .await
-    .map_err(storage)?;
+    revoke_sessions(
+        txn,
+        Condition::all()
+            .add(session::Column::UserId.eq(user_id))
+            .add(session::Column::Status.eq(SessionStatus::ACTIVE.as_str()))
+            .add(session::Column::RevokedAt.is_null()),
+    )
+    .await?;
+    login::Entity::update_many()
+        .col_expr(login::Column::Status, Expr::value("failed"))
+        .col_expr(login::Column::UpdatedAt, Expr::current_timestamp())
+        .filter(login::Column::UserId.eq(user_id))
+        .filter(login::Column::Status.is_in([
+            "created",
+            "identifier_verified",
+            "mfa_required",
+            "mfa_enrollment_required",
+            "password_change_required",
+        ]))
+        .exec(txn)
+        .await
+        .map_err(storage)?;
+    // Challenges of the account's logins and sessions; an email verification
+    // or invitation followed without either stays.
+    authentication_challenge::Entity::delete_many()
+        .filter(authentication_challenge::Column::UserId.eq(user_id))
+        .filter(
+            Condition::any()
+                .add(authentication_challenge::Column::LoginId.is_not_null())
+                .add(authentication_challenge::Column::SessionId.is_not_null()),
+        )
+        .exec(txn)
+        .await
+        .map_err(storage)?;
     // Device requests and selected device authorizations carry the user OID.
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "UPDATE client_authorization SET revoked_at = now(), updated_at = now() \
-         WHERE type = 'device_authorization' AND revoked_at IS NULL AND data->>'user_oid' = $1",
-        [Uuid::from(user_oid).to_string().into()],
-    ))
-    .await
-    .map_err(storage)?;
+    revoke_authorizations(
+        txn,
+        Condition::all()
+            .add(client_authorization::Column::Type.eq("device_authorization"))
+            .add(authorization_data("user_oid").eq(Uuid::from(user_oid).to_string())),
+    )
+    .await?;
     // Generation + binding versions + code/token/refresh revocation.
     sync_user_authority_in_txn(txn, user_id)
         .await
@@ -194,7 +199,7 @@ pub(super) async fn invalidate_access_in_txn(
 pub(super) fn filtered_users(filter: &UserFilter) -> sea_orm::Select<UserEntity> {
     let mut select = UserEntity::find();
     if let Some(term) = &filter.query {
-        let pattern = format!("%{}%", escape_like(term));
+        let pattern = contains_pattern(term);
         select = select.filter(
             Condition::any()
                 .add(UserColumn::NameNormalized.like(pattern.clone()))

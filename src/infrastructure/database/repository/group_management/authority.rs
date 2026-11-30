@@ -13,17 +13,25 @@ use identity_application::{
     rbac::{GroupEntityKind, GroupManagementRepositoryError},
 };
 use identity_domain::{
-    authorization::{ActorPrincipal, ManagementScope},
-    user::UserOid,
+    authorization::ManagementScope, openid_connect::API_RESOURCE, user::UserOid,
 };
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement};
-use uuid::Uuid;
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
+    sea_query::SelectStatement,
+};
 
-use super::support::{Binds, corrupt, not_found, storage};
-use crate::database::repository::management_authority::recheck_authority;
+use super::support::{corrupt, not_found, storage};
+use crate::database::{
+    entity::{resource, scope},
+    repository::{
+        authorization_graph::{self, enabled_scope_ids, granted_scope_ids, undelegable_permission},
+        management_authority::recheck_authority,
+    },
+};
 
 /// Re-check one exact group permission and return the actor's PRE-change
-/// management permission set for the delegation ceiling.
+/// management permission set for the delegation ceiling. Takes the lifecycle
+/// lock first.
 pub(crate) async fn recheck_group_authority(
     txn: &DatabaseTransaction,
     authority: &ManagementAuthority,
@@ -61,87 +69,62 @@ pub(crate) fn effective_delegation_permissions(
     permissions
 }
 
-/// Management scopes reachable through one explicit set of enabled roles.
+/// Management scopes reachable through the selected roles.
 ///
 /// Only trusted built-in management permissions on the Identity GraphQL
 /// resource contribute. A custom permission cannot acquire management meaning
 /// merely by carrying a `management.*` scope name.
-pub(crate) async fn management_scopes_for_roles<C: ConnectionTrait>(
-    db: &C,
-    role_ids: &[i64],
+async fn management_scopes(
+    txn: &DatabaseTransaction,
+    role_ids: SelectStatement,
 ) -> Result<BTreeSet<ManagementScope>, GroupManagementRepositoryError> {
-    if role_ids.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    let mut binds = Binds::new();
-    let placeholders = role_ids
+    scope::Entity::find()
+        .select_only()
+        .column(scope::Column::Code)
+        .inner_join(resource::Entity)
+        .filter(resource::Column::Uri.eq(API_RESOURCE))
+        .filter(scope::Column::Enabled.eq(true))
+        .filter(scope::Column::BuiltIn.eq(true))
+        .filter(scope::Column::Id.in_subquery(granted_scope_ids(role_ids)))
+        .into_tuple::<String>()
+        .all(txn)
+        .await
+        .map_err(storage)?
         .iter()
-        .map(|id| binds.push(*id))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT DISTINCT s.code AS scope_code \
-                 FROM role_permission rp \
-                 JOIN \"scope\" s ON s.id = rp.scope_id \
-                   AND s.enabled = true AND s.built_in = true \
-                 JOIN resource res ON res.oid = s.resource_id \
-                   AND res.uri = 'urn:identity:graphql' \
-                 JOIN \"role\" r ON r.id = rp.role_id AND r.enabled = true \
-                 WHERE rp.role_id IN ({placeholders})"
-            ),
-            binds.into_values(),
-        ))
-        .await
-        .map_err(storage)?;
-    let mut scopes = BTreeSet::new();
-    for row in rows {
-        let name = row.try_get::<String>("", "scope_code").map_err(storage)?;
-        let scope = ManagementScope::from_name(&name).ok_or_else(corrupt)?;
-        scopes.insert(scope);
-    }
-    Ok(scopes)
+        .map(|code| ManagementScope::from_name(code).ok_or_else(corrupt))
+        .collect()
 }
 
-/// Management scopes currently reachable through a group's active role
-/// bindings. Used when adding a member, enabling a group or creating a grant
-/// that must stay inside the actor's delegation ceiling.
-pub(crate) async fn management_scopes_for_group<C: ConnectionTrait>(
-    db: &C,
-    group_id: i64,
-) -> Result<BTreeSet<ManagementScope>, GroupManagementRepositoryError> {
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT DISTINCT s.code AS scope_code \
-              FROM group_role grb \
-              JOIN \"role\" r ON r.id = grb.role_id AND r.enabled = true \
-              JOIN role_permission rp ON rp.role_id = r.id \
-              JOIN \"scope\" s ON s.id = rp.scope_id \
-                AND s.enabled = true AND s.built_in = true \
-              JOIN resource res ON res.oid = s.resource_id \
-                AND res.uri = 'urn:identity:graphql' \
-              WHERE grb.group_id = $1 AND grb.enabled = true AND grb.revoked_at IS NULL",
-            [group_id.into()],
-        ))
-        .await
-        .map_err(storage)?;
-    let mut scopes = BTreeSet::new();
-    for row in rows {
-        let name = row.try_get::<String>("", "scope_code").map_err(storage)?;
-        let scope = ManagementScope::from_name(&name).ok_or_else(corrupt)?;
-        scopes.insert(scope);
+/// Require that granting the selected roles stays inside the actor's
+/// PRE-change delegation ceiling: every management capability and every
+/// permission of any resource they carry must already be held by the actor,
+/// unless the actor may delegate explicitly.
+///
+/// `actor` must be the set returned by [`recheck_group_authority`]. An
+/// unfiltered live set would let a token without the delegation scope bypass
+/// the ceiling.
+pub(crate) async fn ensure_delegable_roles(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+    actor: &BTreeSet<ManagementScope>,
+    role_ids: SelectStatement,
+) -> Result<(), GroupManagementRepositoryError> {
+    let proposed = management_scopes(txn, role_ids.clone()).await?;
+    ensure_delegation_subset(actor, &proposed)?;
+    if actor.contains(&ManagementScope::PermissionDelegate) {
+        return Ok(());
     }
-    Ok(scopes)
+    let permissions = enabled_scope_ids(txn, role_ids).await.map_err(storage)?;
+    match undelegable_permission(txn, authority, &permissions)
+        .await
+        .map_err(storage)?
+    {
+        None => Ok(()),
+        Some(scope) => Err(GroupManagementRepositoryError::DelegationCeilingExceeded { scope }),
+    }
 }
 
-/// `actor` must already be the intersection of the live effective authority and
-/// the original token scopes produced by [`effective_delegation_permissions`].
-/// Callers must not pass an unfiltered live set: that would let a token without
-/// the delegation scope bypass the ceiling.
-pub(crate) fn ensure_delegation_subset(
+fn ensure_delegation_subset(
     actor: &BTreeSet<ManagementScope>,
     proposed: &BTreeSet<ManagementScope>,
 ) -> Result<(), GroupManagementRepositoryError> {
@@ -156,172 +139,14 @@ pub(crate) fn ensure_delegation_subset(
     Ok(())
 }
 
-/// Every permission row currently reachable by the actor through active direct
-/// or group role paths. This is the PRE-change delegation set for all resources,
-/// not only the management GraphQL resource.
-pub(crate) async fn actor_effective_permission_ids(
+pub(crate) async fn lock_user_id(
     txn: &DatabaseTransaction,
-    user_oid: UserOid,
-) -> Result<BTreeSet<i64>, GroupManagementRepositoryError> {
-    let rows = txn
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT DISTINCT scope_row.id AS permission_id
-FROM "user" subject
-JOIN user_role binding
-  ON binding.user_id = subject.id AND binding.enabled = true AND binding.revoked_at IS NULL
-JOIN "role" role_row ON role_row.id = binding.role_id AND role_row.enabled = true
-JOIN role_permission membership ON membership.role_id = role_row.id
-JOIN "scope" scope_row ON scope_row.id = membership.scope_id AND scope_row.enabled = true
-WHERE subject.oid = $1
-UNION
-SELECT DISTINCT scope_row.id
-FROM "user" subject
-JOIN group_membership member
-  ON member.user_id = subject.id AND member.enabled = true AND member.revoked_at IS NULL
-JOIN user_group group_row ON group_row.id = member.group_id AND group_row.enabled = true
-JOIN group_role relation
-  ON relation.group_id = group_row.id AND relation.enabled = true AND relation.revoked_at IS NULL
-JOIN "role" role_row ON role_row.id = relation.role_id AND role_row.enabled = true
-JOIN role_permission membership ON membership.role_id = role_row.id
-JOIN "scope" scope_row ON scope_row.id = membership.scope_id AND scope_row.enabled = true
-WHERE subject.oid = $1
-"#,
-            [Uuid::from(user_oid).into()],
-        ))
-        .await
-        .map_err(storage)?;
-    let mut ids = BTreeSet::new();
-    for row in rows {
-        ids.insert(row.try_get::<i64>("", "permission_id").map_err(storage)?);
-    }
-    Ok(ids)
-}
-
-pub(crate) async fn group_permission_ids<C: ConnectionTrait>(
-    db: &C,
-    group_id: i64,
-) -> Result<BTreeSet<i64>, GroupManagementRepositoryError> {
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT DISTINCT rp.scope_id \
-             FROM group_role grb \
-             JOIN \"role\" r ON r.id = grb.role_id AND r.enabled = true \
-             JOIN role_permission rp ON rp.role_id = r.id \
-             JOIN \"scope\" scope_row ON scope_row.id = rp.scope_id AND scope_row.enabled = true \
-             WHERE grb.group_id = $1 AND grb.enabled = true AND grb.revoked_at IS NULL",
-            [group_id.into()],
-        ))
-        .await
-        .map_err(storage)?;
-    rows.into_iter()
-        .map(|row| row.try_get::<i64>("", "scope_id").map_err(storage))
-        .collect()
-}
-
-pub(crate) async fn roles_permission_ids<C: ConnectionTrait>(
-    db: &C,
-    role_ids: &[i64],
-) -> Result<BTreeSet<i64>, GroupManagementRepositoryError> {
-    if role_ids.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    let mut binds = Binds::new();
-    let placeholders = role_ids
-        .iter()
-        .map(|id| binds.push(*id))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT DISTINCT rp.scope_id \
-                 FROM \"role\" r \
-                 JOIN role_permission rp ON rp.role_id = r.id \
-                 JOIN \"scope\" scope_row ON scope_row.id = rp.scope_id \
-                   AND scope_row.enabled = true \
-                 WHERE r.id IN ({placeholders}) AND r.enabled = true"
-            ),
-            binds.into_values(),
-        ))
-        .await
-        .map_err(storage)?;
-    rows.into_iter()
-        .map(|row| row.try_get::<i64>("", "scope_id").map_err(storage))
-        .collect()
-}
-
-pub(crate) async fn ensure_delegable_permission_ids(
-    txn: &DatabaseTransaction,
-    user_oid: UserOid,
-    proposed: &BTreeSet<i64>,
-    explicitly_delegable: bool,
-) -> Result<(), GroupManagementRepositoryError> {
-    if proposed.is_empty() || explicitly_delegable {
-        return Ok(());
-    }
-    let effective = actor_effective_permission_ids(txn, user_oid).await?;
-    let missing: Vec<i64> = proposed.difference(&effective).copied().collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    let mut binds = Binds::new();
-    let placeholders = missing
-        .iter()
-        .map(|id| binds.push(*id))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT code FROM \"scope\" WHERE id IN ({placeholders}) \
-                 ORDER BY id LIMIT 1"
-            ),
-            binds.into_values(),
-        ))
-        .await
-        .map_err(storage)?
-        .ok_or_else(corrupt)?;
-    Err(GroupManagementRepositoryError::DelegationCeilingExceeded {
-        scope: row.try_get::<String>("", "code").map_err(storage)?,
-    })
-}
-
-pub(crate) fn require_actor_user(
-    authority: &ManagementAuthority,
-    scope: ManagementScope,
-) -> Result<UserOid, GroupManagementRepositoryError> {
-    actor_user_id(authority).ok_or(GroupManagementRepositoryError::Authorization(
-        ManagementAuthorizationError::HumanOnlyCapability { scope },
-    ))
-}
-
-pub(crate) async fn lock_user_id<C: ConnectionTrait>(
-    db: &C,
     user_oid: UserOid,
 ) -> Result<i64, GroupManagementRepositoryError> {
-    let row = db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id FROM \"user\" WHERE oid = $1 FOR UPDATE",
-            [Uuid::from(user_oid).into()],
-        ))
+    authorization_graph::lock_user_id(txn, user_oid)
         .await
-        .map_err(storage)?;
-    row.ok_or_else(|| not_found(GroupEntityKind::User))?
-        .try_get::<i64>("", "id")
-        .map_err(storage)
-}
-
-pub(crate) fn actor_user_id(authority: &ManagementAuthority) -> Option<UserOid> {
-    match &authority.actor.principal {
-        ActorPrincipal::User { user_oid, .. } => Some(*user_oid),
-        ActorPrincipal::Client { .. } => None,
-    }
+        .map_err(storage)?
+        .ok_or_else(|| not_found(GroupEntityKind::User))
 }
 
 #[cfg(test)]

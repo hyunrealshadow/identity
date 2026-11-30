@@ -169,6 +169,14 @@ pub enum CursorComparison {
     Before,
 }
 
+impl CursorComparison {
+    /// Whether rows beyond the cursor compare greater in the column's order.
+    #[must_use]
+    pub const fn seeks_greater(self, ascending: bool) -> bool {
+        matches!(self, Self::After) == ascending
+    }
+}
+
 /// Opaque protected cursor token tagged with its [`CursorKind`].
 pub struct Cursor<K> {
     token: String,

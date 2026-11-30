@@ -118,16 +118,19 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                 });
             }
             query_results.push(if remains { vec![id_row(2)] } else { Vec::new() });
-            exec_results.push(MockExecResult {
-                rows_affected: 10,
-                last_insert_id: 0,
-            });
+            if !remains {
+                // Recovery codes go with the last method.
+                exec_results.push(MockExecResult {
+                    rows_affected: 10,
+                    last_insert_id: 0,
+                });
+            }
             // Authority withdrawal rotates the user CAS UUID and tombstones
             // existing artifacts before the semantic audit insert.
-            query_results.push(vec![BTreeMap::from([(
-                "version".to_owned(),
-                Value::from(Uuid::new_v4()),
-            )])]);
+            exec_results.push(MockExecResult {
+                rows_affected: 1,
+                last_insert_id: 0,
+            });
             exec_results.push(MockExecResult {
                 rows_affected: 0,
                 last_insert_id: 0,

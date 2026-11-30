@@ -10,10 +10,11 @@ use identity_application::client::{
 use identity_domain::{
     client::model::ClientOid,
     openid_connect::OpenIdConnectCredentialType,
-    pagination::{Page, PageDirection, PageItem, SortKey},
+    pagination::{Page, PageItem, SortKey},
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    sea_query::{Expr, ExprTrait},
 };
 
 use super::{
@@ -34,9 +35,10 @@ use crate::database::{
         client_openid_connect_platform::{Column as PlatformColumn, Entity as PlatformEntity},
     },
     repository::{
+        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
         openid_connect::mapping::{decode_client_text, to_metadata, to_platform},
         shared::decode_nonnullable_expiry,
-        sql_support::{Binds, escape_like, page_flags, push_keyset_window},
+        sql_support::contains_text,
     },
 };
 
@@ -211,36 +213,33 @@ pub(super) async fn list_credentials<C: ConnectionTrait>(
         .collect()
 }
 
-fn filter_conditions(filter: &ClientFilter, binds: &mut Binds) -> Vec<String> {
-    let mut conditions = vec![format!("c.protocol = {}", binds.push(PROTOCOL))];
+fn filtered(filter: &ClientFilter) -> sea_orm::Select<ClientEntity> {
+    let mut select = ClientEntity::find().filter(ClientColumn::Protocol.eq(PROTOCOL));
     if let Some(term) = &filter.query {
-        let pattern = binds.push(format!("%{}%", escape_like(term)));
-        let exact = binds.push(term.to_lowercase());
-        conditions.push(format!("(c.name ILIKE {pattern} OR c.oid::text = {exact})"));
+        select = select.filter(
+            Condition::any()
+                .add(contains_text(
+                    Expr::col((ClientEntity, ClientColumn::Name)),
+                    term,
+                ))
+                .add(
+                    Expr::col((ClientEntity, ClientColumn::Oid))
+                        .cast_as("text")
+                        .eq(term.to_lowercase()),
+                ),
+        );
     }
     if let Some(enabled) = filter.enabled {
-        conditions.push(format!("c.enabled = {}", binds.push(enabled)));
+        select = select.filter(ClientColumn::Enabled.eq(enabled));
     }
-    conditions
+    select
 }
 
 pub(super) async fn count<C: ConnectionTrait>(
     db: &C,
     filter: ClientFilter,
 ) -> Result<u64, ClientManagementRepositoryError> {
-    let mut binds = Binds::new();
-    let conditions = filter_conditions(&filter, &mut binds).join(" AND ");
-    let row = db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!("SELECT count(*)::bigint AS total FROM client c WHERE {conditions}"),
-            binds.into_values(),
-        ))
-        .await
-        .map_err(storage)?
-        .ok_or_else(corrupt)?;
-    let total = row.try_get::<i64>("", "total").map_err(storage)?;
-    u64::try_from(total).map_err(|_| corrupt())
+    filtered(&filter).count(db).await.map_err(storage)
 }
 
 pub(super) async fn list<C: ConnectionTrait>(
@@ -248,54 +247,22 @@ pub(super) async fn list<C: ConnectionTrait>(
     query: ClientQuery,
 ) -> Result<Page<ClientRecord>, ClientManagementRepositoryError> {
     let column = match query.order {
-        ClientOrder::CreatedAtAsc | ClientOrder::CreatedAtDesc => "c.created_at",
-        ClientOrder::NameAsc | ClientOrder::NameDesc => "c.name",
+        ClientOrder::CreatedAtAsc | ClientOrder::CreatedAtDesc => ClientColumn::CreatedAt,
+        ClientOrder::NameAsc | ClientOrder::NameDesc => ClientColumn::Name,
     };
-    let mut binds = Binds::new();
-    let mut conditions = filter_conditions(&query.filter, &mut binds);
-    let (direction, limit) = push_keyset_window(
-        column,
-        "c.id",
-        &query.window,
+    let order = KeysetOrder::new(
+        (ClientEntity, column),
+        (ClientEntity, ClientColumn::Id),
         query.order.is_descending(),
-        &mut conditions,
-        &mut binds,
-    )
-    .map_err(storage)?;
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT c.id FROM client c WHERE {} \
-                 ORDER BY {column} {direction}, c.id {direction} LIMIT {limit}",
-                conditions.join(" AND ")
-            ),
-            binds.into_values(),
-        ))
-        .await
-        .map_err(storage)?;
-    let has_more = rows.len() > query.window.limit;
-    let mut ids = rows
-        .iter()
-        .take(query.window.limit)
-        .map(|row| row.try_get::<i64>("", "id").map_err(storage))
-        .collect::<Result<Vec<_>, _>>()?;
-    if query.window.direction == PageDirection::Backward {
-        ids.reverse();
-    }
-    let mut models = ClientEntity::find()
-        .filter(ClientColumn::Id.is_in(ids.clone()))
+    );
+    let models = filtered(&query.filter)
+        .keyset(&order, &query.window)
+        .map_err(storage)?
         .all(db)
         .await
-        .map_err(storage)?
-        .into_iter()
-        .map(|model| (model.id, model))
-        .collect::<HashMap<_, _>>();
-    let ordered = ids
-        .iter()
-        .map(|id| models.remove(id).ok_or_else(corrupt))
-        .collect::<Result<Vec<_>, _>>()?;
-    let keys = ordered
+        .map_err(storage)?;
+    let (models, bounds) = KeysetRows::from_fetched(&query.window, models).take();
+    let keys = models
         .iter()
         .map(|model| match query.order {
             ClientOrder::CreatedAtAsc | ClientOrder::CreatedAtDesc => {
@@ -306,20 +273,11 @@ pub(super) async fn list<C: ConnectionTrait>(
             }
         })
         .collect::<Vec<_>>();
-    let records = load_records(db, ordered).await?;
-    let (has_previous_page, has_next_page) = page_flags(
-        query.window.direction,
-        has_more,
-        query.window.after.is_some(),
-        query.window.before.is_some(),
-    );
-    Ok(Page {
-        items: records
-            .into_iter()
-            .zip(keys)
-            .map(|(item, cursor)| PageItem { cursor, item })
-            .collect(),
-        has_previous_page,
-        has_next_page,
-    })
+    let items = load_records(db, models)
+        .await?
+        .into_iter()
+        .zip(keys)
+        .map(|(item, cursor)| PageItem { cursor, item })
+        .collect();
+    Ok(bounds.into_page(items))
 }

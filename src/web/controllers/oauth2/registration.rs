@@ -1,5 +1,6 @@
-use crate::error::{error_message, with_request_catalog};
-use http::{HeaderValue, StatusCode, header};
+use std::borrow::Cow;
+
+use http::{HeaderMap, HeaderValue, StatusCode};
 use identity_application::{
     error::{
         AppError, ErrorCode,
@@ -9,17 +10,16 @@ use identity_application::{
     openid_connect::registration::{DynamicClientRegistrationRequest, DynamicClientUpdateRequest},
 };
 use identity_infrastructure::config::DynamicClientRegistrationConfig;
-use salvo::{Depot, Request, Response, Writer, async_trait, handler, handler::HoopedHandler};
-use serde_json::json;
+use salvo::{Depot, Request, Response, handler, handler::HoopedHandler};
 use subtle::ConstantTimeEq;
-use unic_langid::LanguageIdentifier;
 
-use super::pipeline::{Endpoint, Extract, RequireState, get, take};
+use super::{
+    error::{Rfc6749Error, protocol_error},
+    pipeline::{Endpoint, Extract, RequireState, get, take},
+};
 use crate::{
-    controllers::response::{
-        app_state, insert_no_store_headers, json_response, parse_param, render_json,
-    },
-    infrastructure::i18n::I18n,
+    bearer::bearer_token,
+    controllers::response::{app_state, insert_no_store_headers, parse_param, render_json},
 };
 
 fn registration_code_to_rfc7591(code: registration::RegistrationErrorCode) -> &'static str {
@@ -66,55 +66,29 @@ fn registration_error_status(error: &AppError) -> StatusCode {
     }
 }
 
-/// Build the RFC 7591 §3.3 registration error response body. The
-/// `error_description` is resolved through Fluent using `locale`, keeping the
-/// message both localized and specific to the underlying error code.
-fn registration_error_response(
-    error: AppError,
-    i18n: &I18n,
-    locale: &LanguageIdentifier,
-) -> Response {
-    let rfc_error = registration_rfc_error_code(&error);
-    let description = error_message(i18n, locale, &error);
-    let status = registration_error_status(&error);
-
-    let error_body = json!({
-        "error": rfc_error,
-        "error_description": description
-    });
-
-    let mut response = json_response(status, error_body);
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if status == StatusCode::UNAUTHORIZED {
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            HeaderValue::from_static("Bearer error=\"invalid_token\""),
-        );
-    }
-    response
+protocol_error! {
+    /// Dynamic client registration endpoint error wrapper: RFC 7591 §3.3 JSON.
+    pub struct RegistrationWebError;
 }
 
-/// Dynamic client registration endpoint error wrapper.
-///
-/// Always renders RFC 7591 §3.3 JSON (`{ "error", "error_description" }`),
-/// regardless of the `Accept` header. The `error_description` is localized via
-/// Fluent using the request's `Accept-Language`.
-pub struct RegistrationWebError(pub AppError);
+impl Rfc6749Error for RegistrationWebError {
+    const LOG_MESSAGE: &'static str = "dynamic client registration request failed";
 
-impl From<AppError> for RegistrationWebError {
-    fn from(error: AppError) -> Self {
-        Self(error)
+    fn app_error(&self) -> &AppError {
+        &self.0
     }
-}
 
-#[async_trait]
-impl Writer for RegistrationWebError {
-    async fn write(self, req: &mut Request, depot: &mut Depot, res: &mut Response) {
-        *res = with_request_catalog(depot, req.headers(), |i18n, locale| {
-            registration_error_response(self.0, i18n, locale)
-        });
+    fn rfc6749_error_code(&self) -> Cow<'static, str> {
+        Cow::Borrowed(registration_rfc_error_code(&self.0))
+    }
+
+    fn rfc6749_status(&self) -> StatusCode {
+        registration_error_status(&self.0)
+    }
+
+    fn challenge(&self, _headers: &HeaderMap) -> Option<HeaderValue> {
+        (self.rfc6749_status() == StatusCode::UNAUTHORIZED)
+            .then(|| HeaderValue::from_static("Bearer error=\"invalid_token\""))
     }
 }
 
@@ -167,7 +141,9 @@ async fn read_credentials(
 ) -> Result<(), RegistrationWebError> {
     depot.insert_typed(RegistrationCredentials {
         client_id: parse_param(req, "client_id")?,
-        token: bearer_token(req)?.to_owned(),
+        token: bearer_token(req.headers())
+            .map_err(|_| registration::error::InvalidRegistrationAccessToken.into_error())?
+            .to_owned(),
     });
     Ok(())
 }
@@ -220,7 +196,7 @@ fn validate_initial_access_token(
     is_conformance: bool,
     req: &Request,
 ) -> Result<(), AppError> {
-    let provided = bearer_token(req).ok();
+    let provided = bearer_token(req.headers()).ok();
     if initial_access_token_matches(config, is_conformance, provided) {
         Ok(())
     } else {
@@ -303,15 +279,6 @@ async fn delete(depot: &mut Depot, res: &mut Response) -> Result<(), Registratio
     insert_no_store_headers(res);
     render_json(res, StatusCode::NO_CONTENT, ());
     Ok(())
-}
-
-fn bearer_token(req: &Request) -> Result<&str, AppError> {
-    req.headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| registration::error::InvalidRegistrationAccessToken.into_error())
 }
 
 #[cfg(test)]

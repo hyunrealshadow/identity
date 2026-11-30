@@ -1,6 +1,7 @@
 pub mod account_challenge;
 pub mod audit_query;
 pub mod authorization;
+pub(crate) mod authorization_graph;
 pub(crate) mod authorization_lifecycle;
 pub mod challenge;
 mod client_authority;
@@ -17,6 +18,7 @@ pub mod key;
 pub mod key_jwk;
 pub mod key_management;
 pub mod key_rotation;
+pub(crate) mod keyset;
 pub(crate) mod localized;
 pub mod login;
 pub mod login_runtime;

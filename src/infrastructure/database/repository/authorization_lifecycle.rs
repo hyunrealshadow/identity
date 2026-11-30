@@ -29,15 +29,22 @@ use identity_domain::{
     user::UserOid,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter,
-    Statement, sea_query::Expr,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait,
+    QueryFilter, QuerySelect, QueryTrait, Statement, sea_query::Expr,
 };
 use uuid::Uuid;
 
 use crate::database::{
-    entity::user::{Column as UserColumn, Entity as UserEntity},
+    entity::{
+        group_membership, group_role, role_permission, scope,
+        user::{Column as UserColumn, Entity as UserEntity},
+        user_group, user_role,
+    },
     query::advisory_transaction_lock,
-    repository::authorization,
+    repository::{
+        authorization,
+        authorization_graph::{live_group, live_group_role, live_membership, live_user_role},
+    },
 };
 
 pub(crate) const OWNER_LIFECYCLE_LOCK_ID: i64 = 0x4F57_4E45_524C_0001;
@@ -75,20 +82,18 @@ pub(crate) async fn renew_user_version_in_txn(
     txn: &DatabaseTransaction,
     user_id: i64,
 ) -> Result<AuthorizationVersion, DbErr> {
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-UPDATE "user"
-SET version = gen_random_uuid(), updated_at = now()
-WHERE id = $1
-RETURNING version
-"#,
-            [user_id.into()],
-        ))
-        .await?
-        .ok_or_else(|| DbErr::Custom("user version target is missing".to_owned()))?;
-    let version = row.try_get::<Uuid>("", "version")?;
+    let version = Uuid::new_v4();
+    let updated = UserEntity::update_many()
+        .col_expr(UserColumn::Version, Expr::value(version))
+        .col_expr(UserColumn::UpdatedAt, Expr::current_timestamp())
+        .filter(UserColumn::Id.eq(user_id))
+        .exec(txn)
+        .await?;
+    if updated.rows_affected != 1 {
+        return Err(DbErr::RecordNotFound(
+            "user version target is missing".to_owned(),
+        ));
+    }
     Ok(AuthorizationVersion::from_uuid(version))
 }
 
@@ -203,6 +208,120 @@ WHERE subject.id = $1
     ))
     .await?;
     Ok(version)
+}
+
+/// Authorization graph change whose effective holders lose existing credentials.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum AuthorityChange {
+    /// A role's state or permission set.
+    Role(i64),
+    /// A scope's state.
+    Scope(i64),
+    /// A resource's state.
+    Resource(Uuid),
+    /// A group's state or role set.
+    Group(i64),
+}
+
+impl AuthorityChange {
+    /// Roles the change reaches, matched against a binding's role column.
+    /// `None` when it reaches a group's members directly.
+    fn reaches(self, role_column: impl ColumnTrait) -> Option<Expr> {
+        let granting = |scopes: Condition| {
+            role_column.in_subquery(
+                role_permission::Entity::find()
+                    .select_only()
+                    .column(role_permission::Column::RoleId)
+                    .filter(scopes)
+                    .into_query(),
+            )
+        };
+        match self {
+            Self::Role(role_id) => Some(role_column.eq(role_id)),
+            Self::Scope(scope_id) => Some(granting(
+                Condition::all().add(role_permission::Column::ScopeId.eq(scope_id)),
+            )),
+            Self::Resource(resource_oid) => Some(granting(
+                Condition::all().add(
+                    role_permission::Column::ScopeId.in_subquery(
+                        scope::Entity::find()
+                            .select_only()
+                            .column(scope::Column::Id)
+                            .filter(scope::Column::ResourceId.eq(resource_oid))
+                            .into_query(),
+                    ),
+                ),
+            )),
+            Self::Group(_) => None,
+        }
+    }
+
+    /// Groups whose members hold the changed authority.
+    fn groups(self) -> Condition {
+        let mut groups = group_role::Entity::find()
+            .select_only()
+            .column(group_role::Column::GroupId)
+            .filter(live_group_role());
+        match self {
+            Self::Group(group_id) => {
+                return Condition::all().add(group_membership::Column::GroupId.eq(group_id));
+            }
+            // A role change also covers members of currently disabled groups.
+            Self::Role(_) => {}
+            Self::Scope(_) | Self::Resource(_) => {
+                groups = groups.inner_join(user_group::Entity).filter(live_group());
+            }
+        }
+        if let Some(roles) = self.reaches(group_role::Column::RoleId) {
+            groups = groups.filter(roles);
+        }
+        Condition::all().add(group_membership::Column::GroupId.in_subquery(groups.into_query()))
+    }
+
+    /// Users holding the changed authority directly or through a group, in the
+    /// deterministic order their rows are locked.
+    async fn affected_user_ids(self, txn: &DatabaseTransaction) -> Result<BTreeSet<i64>, DbErr> {
+        let mut users: BTreeSet<i64> = group_membership::Entity::find()
+            .select_only()
+            .column(group_membership::Column::UserId)
+            .filter(live_membership())
+            .filter(self.groups())
+            .into_tuple::<i64>()
+            .all(txn)
+            .await?
+            .into_iter()
+            .collect();
+        if let Some(roles) = self.reaches(user_role::Column::RoleId) {
+            users.extend(
+                user_role::Entity::find()
+                    .select_only()
+                    .column(user_role::Column::UserId)
+                    .filter(live_user_role())
+                    .filter(roles)
+                    .into_tuple::<i64>()
+                    .all(txn)
+                    .await?,
+            );
+        }
+        Ok(users)
+    }
+}
+
+/// Permanently withdraw every user whose effective authority includes the
+/// changed definition, directly or through a group. The caller holds
+/// [`lock_owner_lifecycle`].
+///
+/// Rotating each user's CAS token and the durable withdrawal marker prevent a
+/// disable/enable or remove/re-add cycle from reviving an older credential.
+#[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "withdraw_affected_users"))]
+pub(crate) async fn withdraw_affected_users_in_txn(
+    txn: &DatabaseTransaction,
+    change: AuthorityChange,
+) -> Result<(), DbErr> {
+    for user_id in change.affected_user_ids(txn).await? {
+        withdraw_user_authority_in_txn(txn, user_id).await?;
+    }
+    Ok(())
 }
 
 /// When an account's enabled/locked state or credential set changes, rotate the

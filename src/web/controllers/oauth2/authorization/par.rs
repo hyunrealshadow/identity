@@ -1,6 +1,5 @@
 use std::{borrow::Cow, collections::BTreeMap, str};
 
-use crate::error::request_error_message;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use identity_application::{
     error::{
@@ -11,10 +10,7 @@ use identity_application::{
     openid_connect::{authorize::AuthorizationRequestParams, par::PushedAuthorizationParams},
 };
 use identity_domain::openid_connect::ClientAssertionType;
-use salvo::{
-    Depot, Request, Response, Writer, async_trait, handler, handler::HoopedHandler,
-    http::ParseError,
-};
+use salvo::{Depot, Request, Response, handler, handler::HoopedHandler, http::ParseError};
 use serde_json::json;
 use url::form_urlencoded::parse;
 use urlencoding::decode;
@@ -22,7 +18,7 @@ use urlencoding::decode;
 use super::{
     super::{
         client_credentials::parse_basic_client_auth,
-        error::Rfc6749Error,
+        error::{Rfc6749Error, basic_challenge, write_protocol_error},
         pipeline::{Endpoint, take},
         token::token_error_code,
     },
@@ -46,6 +42,8 @@ impl From<AppError> for ParWebError {
     }
 }
 impl Rfc6749Error for ParWebError {
+    const LOG_MESSAGE: &'static str = "pushed authorization request failed";
+
     fn app_error(&self) -> &AppError {
         &self.error
     }
@@ -67,26 +65,13 @@ impl Rfc6749Error for ParWebError {
                 _ => StatusCode::BAD_REQUEST,
             })
     }
-}
-#[async_trait]
-impl Writer for ParWebError {
-    async fn write(self, req: &mut Request, depot: &mut Depot, res: &mut Response) {
-        let code = self.rfc6749_error_code();
-        let status = self.rfc6749_status();
-        let description = request_error_message(depot, req.headers(), &self.error);
-        *res = json_response(
-            status,
-            json!({ "error": code, "error_description": description }),
-        );
-        insert_no_store_headers(res);
-        if status == StatusCode::UNAUTHORIZED && req.headers().contains_key(header::AUTHORIZATION) {
-            res.headers_mut().insert(
-                header::WWW_AUTHENTICATE,
-                HeaderValue::from_static("Basic realm=\"par\""),
-            );
-        }
+
+    fn challenge(&self, headers: &HeaderMap) -> Option<HeaderValue> {
+        basic_challenge(self, headers, "Basic realm=\"par\"")
     }
 }
+
+write_protocol_error!(ParWebError);
 
 fn parse_pushed_parameters(
     body: &[u8],
@@ -225,7 +210,10 @@ pub async fn method_not_allowed(res: &mut Response) {
 #[cfg(test)]
 mod tests {
     use http::{HeaderMap, HeaderValue};
-    use salvo::test::{ResponseExt, TestClient};
+    use salvo::{
+        Writer,
+        test::{ResponseExt, TestClient},
+    };
     use serde_json::{Value, to_value};
 
     use super::*;

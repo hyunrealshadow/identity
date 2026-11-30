@@ -18,7 +18,7 @@ use identity_application::key::management::{
 use identity_domain::{
     authorization::ManagementScope,
     key::{JwkAlgorithm, Key, KeyData, KeyOid, KeyType, SymmetricKeyAlgorithm},
-    pagination::{Page, PageDirection, PageItem, TimestampOidKey, finalize_keyset_page},
+    pagination::{PageItem, TimestampOidKey},
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
@@ -29,6 +29,7 @@ use uuid::Uuid;
 use super::{
     key::to_domain,
     key_rotation::{KEY_ROTATION_LOCK, insert_key, insert_successor},
+    keyset::{KeysetOrder, KeysetRows, KeysetSelect},
     management_authority::{append_guarded_audit, recheck_authority},
 };
 use crate::database::{
@@ -184,28 +185,6 @@ fn status_condition(status: ManagedKeyStatus, now: DateTime<Utc>) -> Condition {
     }
 }
 
-/// Keyset predicate for the `(created_at DESC, oid DESC)` order.
-fn position_condition(created_at: DateTime<Utc>, oid: Uuid, older: bool) -> Condition {
-    let created_at = created_at.fixed_offset();
-    if older {
-        Condition::any()
-            .add(KeyColumn::CreatedAt.lt(created_at))
-            .add(
-                Condition::all()
-                    .add(KeyColumn::CreatedAt.eq(created_at))
-                    .add(KeyColumn::Oid.lt(oid)),
-            )
-    } else {
-        Condition::any()
-            .add(KeyColumn::CreatedAt.gt(created_at))
-            .add(
-                Condition::all()
-                    .add(KeyColumn::CreatedAt.eq(created_at))
-                    .add(KeyColumn::Oid.gt(oid)),
-            )
-    }
-}
-
 /// Locks one key row for a lifecycle change.
 async fn lock_key<C: ConnectionTrait>(
     txn: &C,
@@ -255,32 +234,19 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
         &self,
         query: ManagedKeyQuery,
     ) -> Result<ManagedKeyPageData, KeyManagementRepositoryError> {
-        let mut select = KeyEntity::find().filter(filter_condition(&query.filter, query.now));
-        let backward = query.window.direction == PageDirection::Backward;
-        if let Some(after) = query.window.after {
-            select = select.filter(position_condition(after.at, after.oid, true));
-        }
-        if let Some(before) = query.window.before {
-            select = select.filter(position_condition(before.at, before.oid, false));
-        }
-        select = if backward {
-            select
-                .order_by_asc(KeyColumn::CreatedAt)
-                .order_by_asc(KeyColumn::Oid)
-        } else {
-            select
-                .order_by_desc(KeyColumn::CreatedAt)
-                .order_by_desc(KeyColumn::Oid)
-        };
-        let limit = super::shared::page_fetch_limit_u64(query.window.limit).map_err(storage)?;
-        let models = select.limit(limit).all(&self.db).await.map_err(storage)?;
-        let (models, has_previous_page, has_next_page) = finalize_keyset_page(
-            query.window.direction,
-            models,
-            query.window.limit,
-            query.window.after.is_some(),
-            query.window.before.is_some(),
+        let order = KeysetOrder::new(
+            (KeyEntity, KeyColumn::CreatedAt),
+            (KeyEntity, KeyColumn::Oid),
+            true,
         );
+        let models = KeyEntity::find()
+            .filter(filter_condition(&query.filter, query.now))
+            .keyset(&order, &query.window)
+            .map_err(storage)?
+            .all(&self.db)
+            .await
+            .map_err(storage)?;
+        let (models, bounds) = KeysetRows::from_fetched(&query.window, models).take();
         let items = records(&self.db, models)
             .await?
             .into_iter()
@@ -292,11 +258,7 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
                 item,
             })
             .collect();
-        Ok(Page {
-            items,
-            has_previous_page,
-            has_next_page,
-        })
+        Ok(bounds.into_page(items))
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "find_managed_key"))]

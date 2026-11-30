@@ -219,7 +219,7 @@ impl RegistrationFlow {
     async fn send(
         &self,
         email: &str,
-    ) -> Result<crate::authentication::login::RegistrationSent, AppError> {
+    ) -> Result<crate::authentication::login::LoginEmailSent, AppError> {
         self.service
             .send_registration(RegistrationRequest {
                 login_oid: self.login_oid,

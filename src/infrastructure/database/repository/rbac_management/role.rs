@@ -10,146 +10,164 @@ use identity_application::rbac::{
 use identity_domain::{
     audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
     authorization::ManagementScope,
+    pagination::{Page, PageItem, SortKey},
     rbac::{LocalizedMetadata, RoleOid, RolePermissionOid},
 };
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait,
+    QueryFilter, QuerySelect, QueryTrait, Set, TransactionTrait,
+    sea_query::{Expr, Func, Query, SelectStatement},
+};
 use uuid::Uuid;
 
 use super::{
-    super::authorization_lifecycle,
     RbacManagementRepositoryImpl,
     audit::scope_refs,
+    catalog::resolve_scopes,
     delegation,
-    support::{
-        Binds, Page, PageItem, SortKey, corrupt, escape_like, finalize_rows, metadata_json,
-        not_found, parse_localized_metadata, push_keyset_window, storage, utc,
+    support::{check_version, corrupt, not_found, parse_localized_metadata, storage},
+};
+use crate::database::{
+    entity::{role, role_permission, scope},
+    repository::{
+        authorization_lifecycle::{AuthorityChange, withdraw_affected_users_in_txn},
+        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        localized,
+        management_authority::{append_guarded_audit, recheck_authority},
+        sql_support::{contains_text, utc},
     },
 };
-use crate::database::repository::management_authority::{append_guarded_audit, recheck_authority};
 
-const ROLE_SELECT: &str = "SELECT r.id, r.oid, r.name, r.description, r.built_in, \
-            r.names, r.descriptions, r.enabled, r.version, \
-            r.created_at, r.updated_at FROM \"role\" r";
-
-fn role_from_row(row: &sea_orm::QueryResult) -> Result<RoleRecord, RbacManagementRepositoryError> {
-    let metadata = parse_localized_metadata(
-        row.try_get::<serde_json::Value>("", "names")
-            .map_err(storage)?,
-        row.try_get::<serde_json::Value>("", "descriptions")
-            .map_err(storage)?,
-    )?;
+fn to_record(model: role::Model) -> Result<RoleRecord, RbacManagementRepositoryError> {
+    let metadata = parse_localized_metadata(model.names, model.descriptions)?;
     Ok(RoleRecord {
-        oid: RoleOid(row.try_get::<Uuid>("", "oid").map_err(storage)?),
-        name: row.try_get::<String>("", "name").map_err(storage)?,
-        description: row.try_get::<String>("", "description").map_err(storage)?,
-        built_in: row.try_get::<bool>("", "built_in").map_err(storage)?,
+        oid: RoleOid(model.oid),
+        name: model.name,
+        description: model.description,
+        built_in: model.built_in,
         names: metadata.names,
         descriptions: metadata.descriptions,
-        enabled: row.try_get::<bool>("", "enabled").map_err(storage)?,
-        version: row.try_get::<Uuid>("", "version").map_err(storage)?,
-        created_at: utc(row
-            .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "created_at")
-            .map_err(storage)?),
-        updated_at: row
-            .try_get::<Option<chrono::DateTime<chrono::FixedOffset>>>("", "updated_at")
-            .map_err(storage)?
-            .map(utc),
+        enabled: model.enabled,
+        version: model.version,
+        created_at: utc(model.created_at),
+        updated_at: model.updated_at.map(utc),
     })
 }
 
-async fn load_role(
+fn find_by_oid(oid: RoleOid) -> sea_orm::Select<role::Entity> {
+    role::Entity::find().filter(role::Column::Oid.eq(Uuid::from(oid)))
+}
+
+/// Lock a custom role for a definition or membership change.
+async fn lock_custom_role(
     txn: &DatabaseTransaction,
     oid: RoleOid,
-    lock: bool,
-) -> Result<RoleRecord, RbacManagementRepositoryError> {
-    let suffix = if lock { " FOR UPDATE" } else { "" };
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!("{ROLE_SELECT} WHERE r.oid = $1{suffix}"),
-            [Uuid::from(oid).into()],
-        ))
+    expected_version: Uuid,
+) -> Result<role::Model, RbacManagementRepositoryError> {
+    let role = find_by_oid(oid)
+        .lock_exclusive()
+        .one(txn)
         .await
         .map_err(storage)?
         .ok_or_else(|| not_found(RbacEntityKind::Role))?;
-    role_from_row(&row)
+    if role.built_in {
+        return Err(RbacManagementRepositoryError::Protected(
+            RbacProtectedKind::BuiltInRole,
+        ));
+    }
+    check_version(role.version, expected_version)?;
+    Ok(role)
+}
+
+/// A locked role with its change token and modification time renewed.
+fn renewed(role: role::Model) -> role::ActiveModel {
+    let mut active: role::ActiveModel = role.into();
+    active.version = Set(Uuid::new_v4());
+    active.updated_at = Set(Some(chrono::Utc::now().into()));
+    active
+}
+
+async fn permission_ids(
+    txn: &DatabaseTransaction,
+    role_id: i64,
+) -> Result<BTreeSet<i64>, RbacManagementRepositoryError> {
+    Ok(role_permission::Entity::find()
+        .select_only()
+        .column(role_permission::Column::ScopeId)
+        .filter(role_permission::Column::RoleId.eq(role_id))
+        .into_tuple::<i64>()
+        .all(txn)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .collect())
 }
 
 /// Permanently withdraw every user whose effective authority includes this
-/// role, both through a direct binding and through an active group path.
-/// Callers already hold the unified authorization lifecycle lock. This rotates
-/// each user CAS token and tombstones every already-issued subject artifact,
-/// including consumed single-use parents.
-async fn renew_users_affected_by_role(
+/// role. Callers already hold the unified authorization lifecycle lock.
+async fn withdraw_role_users(
     txn: &DatabaseTransaction,
     role_id: i64,
 ) -> Result<(), RbacManagementRepositoryError> {
-    let rows = txn
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT user_id FROM (
-    SELECT binding.user_id
-    FROM user_role binding
-    WHERE binding.role_id = $1
-      AND binding.enabled = true
-      AND binding.revoked_at IS NULL
-    UNION
-    SELECT membership.user_id
-    FROM group_role relation
-    JOIN group_membership membership ON membership.group_id = relation.group_id
-    WHERE relation.role_id = $1
-      AND relation.enabled = true
-      AND relation.revoked_at IS NULL
-      AND membership.enabled = true
-      AND membership.revoked_at IS NULL
-) affected
-ORDER BY user_id
-"#,
-            [role_id.into()],
-        ))
+    withdraw_affected_users_in_txn(txn, AuthorityChange::Role(role_id))
         .await
-        .map_err(storage)?;
-    for row in rows {
-        let user_id = row.try_get::<i64>("", "user_id").map_err(storage)?;
-        authorization_lifecycle::withdraw_user_authority_in_txn(txn, user_id)
-            .await
-            .map_err(storage)?;
-    }
-    Ok(())
+        .map_err(storage)
 }
 
-fn role_filter_conditions(filter: &RoleFilter, binds: &mut Binds) -> Vec<String> {
-    let mut conditions = vec!["1=1".to_owned()];
+/// Any translation of a localized column matching `term`.
+fn any_translation(column: role::Column, term: &str) -> SelectStatement {
+    const TRANSLATION: &str = "translation";
+    Query::select()
+        .expr(Expr::val(1))
+        .from_function(
+            Func::cust("jsonb_each_text").arg(Expr::col((role::Entity, column))),
+            TRANSLATION,
+        )
+        .and_where(contains_text(Expr::col((TRANSLATION, "value")), term))
+        .to_owned()
+}
+
+fn filtered(filter: &RoleFilter) -> sea_orm::Select<role::Entity> {
+    let mut select = role::Entity::find();
     if let Some(term) = &filter.query {
-        let pattern = format!("%{}%", escape_like(term));
-        let placeholder = binds.push(pattern);
-        conditions.push(format!(
-            "(r.name ILIKE {placeholder} OR r.description ILIKE {placeholder} \
-             OR EXISTS (SELECT 1 FROM jsonb_each_text(r.names) AS n WHERE n.value ILIKE {placeholder}) \
-             OR EXISTS (SELECT 1 FROM jsonb_each_text(r.descriptions) AS d WHERE d.value ILIKE {placeholder}))"
-        ));
+        select = select.filter(
+            Condition::any()
+                .add(contains_text(
+                    Expr::col((role::Entity, role::Column::Name)),
+                    term,
+                ))
+                .add(contains_text(
+                    Expr::col((role::Entity, role::Column::Description)),
+                    term,
+                ))
+                .add(Expr::exists(any_translation(role::Column::Names, term)))
+                .add(Expr::exists(any_translation(
+                    role::Column::Descriptions,
+                    term,
+                ))),
+        );
     }
     if let Some(enabled) = filter.enabled {
-        conditions.push(format!("r.enabled = {}", binds.push(enabled)));
+        select = select.filter(role::Column::Enabled.eq(enabled));
     }
     if let Some(built_in) = filter.built_in {
-        conditions.push(format!("r.built_in = {}", binds.push(built_in)));
+        select = select.filter(role::Column::BuiltIn.eq(built_in));
     }
     if let Some(scope_oid) = filter.scope_oid {
-        // This predicate is part of the WHERE clause, so role membership is
-        // filtered before keyset pagination and LIMIT. It does not load and
-        // discard an unfiltered page in memory.
-        let scope_placeholder = binds.push(scope_oid.0);
-        conditions.push(format!(
-            "EXISTS (SELECT 1 FROM role_permission rp \
-             WHERE rp.scope_id = (SELECT current_scope.id \
-                                  FROM \"scope\" current_scope \
-                                  WHERE current_scope.oid = {scope_placeholder}) \
-               AND rp.role_id = r.id)"
-        ));
+        // Role membership is filtered before keyset pagination and LIMIT; an
+        // unfiltered page is never loaded and discarded in memory.
+        select = select.filter(
+            role::Column::Id.in_subquery(
+                role_permission::Entity::find()
+                    .select_only()
+                    .column(role_permission::Column::RoleId)
+                    .inner_join(scope::Entity)
+                    .filter(scope::Column::Oid.eq(scope_oid.0))
+                    .into_query(),
+            ),
+        );
     }
-    conditions
+    select
 }
 
 impl RbacManagementRepositoryImpl {
@@ -158,40 +176,19 @@ impl RbacManagementRepositoryImpl {
         &self,
         filter: RoleFilter,
     ) -> Result<u64, RbacManagementRepositoryError> {
-        let mut binds = Binds::new();
-        let conditions = role_filter_conditions(&filter, &mut binds);
-        let sql = format!(
-            "SELECT count(*)::bigint AS total_count FROM \"role\" r WHERE {}",
-            conditions.join(" AND ")
-        );
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(corrupt)?;
-        let value = row.try_get::<i64>("", "total_count").map_err(storage)?;
-        u64::try_from(value).map_err(|_| corrupt())
+        filtered(&filter).count(&self.db).await.map_err(storage)
     }
 
     pub(crate) async fn role_find(
         &self,
         oid: RoleOid,
     ) -> Result<Option<RoleRecord>, RbacManagementRepositoryError> {
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!("{ROLE_SELECT} WHERE r.oid = $1"),
-                [Uuid::from(oid).into()],
-            ))
+        find_by_oid(oid)
+            .one(&self.db)
             .await
-            .map_err(storage)?;
-        row.as_ref().map(role_from_row).transpose()
+            .map_err(storage)?
+            .map(to_record)
+            .transpose()
     }
 
     pub(crate) async fn roles_find(
@@ -201,22 +198,14 @@ impl RbacManagementRepositoryImpl {
         if oids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut binds = Binds::new();
-        let placeholders = oids
-            .into_iter()
-            .map(|oid| binds.push(Uuid::from(oid)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!("{ROLE_SELECT} WHERE r.oid IN ({placeholders})"),
-                binds.into_values(),
-            ))
+        role::Entity::find()
+            .filter(role::Column::Oid.is_in(oids.into_iter().map(Uuid::from)))
+            .all(&self.db)
             .await
-            .map_err(storage)?;
-        rows.iter().map(role_from_row).collect()
+            .map_err(storage)?
+            .into_iter()
+            .map(to_record)
+            .collect()
     }
 
     pub(crate) async fn role_list(
@@ -224,37 +213,23 @@ impl RbacManagementRepositoryImpl {
         query: RoleQuery,
     ) -> Result<Page<RoleRecord>, RbacManagementRepositoryError> {
         let column = match query.order {
-            RoleOrder::CreatedAtAsc | RoleOrder::CreatedAtDesc => "r.created_at",
-            RoleOrder::NameAsc | RoleOrder::NameDesc => "r.name",
+            RoleOrder::CreatedAtAsc | RoleOrder::CreatedAtDesc => role::Column::CreatedAt,
+            RoleOrder::NameAsc | RoleOrder::NameDesc => role::Column::Name,
         };
-        let mut binds = Binds::new();
-        let mut conditions = role_filter_conditions(&query.filter, &mut binds);
-        let (direction_sql, limit_placeholder) = push_keyset_window(
-            column,
-            "r.id",
-            &query.window,
+        let order = KeysetOrder::new(
+            (role::Entity, column),
+            (role::Entity, role::Column::Id),
             query.order.is_descending(),
-            &mut conditions,
-            &mut binds,
-        )
-        .map_err(storage)?;
-        let where_sql = conditions.join(" AND ");
-        let sql = format!(
-            "{ROLE_SELECT} WHERE {where_sql} \
-             ORDER BY {column} {direction_sql}, r.id {direction_sql} LIMIT {limit_placeholder}"
         );
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
+        let models = filtered(&query.filter)
+            .keyset(&order, &query.window)
+            .map_err(storage)?
+            .all(&self.db)
             .await
             .map_err(storage)?;
-        finalize_rows(&query.window, rows, |row| {
-            let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let item = role_from_row(&row)?;
+        KeysetRows::from_fetched(&query.window, models).into_page(|model| {
+            let id = model.id;
+            let item = to_record(model)?;
             let cursor = match query.order {
                 RoleOrder::CreatedAtAsc | RoleOrder::CreatedAtDesc => {
                     SortKey::created_at_id(item.created_at, id)
@@ -271,33 +246,27 @@ impl RbacManagementRepositoryImpl {
     ) -> Result<RoleRecord, RbacManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
         recheck_authority(&txn, &command.authority, ManagementScope::RolesWrite, None).await?;
-        let (names, descriptions) = metadata_json(&command.metadata);
-        let name = command.name;
-        let description = command.description;
-        txn.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO \"role\"(oid, name, description, built_in, \
-                names, descriptions, enabled, version, created_at) \
-             VALUES($1, $2, $3, false, $4::jsonb, $5::jsonb, true, \
-                gen_random_uuid(), now()) RETURNING id",
-            [
-                Uuid::from(command.role_oid).into(),
-                name.into(),
-                description.into(),
-                names.to_string().into(),
-                descriptions.to_string().into(),
-            ],
-        ))
+        let (names, descriptions) = localized::encode_metadata(&command.metadata);
+        let role = role::ActiveModel {
+            oid: Set(Uuid::from(command.role_oid)),
+            name: Set(command.name),
+            description: Set(command.description),
+            names: Set(names),
+            descriptions: Set(descriptions),
+            built_in: Set(false),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(&txn)
         .await
-        .map_err(storage)?
-        .ok_or_else(corrupt)?;
+        .map_err(storage)?;
         append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::RoleCreate, Uuid::from(command.role_oid)),
         )
         .await?;
-        let record = load_role(&txn, command.role_oid, false).await?;
+        let record = to_record(role)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }
@@ -308,17 +277,8 @@ impl RbacManagementRepositoryImpl {
     ) -> Result<RoleRecord, RbacManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
         recheck_authority(&txn, &command.authority, ManagementScope::RolesWrite, None).await?;
-        let current = load_role(&txn, command.role_oid, true).await?;
-        if current.built_in {
-            return Err(RbacManagementRepositoryError::Protected(
-                RbacProtectedKind::BuiltInRole,
-            ));
-        }
-        if current.version != command.expected_version {
-            return Err(RbacManagementRepositoryError::VersionConflict {
-                current_version: current.version,
-            });
-        }
+        let role = lock_custom_role(&txn, command.role_oid, command.expected_version).await?;
+        let current = to_record(role.clone())?;
         if command.name.is_none()
             && command.description.is_none()
             && command.names.is_none()
@@ -348,24 +308,15 @@ impl RbacManagementRepositoryImpl {
             .diff(AuditField::Name, &current.name, &name)
             .diff(AuditField::Description, &current.description, &description)
             .localized(&current_metadata, &metadata);
-        let (names, descriptions) = metadata_json(&metadata);
+        let (names, descriptions) = localized::encode_metadata(&metadata);
         // Display edits advance the row's UUID change token. They do not fan
         // out user authority: only enable/disable and membership changes do.
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE \"role\" SET name = $2, description = $3, \
-              names = $4::jsonb, descriptions = $5::jsonb, \
-              version = gen_random_uuid(), updated_at = now() WHERE oid = $1",
-            [
-                Uuid::from(command.role_oid).into(),
-                name.into(),
-                description.into(),
-                names.to_string().into(),
-                descriptions.to_string().into(),
-            ],
-        ))
-        .await
-        .map_err(storage)?;
+        let mut active = renewed(role);
+        active.name = Set(name);
+        active.description = Set(description);
+        active.names = Set(names);
+        active.descriptions = Set(descriptions);
+        let role = active.update(&txn).await.map_err(storage)?;
         append_guarded_audit(
             &txn,
             &command.authority,
@@ -373,7 +324,7 @@ impl RbacManagementRepositoryImpl {
                 .changes(changes),
         )
         .await?;
-        let record = load_role(&txn, command.role_oid, false).await?;
+        let record = to_record(role)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }
@@ -385,56 +336,19 @@ impl RbacManagementRepositoryImpl {
     ) -> Result<RoleRecord, RbacManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
         recheck_authority(&txn, &command.authority, ManagementScope::RolesWrite, None).await?;
-        let current = load_role(&txn, command.role_oid, true).await?;
-        if current.built_in {
-            return Err(RbacManagementRepositoryError::Protected(
-                RbacProtectedKind::BuiltInRole,
-            ));
-        }
-        if current.version != command.expected_version {
-            return Err(RbacManagementRepositoryError::VersionConflict {
-                current_version: current.version,
-            });
-        }
-        if current.enabled == enabled {
+        let role = lock_custom_role(&txn, command.role_oid, command.expected_version).await?;
+        if role.enabled == enabled {
             txn.commit().await.map_err(storage)?;
-            return Ok(current);
+            return to_record(role);
         }
-        let role_id = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM \"role\" WHERE oid = $1",
-                [Uuid::from(command.role_oid).into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(RbacEntityKind::Role))?
-            .try_get::<i64>("", "id")
-            .map_err(storage)?;
         if enabled {
-            let rows = txn
-                .query_all_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT scope_id FROM role_permission WHERE role_id = $1",
-                    [role_id.into()],
-                ))
-                .await
-                .map_err(storage)?;
-            let mut scopes = BTreeSet::new();
-            for row in rows {
-                scopes.insert(row.try_get::<i64>("", "scope_id").map_err(storage)?);
-            }
+            let scopes = permission_ids(&txn, role.id).await?;
             delegation::ensure_delegable_permissions(&txn, &command.authority, &scopes).await?;
         }
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE \"role\" SET enabled = $2, version = gen_random_uuid(), \
-              updated_at = now() WHERE oid = $1",
-            [Uuid::from(command.role_oid).into(), enabled.into()],
-        ))
-        .await
-        .map_err(storage)?;
-        renew_users_affected_by_role(&txn, role_id).await?;
+        let mut active = renewed(role);
+        active.enabled = Set(enabled);
+        let role = active.update(&txn).await.map_err(storage)?;
+        withdraw_role_users(&txn, role.id).await?;
         append_guarded_audit(
             &txn,
             &command.authority,
@@ -444,7 +358,7 @@ impl RbacManagementRepositoryImpl {
             ),
         )
         .await?;
-        let record = load_role(&txn, command.role_oid, false).await?;
+        let record = to_record(role)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }
@@ -455,81 +369,22 @@ impl RbacManagementRepositoryImpl {
     ) -> Result<RoleRecord, RbacManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
         recheck_authority(&txn, &command.authority, ManagementScope::RolesWrite, None).await?;
-        let current = load_role(&txn, command.role_oid, true).await?;
-        if current.built_in {
-            return Err(RbacManagementRepositoryError::Protected(
-                RbacProtectedKind::BuiltInRole,
-            ));
-        }
-        if current.version != command.expected_version {
-            return Err(RbacManagementRepositoryError::VersionConflict {
-                current_version: current.version,
-            });
-        }
-        let role_id = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM \"role\" WHERE oid = $1",
-                [Uuid::from(command.role_oid).into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(RbacEntityKind::Role))?
-            .try_get::<i64>("", "id")
-            .map_err(storage)?;
+        let role = lock_custom_role(&txn, command.role_oid, command.expected_version).await?;
         let mut requested_ids = BTreeSet::new();
-        if !command.scope_oids.is_empty() {
-            let mut binds = Binds::new();
-            let placeholders = command
-                .scope_oids
-                .iter()
-                .map(|oid| binds.push(oid.0))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let rows = txn
-                .query_all_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    format!(
-                        "SELECT id, resource_id, code FROM \"scope\" \
-                         WHERE oid IN ({placeholders})"
-                    ),
-                    binds.into_values(),
-                ))
-                .await
-                .map_err(storage)?;
-            if rows.len() != command.scope_oids.len() {
-                return Err(not_found(RbacEntityKind::Scope));
+        for scope in resolve_scopes(&txn, &command.scope_oids).await? {
+            // Role grants are concrete API-scope memberships. Protocol scopes
+            // have no resource and selectors would smuggle future codes; both
+            // are rejected before the replacement write.
+            if scope.resource_id.is_none() || scope.code.contains('*') {
+                return Err(RbacManagementRepositoryError::ScopeNotBusiness { scope: scope.code });
             }
-            for row in rows {
-                let resource_id = row
-                    .try_get::<Option<Uuid>>("", "resource_id")
-                    .map_err(storage)?;
-                let code = row.try_get::<String>("", "code").map_err(storage)?;
-                // Role grants are concrete API-scope memberships. Protocol
-                // scopes have no resource and selectors would smuggle future
-                // codes; both are rejected before the replacement write.
-                if resource_id.is_none() || code.contains('*') {
-                    return Err(RbacManagementRepositoryError::ScopeNotBusiness { scope: code });
-                }
-                requested_ids.insert(row.try_get::<i64>("", "id").map_err(storage)?);
-            }
+            requested_ids.insert(scope.id);
         }
         delegation::validate_built_in_permission_references(&txn, &command.scope_oids).await?;
-        let current_rows = txn
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT scope_id FROM role_permission WHERE role_id = $1",
-                [role_id.into()],
-            ))
-            .await
-            .map_err(storage)?;
-        let current_ids = current_rows
-            .into_iter()
-            .filter_map(|row| row.try_get::<i64>("", "scope_id").ok())
-            .collect::<BTreeSet<_>>();
+        let current_ids = permission_ids(&txn, role.id).await?;
         if current_ids == requested_ids {
             txn.commit().await.map_err(storage)?;
-            return Ok(current);
+            return to_record(role);
         }
         let added: BTreeSet<i64> = requested_ids.difference(&current_ids).copied().collect();
         let removed: BTreeSet<i64> = current_ids.difference(&requested_ids).copied().collect();
@@ -540,36 +395,26 @@ impl RbacManagementRepositoryImpl {
             &scope_refs(&txn, &added).await?,
             &scope_refs(&txn, &removed).await?,
         );
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "DELETE FROM role_permission WHERE role_id = $1",
-            [role_id.into()],
-        ))
-        .await
-        .map_err(storage)?;
-        for scope_id in &requested_ids {
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO role_permission(oid, role_id, scope_id, created_at) \
-                 VALUES($1, $2, $3, now())",
-                [
-                    Uuid::from(RolePermissionOid::new()).into(),
-                    role_id.into(),
-                    (*scope_id).into(),
-                ],
-            ))
+        role_permission::Entity::delete_many()
+            .filter(role_permission::Column::RoleId.eq(role.id))
+            .exec(&txn)
+            .await
+            .map_err(storage)?;
+        if !requested_ids.is_empty() {
+            role_permission::Entity::insert_many(requested_ids.into_iter().map(|scope_id| {
+                role_permission::ActiveModel {
+                    oid: Set(Uuid::from(RolePermissionOid::new())),
+                    role_id: Set(role.id),
+                    scope_id: Set(scope_id),
+                    ..Default::default()
+                }
+            }))
+            .exec_without_returning(&txn)
             .await
             .map_err(storage)?;
         }
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE \"role\" SET version = gen_random_uuid(), \
-              updated_at = now() WHERE id = $1",
-            [role_id.into()],
-        ))
-        .await
-        .map_err(storage)?;
-        renew_users_affected_by_role(&txn, role_id).await?;
+        let role = renewed(role).update(&txn).await.map_err(storage)?;
+        withdraw_role_users(&txn, role.id).await?;
         append_guarded_audit(
             &txn,
             &command.authority,
@@ -580,7 +425,7 @@ impl RbacManagementRepositoryImpl {
             .changes(permission_changes),
         )
         .await?;
-        let record = load_role(&txn, command.role_oid, false).await?;
+        let record = to_record(role)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }

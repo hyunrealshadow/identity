@@ -2,25 +2,21 @@
 
 use super::*;
 
+fn permission_order(descending: bool) -> KeysetOrder {
+    KeysetOrder::new(
+        (scope::Entity, scope::Column::Code),
+        (scope::Entity, scope::Column::Id),
+        descending,
+    )
+}
+
 impl RbacManagementRepositoryImpl {
     pub(crate) async fn user_version(
         &self,
         user_oid: UserOid,
     ) -> Result<Uuid, RbacManagementRepositoryError> {
-        let Some(user_id) = user_id_by_oid(&self.db, user_oid).await? else {
-            return Err(not_found(RbacEntityKind::User));
-        };
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT version FROM \"user\" WHERE id = $1",
-                [user_id.into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(corrupt)?;
-        row.try_get::<Uuid>("", "version").map_err(storage)
+        let user_id = require_user_id(&self.db, user_oid).await?;
+        user_version(&self.db, user_id).await.map_err(storage)
     }
 
     pub(crate) async fn user_role_list(
@@ -30,58 +26,39 @@ impl RbacManagementRepositoryImpl {
         // Page rows and the single-user version are read from one
         // REPEATABLE READ snapshot. A separate version query after the page
         // would let a concurrent assignment revoke the cursor's CAS metadata.
-        let txn = self.db.begin().await.map_err(storage)?;
-        txn.execute_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ".to_owned(),
-        ))
-        .await
-        .map_err(storage)?;
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
         let user_version = match query.user_oid {
             Some(user_oid) => {
-                let Some(user_id) = user_id_by_oid(&txn, user_oid).await? else {
-                    return Err(not_found(RbacEntityKind::User));
-                };
-                Some(current_user_version(&txn, user_id).await?)
+                let user_id = require_user_id(&txn, user_oid).await?;
+                Some(user_version(&txn, user_id).await.map_err(storage)?)
             }
             None => None,
         };
-        let mut binds = Binds::new();
-        let mut conditions = vec!["1=1".to_owned()];
+        let mut select = BindingRow::select();
         if let Some(user_oid) = query.user_oid {
-            conditions.push(format!("u.oid = {}", binds.push(Uuid::from(user_oid))));
+            select = select.filter(user::Column::Oid.eq(Uuid::from(user_oid)));
         }
         if let Some(role_oid) = query.role_oid {
-            conditions.push(format!("r.oid = {}", binds.push(Uuid::from(role_oid))));
+            select = select.filter(role::Column::Oid.eq(Uuid::from(role_oid)));
         }
         if let Some(enabled) = query.enabled {
-            conditions.push(format!("urb.enabled = {}", binds.push(enabled)));
+            select = select.filter(user_role::Column::Enabled.eq(enabled));
         }
-        let (direction_sql, limit_placeholder) = push_keyset_window(
-            "urb.created_at",
-            "urb.id",
-            &query.window,
+        let order = KeysetOrder::new(
+            (user_role::Entity, user_role::Column::CreatedAt),
+            (user_role::Entity, user_role::Column::Id),
             query.order.is_descending(),
-            &mut conditions,
-            &mut binds,
-        )
-        .map_err(storage)?;
-        let where_sql = conditions.join(" AND ");
-        let sql = format!(
-            "{BINDING_SELECT} WHERE {where_sql} \
-             ORDER BY urb.created_at {direction_sql}, urb.id {direction_sql} LIMIT {limit_placeholder}"
         );
-        let rows = txn
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
+        let rows = select
+            .keyset(&order, &query.window)
+            .map_err(storage)?
+            .into_model::<BindingRow>()
+            .all(&txn)
             .await
             .map_err(storage)?;
-        let page = finalize_rows(&query.window, rows, |row| {
-            let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let item = binding_from_row(&row)?;
+        let page = KeysetRows::from_fetched(&query.window, rows).into_page(|row| {
+            let id = row.id;
+            let item = row.into_record();
             Ok::<_, RbacManagementRepositoryError>(PageItem {
                 cursor: SortKey::created_at_id(item.created_at, id),
                 item,
@@ -98,117 +75,60 @@ impl RbacManagementRepositoryImpl {
     ) -> Result<UserRoleGrantPageData, RbacManagementRepositoryError> {
         // Rows and the user version come from one REPEATABLE READ snapshot so
         // the version stays valid as the CAS input for this page.
-        let txn = self.db.begin().await.map_err(storage)?;
-        txn.execute_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ".to_owned(),
-        ))
-        .await
-        .map_err(storage)?;
-        let Some(user_id) = user_id_by_oid(&txn, query.user_oid).await? else {
-            return Err(not_found(RbacEntityKind::User));
-        };
-        let user_version = current_user_version(&txn, user_id).await?;
-        let mut binds = Binds::new();
-        let user_placeholder = binds.push(user_id);
-        let include_direct = query.source != Some(AuthorizationSource::Group);
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
+        let user_id = require_user_id(&txn, query.user_oid).await?;
+        let user_version = user_version(&txn, user_id).await.map_err(storage)?;
+        let direct = (query.source != Some(AuthorizationSource::Group)).then(|| {
+            let mut condition = Condition::all();
+            if let Some(enabled) = query.enabled {
+                condition = condition.add(user_role::Column::Enabled.eq(enabled));
+            }
+            GrantRow::direct(user_id, condition)
+        });
         // Inherited roles are live grants; they have no revoked history.
-        let include_group =
-            query.source != Some(AuthorizationSource::Direct) && query.enabled != Some(false);
-        let mut parts = Vec::with_capacity(2);
-        if include_direct {
-            let enabled = query.enabled.map(|enabled| binds.push(enabled));
-            parts.push(direct_grant_select(&user_placeholder, enabled.as_deref()));
-        }
-        if include_group {
-            parts.push(group_grant_select(&user_placeholder));
-        }
-        if parts.is_empty() {
+        let group = (query.source != Some(AuthorizationSource::Direct)
+            && query.enabled != Some(false))
+        .then(|| GrantRow::group(user_id, Condition::all()));
+        let Some(mut select) = GrantRow::union(direct.into_iter().chain(group)) else {
             txn.commit().await.map_err(storage)?;
             return Ok(VersionedPage {
                 page: Page::empty(),
                 user_version,
             });
-        }
-        let mut conditions = vec!["1=1".to_owned()];
-        let (direction_sql, limit_placeholder) = push_keyset_window(
-            "g.granted_at",
-            "g.tie_oid",
-            &query.window,
-            query.order.is_descending(),
-            &mut conditions,
-            &mut binds,
-        )
-        .map_err(storage)?;
-        let sql = format!(
-            "SELECT g.* FROM ({}) g WHERE {} \
-             ORDER BY g.granted_at {direction_sql}, g.tie_oid {direction_sql} LIMIT {limit_placeholder}",
-            parts.join(" UNION ALL "),
-            conditions.join(" AND "),
-        );
-        let rows = txn
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
-            .await
+        };
+        GrantRow::order(query.order.is_descending())
+            .apply(&mut select, &query.window)
             .map_err(storage)?;
-        let page = finalize_rows(&query.window, rows, |row| {
-            let tie_oid = row.try_get::<Uuid>("", "tie_oid").map_err(storage)?;
-            let created_at = utc(row
-                .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "granted_at")
-                .map_err(storage)?);
-            let role_oid = RoleOid(row.try_get::<Uuid>("", "role_oid").map_err(storage)?);
-            let kind = row.try_get::<String>("", "kind").map_err(storage)?;
-            let item = match kind.as_str() {
-                "direct" => UserRoleGrant::Direct(UserRoleRecord {
-                    oid: UserRoleOid(tie_oid),
+        let rows = GrantRow::all(&txn, &select).await?;
+        let page = KeysetRows::from_fetched(&query.window, rows).into_page(|row| {
+            let cursor = row.cursor();
+            let created_at = utc(row.granted_at);
+            let role_oid = RoleOid(row.role_oid);
+            let item = match row.kind.as_str() {
+                DIRECT_GRANT => UserRoleGrant::Direct(UserRoleRecord {
+                    oid: UserRoleOid(row.tie_oid),
                     user_oid: query.user_oid,
                     role_oid,
-                    granted_by_user_oid: row
-                        .try_get::<Option<Uuid>>("", "granted_by_user_oid")
-                        .map_err(storage)?
-                        .map(UserOid),
-                    reason: row.try_get::<String>("", "reason").map_err(storage)?,
-                    enabled: row.try_get::<bool>("", "enabled").map_err(storage)?,
-                    revoked_at: row
-                        .try_get::<Option<chrono::DateTime<chrono::FixedOffset>>>("", "revoked_at")
-                        .map_err(storage)?
-                        .map(utc),
-                    version: row
-                        .try_get::<Option<Uuid>>("", "version")
-                        .map_err(storage)?
-                        .ok_or_else(corrupt)?,
+                    granted_by_user_oid: row.granted_by_user_oid.map(UserOid),
+                    reason: row.reason.ok_or_else(corrupt)?,
+                    enabled: row.enabled.ok_or_else(corrupt)?,
+                    revoked_at: row.revoked_at.map(utc),
+                    version: row.version.ok_or_else(corrupt)?,
                     user_version,
                     created_at,
-                    updated_at: row
-                        .try_get::<Option<chrono::DateTime<chrono::FixedOffset>>>("", "updated_at")
-                        .map_err(storage)?
-                        .map(utc),
+                    updated_at: row.updated_at.map(utc),
                 }),
-                "group" => UserRoleGrant::Group(InheritedUserRoleRecord {
+                GROUP_GRANT => UserRoleGrant::Group(InheritedUserRoleRecord {
                     user_oid: query.user_oid,
                     role_oid,
-                    group_oid: GroupOid(
-                        row.try_get::<Option<Uuid>>("", "group_oid")
-                            .map_err(storage)?
-                            .ok_or_else(corrupt)?,
-                    ),
-                    membership_oid: GroupMembershipOid(
-                        row.try_get::<Option<Uuid>>("", "membership_oid")
-                            .map_err(storage)?
-                            .ok_or_else(corrupt)?,
-                    ),
-                    group_role_oid: GroupRoleOid(tie_oid),
+                    group_oid: GroupOid(row.group_oid.ok_or_else(corrupt)?),
+                    membership_oid: GroupMembershipOid(row.membership_oid.ok_or_else(corrupt)?),
+                    group_role_oid: GroupRoleOid(row.tie_oid),
                     created_at,
                 }),
                 _ => return Err(corrupt()),
             };
-            Ok(PageItem {
-                cursor: SortKey::created_at_oid(created_at, tie_oid),
-                item,
-            })
+            Ok(PageItem { cursor, item })
         })?;
         txn.commit().await.map_err(storage)?;
         Ok(VersionedPage { page, user_version })
@@ -221,47 +141,17 @@ impl RbacManagementRepositoryImpl {
         resource_oid: ResourceOid,
         source: Option<AuthorizationSource>,
     ) -> Result<u64, RbacManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        let user_id = user_id_by_oid(&txn, user_oid)
-            .await?
-            .ok_or_else(|| not_found(RbacEntityKind::User))?;
-        let resource = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT uri, enabled FROM resource WHERE oid = $1",
-                [Uuid::from(resource_oid).into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(RbacEntityKind::Resource))?;
-        if !resource.try_get::<bool>("", "enabled").map_err(storage)? {
-            txn.commit().await.map_err(storage)?;
-            return Ok(0);
-        }
-        let management_resource =
-            resource.try_get::<String>("", "uri").map_err(storage)? == API_RESOURCE;
-        let mut binds = Binds::new();
-        let conditions = effective_permission_conditions(
-            user_id,
-            resource_oid,
-            management_resource,
-            source,
-            &mut binds,
-        );
-        let row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!(
-                    "SELECT count(*)::bigint AS total_count FROM scope s WHERE {}",
-                    conditions.join(" AND ")
-                ),
-                binds.into_values(),
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(corrupt)?;
-        let total = u64::try_from(row.try_get::<i64>("", "total_count").map_err(storage)?)
-            .map_err(|_| corrupt())?;
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
+        let user_id = require_user_id(&txn, user_oid).await?;
+        let resource = require_resource(&txn, resource_oid).await?;
+        let total = if resource.enabled {
+            effective_permissions(user_id, &resource, source)
+                .count(&txn)
+                .await
+                .map_err(storage)?
+        } else {
+            0
+        };
         txn.commit().await.map_err(storage)?;
         Ok(total)
     }
@@ -270,112 +160,48 @@ impl RbacManagementRepositoryImpl {
         &self,
         query: EffectivePermissionQuery,
     ) -> Result<EffectivePermissionPageData, RbacManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        let Some(user_id) = user_id_by_oid(&txn, query.user_oid).await? else {
-            return Err(not_found(RbacEntityKind::User));
-        };
-        let version = current_user_version(&txn, user_id).await?;
-        let resource_row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT uri, enabled FROM resource WHERE oid = $1",
-                [Uuid::from(query.resource_oid).into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(RbacEntityKind::Resource))?;
-        let management_resource =
-            resource_row.try_get::<String>("", "uri").map_err(storage)? == API_RESOURCE;
-        let enabled = resource_row
-            .try_get::<bool>("", "enabled")
-            .map_err(storage)?;
-        if !enabled {
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
+        let user_id = require_user_id(&txn, query.user_oid).await?;
+        let user_version = user_version(&txn, user_id).await.map_err(storage)?;
+        let resource = require_resource(&txn, query.resource_oid).await?;
+        if !resource.enabled {
             txn.commit().await.map_err(storage)?;
             return Ok(VersionedPage {
                 page: Page::empty(),
-                user_version: version,
+                user_version,
             });
         }
-        let mut binds = Binds::new();
-        let mut conditions = effective_permission_conditions(
-            user_id,
-            query.resource_oid,
-            management_resource,
-            query.source,
-            &mut binds,
-        );
-        let (direction_sql, limit_placeholder) = push_keyset_window(
-            "s.code",
-            "s.id",
-            &query.window,
-            query.order.is_descending(),
-            &mut conditions,
-            &mut binds,
-        )
-        .map_err(storage)?;
-        let where_sql = conditions.join(" AND ");
-        let sql = format!(
-            "SELECT s.id, s.oid AS permission_oid, s.resource_id, s.code, s.code AS scope \
-             FROM \"scope\" s WHERE {where_sql} \
-             ORDER BY s.code {direction_sql}, s.id {direction_sql} LIMIT {limit_placeholder}"
-        );
-        let rows = txn
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
+        let models = effective_permissions(user_id, &resource, query.source)
+            .keyset(
+                &permission_order(query.order.is_descending()),
+                &query.window,
+            )
+            .map_err(storage)?
+            .all(&txn)
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.window.limit;
-        let mut rows = rows;
-        rows.truncate(query.window.limit);
-        if query.window.direction == PageDirection::Backward {
-            rows.reverse();
-        }
-        let permission_ids = rows
-            .iter()
-            .map(|row| row.try_get::<i64>("", "id"))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage)?;
-        let sources = load_direct_permission_sources(&txn, user_id, &permission_ids).await?;
-        let group_sources = load_group_permission_sources(&txn, user_id, &permission_ids).await?;
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
-            let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let item = EffectivePermissionRecord {
-                permission_oid: ResourcePermissionOid(
-                    row.try_get::<Uuid>("", "permission_oid").map_err(storage)?,
-                ),
-                resource_oid: ResourceOid(
-                    row.try_get::<Option<Uuid>>("", "resource_id")
-                        .map_err(storage)?
-                        .ok_or_else(corrupt)?,
-                ),
-                code: row.try_get::<String>("", "code").map_err(storage)?,
-                scope: row.try_get::<String>("", "scope").map_err(storage)?,
-                sources: sources.get(&id).cloned().unwrap_or_default(),
-                group_sources: group_sources.get(&id).cloned().unwrap_or_default(),
-            };
-            items.push(PageItem {
-                cursor: SortKey::text_id(item.code.clone(), id),
-                item,
-            });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.window.direction,
-            has_more,
-            query.window.after.is_some(),
-            query.window.before.is_some(),
-        );
+        let (models, bounds) = KeysetRows::from_fetched(&query.window, models).take();
+        let ids = models.iter().map(|model| model.id).collect::<Vec<_>>();
+        let mut sources = direct_permission_sources(&txn, user_id, &ids).await?;
+        let mut group_sources = group_permission_sources(&txn, user_id, &ids).await?;
         txn.commit().await.map_err(storage)?;
+        let items = models
+            .into_iter()
+            .map(|model| PageItem {
+                cursor: SortKey::text_id(model.code.clone(), model.id),
+                item: EffectivePermissionRecord {
+                    permission_oid: ResourcePermissionOid(model.oid),
+                    resource_oid: ResourceOid(resource.oid),
+                    scope: model.code.clone(),
+                    code: model.code,
+                    sources: sources.remove(&model.id).unwrap_or_default(),
+                    group_sources: group_sources.remove(&model.id).unwrap_or_default(),
+                },
+            })
+            .collect();
         Ok(VersionedPage {
-            page: Page {
-                items,
-                has_previous_page,
-                has_next_page,
-            },
-            user_version: version,
+            page: bounds.into_page(items),
+            user_version,
         })
     }
 
@@ -385,24 +211,30 @@ impl RbacManagementRepositoryImpl {
         user_oid: UserOid,
         source: Option<AuthorizationSource>,
     ) -> Result<u64, RbacManagementRepositoryError> {
-        let Some(user_id) = active_user_id_by_oid(&self.db, user_oid).await? else {
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
+        let Some(user_id) = enabled_user_id(&txn, user_oid).await.map_err(storage)? else {
             return Ok(0);
         };
-        let mut binds = Binds::new();
-        let user_placeholder = binds.push(user_id);
-        let union_sql = account_role_union(&user_placeholder, source);
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!("SELECT count(*)::bigint AS total_count FROM ({union_sql}) g"),
-                binds.into_values(),
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(corrupt)?;
-        let total = row.try_get::<i64>("", "total_count").map_err(storage)?;
-        u64::try_from(total).map_err(|_| corrupt())
+        let mut total = 0;
+        if source != Some(AuthorizationSource::Group) {
+            total += user_role::Entity::find()
+                .inner_join(role::Entity)
+                .filter(user_role::Column::UserId.eq(user_id))
+                .filter(live_user_role())
+                .filter(role::Column::Enabled.eq(true))
+                .count(&txn)
+                .await
+                .map_err(storage)?;
+        }
+        if source != Some(AuthorizationSource::Direct) {
+            total += group_paths(user_id)
+                .filter(role::Column::Enabled.eq(true))
+                .count(&txn)
+                .await
+                .map_err(storage)?;
+        }
+        txn.commit().await.map_err(storage)?;
+        Ok(total)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.operation = "account_roles.list"))]
@@ -410,63 +242,41 @@ impl RbacManagementRepositoryImpl {
         &self,
         query: AccountRoleQuery,
     ) -> Result<Page<AccountRoleGrant>, RbacManagementRepositoryError> {
-        let Some(user_id) = active_user_id_by_oid(&self.db, query.user_oid).await? else {
+        let Some(user_id) = enabled_user_id(&self.db, query.user_oid)
+            .await
+            .map_err(storage)?
+        else {
             return Ok(Page::empty());
         };
-        let mut binds = Binds::new();
-        let user_placeholder = binds.push(user_id);
-        let union_sql = account_role_union(&user_placeholder, query.source);
-        let mut conditions = vec!["1=1".to_owned()];
-        let (direction_sql, limit_placeholder) = push_keyset_window(
-            "g.granted_at",
-            "g.tie_oid",
-            &query.window,
-            query.order.is_descending(),
-            &mut conditions,
-            &mut binds,
-        )
-        .map_err(storage)?;
-        let sql = format!(
-            "SELECT g.* FROM ({union_sql}) g WHERE {} \
-             ORDER BY g.granted_at {direction_sql}, g.tie_oid {direction_sql} LIMIT {limit_placeholder}",
-            conditions.join(" AND ")
-        );
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
-            .await
+        let enabled_role = || Condition::all().add(role::Column::Enabled.eq(true));
+        let direct = (query.source != Some(AuthorizationSource::Group))
+            .then(|| GrantRow::direct(user_id, enabled_role().add(live_user_role())));
+        let group = (query.source != Some(AuthorizationSource::Direct))
+            .then(|| GrantRow::group(user_id, enabled_role()));
+        let Some(mut select) = GrantRow::union(direct.into_iter().chain(group)) else {
+            return Ok(Page::empty());
+        };
+        GrantRow::order(query.order.is_descending())
+            .apply(&mut select, &query.window)
             .map_err(storage)?;
-        finalize_rows(&query.window, rows, |row| {
-            let tie_oid = row.try_get::<Uuid>("", "tie_oid").map_err(storage)?;
-            let granted_at = utc(row
-                .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "granted_at")
-                .map_err(storage)?);
-            let role_oid = RoleOid(row.try_get::<Uuid>("", "role_oid").map_err(storage)?);
-            let kind = row.try_get::<String>("", "kind").map_err(storage)?;
-            let item = match kind.as_str() {
-                "direct" => AccountRoleGrant::Direct {
+        let rows = GrantRow::all(&self.db, &select).await?;
+        KeysetRows::from_fetched(&query.window, rows).into_page(|row| {
+            let cursor = row.cursor();
+            let granted_at = utc(row.granted_at);
+            let role_oid = RoleOid(row.role_oid);
+            let item = match row.kind.as_str() {
+                DIRECT_GRANT => AccountRoleGrant::Direct {
                     role_oid,
                     granted_at,
                 },
-                "group" => AccountRoleGrant::Group {
+                GROUP_GRANT => AccountRoleGrant::Group {
                     role_oid,
-                    group_oid: GroupOid(
-                        row.try_get::<Option<Uuid>>("", "group_oid")
-                            .map_err(storage)?
-                            .ok_or_else(corrupt)?,
-                    ),
+                    group_oid: GroupOid(row.group_oid.ok_or_else(corrupt)?),
                     granted_at,
                 },
                 _ => return Err(corrupt()),
             };
-            Ok(PageItem {
-                cursor: SortKey::created_at_oid(granted_at, tie_oid),
-                item,
-            })
+            Ok(PageItem { cursor, item })
         })
     }
 
@@ -477,30 +287,14 @@ impl RbacManagementRepositoryImpl {
         resource_oid: Option<ResourceOid>,
         source: Option<AuthorizationSource>,
     ) -> Result<u64, RbacManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        let Some(user_id) = active_user_id_by_oid(&txn, user_oid).await? else {
-            txn.commit().await.map_err(storage)?;
-            return Ok(0);
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
+        let total = match enabled_user_id(&txn, user_oid).await.map_err(storage)? {
+            Some(user_id) => account_permissions(user_id, resource_oid, source)
+                .count(&txn)
+                .await
+                .map_err(storage)?,
+            None => 0,
         };
-        let mut binds = Binds::new();
-        let conditions = account_permission_conditions(user_id, resource_oid, source, &mut binds);
-        let row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!(
-                    "SELECT count(*)::bigint AS total_count \
-                     FROM \"scope\" s \
-                     JOIN resource res ON res.oid = s.resource_id \
-                     WHERE {}",
-                    conditions.join(" AND ")
-                ),
-                binds.into_values(),
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(corrupt)?;
-        let total = u64::try_from(row.try_get::<i64>("", "total_count").map_err(storage)?)
-            .map_err(|_| corrupt())?;
         txn.commit().await.map_err(storage)?;
         Ok(total)
     }
@@ -510,109 +304,75 @@ impl RbacManagementRepositoryImpl {
         &self,
         query: AccountPermissionQuery,
     ) -> Result<Page<AccountPermissionRecord>, RbacManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        txn.execute_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ".to_owned(),
-        ))
-        .await
-        .map_err(storage)?;
-        let Some(user_id) = active_user_id_by_oid(&txn, query.user_oid).await? else {
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
+        let Some(user_id) = enabled_user_id(&txn, query.user_oid)
+            .await
+            .map_err(storage)?
+        else {
             txn.commit().await.map_err(storage)?;
             return Ok(Page::empty());
         };
-        let mut binds = Binds::new();
-        let mut conditions =
-            account_permission_conditions(user_id, query.resource_oid, query.source, &mut binds);
-        let (direction_sql, limit_placeholder) = push_keyset_window(
-            "s.code",
-            "s.id",
-            &query.window,
-            query.order.is_descending(),
-            &mut conditions,
-            &mut binds,
-        )
-        .map_err(storage)?;
-        let where_sql = conditions.join(" AND ");
-        let sql = format!(
-            "SELECT s.id, s.oid AS permission_oid, s.resource_id, \
-                    res.uri AS resource_uri, res.name AS resource_name, \
-                    s.code, s.name, s.names, s.description, s.descriptions, s.built_in \
-             FROM \"scope\" s \
-             JOIN resource res ON res.oid = s.resource_id \
-             WHERE {where_sql} \
-             ORDER BY s.code {direction_sql}, s.id {direction_sql} LIMIT {limit_placeholder}"
-        );
-        let rows = txn
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
+        let rows = account_permissions(user_id, query.resource_oid, query.source)
+            .select_also(resource::Entity)
+            .keyset(
+                &permission_order(query.order.is_descending()),
+                &query.window,
+            )
+            .map_err(storage)?
+            .all(&txn)
             .await
             .map_err(storage)?;
-        let has_more = rows.len() > query.window.limit;
-        let mut rows = rows;
-        rows.truncate(query.window.limit);
-        if query.window.direction == PageDirection::Backward {
-            rows.reverse();
-        }
-        let permission_ids = rows
-            .iter()
-            .map(|row| row.try_get::<i64>("", "id"))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage)?;
-        let sources = load_direct_permission_sources(&txn, user_id, &permission_ids).await?;
-        let group_sources = load_group_permission_sources(&txn, user_id, &permission_ids).await?;
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
-            let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let metadata = parse_localized_metadata(
-                row.try_get::<serde_json::Value>("", "names")
-                    .map_err(storage)?,
-                row.try_get::<serde_json::Value>("", "descriptions")
-                    .map_err(storage)?,
-            )?;
-            let code = row.try_get::<String>("", "code").map_err(storage)?;
-            let item = AccountPermissionRecord {
-                permission_oid: ResourcePermissionOid(
-                    row.try_get::<Uuid>("", "permission_oid").map_err(storage)?,
-                ),
-                resource_oid: ResourceOid(
-                    row.try_get::<Option<Uuid>>("", "resource_id")
-                        .map_err(storage)?
-                        .ok_or_else(corrupt)?,
-                ),
-                resource_uri: row.try_get::<String>("", "resource_uri").map_err(storage)?,
-                resource_name: row
-                    .try_get::<String>("", "resource_name")
-                    .map_err(storage)?,
-                scope: code.clone(),
-                code,
-                name: row.try_get::<String>("", "name").map_err(storage)?,
-                names: metadata.names,
-                description: row.try_get::<String>("", "description").map_err(storage)?,
-                descriptions: metadata.descriptions,
-                built_in: row.try_get::<bool>("", "built_in").map_err(storage)?,
-                sources: sources.get(&id).cloned().unwrap_or_default(),
-                group_sources: group_sources.get(&id).cloned().unwrap_or_default(),
-            };
-            items.push(PageItem {
-                cursor: SortKey::text_id(item.code.clone(), id),
-                item,
-            });
-        }
-        let (has_previous_page, has_next_page) = page_flags(
-            query.window.direction,
-            has_more,
-            query.window.after.is_some(),
-            query.window.before.is_some(),
-        );
+        let (rows, bounds) = KeysetRows::from_fetched(&query.window, rows).take();
+        let ids = rows.iter().map(|(scope, _)| scope.id).collect::<Vec<_>>();
+        let mut sources = direct_permission_sources(&txn, user_id, &ids).await?;
+        let mut group_sources = group_permission_sources(&txn, user_id, &ids).await?;
         txn.commit().await.map_err(storage)?;
-        Ok(Page {
-            items,
-            has_previous_page,
-            has_next_page,
-        })
+        let items = rows
+            .into_iter()
+            .map(|(scope, resource)| {
+                let resource = resource.ok_or_else(corrupt)?;
+                let metadata = parse_localized_metadata(scope.names, scope.descriptions)?;
+                Ok(PageItem {
+                    cursor: SortKey::text_id(scope.code.clone(), scope.id),
+                    item: AccountPermissionRecord {
+                        permission_oid: ResourcePermissionOid(scope.oid),
+                        resource_oid: ResourceOid(resource.oid),
+                        resource_uri: resource.uri,
+                        resource_name: resource.name,
+                        scope: scope.code.clone(),
+                        code: scope.code,
+                        name: scope.name,
+                        names: metadata.names,
+                        description: scope.description,
+                        descriptions: metadata.descriptions,
+                        built_in: scope.built_in,
+                        sources: sources.remove(&scope.id).unwrap_or_default(),
+                        group_sources: group_sources.remove(&scope.id).unwrap_or_default(),
+                    },
+                })
+            })
+            .collect::<Result<_, RbacManagementRepositoryError>>()?;
+        Ok(bounds.into_page(items))
     }
+}
+
+async fn require_user_id<C: ConnectionTrait>(
+    db: &C,
+    user_oid: UserOid,
+) -> Result<i64, RbacManagementRepositoryError> {
+    user_id_by_oid(db, user_oid)
+        .await
+        .map_err(storage)?
+        .ok_or_else(|| not_found(RbacEntityKind::User))
+}
+
+async fn require_resource<C: ConnectionTrait>(
+    db: &C,
+    resource_oid: ResourceOid,
+) -> Result<resource::Model, RbacManagementRepositoryError> {
+    resource::Entity::find_by_id(Uuid::from(resource_oid))
+        .one(db)
+        .await
+        .map_err(storage)?
+        .ok_or_else(|| not_found(RbacEntityKind::Resource))
 }

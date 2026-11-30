@@ -429,36 +429,61 @@ pub(super) async fn email_code(
 ) -> JsonWebResult<()> {
     let ctx = app_state(depot)?;
     let body: EmailCodeRequestBody = parse_json(req).await?;
-    let login_oid = ctx
-        .services()
-        .oidc_authorize()
-        .decrypt_login_id(&body.id)
-        .await?;
-    let (application_name, ui_locales) = match ctx
-        .services()
-        .oidc_authorize()
-        .load_continue_context_by_login(&body.id)
-        .await
-    {
-        Ok(context) => (
-            Some(context.client.client().name.clone()),
-            context.stored.request.ui_locales,
-        ),
-        Err(_) => (None, None),
-    };
-    let link_prefix = login_link_prefix(&ctx, "login/email", &body.id, ui_locales.as_deref())?;
-    let mut locales = ui_locales.unwrap_or_default();
-    locales.extend(body.locales);
+    let target = login_email_target(&ctx, "login/email", &body.id, body.locales).await?;
     let sent = ctx
         .services()
         .login()
         .send_email_code(login::EmailCodeRequest {
-            login_oid,
-            locales,
-            application_name,
-            link_prefix,
+            login_oid: target.login_oid,
+            locales: target.locales,
+            application_name: target.application_name,
+            link_prefix: target.link_prefix,
         })
         .await?;
+    render_email_sent(res, sent);
+    Ok(())
+}
+
+/// Where an email requested for a login leads and how it is written.
+pub(super) struct LoginEmailTarget {
+    pub login_oid: uuid::Uuid,
+    /// Locales of the authorization request, then those of the browser.
+    pub locales: Vec<String>,
+    pub application_name: Option<String>,
+    /// The page the email links to, up to the token.
+    pub link_prefix: String,
+}
+
+/// Resolve an email requested for `login_id` that links to the login
+/// application page `route`.
+pub(super) async fn login_email_target(
+    ctx: &crate::infrastructure::AppState,
+    route: &str,
+    login_id: &str,
+    browser_locales: Vec<String>,
+) -> Result<LoginEmailTarget, AppError> {
+    let authorize = ctx.services().oidc_authorize();
+    let login_oid = authorize.decrypt_login_id(login_id).await?;
+    let (application_name, ui_locales) =
+        match authorize.load_continue_context_by_login(login_id).await {
+            Ok(context) => (
+                Some(context.client.client().name.clone()),
+                context.stored.request.ui_locales,
+            ),
+            Err(_) => (None, None),
+        };
+    let link_prefix = login_link_prefix(ctx, route, login_id, ui_locales.as_deref())?;
+    let mut locales = ui_locales.unwrap_or_default();
+    locales.extend(browser_locales);
+    Ok(LoginEmailTarget {
+        login_oid,
+        locales,
+        application_name,
+        link_prefix,
+    })
+}
+
+pub(super) fn render_email_sent(res: &mut Response, sent: login::LoginEmailSent) {
     render_json(
         res,
         StatusCode::OK,
@@ -468,12 +493,11 @@ pub(super) async fn email_code(
             resend_available_at: sent.resend_available_at,
         },
     );
-    Ok(())
 }
 
 /// The login application page `route` for `login_id`, ending where an
 /// emailed link token is appended.
-pub(super) fn login_link_prefix(
+fn login_link_prefix(
     ctx: &crate::infrastructure::AppState,
     route: &str,
     login_id: &str,

@@ -5,12 +5,16 @@ use identity_domain::{
         ClientScopeAuthority, ManagementScope, PolicyVersion, is_trusted_management_permission,
     },
     client::model::ClientOid,
+    openid_connect::API_RESOURCE,
 };
-use sea_orm::{ConnectionTrait, DbBackend, DbErr, Statement};
+use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-use crate::database::client_authorization_boundary;
+use crate::database::{
+    client_authorization_boundary,
+    entity::{client, client_openid_connect, client_scope, resource, scope},
+};
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "load_client_scope_authority"))]
 pub(crate) async fn load_client_scope_authority<C: ConnectionTrait>(
@@ -21,21 +25,24 @@ pub(crate) async fn load_client_scope_authority<C: ConnectionTrait>(
     else {
         return Ok(None);
     };
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT s.oid, s.code FROM client_scope cs \
-         JOIN scope s ON s.id = cs.scope_id AND s.enabled AND s.built_in \
-         JOIN resource r ON r.oid = s.resource_id AND r.enabled \
-         WHERE cs.client_id = $1 AND cs.client_granted AND r.uri = 'urn:identity:graphql' ORDER BY s.code",
-            [client_id.into()],
-        ))
+    let scopes = scope::Entity::find()
+        .select_only()
+        .columns([scope::Column::Oid, scope::Column::Code])
+        .inner_join(resource::Entity)
+        .inner_join(client_scope::Entity)
+        .filter(scope::Column::Enabled.eq(true))
+        .filter(scope::Column::BuiltIn.eq(true))
+        .filter(resource::Column::Enabled.eq(true))
+        .filter(resource::Column::Uri.eq(API_RESOURCE))
+        .filter(client_scope::Column::ClientId.eq(client_id))
+        .filter(client_scope::Column::ClientGranted.eq(true))
+        .into_tuple::<(Uuid, String)>()
+        .all(db)
         .await?;
     let mut permissions = BTreeSet::new();
-    for row in rows {
-        let code = row.try_get::<String>("", "code")?;
+    for (oid, code) in scopes {
         if let Some(scope) = ManagementScope::from_name(&code) {
-            if !is_trusted_management_permission(scope, row.try_get::<Uuid>("", "oid")?, &code) {
+            if !is_trusted_management_permission(scope, oid, &code) {
                 return Err(DbErr::Type("invalid built-in scope identity".to_owned()));
             }
             permissions.insert(scope);
@@ -57,19 +64,21 @@ pub(crate) async fn lock_live_client_boundary<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
 ) -> Result<(bool, PolicyVersion), DbErr> {
-    db.query_one_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT id FROM client WHERE id = $1 FOR SHARE",
-        [client_id.into()],
-    ))
-    .await?
-    .ok_or_else(|| DbErr::RecordNotFound("client is missing".to_owned()))?;
-    let configured = db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT client_id FROM client_openid_connect WHERE client_id = $1 FOR SHARE",
-            [client_id.into()],
-        ))
+    client::Entity::find_by_id(client_id)
+        .select_only()
+        .column(client::Column::Id)
+        .lock_shared()
+        .into_tuple::<i64>()
+        .one(db)
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("client is missing".to_owned()))?;
+    let configured = client_openid_connect::Entity::find()
+        .select_only()
+        .column(client_openid_connect::Column::ClientId)
+        .filter(client_openid_connect::Column::ClientId.eq(client_id))
+        .lock_shared()
+        .into_tuple::<i64>()
+        .one(db)
         .await?
         .is_some();
     let (_, fingerprint) =

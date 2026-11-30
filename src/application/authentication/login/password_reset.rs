@@ -8,36 +8,44 @@
 //! account signs in with the new password, and any second factor it has
 //! enrolled is still required.
 //!
-//! Sending follows email sign-in: the resend interval, send limit and
-//! verifier state live on the login's outbound challenge, so the answer is
-//! the same whether or not the identifier matched an account while the login
-//! conceals it.
+//! While the login conceals the account, the answer to a send is the same
+//! whether or not the identifier matched one.
 
 use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{
         LoginStatus,
-        challenge::{
-            ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengePurpose,
-            DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
-            DeliveryChallengeState,
-        },
+        challenge::{AuthenticationChallenge, ChallengePurpose},
         model::Login,
     },
     user::User,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tracing::warn;
 use uuid::Uuid;
 
-use super::{LoginEmailDependencies, LoginService};
+use super::{
+    LoginService,
+    email_delivery::{
+        self, LoginEmailDependencies, LoginEmailDraft, LoginEmailKind, LoginEmailRecipient,
+        LoginEmailSent, challenge_context, live_verifier,
+    },
+};
 use crate::{
-    email::{EmailRecipient, EmailTemplateKind, LinkToken, link_matches, render_templated_email},
+    email::{EmailTemplateKind, LinkToken, link_matches},
     error::{AppError, codes::auth},
     observability::{BusinessEvent, EventValue},
     setting::{EmailDeliverySettings, SignInSettings},
     user::{CredentialType, UserOid, repository::PasswordReplacementKind},
+};
+
+/// Emails sent for this flow.
+const EMAIL: LoginEmailKind = LoginEmailKind {
+    purpose: ChallengePurpose::PasswordReset,
+    template: EmailTemplateKind::PasswordReset,
+    login_status: LoginStatus::IDENTIFIER_VERIFIED,
+    delivery_failed: |error| auth::error::PasswordResetDeliveryFailed.with_source(error),
+    resend_too_soon: |seconds| auth::error::PasswordResetResendTooSoon::new(seconds).into(),
 };
 
 /// A request to email a password reset link for one login.
@@ -50,32 +58,12 @@ pub struct PasswordResetRequest {
     pub link_prefix: String,
 }
 
-/// The outcome of a send, identical whether or not an account matched.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PasswordResetSent {
-    pub expires_at: DateTime<Utc>,
-    pub resend_available_at: DateTime<Utc>,
-}
-
-/// Verifier state kept inside [`DeliveryChallengeState::verifier`].
+/// Verifier state kept inside the delivery challenge state.
 /// Never sent to a browser or written to logs.
 #[derive(Serialize, Deserialize)]
 struct PasswordResetVerifier {
     /// SHA-256 of the link token, base64url.
     link: String,
-}
-
-fn reset_duration(value: std::time::Duration, fallback: Duration) -> Duration {
-    Duration::from_std(value).unwrap_or(fallback)
-}
-
-fn challenge_context(user_oid: Uuid, login_oid: Uuid) -> ChallengeContext {
-    ChallengeContext {
-        user_oid,
-        binding: ChallengeBinding::Login(login_oid),
-        method: ChallengeMethod::EmailOtp,
-        purpose: ChallengePurpose::PasswordReset,
-    }
 }
 
 /// Whether password reset is turned on and email can be sent.
@@ -150,22 +138,8 @@ impl LoginService {
         if !login_accepts_reset(login) {
             return Ok(None);
         }
-        let Some(dependencies) = self.email.as_ref() else {
-            return Ok(None);
-        };
-        let status = dependencies
-            .challenges
-            .delivery_status(
-                ChallengeBinding::Login(login.oid),
-                ChallengeMethod::EmailOtp,
-                ChallengePurpose::PasswordReset,
-            )
-            .await?;
-        let resend_interval = reset_duration(
-            self.settings.email.policy.current().resend_interval(),
-            Duration::seconds(60),
-        );
-        Ok(status.map(|status| status.sent_at + resend_interval))
+        self.login_email_resend_available_at(login, EMAIL.purpose)
+            .await
     }
 
     /// Email a password reset link for a login waiting for its first factor.
@@ -173,26 +147,18 @@ impl LoginService {
     pub async fn send_password_reset(
         &self,
         request: PasswordResetRequest,
-    ) -> Result<PasswordResetSent, AppError> {
+    ) -> Result<LoginEmailSent, AppError> {
         let result = self.send_password_reset_inner(request).await;
-        let mut event = BusinessEvent::business("authentication.password_reset.sent");
-        event = match &result {
-            Ok(_) => event.outcome("accepted"),
-            Err(error) => event
-                .outcome("rejected")
-                .attribute("error_code", EventValue::Integer(i64::from(error.code()))),
-        };
-        self.events.emit(event);
+        self.record_login_email("authentication.password_reset.sent", &result);
         result
     }
 
     async fn send_password_reset_inner(
         &self,
         request: PasswordResetRequest,
-    ) -> Result<PasswordResetSent, AppError> {
+    ) -> Result<LoginEmailSent, AppError> {
         let login = self.get(request.login_oid).await?;
-        let now = Utc::now();
-        if login.expires_at <= now {
+        if login.expires_at <= Utc::now() {
             return Err(auth::error::LoginExpired.into());
         }
         if !login_accepts_reset(&login) {
@@ -221,100 +187,38 @@ impl LoginService {
             (None, None)
         };
 
-        let email_policy = self.settings.email.policy.current();
-        let templates = self.settings.email.templates.current();
-        let lifetime = reset_duration(
-            email_policy.password_reset_lifetime(),
+        let lifetime = email_delivery::duration(
+            self.settings
+                .email
+                .policy
+                .current()
+                .password_reset_lifetime(),
             Duration::minutes(15),
         );
-        let expires_at = now + lifetime;
-        let (email, render_failed) = match recipient.as_ref().zip(token.as_ref()) {
-            Some((user, token)) => {
-                let locales: Vec<&str> = user
-                    .locale
-                    .as_deref()
-                    .into_iter()
-                    .chain(request.locales.iter().map(String::as_str))
-                    .collect();
-                let rendered = render_templated_email(
-                    dependencies.renderer.as_ref(),
-                    &templates.0,
-                    EmailTemplateKind::PasswordReset,
-                    EmailRecipient {
-                        address: &user.email,
-                        name: Some(&user.name),
-                        locales: &locales,
-                    },
-                    expires_at,
-                    |locale| {
-                        json!({
-                            "link": format!("{}{}", request.link_prefix, token),
-                            "expires_in_minutes": lifetime.num_minutes(),
-                            "user": { "name": user.name, "email": user.email },
-                            "locale": locale,
-                        })
-                    },
-                );
-                match rendered {
-                    Ok(email) => (Some(email), false),
-                    // While the login conceals the account, the answer must
-                    // not depend on whether an email goes out.
-                    Err(error) if concealed => {
-                        warn!(error = %error, "password reset email could not be composed");
-                        (None, true)
-                    }
-                    Err(error) => {
-                        return Err(auth::error::PasswordResetDeliveryFailed.with_source(error));
-                    }
-                }
-            }
-            None => (None, false),
-        };
-        // The email is queued with the challenge it carries.
-        let sent = match dependencies
-            .challenges
-            .admit_delivery(
-                DeliveryChallengeContext {
-                    user_oid: login.user_oid,
-                    binding: ChallengeBinding::Login(login.oid),
-                    method: ChallengeMethod::EmailOtp,
-                    purpose: ChallengePurpose::PasswordReset,
-                },
-                DeliveryChallengeRequest {
-                    now,
-                    policy: email_policy.login_delivery_policy(),
-                    code_expires_at: expires_at,
-                    required_login_status: Some(LoginStatus::IDENTIFIER_VERIFIED),
-                    verifier: if render_failed { None } else { verifier },
-                    preserve_verifier: render_failed,
-                    expected_email_normalized: recipient
-                        .as_ref()
-                        .map(|user| user.email_normalized.clone()),
-                },
-                email,
-            )
-            .await?
-        {
-            DeliveryChallengeAdmission::Admitted {
-                resend_available_at,
-                ..
-            } => PasswordResetSent {
-                expires_at,
-                resend_available_at,
+        self.deliver_login_email(
+            &dependencies,
+            &EMAIL,
+            LoginEmailDraft {
+                login: &login,
+                lifetime,
+                recipient: recipient
+                    .as_ref()
+                    .map(|user| LoginEmailRecipient::account(user, &request.locales)),
+                verifier,
+                conceal_failure: concealed,
             },
-            DeliveryChallengeAdmission::TooSoon { available_at } => {
-                let seconds = (available_at - now).num_seconds().max(1);
-                return Err(auth::error::PasswordResetResendTooSoon::new(seconds).into());
-            }
-            DeliveryChallengeAdmission::LimitReached => {
-                return Err(auth::error::TooManyAttempts.into());
-            }
-            DeliveryChallengeAdmission::InvalidState => {
-                return Err(auth::error::InvalidLoginState.into());
-            }
-        };
-
-        Ok(sent)
+            |minutes, locale| {
+                json!({
+                    "link": token.map(|token| format!("{}{token}", request.link_prefix)),
+                    "expires_in_minutes": minutes,
+                    "user": recipient
+                        .as_ref()
+                        .map(|user| json!({ "name": user.name, "email": user.email })),
+                    "locale": locale,
+                })
+            },
+        )
+        .await
     }
 
     /// Whether `token` is the current reset link of `login`, without using it.
@@ -369,7 +273,10 @@ impl LoginService {
         // Use the link up before the password changes, so it works only once.
         if dependencies
             .challenges
-            .take(challenge_context(user_oid.into(), login.oid), challenge_id)
+            .take(
+                challenge_context(EMAIL.purpose, user_oid.into(), login.oid),
+                challenge_id,
+            )
             .await?
             .is_none()
         {
@@ -404,7 +311,7 @@ impl LoginService {
         };
         let Some(challenge) = dependencies
             .challenges
-            .latest(challenge_context(user_oid, login.oid))
+            .latest(challenge_context(EMAIL.purpose, user_oid, login.oid))
             .await?
         else {
             return Err(link_invalid());
@@ -425,26 +332,7 @@ fn link_invalid() -> AppError {
 }
 
 /// Whether `token` is the challenge's link token and the link is still valid.
-fn matches(
-    challenge: &identity_domain::auth::challenge::AuthenticationChallenge,
-    token: &str,
-) -> bool {
-    let now = Utc::now();
-    if challenge.expires_at <= now || token.is_empty() {
-        return false;
-    }
-    let Ok(state) = serde_json::from_value::<DeliveryChallengeState>(challenge.state.clone())
-    else {
-        return false;
-    };
-    if state.code_expires_at <= now {
-        return false;
-    }
-    let Some(verifier) = state
-        .verifier
-        .and_then(|value| serde_json::from_value::<PasswordResetVerifier>(value).ok())
-    else {
-        return false;
-    };
-    link_matches(token, &verifier.link)
+fn matches(challenge: &AuthenticationChallenge, token: &str) -> bool {
+    live_verifier::<PasswordResetVerifier>(challenge)
+        .is_some_and(|verifier| !token.is_empty() && link_matches(token, &verifier.link))
 }

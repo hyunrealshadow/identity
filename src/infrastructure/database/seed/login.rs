@@ -5,16 +5,17 @@
 //! protocol shape back to what Login needs, so an upgrade or a stray edit never
 //! leaves sign-in broken. Redirect URIs and credentials stay as installed.
 
-use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
+use identity_domain::audit::AuditAction;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, EntityTrait, QueryFilter, Set, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    QueryFilter, Set, TransactionTrait,
 };
 use serde_json::json;
 
 use super::{
     console::{ensure_scope_rows, replace_client_scopes},
     oauth_resource::graphql_resource_oid,
+    reconcile::record_client_change,
 };
 use crate::{
     application::{
@@ -22,7 +23,6 @@ use crate::{
         setting::AppSettings,
     },
     database::{
-        audit, client_authorization_boundary,
         entity::{
             client::{Column as ClientColumn, Entity as ClientEntity},
             client_openid_connect,
@@ -94,22 +94,7 @@ async fn ensure_login_client_in_transaction(db: &DatabaseTransaction) -> Result<
     }
 
     if changed {
-        db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE client SET version = gen_random_uuid(), updated_at = now() WHERE id = $1",
-            [client.id.into()],
-        ))
-        .await
-        .map_err(AppError::internal)?;
-        client_authorization_boundary::withdraw_client_authorizations(db, client.id)
-            .await
-            .map_err(AppError::internal)?;
-        audit::record(
-            db,
-            AuditRecord::success(AuditAction::ClientUpdate, oid).actor(AuditActor::system()),
-        )
-        .await
-        .map_err(AppError::internal)?;
+        record_client_change(db, client.id, oid, AuditAction::ClientUpdate).await?;
     }
     Ok(())
 }

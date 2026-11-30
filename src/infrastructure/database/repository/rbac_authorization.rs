@@ -31,13 +31,14 @@ use identity_domain::{
     user::UserOid,
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement,
     entity::prelude::DateTimeWithTimeZone,
 };
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::localized::{self, LocalizedJsonError};
+use super::sql_support::begin_snapshot;
 use crate::database::{
     authority_snapshot::user_authority_fingerprint, client_authorization_boundary,
 };
@@ -77,21 +78,6 @@ fn localized_metadata(
 
 fn authorization_version(value: Uuid) -> AuthorizationVersion {
     AuthorizationVersion::from_uuid(value)
-}
-
-/// Start one consistent snapshot read. `SET TRANSACTION` is issued before the
-/// first query inside the transaction.
-async fn read_transaction(
-    db: &DatabaseConnection,
-) -> Result<sea_orm::DatabaseTransaction, RbacAuthorizationError> {
-    let txn = db.begin().await.map_err(storage)?;
-    txn.execute_raw(Statement::from_string(
-        DbBackend::Postgres,
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ".to_owned(),
-    ))
-    .await
-    .map_err(storage)?;
-    Ok(txn)
 }
 
 /// Derive the opaque resource-boundary fingerprint from semantic resource and
@@ -564,7 +550,7 @@ impl RbacAuthorizationRepository for RbacAuthorizationRepositoryImpl {
         &self,
         resource_uri: &str,
     ) -> Result<RbacResourceState, RbacAuthorizationError> {
-        let txn = read_transaction(&self.db).await?;
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
         let state = load_resource_state(&txn, resource_uri).await;
         match state {
             Ok(state) => {
@@ -584,7 +570,7 @@ impl RbacAuthorizationRepository for RbacAuthorizationRepositoryImpl {
         user: UserOid,
         resource_uri: &str,
     ) -> Result<RbacAuthorizationState, RbacAuthorizationError> {
-        let txn = read_transaction(&self.db).await?;
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
         let state = load_state(&txn, Some(user), resource_uri).await;
         match state {
             Ok(state) => {
@@ -603,7 +589,7 @@ impl RbacAuthorizationRepository for RbacAuthorizationRepositoryImpl {
         &self,
         snapshot: &BusinessAuthorizationSnapshot,
     ) -> Result<RbacAuthorizationState, RbacAuthorizationError> {
-        let txn = read_transaction(&self.db).await?;
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
         let state = load_state(&txn, snapshot.user_oid, &snapshot.resource_uri).await;
         let state = match state {
             Ok(state) => state,
@@ -625,7 +611,7 @@ impl RbacAuthorizationRepository for RbacAuthorizationRepositoryImpl {
         client: ClientOid,
         resource_uri: &str,
     ) -> Result<BTreeSet<String>, RbacAuthorizationError> {
-        let txn = read_transaction(&self.db).await?;
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
         let result = async {
             let client_id = client_authorization_boundary::client_id_by_oid(&txn, client)
                 .await

@@ -12,10 +12,10 @@
 //! - never touches user group memberships or historical revoked relations;
 //! - preserves identities while refreshing display text and fixed definitions.
 
-use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
+use chrono::Utc;
 use identity_domain::{
     authorization::catalog::{
         ManagementScope, RENAMED_MANAGEMENT_SCOPES, RETIRED_MANAGEMENT_SCOPE_NAMES,
@@ -27,20 +27,21 @@ use identity_domain::{
     },
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
-    TransactionTrait, Value,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use uuid::Uuid;
 
 use super::{
     Seed, oauth_resource,
-    scope::{advance_users_affected_by_role, copy_scope_relations, retire_built_in_scopes},
+    reconcile::{record_group_role_change, record_role_permission_change},
+    scope::{copy_scope_relations, find_resource_scope_id, retire_built_in_scopes},
 };
 use crate::{
     application::error::{AppError, codes::rbac},
     database::{
-        audit,
-        repository::{authorization_lifecycle, localized},
+        entity::{group_role, role, role_permission, scope, user_group},
+        repository::{authorization_graph::live_group_role, authorization_lifecycle, localized},
     },
 };
 
@@ -104,9 +105,9 @@ pub async fn ensure_built_in_rbac(transaction: &DatabaseTransaction) -> Result<(
 
     for preset in &BUILT_IN_PRESETS {
         let text = preset_text(preset)?;
-        let role_id = ensure_role(transaction, preset, &text).await?;
+        let role_id = ensure_role(transaction, preset.role_oid.0, text.role).await?;
         ensure_role_permissions(transaction, role_id, preset, &scope_ids).await?;
-        let group_id = ensure_group(transaction, preset, &text).await?;
+        let group_id = ensure_group(transaction, preset.group_oid.0, text.group).await?;
         ensure_group_role(transaction, group_id, role_id, preset.group_oid.0).await?;
     }
 
@@ -121,20 +122,10 @@ async fn migrate_renamed_management_scopes(
     scope_ids: &BTreeMap<ManagementScope, i64>,
 ) -> Result<(), AppError> {
     for (old_code, new_scope) in RENAMED_MANAGEMENT_SCOPES {
-        let old_row = transaction
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM \"scope\" WHERE built_in = true AND resource_id = $1 AND code = $2",
-                [resource_oid.into(), old_code.into()],
-            ))
-            .await
-            .map_err(AppError::internal)?;
-        let Some(old_row) = old_row else {
+        let Some(old_id) = find_resource_scope_id(transaction, resource_oid, old_code).await?
+        else {
             continue;
         };
-        let old_id = old_row
-            .try_get::<i64>("", "id")
-            .map_err(AppError::internal)?;
         let new_id = *scope_ids
             .get(&new_scope)
             .ok_or_else(|| internal("a built-in scope id is missing"))?;
@@ -152,52 +143,27 @@ async fn retire_management_scopes(
     transaction: &DatabaseTransaction,
     resource_oid: Uuid,
 ) -> Result<(), AppError> {
-    let mut binds: Vec<Value> = vec![resource_oid.into()];
-    let retired_placeholders = (2..=RETIRED_MANAGEMENT_SCOPE_NAMES.len() + 1)
-        .map(|index| format!("${index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    binds.extend(
-        RETIRED_MANAGEMENT_SCOPE_NAMES
-            .iter()
-            .map(|name| (*name).into()),
-    );
-
-    let active_start = binds.len() + 1;
-    let active_placeholders = (active_start..active_start + ManagementScope::ALL.len())
-        .map(|index| format!("${index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    binds.extend(
-        ManagementScope::ALL
-            .into_iter()
-            .map(|scope| scope.name().into()),
-    );
-
-    let rows = transaction
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT id FROM \"scope\" \
-                 WHERE built_in = true \
-                   AND ( \
-                     code IN ({retired_placeholders}) \
-                     OR ( \
-                       resource_id = $1 \
-                       AND code LIKE 'management.%' \
-                       AND code NOT IN ({active_placeholders}) \
-                     ) \
-                   ) \
-                 ORDER BY id"
-            ),
-            binds,
-        ))
+    let obsolete_ids = scope::Entity::find()
+        .select_only()
+        .column(scope::Column::Id)
+        .filter(scope::Column::BuiltIn.eq(true))
+        .filter(
+            Condition::any()
+                .add(scope::Column::Code.is_in(RETIRED_MANAGEMENT_SCOPE_NAMES))
+                .add(
+                    Condition::all()
+                        .add(scope::Column::ResourceId.eq(resource_oid))
+                        .add(scope::Column::Code.like("management.%"))
+                        .add(
+                            scope::Column::Code
+                                .is_not_in(ManagementScope::ALL.map(|scope| scope.name())),
+                        ),
+                ),
+        )
+        .order_by_asc(scope::Column::Id)
+        .into_tuple::<i64>()
+        .all(transaction)
         .await
-        .map_err(AppError::internal)?;
-    let obsolete_ids: Vec<i64> = rows
-        .into_iter()
-        .map(|row| row.try_get::<i64>("", "id"))
-        .collect::<Result<_, _>>()
         .map_err(AppError::internal)?;
     retire_built_in_scopes(transaction, &obsolete_ids).await
 }
@@ -284,100 +250,92 @@ fn localized_metadata(text: [&'static str; 4]) -> Result<LocalizedMetadata, AppE
     .map_err(AppError::internal)
 }
 
-fn text_map(entries: &[LocalizedText]) -> serde_json::Value {
-    localized::encode_text(entries)
-}
-
-fn metadata_values(
-    metadata: &LocalizedMetadata,
-) -> Result<(String, String, String, Option<String>), AppError> {
-    Ok((
-        text_map(&metadata.names).to_string(),
-        text_map(&metadata.descriptions).to_string(),
-        metadata
-            .base_name()
-            .ok_or_else(|| internal("built-in metadata has no name"))?
-            .to_owned(),
-        metadata.base_description().map(str::to_owned),
-    ))
-}
-
 async fn ensure_scope_id(
     transaction: &DatabaseTransaction,
     resource_oid: Uuid,
-    scope: ManagementScope,
+    management_scope: ManagementScope,
 ) -> Result<i64, AppError> {
-    let row = transaction
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id, oid, built_in FROM \"scope\" WHERE code = $1 AND resource_id = $2",
-            [scope.name().into(), resource_oid.into()],
-        ))
+    let scope = scope::Entity::find()
+        .filter(scope::Column::Code.eq(management_scope.name()))
+        .filter(scope::Column::ResourceId.eq(resource_oid))
+        .one(transaction)
         .await
         .map_err(AppError::internal)?
         .ok_or_else(|| internal("a trusted management scope row is missing"))?;
-    if !row
-        .try_get::<bool>("", "built_in")
-        .map_err(AppError::internal)?
-        || row.try_get::<Uuid>("", "oid").map_err(AppError::internal)?
-            != built_in_permission_oid(scope).0
-    {
+    if !scope.built_in || scope.oid != built_in_permission_oid(management_scope).0 {
         return Err(identity_conflict());
     }
-    row.try_get::<i64>("", "id").map_err(AppError::internal)
+    Ok(scope.id)
 }
 
-async fn ensure_role(
-    transaction: &DatabaseTransaction,
-    preset: &BuiltInPreset,
-    text: &PresetText,
-) -> Result<i64, AppError> {
-    let oid = preset.role_oid.0;
-    let metadata = localized_metadata(text.role)?;
-    let (names, descriptions, name, description) = metadata_values(&metadata)?;
-    let description = description.unwrap_or_default();
-    let row = transaction.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-        "SELECT id,oid,built_in,enabled,name,description,names,descriptions FROM role WHERE oid=$1 FOR UPDATE",
-        [oid.into()])).await.map_err(AppError::internal)?;
-    if let Some(row) = row {
-        if row.try_get::<Uuid>("", "oid").map_err(AppError::internal)? != oid
-            || !row
-                .try_get::<bool>("", "built_in")
+/// Bring one built-in definition row to its compiled display text, refusing to
+/// adopt a custom row that occupies its identity. Returns the row id. Roles and
+/// groups share the definition columns.
+macro_rules! ensure_definition {
+    ($name:ident, $entity:ident) => {
+        async fn $name(
+            transaction: &DatabaseTransaction,
+            oid: Uuid,
+            text: [&'static str; 4],
+        ) -> Result<i64, AppError> {
+            let metadata = localized_metadata(text)?;
+            let (names, descriptions) = localized::encode_metadata(&metadata);
+            let name = metadata
+                .base_name()
+                .ok_or_else(|| internal("built-in metadata has no name"))?
+                .to_owned();
+            let description = metadata.base_description().unwrap_or_default().to_owned();
+            let existing = $entity::Entity::find()
+                .filter($entity::Column::Oid.eq(oid))
+                .lock_exclusive()
+                .one(transaction)
+                .await
+                .map_err(AppError::internal)?;
+            let Some(existing) = existing else {
+                return Ok($entity::ActiveModel {
+                    oid: Set(oid),
+                    name: Set(name),
+                    description: Set(description),
+                    names: Set(names),
+                    descriptions: Set(descriptions),
+                    built_in: Set(true),
+                    ..Default::default()
+                }
+                .insert(transaction)
+                .await
                 .map_err(AppError::internal)?
-        {
-            return Err(identity_conflict());
+                .id);
+            };
+            if !existing.built_in {
+                return Err(identity_conflict());
+            }
+            let id = existing.id;
+            if !existing.enabled
+                || existing.name != name
+                || existing.description != description
+                || existing.names != names
+                || existing.descriptions != descriptions
+            {
+                let mut active: $entity::ActiveModel = existing.into();
+                active.enabled = Set(true);
+                active.name = Set(name);
+                active.description = Set(description);
+                active.names = Set(names);
+                active.descriptions = Set(descriptions);
+                active.version = Set(Uuid::new_v4());
+                active.updated_at = Set(Some(Utc::now().into()));
+                active
+                    .update(transaction)
+                    .await
+                    .map_err(AppError::internal)?;
+            }
+            Ok(id)
         }
-        let changed = !row
-            .try_get::<bool>("", "enabled")
-            .map_err(AppError::internal)?
-            || row
-                .try_get::<String>("", "name")
-                .map_err(AppError::internal)?
-                != name
-            || row
-                .try_get::<String>("", "description")
-                .map_err(AppError::internal)?
-                != description
-            || row
-                .try_get::<serde_json::Value>("", "names")
-                .map_err(AppError::internal)?
-                != text_map(&metadata.names)
-            || row
-                .try_get::<serde_json::Value>("", "descriptions")
-                .map_err(AppError::internal)?
-                != text_map(&metadata.descriptions);
-        if changed {
-            transaction.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-                "UPDATE role SET enabled=true,name=$2,description=$3,names=$4::jsonb,descriptions=$5::jsonb,version=gen_random_uuid(),updated_at=now() WHERE oid=$1",
-                [oid.into(),name.into(),description.into(),names.into(),descriptions.into()])).await.map_err(AppError::internal)?;
-        }
-        return row.try_get::<i64>("", "id").map_err(AppError::internal);
-    }
-    let row = transaction.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-        "INSERT INTO role(oid,name,description,names,descriptions,built_in) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,true) RETURNING id",
-        [oid.into(),name.into(),description.into(),names.into(),descriptions.into()])).await.map_err(AppError::internal)?.ok_or_else(||internal("built-in role insert returned no row"))?;
-    row.try_get::<i64>("", "id").map_err(AppError::internal)
+    };
 }
+
+ensure_definition!(ensure_role, role);
+ensure_definition!(ensure_group, user_group);
 
 async fn ensure_role_permissions(
     transaction: &DatabaseTransaction,
@@ -388,140 +346,45 @@ async fn ensure_role_permissions(
     let desired: BTreeSet<i64> = preset
         .permissions
         .iter()
-        .copied()
         .map(|scope| {
             scope_ids
-                .get(&scope)
+                .get(scope)
                 .copied()
                 .ok_or_else(|| internal("a built-in scope id is missing"))
         })
         .collect::<Result<_, AppError>>()?;
-
-    let rows = transaction
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id, scope_id FROM role_permission WHERE role_id = $1",
-            [role_id.into()],
-        ))
+    let current: BTreeSet<i64> = role_permission::Entity::find()
+        .select_only()
+        .column(role_permission::Column::ScopeId)
+        .filter(role_permission::Column::RoleId.eq(role_id))
+        .into_tuple::<i64>()
+        .all(transaction)
         .await
-        .map_err(AppError::internal)?;
-    let mut current = BTreeSet::new();
-    for row in &rows {
-        current.insert(
-            row.try_get::<i64>("", "scope_id")
-                .map_err(AppError::internal)?,
-        );
-    }
+        .map_err(AppError::internal)?
+        .into_iter()
+        .collect();
     if current == desired {
         return Ok(());
     }
 
-    for row in rows {
-        let scope_id = row
-            .try_get::<i64>("", "scope_id")
-            .map_err(AppError::internal)?;
-        if !desired.contains(&scope_id) {
-            let id = row.try_get::<i64>("", "id").map_err(AppError::internal)?;
-            transaction
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "DELETE FROM role_permission WHERE id = $1",
-                    [id.into()],
-                ))
-                .await
-                .map_err(AppError::internal)?;
-        }
-    }
+    role_permission::Entity::delete_many()
+        .filter(role_permission::Column::RoleId.eq(role_id))
+        .filter(role_permission::Column::ScopeId.is_not_in(desired.iter().copied()))
+        .exec(transaction)
+        .await
+        .map_err(AppError::internal)?;
     for scope_id in desired.difference(&current) {
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO role_permission(oid, role_id, scope_id, created_at) \
-                 VALUES($1, $2, $3, now())",
-                [
-                    Uuid::from(RolePermissionOid::new()).into(),
-                    role_id.into(),
-                    (*scope_id).into(),
-                ],
-            ))
-            .await
-            .map_err(AppError::internal)?;
-    }
-
-    transaction
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE \"role\" SET version = gen_random_uuid(), \
-                updated_at = now() WHERE id = $1",
-            [role_id.into()],
-        ))
+        role_permission::ActiveModel {
+            oid: Set(Uuid::from(RolePermissionOid::new())),
+            role_id: Set(role_id),
+            scope_id: Set(*scope_id),
+            ..Default::default()
+        }
+        .insert(transaction)
         .await
         .map_err(AppError::internal)?;
-    advance_users_affected_by_role(transaction, role_id).await?;
-    audit::record(
-        transaction,
-        AuditRecord::success(AuditAction::RolePermissionUpdate, preset.role_oid.0)
-            .actor(AuditActor::system()),
-    )
-    .await
-    .map_err(AppError::internal)?;
-    Ok(())
-}
-
-async fn ensure_group(
-    transaction: &DatabaseTransaction,
-    preset: &BuiltInPreset,
-    text: &PresetText,
-) -> Result<i64, AppError> {
-    let oid = preset.group_oid.0;
-    let metadata = localized_metadata(text.group)?;
-    let (names, descriptions, name, description) = metadata_values(&metadata)?;
-    let row = transaction
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id,oid,built_in,enabled,name,description,names,descriptions FROM user_group WHERE oid=$1 FOR UPDATE",
-            [oid.into()],
-        ))
-        .await
-        .map_err(AppError::internal)?;
-    if let Some(row) = row {
-        if row.try_get::<Uuid>("", "oid").map_err(AppError::internal)? != oid
-            || !row
-                .try_get::<bool>("", "built_in")
-                .map_err(AppError::internal)?
-        {
-            return Err(identity_conflict());
-        }
-        if !row
-            .try_get::<bool>("", "enabled")
-            .map_err(AppError::internal)?
-            || row
-                .try_get::<String>("", "name")
-                .map_err(AppError::internal)?
-                != name
-            || row
-                .try_get::<String>("", "description")
-                .map_err(AppError::internal)?
-                != description.clone().unwrap_or_default()
-            || row
-                .try_get::<serde_json::Value>("", "names")
-                .map_err(AppError::internal)?
-                != text_map(&metadata.names)
-            || row
-                .try_get::<serde_json::Value>("", "descriptions")
-                .map_err(AppError::internal)?
-                != text_map(&metadata.descriptions)
-        {
-            transaction.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-                "UPDATE user_group SET enabled=true,names=$2::jsonb,descriptions=$3::jsonb,name=$4,description=$5,version=gen_random_uuid(),updated_at=now() WHERE oid=$1",
-                [oid.into(),names.into(),descriptions.into(),name.into(),description.unwrap_or_default().into()])).await.map_err(AppError::internal)?;
-        }
-        return row.try_get::<i64>("", "id").map_err(AppError::internal);
     }
-    let row = transaction.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-        "INSERT INTO user_group(oid,names,descriptions,name,description,built_in) VALUES($1,$2::jsonb,$3::jsonb,$4,$5,true) RETURNING id",
-        [oid.into(),names.into(),descriptions.into(),name.into(),description.unwrap_or_default().into()])).await.map_err(AppError::internal)?.ok_or_else(||internal("built-in group insert returned no row"))?;
-    row.try_get::<i64>("", "id").map_err(AppError::internal)
+    record_role_permission_change(transaction, role_id, preset.role_oid.0).await
 }
 
 async fn ensure_group_role(
@@ -530,91 +393,51 @@ async fn ensure_group_role(
     role_id: i64,
     group_oid: Uuid,
 ) -> Result<(), AppError> {
-    let rows = transaction
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id, role_id FROM group_role \
-             WHERE group_id = $1 AND enabled = true AND revoked_at IS NULL FOR UPDATE",
-            [group_id.into()],
-        ))
+    let bindings = group_role::Entity::find()
+        .filter(group_role::Column::GroupId.eq(group_id))
+        .filter(live_group_role())
+        .lock_exclusive()
+        .all(transaction)
         .await
         .map_err(AppError::internal)?;
 
     let mut has_target = false;
     let mut changed = false;
-    for row in rows {
-        let current_role = row
-            .try_get::<i64>("", "role_id")
-            .map_err(AppError::internal)?;
-        if current_role == role_id {
+    for binding in bindings {
+        if binding.role_id == role_id {
             has_target = true;
             continue;
         }
-        let id = row.try_get::<i64>("", "id").map_err(AppError::internal)?;
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE group_role SET enabled = false, revoked_at = now(), \
-                    version = gen_random_uuid(), updated_at = now() \
-                 WHERE id = $1",
-                [id.into()],
-            ))
+        let now = Utc::now().into();
+        let mut active: group_role::ActiveModel = binding.into();
+        active.enabled = Set(false);
+        active.revoked_at = Set(Some(now));
+        active.version = Set(Uuid::new_v4());
+        active.updated_at = Set(Some(now));
+        active
+            .update(transaction)
             .await
             .map_err(AppError::internal)?;
         changed = true;
     }
 
     if !has_target {
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO group_role(oid, group_id, role_id, granted_by_user_id, reason, \
-                    enabled, created_at) \
-                 VALUES($1, $2, $3, NULL, 'built_in_definition', true, now())",
-                [Uuid::new_v4().into(), group_id.into(), role_id.into()],
-            ))
-            .await
-            .map_err(AppError::internal)?;
+        group_role::ActiveModel {
+            oid: Set(Uuid::new_v4()),
+            group_id: Set(group_id),
+            role_id: Set(role_id),
+            reason: Set("built_in_definition".to_owned()),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(transaction)
+        .await
+        .map_err(AppError::internal)?;
         changed = true;
     }
 
     if changed {
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE user_group SET version = gen_random_uuid(), \
-                    updated_at = now() WHERE id = $1",
-                [group_id.into()],
-            ))
-            .await
-            .map_err(AppError::internal)?;
-        let members = transaction
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                r#"
-SELECT user_id FROM group_membership
-WHERE group_id=$1 AND enabled=true AND revoked_at IS NULL
-ORDER BY user_id
-"#,
-                [group_id.into()],
-            ))
-            .await
-            .map_err(AppError::internal)?;
-        for row in members {
-            let user_id = row
-                .try_get::<i64>("", "user_id")
-                .map_err(AppError::internal)?;
-            authorization_lifecycle::withdraw_user_authority_in_txn(transaction, user_id)
-                .await
-                .map_err(AppError::internal)?;
-        }
-        audit::record(
-            transaction,
-            AuditRecord::success(AuditAction::GroupRoleUpdate, group_oid)
-                .actor(AuditActor::system()),
-        )
-        .await
-        .map_err(AppError::internal)?;
+        record_group_role_change(transaction, group_id, group_oid).await?;
     }
     Ok(())
 }

@@ -358,7 +358,7 @@ fn identified(user: &User) -> Login {
 }
 
 impl EmailFlow {
-    async fn send(&self) -> Result<crate::authentication::login::EmailCodeSent, AppError> {
+    async fn send(&self) -> Result<crate::authentication::login::LoginEmailSent, AppError> {
         self.service
             .send_email_code(crate::authentication::login::EmailCodeRequest {
                 login_oid: self.login_oid,

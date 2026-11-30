@@ -1,5 +1,4 @@
-use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
-use std::collections::BTreeMap;
+use identity_domain::audit::AuditAction;
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -8,13 +7,18 @@ use identity_domain::{
     rbac::built_in_permission_oid,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, DbErr, EntityTrait, QueryFilter, Set, Statement, TransactionTrait, Value,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Set, Statement, TransactionTrait,
+    sea_query::{Expr, ExprTrait, Func, OnConflict, Query},
 };
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Seed, oauth_resource};
+use super::{
+    Seed, oauth_resource,
+    reconcile::{record_client_change, record_role_permission_change},
+};
 use crate::{
     application::error::{
         AppError,
@@ -24,10 +28,10 @@ use crate::{
         ApiScope, is_scope_pattern, model::claim::StandardScopes, scope_pattern_matches,
     },
     infrastructure::database::{
-        audit, client_authorization_boundary,
         entity::{
-            scope,
+            client, client_scope, role, role_permission, scope,
             scope::{Column as ScopeColumn, Entity as ScopeEntity},
+            user_client_consent,
         },
         repository::authorization_lifecycle,
     },
@@ -483,46 +487,34 @@ async fn reconcile_non_management_built_in_scopes(
     transaction: &DatabaseTransaction,
     graphql_resource_oid: Uuid,
 ) -> Result<(), AppError> {
-    let mut protocol_values: Vec<Value> = Vec::new();
-    let mut self_service_values: Vec<Value> = Vec::new();
-    for definition in BUILT_IN_OPENID_CONNECT_SCOPES {
-        if is_protocol_scope_code(definition.code) {
-            protocol_values.push(definition.code.into());
-        } else {
-            self_service_values.push(definition.code.into());
-        }
-    }
-
-    let mut binds: Vec<Value> = vec![graphql_resource_oid.into()];
-    let protocol_placeholders = (2..=protocol_values.len() + 1)
-        .map(|index| format!("${index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let self_start = protocol_values.len() + 2;
-    let self_placeholders = (self_start..self_start + self_service_values.len())
-        .map(|index| format!("${index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    binds.extend(protocol_values);
-    binds.extend(self_service_values);
-
-    let obsolete_rows = transaction
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT id FROM \"scope\" \
-                 WHERE built_in = true \
-                   AND ( \
-                     (resource_id IS NULL AND code NOT IN ({protocol_placeholders})) \
-                     OR (resource_id = $1 AND code NOT LIKE 'management.%' AND code NOT IN ({self_placeholders})) \
-                   ) \
-                 ORDER BY id"
-            ),
-            binds,
-        ))
+    let (protocol, self_service): (Vec<_>, Vec<_>) = BUILT_IN_OPENID_CONNECT_SCOPES
+        .iter()
+        .map(|definition| definition.code)
+        .partition(|code| is_protocol_scope_code(code));
+    let obsolete_ids = ScopeEntity::find()
+        .select_only()
+        .column(ScopeColumn::Id)
+        .filter(ScopeColumn::BuiltIn.eq(true))
+        .filter(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(ScopeColumn::ResourceId.is_null())
+                        .add(ScopeColumn::Code.is_not_in(protocol)),
+                )
+                .add(
+                    Condition::all()
+                        .add(ScopeColumn::ResourceId.eq(graphql_resource_oid))
+                        .add(ScopeColumn::Code.not_like("management.%"))
+                        .add(ScopeColumn::Code.is_not_in(self_service)),
+                ),
+        )
+        .order_by_asc(ScopeColumn::Id)
+        .into_tuple::<i64>()
+        .all(transaction)
         .await
         .map_err(AppError::internal)?;
-    if obsolete_rows.is_empty() {
+    if obsolete_ids.is_empty() {
         return Ok(());
     }
 
@@ -531,31 +523,17 @@ async fn reconcile_non_management_built_in_scopes(
         .map_err(AppError::internal)?;
 
     for (old_code, new_code) in RENAMED_SELF_SERVICE_SCOPES {
-        let old_row = transaction
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM \"scope\" WHERE built_in = true AND resource_id = $1 AND code = $2",
-                [graphql_resource_oid.into(), old_code.into()],
-            ))
-            .await
-            .map_err(AppError::internal)?;
-        let Some(old_row) = old_row else {
+        let Some(old_id) =
+            find_resource_scope_id(transaction, graphql_resource_oid, old_code).await?
+        else {
             continue;
         };
-        let old_id = old_row
-            .try_get::<i64>("", "id")
-            .map_err(AppError::internal)?;
         let new_id = find_builtin_scope_id(transaction, new_code, graphql_resource_oid)
             .await?
             .ok_or_else(|| unresolved_scope_error(new_code))?;
         copy_scope_relations(transaction, old_id, new_id, false).await?;
     }
 
-    let obsolete_ids: Vec<i64> = obsolete_rows
-        .into_iter()
-        .map(|row| row.try_get::<i64>("", "id"))
-        .collect::<Result<_, _>>()
-        .map_err(AppError::internal)?;
     retire_built_in_scopes(transaction, &obsolete_ids).await
 }
 
@@ -569,47 +547,131 @@ pub(super) async fn copy_scope_relations(
     new_id: i64,
     allow_client_granted: bool,
 ) -> Result<(), AppError> {
+    let permissions = Query::select()
+        .expr(Func::cust("gen_random_uuid"))
+        .column(role_permission::Column::RoleId)
+        .expr(Expr::value(new_id))
+        .column(role_permission::Column::CreatedAt)
+        .from(role_permission::Entity)
+        .and_where(role_permission::Column::ScopeId.eq(old_id))
+        .to_owned();
+    let insert = Query::insert()
+        .into_table(role_permission::Entity)
+        .columns([
+            role_permission::Column::Oid,
+            role_permission::Column::RoleId,
+            role_permission::Column::ScopeId,
+            role_permission::Column::CreatedAt,
+        ])
+        .select_from(permissions)
+        .map_err(AppError::internal)?
+        .on_conflict(
+            OnConflict::columns([
+                role_permission::Column::RoleId,
+                role_permission::Column::ScopeId,
+            ])
+            .do_nothing()
+            .to_owned(),
+        )
+        .to_owned();
     transaction
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO role_permission(oid, role_id, scope_id, created_at) \
-             SELECT gen_random_uuid(), role_id, $2, created_at \
-             FROM role_permission \
-             WHERE scope_id = $1 \
-             ON CONFLICT (role_id, scope_id) DO NOTHING",
-            [old_id.into(), new_id.into()],
-        ))
+        .execute(&insert)
         .await
         .map_err(AppError::internal)?;
+
+    let client_granted = client_scope::Column::ClientGranted;
+    let (copied_grant, merged_grant) = if allow_client_granted {
+        (
+            Expr::col(client_granted),
+            Expr::col((client_scope::Entity, client_granted))
+                .or(Expr::col(("excluded", client_granted))),
+        )
+    } else {
+        (Expr::value(false), Expr::value(false))
+    };
+    let assignments = Query::select()
+        .column(client_scope::Column::ClientId)
+        .expr(Expr::value(new_id))
+        .expr(copied_grant)
+        .column(client_scope::Column::CreatedAt)
+        .from(client_scope::Entity)
+        .and_where(client_scope::Column::ScopeId.eq(old_id))
+        .to_owned();
+    let insert = Query::insert()
+        .into_table(client_scope::Entity)
+        .columns([
+            client_scope::Column::ClientId,
+            client_scope::Column::ScopeId,
+            client_granted,
+            client_scope::Column::CreatedAt,
+        ])
+        .select_from(assignments)
+        .map_err(AppError::internal)?
+        .on_conflict(
+            OnConflict::columns([
+                client_scope::Column::ClientId,
+                client_scope::Column::ScopeId,
+            ])
+            .value(client_granted, merged_grant)
+            .to_owned(),
+        )
+        .to_owned();
     transaction
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO client_scope(client_id, scope_id, client_granted, created_at) \
-             SELECT client_id, $2, CASE WHEN $3 THEN client_granted ELSE false END, created_at \
-             FROM client_scope \
-             WHERE scope_id = $1 \
-             ON CONFLICT (client_id, scope_id) DO UPDATE \
-               SET client_granted = CASE \
-                   WHEN $3 THEN client_scope.client_granted OR EXCLUDED.client_granted \
-                   ELSE false \
-               END",
-            [old_id.into(), new_id.into(), allow_client_granted.into()],
-        ))
+        .execute(&insert)
         .await
         .map_err(AppError::internal)?;
+
+    let consents = Query::select()
+        .column(user_client_consent::Column::UserId)
+        .column(user_client_consent::Column::ClientId)
+        .expr(Expr::value(new_id))
+        .column(user_client_consent::Column::ApprovedAt)
+        .from(user_client_consent::Entity)
+        .and_where(user_client_consent::Column::ScopeId.eq(old_id))
+        .to_owned();
+    let insert = Query::insert()
+        .into_table(user_client_consent::Entity)
+        .columns([
+            user_client_consent::Column::UserId,
+            user_client_consent::Column::ClientId,
+            user_client_consent::Column::ScopeId,
+            user_client_consent::Column::ApprovedAt,
+        ])
+        .select_from(consents)
+        .map_err(AppError::internal)?
+        .on_conflict(
+            OnConflict::columns([
+                user_client_consent::Column::UserId,
+                user_client_consent::Column::ClientId,
+                user_client_consent::Column::ScopeId,
+            ])
+            .do_nothing()
+            .to_owned(),
+        )
+        .to_owned();
     transaction
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO user_client_consent(user_id, client_id, scope_id, approved_at) \
-             SELECT user_id, client_id, $2, approved_at \
-             FROM user_client_consent \
-             WHERE scope_id = $1 \
-             ON CONFLICT (user_id, client_id, scope_id) DO NOTHING",
-            [old_id.into(), new_id.into()],
-        ))
+        .execute(&insert)
         .await
         .map_err(AppError::internal)?;
     Ok(())
+}
+
+/// Row id of a built-in scope owned by `resource_oid`, under its exact code.
+pub(super) async fn find_resource_scope_id(
+    db: &impl ConnectionTrait,
+    resource_oid: Uuid,
+    code: &str,
+) -> Result<Option<i64>, AppError> {
+    ScopeEntity::find()
+        .select_only()
+        .column(ScopeColumn::Id)
+        .filter(ScopeColumn::BuiltIn.eq(true))
+        .filter(ScopeColumn::ResourceId.eq(resource_oid))
+        .filter(ScopeColumn::Code.eq(code))
+        .into_tuple::<i64>()
+        .one(db)
+        .await
+        .map_err(AppError::internal)
 }
 
 /// Remove retired built-in scope rows cleanly: reconcile affected roles
@@ -623,166 +685,68 @@ pub(super) async fn retire_built_in_scopes(
     if obsolete_scope_ids.is_empty() {
         return Ok(());
     }
-    let scope_values: Vec<Value> = obsolete_scope_ids.iter().map(|id| (*id).into()).collect();
-    let scope_placeholders = (1..=scope_values.len())
-        .map(|index| format!("${index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    let affected_clients = transaction
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT DISTINCT c.id AS client_id, c.oid AS client_oid \
-                 FROM client_scope cs \
-                 JOIN client c ON c.id = cs.client_id \
-                 WHERE cs.scope_id IN ({scope_placeholders}) \
-                 ORDER BY c.id"
+    let obsolete = || obsolete_scope_ids.iter().copied();
+    let clients = client::Entity::find()
+        .select_only()
+        .columns([client::Column::Id, client::Column::Oid])
+        .filter(
+            client::Column::Id.in_subquery(
+                client_scope::Entity::find()
+                    .select_only()
+                    .column(client_scope::Column::ClientId)
+                    .filter(client_scope::Column::ScopeId.is_in(obsolete()))
+                    .into_query(),
             ),
-            scope_values.clone(),
-        ))
+        )
+        .order_by_asc(client::Column::Id)
+        .into_tuple::<(i64, Uuid)>()
+        .all(transaction)
         .await
         .map_err(AppError::internal)?;
-    let mut client_ids: BTreeMap<i64, Uuid> = BTreeMap::new();
-    for row in affected_clients {
-        let client_id = row
-            .try_get::<i64>("", "client_id")
-            .map_err(AppError::internal)?;
-        let client_oid = row
-            .try_get::<Uuid>("", "client_oid")
-            .map_err(AppError::internal)?;
-        client_ids.insert(client_id, client_oid);
-    }
-
-    let roles = transaction
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT DISTINCT r.id AS role_id, r.oid AS role_oid \
-                 FROM role_permission rp \
-                 JOIN \"role\" r ON r.id = rp.role_id \
-                 WHERE rp.scope_id IN ({scope_placeholders}) \
-                 ORDER BY r.id"
+    let roles = role::Entity::find()
+        .select_only()
+        .columns([role::Column::Id, role::Column::Oid])
+        .filter(
+            role::Column::Id.in_subquery(
+                role_permission::Entity::find()
+                    .select_only()
+                    .column(role_permission::Column::RoleId)
+                    .filter(role_permission::Column::ScopeId.is_in(obsolete()))
+                    .into_query(),
             ),
-            scope_values.clone(),
-        ))
-        .await
-        .map_err(AppError::internal)?;
-
-    for row in roles {
-        let role_id = row
-            .try_get::<i64>("", "role_id")
-            .map_err(AppError::internal)?;
-        let role_oid = row
-            .try_get::<Uuid>("", "role_oid")
-            .map_err(AppError::internal)?;
-        let mut values = vec![role_id.into()];
-        values.extend(scope_values.iter().cloned());
-        let shifted = (2..=scope_values.len() + 1)
-            .map(|index| format!("${index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!(
-                    "DELETE FROM role_permission \
-                     WHERE role_id = $1 AND scope_id IN ({shifted})"
-                ),
-                values,
-            ))
-            .await
-            .map_err(AppError::internal)?;
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE \"role\" SET version = gen_random_uuid(), \
-                    updated_at = now() WHERE id = $1",
-                [role_id.into()],
-            ))
-            .await
-            .map_err(AppError::internal)?;
-        advance_users_affected_by_role(transaction, role_id).await?;
-        audit::record(
-            transaction,
-            AuditRecord::success(AuditAction::RolePermissionUpdate, role_oid)
-                .actor(AuditActor::system()),
         )
+        .order_by_asc(role::Column::Id)
+        .into_tuple::<(i64, Uuid)>()
+        .all(transaction)
         .await
         .map_err(AppError::internal)?;
+
+    role_permission::Entity::delete_many()
+        .filter(role_permission::Column::ScopeId.is_in(obsolete()))
+        .exec(transaction)
+        .await
+        .map_err(AppError::internal)?;
+    for (role_id, role_oid) in roles {
+        record_role_permission_change(transaction, role_id, role_oid).await?;
     }
 
-    transaction
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!("DELETE FROM \"scope\" WHERE built_in = true AND id IN ({scope_placeholders})"),
-            scope_values,
-        ))
+    ScopeEntity::delete_many()
+        .filter(ScopeColumn::BuiltIn.eq(true))
+        .filter(ScopeColumn::Id.is_in(obsolete()))
+        .exec(transaction)
         .await
         .map_err(AppError::internal)?;
 
-    for (client_id, client_oid) in client_ids {
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE client SET version = gen_random_uuid(), updated_at = now() WHERE id = $1",
-                [client_id.into()],
-            ))
-            .await
-            .map_err(AppError::internal)?;
-        client_authorization_boundary::withdraw_client_authorizations(transaction, client_id)
-            .await
-            .map_err(AppError::internal)?;
-        audit::record(
+    for (client_id, client_oid) in clients {
+        record_client_change(
             transaction,
-            AuditRecord::success(AuditAction::ClientScopeUpdate, client_oid)
-                .actor(AuditActor::system()),
+            client_id,
+            client_oid,
+            AuditAction::ClientScopeUpdate,
         )
-        .await
-        .map_err(AppError::internal)?;
+        .await?;
     }
 
-    Ok(())
-}
-
-pub(super) async fn advance_users_affected_by_role(
-    transaction: &DatabaseTransaction,
-    role_id: i64,
-) -> Result<(), AppError> {
-    let rows = transaction
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-SELECT user_id FROM (
-    SELECT binding.user_id
-    FROM user_role binding
-    WHERE binding.role_id = $1
-      AND binding.enabled = true
-      AND binding.revoked_at IS NULL
-    UNION
-    SELECT membership.user_id
-    FROM group_role relation
-    JOIN group_membership membership ON membership.group_id = relation.group_id
-    WHERE relation.role_id = $1
-      AND relation.enabled = true
-      AND relation.revoked_at IS NULL
-      AND membership.enabled = true
-      AND membership.revoked_at IS NULL
-) affected
-ORDER BY user_id
-"#,
-            [role_id.into()],
-        ))
-        .await
-        .map_err(AppError::internal)?;
-    for row in rows {
-        let user_id = row
-            .try_get::<i64>("", "user_id")
-            .map_err(AppError::internal)?;
-        authorization_lifecycle::withdraw_user_authority_in_txn(transaction, user_id)
-            .await
-            .map_err(AppError::internal)?;
-    }
     Ok(())
 }
 

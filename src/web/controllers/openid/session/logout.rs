@@ -14,13 +14,13 @@ use crate::controllers::oauth2::pipeline::{Endpoint, Extract, take};
 use crate::{
     controllers::{
         response::{
-            WebError, WebResult, app_state, redirect_to_response, render_app_error, render_html,
+            WebError, WebResult, app_state, append_set_cookie, redirect_to_response,
+            render_app_error, render_html,
         },
         shared::{
-            ActiveSessionEntry, SessionCookieEntry, append_set_cookie,
-            build_session_cookie_from_protected_ids, generate_csp_nonce,
-            load_op_active_session_entries, parse_op_session_cookie, session_cookie_max_age_secs,
-            unprotect_session_id,
+            ActiveSessionEntry, SessionCookieEntry, build_session_cookie_from_protected_ids,
+            generate_csp_nonce, load_op_active_session_entries, parse_op_session_cookie,
+            session_cookie_max_age_secs, unprotect_session_id,
         },
     },
     views::openid::{FrontChannelNotificationView, LogoutPageData},

@@ -3,6 +3,7 @@ extern crate identity_domain as domain;
 extern crate identity_infrastructure as infrastructure;
 extern crate self as web;
 
+mod bearer;
 pub mod controllers;
 pub mod cors;
 pub mod error;

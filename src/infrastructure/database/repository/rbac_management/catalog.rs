@@ -1,10 +1,11 @@
 //! Scope-catalog resolution helpers shared by RBAC write paths.
 
 use identity_application::rbac::{RbacEntityKind, RbacManagementRepositoryError, ScopeOid};
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
-use super::support::{Binds, corrupt, storage};
+use super::support::{corrupt, storage};
+use crate::database::entity::scope;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedScope {
@@ -24,35 +25,20 @@ pub(crate) async fn resolve_scopes<C: ConnectionTrait>(
     if scope_oids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut binds = Binds::new();
-    let placeholders = scope_oids
-        .iter()
-        .map(|oid| binds.push(oid.0))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let rows = db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT id, oid, code, enabled, resource_id \
-                 FROM \"scope\" WHERE oid IN ({placeholders})"
-            ),
-            binds.into_values(),
-        ))
+    let resolved: Vec<ResolvedScope> = scope::Entity::find()
+        .filter(scope::Column::Oid.is_in(scope_oids.iter().map(|oid| oid.0)))
+        .all(db)
         .await
-        .map_err(storage)?;
-    let mut resolved = Vec::with_capacity(rows.len());
-    for row in rows {
-        resolved.push(ResolvedScope {
-            id: row.try_get::<i64>("", "id").map_err(storage)?,
-            oid: ScopeOid(row.try_get::<Uuid>("", "oid").map_err(storage)?),
-            code: row.try_get::<String>("", "code").map_err(storage)?,
-            enabled: row.try_get::<bool>("", "enabled").map_err(storage)?,
-            resource_id: row
-                .try_get::<Option<Uuid>>("", "resource_id")
-                .map_err(storage)?,
-        });
-    }
+        .map_err(storage)?
+        .into_iter()
+        .map(|model| ResolvedScope {
+            id: model.id,
+            oid: ScopeOid(model.oid),
+            code: model.code,
+            enabled: model.enabled,
+            resource_id: model.resource_id,
+        })
+        .collect();
     if resolved.len() != scope_oids.len() {
         return Err(RbacManagementRepositoryError::NotFound(
             RbacEntityKind::Scope,

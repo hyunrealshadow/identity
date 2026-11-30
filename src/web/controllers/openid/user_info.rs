@@ -1,23 +1,23 @@
-use crate::error::{error_message, with_request_catalog};
-use http::{HeaderValue, StatusCode, header};
+use std::borrow::Cow;
+
+use http::{HeaderMap, HeaderValue, StatusCode, header};
 use identity_application::openid_connect::{dto::UserInfoClaims, user_info::TokenClaims};
-use salvo::{
-    Depot, Request, Response, Writer, async_trait, handler, handler::HoopedHandler, writing::Text,
-};
+use salvo::{Depot, Request, Response, handler, handler::HoopedHandler, writing::Text};
 use serde::Deserialize;
-use serde_json::json;
-use unic_langid::LanguageIdentifier;
 use uuid::Uuid;
 
-use crate::controllers::oauth2::pipeline::{Endpoint, Extract, RequireState, take};
+use crate::controllers::oauth2::{
+    error::{Rfc6749Error, protocol_error},
+    pipeline::{Endpoint, Extract, RequireState, take},
+};
 use crate::{
     application::error::{
         AppError, ErrorCode,
         codes::openid_connect::{self, OpenIdConnectErrorCode},
         kind::ErrorKind,
     },
+    bearer::{BearerError, bearer_token},
     controllers::response::{AppResponse, app_state, insert_no_store_headers, json_response},
-    infrastructure::i18n::I18n,
 };
 
 #[derive(Debug, Deserialize)]
@@ -56,40 +56,34 @@ pub fn post_endpoint() -> HoopedHandler {
 
 #[handler]
 async fn read_bearer(depot: &mut Depot, req: &mut Request) -> Result<(), UserinfoWebError> {
-    let header = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| openid_connect::error::AuthorizationHeaderRequired.into_error())?;
-    depot.insert_typed(AccessToken(parse_bearer_token(header)?.to_owned()));
+    depot.insert_typed(AccessToken(
+        bearer_token(req.headers())
+            .map_err(bearer_error)?
+            .to_owned(),
+    ));
     Ok(())
 }
 
 #[handler]
 async fn read_post_bearer(depot: &mut Depot, req: &mut Request) -> Result<(), UserinfoWebError> {
     let form: UserInfoForm = take(depot)?;
-    let token = if let Some(header) = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-    {
-        parse_bearer_token(header)?.to_owned()
-    } else {
-        form.access_token
-            .ok_or_else(|| openid_connect::error::AccessTokenRequired.into_error())?
+    let token = match bearer_token(req.headers()) {
+        Ok(token) => token.to_owned(),
+        Err(BearerError::Missing) => form
+            .access_token
+            .ok_or_else(|| openid_connect::error::AccessTokenRequired.into_error())?,
+        Err(error) => return Err(bearer_error(error).into()),
     };
     depot.insert_typed(AccessToken(token));
     Ok(())
 }
 
-fn parse_bearer_token(header: &str) -> Result<&str, AppError> {
-    let token = header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| openid_connect::error::BearerSchemeInvalid.into_error())?;
-    if token.is_empty() {
-        return Err(openid_connect::error::AccessTokenRequired.into());
+fn bearer_error(error: BearerError) -> AppError {
+    match error {
+        BearerError::Missing => openid_connect::error::AuthorizationHeaderRequired.into(),
+        BearerError::Scheme => openid_connect::error::BearerSchemeInvalid.into(),
+        BearerError::Empty => openid_connect::error::AccessTokenRequired.into(),
     }
-    Ok(token)
 }
 
 #[handler]
@@ -172,13 +166,7 @@ fn build_token_response(token: String, content_type: &'static str) -> Response {
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store, no-cache, must-revalidate"),
-    );
-    response
-        .headers_mut()
-        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    insert_no_store_headers(&mut response);
     response
 }
 
@@ -228,77 +216,28 @@ fn userinfo_error_status(error: &AppError) -> StatusCode {
     }
 }
 
-/// Build the RFC 6750 userinfo error response body. The `error_description`
-/// is resolved through Fluent using `locale`, keeping the message both
-/// localized and specific to the underlying error code.
-fn userinfo_error_response(error: AppError, i18n: &I18n, locale: &LanguageIdentifier) -> Response {
-    let rfc_error = userinfo_rfc_error_code(&error);
-    let description = error_message(i18n, locale, &error);
-    let status = userinfo_error_status(&error);
-
-    let error_body = json!({
-        "error": rfc_error,
-        "error_description": description
-    });
-
-    let mut response = json_response(status, error_body);
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(value) = HeaderValue::from_str(&format!("Bearer error=\"{rfc_error}\"")) {
-        response
-            .headers_mut()
-            .insert(header::WWW_AUTHENTICATE, value);
-    }
-    response
+protocol_error! {
+    /// UserInfo endpoint error wrapper: RFC 6750 §3.1 JSON with a
+    /// `WWW-Authenticate` challenge.
+    pub struct UserinfoWebError;
 }
 
-/// UserInfo endpoint error wrapper.
-///
-/// Always renders RFC 6750 §3.1 JSON (`{ "error", "error_description" }`) with
-/// a `WWW-Authenticate` challenge header, regardless of the `Accept` header.
-/// The `error_description` is localized via Fluent using the request's
-/// `Accept-Language`, and the specific `AppError` code is preserved (rather
-/// than collapsing every failure to a single generic literal).
-pub struct UserinfoWebError(pub AppError);
+impl Rfc6749Error for UserinfoWebError {
+    const LOG_MESSAGE: &'static str = "userinfo request failed";
 
-impl From<AppError> for UserinfoWebError {
-    fn from(error: AppError) -> Self {
-        Self(error)
-    }
-}
-
-#[async_trait]
-impl Writer for UserinfoWebError {
-    async fn write(self, req: &mut Request, depot: &mut Depot, res: &mut Response) {
-        *res = with_request_catalog(depot, req.headers(), |i18n, locale| {
-            userinfo_error_response(self.0, i18n, locale)
-        });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_bearer_token;
-
-    #[test]
-    fn parses_bearer_token_without_indexing_header_bytes() {
-        assert_eq!(
-            parse_bearer_token("Bearer token-value").unwrap(),
-            "token-value"
-        );
+    fn app_error(&self) -> &AppError {
+        &self.0
     }
 
-    #[test]
-    fn rejects_empty_bearer_token() {
-        assert_eq!(parse_bearer_token("Bearer ").unwrap_err().code(), 21014);
+    fn rfc6749_error_code(&self) -> Cow<'static, str> {
+        Cow::Borrowed(userinfo_rfc_error_code(&self.0))
     }
 
-    #[test]
-    fn rejects_non_bearer_authorization_scheme() {
-        assert_eq!(
-            parse_bearer_token("Basic credentials").unwrap_err().code(),
-            21012
-        );
+    fn rfc6749_status(&self) -> StatusCode {
+        userinfo_error_status(&self.0)
+    }
+
+    fn challenge(&self, _headers: &HeaderMap) -> Option<HeaderValue> {
+        HeaderValue::from_str(&format!("Bearer error=\"{}\"", self.rfc6749_error_code())).ok()
     }
 }

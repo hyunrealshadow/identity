@@ -15,7 +15,7 @@ use crate::{
         openid_connect::authorize::{ContinueAction, determine_continue_action},
     },
     controllers::{
-        response::{AppResponse, WebError, WebResult, app_state},
+        response::{AppResponse, WebError, WebResult, app_state, append_set_cookie},
         shared::{consent_redirect, login_redirect},
     },
     domain::{
@@ -23,9 +23,7 @@ use crate::{
         client_authorization::ConsentState,
         openid_connect::{OAuthErrorCode, PromptValue},
     },
-    web::controllers::shared::{
-        append_set_cookie, build_op_session_cookie_with_selected_id, protect_session_id,
-    },
+    web::controllers::shared::{build_op_session_cookie_with_selected_id, protect_session_id},
 };
 
 pub(super) async fn handle_continue(

@@ -23,17 +23,20 @@ use identity_domain::{
     },
     user::UserOid,
 };
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
-use uuid::Uuid;
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect,
+};
 
 use super::{
-    authorization::{load_client_scope_authority, load_user_permission_authority},
+    authorization::load_user_permission_authority,
+    authorization_graph::lock_user_id,
     authorization_lifecycle::{
         RecoverableAdminError, ensure_recoverable_authorization_administrator, lock_owner_lifecycle,
     },
+    client_authority::load_client_scope_authority,
     setting::read_section,
 };
-use crate::database::{audit, client_authorization_boundary};
+use crate::database::{audit, client_authorization_boundary, entity::client};
 
 /// Failure of a shared management authority or audit step. Every management
 /// repository error converts from it.
@@ -112,26 +115,22 @@ impl_from_recoverable_admin_error!(
 /// The credential carries the original boundary fingerprint. A missing client,
 /// a changed live boundary, or a stale fingerprint fails closed. Display text,
 /// metadata and the client's UUID CAS version never participate.
-pub(crate) async fn recheck_issuing_client(
+async fn recheck_issuing_client(
     txn: &DatabaseTransaction,
     authority: &ManagementAuthority,
 ) -> Result<(), ManagementAuthorityError> {
-    let client_row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id FROM client WHERE oid = $1 FOR UPDATE",
-            [authority.client_oid.into()],
-        ))
+    let client_id = client::Entity::find()
+        .select_only()
+        .column(client::Column::Id)
+        .filter(client::Column::Oid.eq(authority.client_oid))
+        .lock_exclusive()
+        .into_tuple::<i64>()
+        .one(txn)
         .await
-        .map_err(ManagementAuthorityError::Storage)?;
-    let Some(client_row) = client_row else {
-        return Err(ManagementAuthorityError::Authorization(
+        .map_err(ManagementAuthorityError::Storage)?
+        .ok_or(ManagementAuthorityError::Authorization(
             ManagementAuthorizationError::NoCurrentGrant,
-        ));
-    };
-    let client_id = client_row
-        .try_get::<i64>("", "id")
-        .map_err(ManagementAuthorityError::Storage)?;
+        ))?;
     let (_, fingerprint) =
         client_authorization_boundary::client_boundary_fingerprint(txn, client_id)
             .await
@@ -150,14 +149,7 @@ async fn lock_and_load_user_authority(
     txn: &DatabaseTransaction,
     user_oid: UserOid,
 ) -> Result<Option<UserPermissionAuthority>, DbErr> {
-    let user_row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id FROM \"user\" WHERE oid = $1 FOR UPDATE",
-            [Uuid::from(user_oid).into()],
-        ))
-        .await?;
-    if user_row.is_none() {
+    if lock_user_id(txn, user_oid).await?.is_none() {
         return Ok(None);
     }
     load_user_permission_authority(txn, user_oid).await
@@ -193,20 +185,43 @@ async fn target_is_owner(txn: &DatabaseTransaction, user_oid: UserOid) -> Result
     Ok(authority.is_some_and(|authority| authority.has_full_management_permissions()))
 }
 
-/// Re-verify entry authority with authoritative rows in the write transaction.
+/// Open a management write: take the global lifecycle lock, then lock and
+/// re-verify the issuing client.
 ///
-/// Takes the global lifecycle lock first, then the issuing client, then the
-/// actor/target user authority reads.
+/// A client disabled or reconfigured while the write waited for the lifecycle
+/// lock is rejected before any credential or user lock. Lock order: lifecycle
+/// -> client -> credentials -> users. Complete the check with
+/// [`recheck_actor_authority`] after taking further locks, or use
+/// [`recheck_authority`] when there are none.
+pub(crate) async fn lock_management_write(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+) -> Result<(), ManagementAuthorityError> {
+    lock_owner_lifecycle(txn)
+        .await
+        .map_err(ManagementAuthorityError::Storage)?;
+    recheck_issuing_client(txn, authority).await
+}
+
+/// Re-verify entry authority with authoritative rows in the write transaction.
 pub(crate) async fn recheck_authority(
     txn: &DatabaseTransaction,
     authority: &ManagementAuthority,
     required: ManagementScope,
     target_user: Option<UserOid>,
 ) -> Result<CurrentManagementAuthority, ManagementAuthorityError> {
-    lock_owner_lifecycle(txn)
-        .await
-        .map_err(ManagementAuthorityError::Storage)?;
-    recheck_issuing_client(txn, authority).await?;
+    lock_management_write(txn, authority).await?;
+    recheck_actor_authority(txn, authority, required, target_user).await
+}
+
+/// Re-verify the actor's live authority over the target. The caller holds the
+/// locks of [`lock_management_write`].
+pub(crate) async fn recheck_actor_authority(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+    required: ManagementScope,
+    target_user: Option<UserOid>,
+) -> Result<CurrentManagementAuthority, ManagementAuthorityError> {
     let current = load_current_authority(txn, authority)
         .await
         .map_err(ManagementAuthorityError::Storage)?;

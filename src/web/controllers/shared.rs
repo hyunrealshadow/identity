@@ -46,12 +46,6 @@ pub struct ActiveSessionEntry {
 }
 
 #[derive(Debug, Clone)]
-pub struct SelectedSessionCookie {
-    pub header: String,
-    pub protected_session_id: String,
-}
-
-#[derive(Debug, Clone)]
 pub struct SelectedSessionState {
     pub protected_session_ids: Vec<String>,
     pub protected_session_id: String,
@@ -139,10 +133,7 @@ pub async fn unprotect_session_id(
     Ok(SessionOid(uuid))
 }
 
-/// Parse protected sessions from `X-Sessions`, falling back to the legacy cookie.
-///
-/// The value is a JSON array of data-protected session IDs. Returns an empty
-/// `Vec` when neither transport contains a valid array.
+/// Resolve data-protected session IDs, dropping any that cannot be read.
 async fn parse_protected_session_ids(
     ctx: &AppState,
     protected_ids: Vec<String>,
@@ -174,13 +165,6 @@ pub async fn parse_op_session_cookie(
     parse_protected_session_ids(ctx, op_protected_session_ids(headers)).await
 }
 
-/// Backwards-compatible alias for Login BFF session transport.
-pub async fn parse_session_cookie(ctx: &AppState, headers: &HeaderMap) -> Vec<SessionCookieEntry> {
-    parse_session_header(ctx, headers).await
-}
-
-/// Build the `Set-Cookie` header value for the sessions cookie.
-///
 pub fn session_cookie_max_age_secs(ctx: &AppState) -> u64 {
     ctx.services()
         .session_settings()
@@ -189,6 +173,7 @@ pub fn session_cookie_max_age_secs(ctx: &AppState) -> u64 {
         .as_secs()
 }
 
+/// Build the `Set-Cookie` header value for the sessions cookie.
 pub fn build_session_cookie_from_protected_ids(
     protected_ids: &[String],
     max_age_secs: u64,
@@ -210,33 +195,20 @@ pub async fn build_session_cookie(ctx: &AppState, oids: &[SessionOid]) -> Result
     ))
 }
 
-pub async fn build_selected_session_cookie(
-    ctx: &AppState,
-    headers: &HeaderMap,
+/// Protected IDs of `entries` with the selected session first.
+fn with_selected_first(
+    entries: Vec<SessionCookieEntry>,
     session_oid: SessionOid,
-) -> Result<SelectedSessionCookie, AppError> {
-    let mut entries = parse_op_session_cookie(ctx, headers).await;
-    let existing = entries
-        .iter()
-        .find(|entry| entry.session_oid == session_oid)
-        .map(|entry| entry.protected_session_id.clone());
-    let protected_session_id = match existing {
-        Some(id) => id,
-        None => protect_session_id(ctx, session_oid).await?,
-    };
-
-    entries.retain(|entry| entry.session_oid != session_oid);
-    let mut protected_session_ids = Vec::with_capacity(entries.len() + 1);
-    protected_session_ids.push(protected_session_id.clone());
-    protected_session_ids.extend(entries.into_iter().map(|entry| entry.protected_session_id));
-
-    Ok(SelectedSessionCookie {
-        header: build_session_cookie_from_protected_ids(
-            &protected_session_ids,
-            session_cookie_max_age_secs(ctx),
-        ),
-        protected_session_id,
-    })
+    protected_session_id: &str,
+) -> Vec<String> {
+    std::iter::once(protected_session_id.to_owned())
+        .chain(
+            entries
+                .into_iter()
+                .filter(|entry| entry.session_oid != session_oid)
+                .map(|entry| entry.protected_session_id),
+        )
+        .collect()
 }
 
 pub async fn build_op_session_cookie_with_selected_id(
@@ -245,14 +217,9 @@ pub async fn build_op_session_cookie_with_selected_id(
     session_oid: SessionOid,
     protected_session_id: &str,
 ) -> String {
-    let mut entries = parse_op_session_cookie(ctx, headers).await;
-    entries.retain(|entry| entry.session_oid != session_oid);
-
-    let mut protected_session_ids = Vec::with_capacity(entries.len() + 1);
-    protected_session_ids.push(protected_session_id.to_owned());
-    protected_session_ids.extend(entries.into_iter().map(|entry| entry.protected_session_id));
+    let entries = parse_op_session_cookie(ctx, headers).await;
     build_session_cookie_from_protected_ids(
-        &protected_session_ids,
+        &with_selected_first(entries, session_oid, protected_session_id),
         session_cookie_max_age_secs(ctx),
     )
 }
@@ -262,7 +229,7 @@ pub async fn build_selected_session_state(
     headers: &HeaderMap,
     session_oid: SessionOid,
 ) -> Result<SelectedSessionState, AppError> {
-    let mut entries = parse_session_header(ctx, headers).await;
+    let entries = parse_session_header(ctx, headers).await;
     let existing = entries
         .iter()
         .find(|entry| entry.session_oid == session_oid)
@@ -271,66 +238,41 @@ pub async fn build_selected_session_state(
         Some(id) => id,
         None => protect_session_id(ctx, session_oid).await?,
     };
-
-    entries.retain(|entry| entry.session_oid != session_oid);
-    let mut protected_ids = Vec::with_capacity(entries.len() + 1);
-    protected_ids.push(protected_session_id.clone());
-    protected_ids.extend(entries.into_iter().map(|entry| entry.protected_session_id));
-
     Ok(SelectedSessionState {
-        protected_session_ids: protected_ids,
+        protected_session_ids: with_selected_first(entries, session_oid, &protected_session_id),
         protected_session_id,
     })
 }
 
+/// Active sessions the Login BFF supplied through `X-Sessions`.
 pub async fn load_active_session_entries(
     ctx: &AppState,
     headers: &HeaderMap,
 ) -> Result<Vec<ActiveSessionEntry>, AppError> {
-    let entries = parse_session_header(ctx, headers).await;
-
-    if entries.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let session_oids: Vec<SessionOid> = entries.iter().map(|entry| entry.session_oid).collect();
-    let active_sessions = ctx
-        .services()
-        .session()
-        .get_active_accounts(&session_oids)
-        .await?;
-
-    Ok(active_sessions
-        .into_iter()
-        .filter_map(|session| {
-            entries
-                .iter()
-                .find(|entry| entry.session_oid == session.session_oid)
-                .map(|entry| ActiveSessionEntry {
-                    session,
-                    protected_session_id: entry.protected_session_id.clone(),
-                })
-        })
-        .collect())
+    active_entries(ctx, parse_session_header(ctx, headers).await).await
 }
 
+/// Active sessions of the OP-owned browser session cookie.
 pub async fn load_op_active_session_entries(
     ctx: &AppState,
     headers: &HeaderMap,
 ) -> Result<Vec<ActiveSessionEntry>, AppError> {
-    let entries = parse_op_session_cookie(ctx, headers).await;
+    active_entries(ctx, parse_op_session_cookie(ctx, headers).await).await
+}
 
+async fn active_entries(
+    ctx: &AppState,
+    entries: Vec<SessionCookieEntry>,
+) -> Result<Vec<ActiveSessionEntry>, AppError> {
     if entries.is_empty() {
         return Ok(Vec::new());
     }
-
     let session_oids: Vec<SessionOid> = entries.iter().map(|entry| entry.session_oid).collect();
     let active_sessions = ctx
         .services()
         .session()
         .get_active_accounts(&session_oids)
         .await?;
-
     Ok(active_sessions
         .into_iter()
         .filter_map(|session| {
@@ -342,28 +284,6 @@ pub async fn load_op_active_session_entries(
                     protected_session_id: entry.protected_session_id.clone(),
                 })
         })
-        .collect())
-}
-
-pub async fn load_active_sessions(
-    ctx: &AppState,
-    headers: &HeaderMap,
-) -> Result<Vec<ActiveSession>, AppError> {
-    Ok(load_active_session_entries(ctx, headers)
-        .await?
-        .into_iter()
-        .map(|entry| entry.session)
-        .collect())
-}
-
-pub async fn load_op_active_sessions(
-    ctx: &AppState,
-    headers: &HeaderMap,
-) -> Result<Vec<ActiveSession>, AppError> {
-    Ok(load_op_active_session_entries(ctx, headers)
-        .await?
-        .into_iter()
-        .map(|entry| entry.session)
         .collect())
 }
 
@@ -374,12 +294,6 @@ pub fn protocol_continue_uri(ctx: &AppState, login_id: &str) -> Result<String, A
         "{base}/oauth2/continue?login_id={}",
         encode(login_id)
     ))
-}
-
-pub fn append_set_cookie(response: &mut Response, cookie: &str) {
-    if let Ok(value) = HeaderValue::from_str(cookie) {
-        response.headers_mut().append(header::SET_COOKIE, value);
-    }
 }
 
 #[derive(Debug, Clone, Copy)]

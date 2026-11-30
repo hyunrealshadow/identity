@@ -20,7 +20,9 @@ use url::form_urlencoded::parse;
 
 use self::schema::{ApiSchema, RESOURCE_AUDIENCE, RequestContext, build_schema};
 use crate::{
+    bearer::bearer_token,
     controllers::response::{accepts_html, app_state, insert_no_store_headers},
+    cors::{allow_origin, allow_preflight, vary_by_origin},
     error::{RequestMessages, step_up_www_authenticate},
     middleware::{RequestCorrelation, security_headers_middleware},
 };
@@ -75,14 +77,7 @@ async fn graphql_options(depot: &mut Depot, req: &mut Request, res: &mut Respons
         return;
     };
     if apply_cors(req, res, config, depot) {
-        res.headers_mut().insert(
-            header::ACCESS_CONTROL_ALLOW_METHODS,
-            HeaderValue::from_static("GET, POST, OPTIONS"),
-        );
-        res.headers_mut().insert(
-            header::ACCESS_CONTROL_ALLOW_HEADERS,
-            HeaderValue::from_static("authorization, content-type, accept-language"),
-        );
+        allow_preflight(res, "GET, POST, OPTIONS");
         res.status_code(StatusCode::NO_CONTENT);
     } else {
         res.status_code(StatusCode::FORBIDDEN);
@@ -178,7 +173,7 @@ async fn graphql_handler(depot: &mut Depot, req: &mut Request, res: &mut Respons
         return;
     }
 
-    let Some(token) = bearer_token(req) else {
+    let Some(token) = bearer_token(req.headers()).ok() else {
         write_unauthorized(
             res,
             TransportError::Unauthenticated,
@@ -388,12 +383,6 @@ fn is_mutation(request: &GraphqlRequest) -> bool {
     })
 }
 
-fn bearer_token(req: &Request) -> Option<&str> {
-    let value = req.headers().get(header::AUTHORIZATION)?.to_str().ok()?;
-    let (scheme, token) = value.split_once(' ')?;
-    (scheme.eq_ignore_ascii_case("Bearer") && !token.trim().is_empty()).then_some(token.trim())
-}
-
 fn apply_cors(req: &Request, res: &mut Response, config: &GraphqlConfig, depot: &Depot) -> bool {
     let Some(origin) = req
         .headers()
@@ -415,15 +404,9 @@ fn apply_cors(req: &Request, res: &mut Response, config: &GraphqlConfig, depot: 
     {
         return false;
     }
-    res.headers_mut().insert(
-        header::ACCESS_CONTROL_EXPOSE_HEADERS,
-        HeaderValue::from_static("X-Request-ID, X-Trace-ID, WWW-Authenticate, Retry-After"),
-    );
-    if let Ok(value) = HeaderValue::from_str(origin) {
-        res.headers_mut()
-            .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
-        res.headers_mut()
-            .insert(header::VARY, HeaderValue::from_static("Origin"));
+    if let Ok(origin) = HeaderValue::from_str(origin) {
+        vary_by_origin(res);
+        allow_origin(res, origin);
     }
     true
 }

@@ -11,37 +11,35 @@
 //! Creating the account binds it to the login at its first factor, so the
 //! person signs in with the new password and the login continues as any
 //! other.
-//!
-//! Sending follows email sign-in: the resend interval and send limit live on
-//! the login's outbound challenge.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{
         LoginStatus,
-        challenge::{
-            AuthenticationChallenge, ChallengeBinding, ChallengeMethod, ChallengePurpose,
-            DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
-            DeliveryChallengeState,
-        },
+        challenge::{AuthenticationChallenge, ChallengePurpose},
         model::Login,
     },
     user::repository::UserIdentifierUpdate,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tracing::warn;
 use uuid::Uuid;
 
-use super::{LoginEmailDependencies, LoginService};
+use super::{
+    LoginService,
+    email_delivery::{
+        self, LoginEmailDependencies, LoginEmailDraft, LoginEmailKind, LoginEmailRecipient,
+        LoginEmailSent, live_verifier,
+    },
+};
 use crate::{
     authentication::{
         account::{validate_email, validate_username},
         password::run_password_hashing,
         password_policy::{validate_breached_password, validate_password_for_settings},
     },
-    email::{EmailRecipient, EmailTemplateKind, LinkToken, link_matches, render_templated_email},
+    email::{EmailTemplateKind, LinkToken, link_matches},
     error::{
         AppError,
         codes::{account, auth},
@@ -49,6 +47,15 @@ use crate::{
     observability::{BusinessEvent, EventValue},
     setting::{EmailDeliverySettings, SignInSettings},
     user::Password,
+};
+
+/// Emails sent for this flow. A composition failure is always concealed.
+const EMAIL: LoginEmailKind = LoginEmailKind {
+    purpose: ChallengePurpose::Registration,
+    template: EmailTemplateKind::Registration,
+    login_status: LoginStatus::CREATED,
+    delivery_failed: |error| auth::error::EmailDeliveryFailed.with_source(error),
+    resend_too_soon: |seconds| auth::error::RegistrationResendTooSoon::new(seconds).into(),
 };
 
 /// The account a registration link creates, ready to store.
@@ -99,21 +106,13 @@ pub struct RegistrationRequest {
     pub link_prefix: String,
 }
 
-/// The outcome of a send, identical whether or not the address has an
-/// account.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RegistrationSent {
-    pub expires_at: DateTime<Utc>,
-    pub resend_available_at: DateTime<Utc>,
-}
-
 /// The address a registration link verifies, as shown on its page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistrationLink {
     pub email: String,
 }
 
-/// Verifier state kept inside [`DeliveryChallengeState::verifier`].
+/// Verifier state kept inside the delivery challenge state.
 /// Never sent to a browser or written to logs.
 #[derive(Serialize, Deserialize)]
 struct RegistrationVerifier {
@@ -123,10 +122,6 @@ struct RegistrationVerifier {
     link: Option<String>,
     email: String,
     email_normalized: String,
-}
-
-fn registration_duration(value: std::time::Duration, fallback: Duration) -> Duration {
-    Duration::from_std(value).unwrap_or(fallback)
 }
 
 /// Whether self-registration is turned on and email can be sent.
@@ -188,22 +183,8 @@ impl LoginService {
         if self.registration.is_none() {
             return Ok(None);
         }
-        let Some(dependencies) = self.email.as_ref() else {
-            return Ok(None);
-        };
-        let status = dependencies
-            .challenges
-            .delivery_status(
-                ChallengeBinding::Login(login.oid),
-                ChallengeMethod::EmailOtp,
-                ChallengePurpose::Registration,
-            )
-            .await?;
-        let resend_interval = registration_duration(
-            self.settings.email.policy.current().resend_interval(),
-            Duration::seconds(60),
-        );
-        Ok(status.map(|status| status.sent_at + resend_interval))
+        self.login_email_resend_available_at(login, EMAIL.purpose)
+            .await
     }
 
     /// Email a registration link, or a notice when the address already has
@@ -212,26 +193,18 @@ impl LoginService {
     pub async fn send_registration(
         &self,
         request: RegistrationRequest,
-    ) -> Result<RegistrationSent, AppError> {
+    ) -> Result<LoginEmailSent, AppError> {
         let result = self.send_registration_inner(request).await;
-        let mut event = BusinessEvent::business("authentication.registration.sent");
-        event = match &result {
-            Ok(_) => event.outcome("accepted"),
-            Err(error) => event
-                .outcome("rejected")
-                .attribute("error_code", EventValue::Integer(i64::from(error.code()))),
-        };
-        self.events.emit(event);
+        self.record_login_email("authentication.registration.sent", &result);
         result
     }
 
     async fn send_registration_inner(
         &self,
         request: RegistrationRequest,
-    ) -> Result<RegistrationSent, AppError> {
+    ) -> Result<LoginEmailSent, AppError> {
         let login = self.get(request.login_oid).await?;
-        let now = Utc::now();
-        if login.expires_at <= now {
+        if login.expires_at <= Utc::now() {
             return Err(auth::error::LoginExpired.into());
         }
         if !login_accepts_registration(&login) {
@@ -254,84 +227,39 @@ impl LoginService {
         })
         .map_err(AppError::internal)?;
 
-        let email_policy = self.settings.email.policy.current();
-        let templates = self.settings.email.templates.current();
-        let lifetime =
-            registration_duration(email_policy.registration_lifetime(), Duration::minutes(15));
-        let expires_at = now + lifetime;
-        let link = token.map(|token| format!("{}{}", request.link_prefix, token));
-        let locales: Vec<&str> = request.locales.iter().map(String::as_str).collect();
+        let lifetime = email_delivery::duration(
+            self.settings.email.policy.current().registration_lifetime(),
+            Duration::minutes(15),
+        );
+        let link = token.map(|token| format!("{}{token}", request.link_prefix));
         // A notice or a link, depending on whether the address has an
         // account; the answer is the same either way.
-        let (email, render_failed) = match render_templated_email(
-            dependencies.renderer.as_ref(),
-            &templates.0,
-            EmailTemplateKind::Registration,
-            EmailRecipient {
-                address: &value,
-                name: None,
-                locales: &locales,
+        self.deliver_login_email(
+            &dependencies,
+            &EMAIL,
+            LoginEmailDraft {
+                login: &login,
+                lifetime,
+                recipient: Some(LoginEmailRecipient {
+                    address: &value,
+                    name: None,
+                    account_email: None,
+                    locales: request.locales.iter().map(String::as_str).collect(),
+                }),
+                verifier: Some(verifier),
+                conceal_failure: true,
             },
-            expires_at,
-            |locale| {
+            |minutes, locale| {
                 json!({
                     "link": link,
                     "email": value,
                     "account_exists": link.is_none(),
-                    "expires_in_minutes": lifetime.num_minutes(),
+                    "expires_in_minutes": minutes,
                     "locale": locale,
                 })
             },
-        ) {
-            Ok(email) => (Some(email), false),
-            Err(error) => {
-                warn!(error = %error, "registration email could not be composed");
-                (None, true)
-            }
-        };
-        // The email is queued with the challenge it carries.
-        let sent = match dependencies
-            .challenges
-            .admit_delivery(
-                DeliveryChallengeContext {
-                    user_oid: None,
-                    binding: ChallengeBinding::Login(login.oid),
-                    method: ChallengeMethod::EmailOtp,
-                    purpose: ChallengePurpose::Registration,
-                },
-                DeliveryChallengeRequest {
-                    now,
-                    policy: email_policy.login_delivery_policy(),
-                    code_expires_at: expires_at,
-                    required_login_status: Some(LoginStatus::CREATED),
-                    verifier: if render_failed { None } else { Some(verifier) },
-                    preserve_verifier: render_failed,
-                    expected_email_normalized: None,
-                },
-                email,
-            )
-            .await?
-        {
-            DeliveryChallengeAdmission::Admitted {
-                resend_available_at,
-                ..
-            } => RegistrationSent {
-                expires_at,
-                resend_available_at,
-            },
-            DeliveryChallengeAdmission::TooSoon { available_at } => {
-                let seconds = (available_at - now).num_seconds().max(1);
-                return Err(auth::error::RegistrationResendTooSoon::new(seconds).into());
-            }
-            DeliveryChallengeAdmission::LimitReached => {
-                return Err(auth::error::TooManyAttempts.into());
-            }
-            DeliveryChallengeAdmission::InvalidState => {
-                return Err(auth::error::InvalidLoginState.into());
-            }
-        };
-
-        Ok(sent)
+        )
+        .await
     }
 
     /// The address a registration link of `login` verifies, without using
@@ -466,15 +394,7 @@ fn matching_verifier(
     challenge: &AuthenticationChallenge,
     token: &str,
 ) -> Option<RegistrationVerifier> {
-    let now = Utc::now();
-    if challenge.expires_at <= now || token.is_empty() {
-        return None;
-    }
-    let state = serde_json::from_value::<DeliveryChallengeState>(challenge.state.clone()).ok()?;
-    if state.code_expires_at <= now {
-        return None;
-    }
-    let verifier = serde_json::from_value::<RegistrationVerifier>(state.verifier?).ok()?;
+    let verifier = live_verifier::<RegistrationVerifier>(challenge)?;
     let expected = verifier.link.as_deref()?;
-    link_matches(token, expected).then_some(verifier)
+    (!token.is_empty() && link_matches(token, expected)).then_some(verifier)
 }

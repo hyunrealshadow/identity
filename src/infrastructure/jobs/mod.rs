@@ -1,11 +1,10 @@
 use std::{
     future::Future,
     pin::Pin,
-    str::FromStr,
     time::{Duration, Instant},
 };
 
-use apalis::prelude::{TaskSinkError, WorkerError};
+use apalis::prelude::WorkerError;
 use apalis_postgres::{Error, PostgresStorage};
 use sea_orm::sqlx::{self, postgres::PgPoolOptions};
 use tokio::{select, sync::watch, task::JoinSet};
@@ -13,11 +12,16 @@ use tracing::{error, warn};
 
 use crate::{config::AppConfig, state::AppState};
 
-pub mod authorization_expiration;
+mod authorization_expiration;
 mod email;
+mod periodic;
 mod queue_cleanup;
 mod queue_schema;
-pub mod rotation;
+mod rotation;
+
+/// Maintenance runs, whose finished queue entries are kept for a day.
+const MAINTENANCE: [periodic::PeriodicJob; 2] =
+    [rotation::ROTATION, authorization_expiration::EXPIRATION];
 
 pub type ShutdownSignal = Pin<Box<dyn Future<Output = Result<(), WorkerError>> + Send>>;
 
@@ -70,9 +74,9 @@ pub async fn spawn_background_workers(
     let mut workers = BackgroundWorkers {
         tasks: JoinSet::new(),
     };
-    rotation::spawn_rotation_workers(state.clone(), pool.clone(), &mut workers).await?;
-    authorization_expiration::spawn_expiration_workers(state.clone(), pool.clone(), &mut workers)
-        .await?;
+    for job in MAINTENANCE {
+        job.spawn(&state, &pool, &mut workers).await;
+    }
     email::spawn_email_workers(&state, &pool, &mut workers);
     queue_cleanup::spawn_cleanup_worker(&state, &pool, &mut workers);
     spawn_settings_refresher(&state, config, &mut workers);
@@ -101,31 +105,6 @@ fn spawn_settings_refresher(state: &AppState, config: &AppConfig, workers: &mut 
 pub async fn prepare_queue(pool: &sqlx::PgPool) -> Result<(), Error> {
     queue_schema::adopt_legacy_migration_history(pool).await?;
     PostgresStorage::<()>::setup(pool).await
-}
-
-/// The idempotency key of a maintenance run: every instance computes the
-/// same key for one period, so the run is queued once whichever instance's
-/// scheduler fires first.
-fn period_key(prefix: &str, timestamp_seconds: u64, period_seconds: u64) -> String {
-    format!(
-        "{prefix}:{}",
-        timestamp_seconds - timestamp_seconds % period_seconds
-    )
-}
-
-/// Whether a push failed only because the run of this period is queued
-/// already.
-fn already_queued(error: &TaskSinkError<Error>) -> bool {
-    matches!(
-        error,
-        TaskSinkError::PushError(Error::Database(sqlx::Error::Database(error)))
-            if error.code().as_deref() == Some("23505")
-    )
-}
-
-/// The cron schedule `expression`, which is fixed in code.
-fn schedule(expression: &str) -> cron::Schedule {
-    cron::Schedule::from_str(expression).expect("valid maintenance schedule")
 }
 
 /// Delay before a stopped worker is started again; it doubles up to the
@@ -205,7 +184,7 @@ mod tests {
 
     use tokio::{sync::watch, time::Instant};
 
-    use super::{MAX_RESTART_DELAY, period_key, supervise};
+    use super::{MAX_RESTART_DELAY, supervise};
 
     #[tokio::test(start_paused = true)]
     async fn a_failing_worker_is_restarted_with_growing_delays_until_shutdown() {
@@ -270,19 +249,5 @@ mod tests {
         })
         .await;
         assert_eq!(starts.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn a_period_key_is_shared_within_the_period_only() {
-        let hour = 3_600;
-        let start = 1_790_000_000 - 1_790_000_000 % hour;
-        assert_eq!(
-            period_key("rotation", start, hour),
-            period_key("rotation", start + hour - 1, hour)
-        );
-        assert_ne!(
-            period_key("rotation", start, hour),
-            period_key("rotation", start + hour, hour)
-        );
     }
 }

@@ -12,12 +12,12 @@ use identity_domain::{
         },
     },
     client_authorization::ClientAuthorizationType,
-    pagination::CursorComparison,
+    pagination::PageWindow,
 };
 use sea_orm::TransactionTrait;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, SelectTwo, Set,
+    QueryOrder, SelectTwo, Set,
     sea_query::{Expr, ExprTrait, SimpleExpr},
 };
 use serde_json::{from_value, json};
@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use super::{
     challenge,
+    keyset::{KeysetOrder, KeysetRows, KeysetSelect},
     shared::{decode_nonnullable_expiry, encode_nonnullable_expiry, lock_session},
 };
 use crate::database::{
@@ -127,48 +128,38 @@ impl SessionRepositoryImpl {
         limit: usize,
         direction: SessionPageDirection,
     ) -> Result<SessionPage, SessionRepositoryError> {
-        let mut query = active_session_page_query(user_oid);
-        if let Some(after) = after {
-            query = query.filter(session_cursor_condition(after, CursorComparison::After));
-        }
-        if let Some(before) = before {
-            query = query.filter(session_cursor_condition(before, CursorComparison::Before));
-        }
-        query = match direction {
-            SessionPageDirection::Forward => query
-                .order_by_desc(SessionColumn::LastActiveAt)
-                .order_by_desc(SessionColumn::Id),
-            SessionPageDirection::Backward => query
-                .order_by_asc(SessionColumn::LastActiveAt)
-                .order_by_asc(SessionColumn::Id),
+        let list_failed = |error| SessionRepositoryError::ListActiveFailed(Box::new(error));
+        let order = KeysetOrder::new(
+            (SessionEntity, SessionColumn::LastActiveAt),
+            (SessionEntity, SessionColumn::Id),
+            true,
+        );
+        let window = PageWindow {
+            direction,
+            after,
+            before,
+            limit,
         };
-        let fetch_limit = super::shared::page_fetch_limit_u64(limit)
-            .map_err(|error| SessionRepositoryError::ListActiveFailed(Box::new(error)))?;
-        let rows: Vec<(session::Model, Option<user::Model>)> = query
-            .limit(fetch_limit)
+        let rows = active_session_page_query(user_oid)
+            .keyset(&order, &window)
+            .map_err(list_failed)?
             .all(&self.db)
             .await
-            .map_err(|error| SessionRepositoryError::ListActiveFailed(Box::new(error)))?;
-        let items = rows
+            .map_err(list_failed)?;
+        // Keep only the owning user's OID; the inner join always finds one.
+        let rows = rows
             .into_iter()
-            .filter_map(|(session, user)| user.map(|user| (session, user)))
-            .map(|(session, user)| {
-                Ok(SessionPageItem {
-                    cursor: SessionSortKey {
-                        last_active_at: session.last_active_at.with_timezone(&Utc),
-                        id: session.id,
-                    },
-                    item: session_to_domain(session, user.oid)?,
-                })
+            .filter_map(|(session, user)| user.map(|user| (session, user.oid)))
+            .collect();
+        KeysetRows::from_fetched(&window, rows).into_page(|(session, user_oid)| {
+            Ok(SessionPageItem {
+                cursor: SessionSortKey {
+                    last_active_at: session.last_active_at.with_timezone(&Utc),
+                    id: session.id,
+                },
+                item: session_to_domain(session, user_oid)?,
             })
-            .collect::<Result<Vec<_>, SessionRepositoryError>>()?;
-        Ok(build_session_page(
-            items,
-            limit,
-            direction,
-            after.is_some(),
-            before.is_some(),
-        ))
+        })
     }
 }
 
@@ -181,48 +172,6 @@ fn active_session_page_query(user_oid: Uuid) -> SelectTwo<session::Entity, user:
         .filter(SessionColumn::Status.eq(SessionStatus::ACTIVE.as_str()))
         .filter(SessionColumn::RevokedAt.is_null())
         .filter(SessionColumn::ExpiresAt.gt(now))
-}
-
-fn build_session_page(
-    items: Vec<SessionPageItem>,
-    limit: usize,
-    direction: SessionPageDirection,
-    has_after_cursor: bool,
-    has_before_cursor: bool,
-) -> SessionPage {
-    let (items, has_previous_page, has_next_page) =
-        identity_domain::pagination::finalize_keyset_page(
-            direction,
-            items,
-            limit,
-            has_after_cursor,
-            has_before_cursor,
-        );
-    SessionPage {
-        items,
-        has_previous_page,
-        has_next_page,
-    }
-}
-
-fn session_cursor_condition(cursor: SessionSortKey, comparison: CursorComparison) -> Condition {
-    let last_active_at = cursor.last_active_at.fixed_offset();
-    match comparison {
-        CursorComparison::After => Condition::any()
-            .add(SessionColumn::LastActiveAt.lt(last_active_at))
-            .add(
-                Condition::all()
-                    .add(SessionColumn::LastActiveAt.eq(last_active_at))
-                    .add(SessionColumn::Id.lt(cursor.id)),
-            ),
-        CursorComparison::Before => Condition::any()
-            .add(SessionColumn::LastActiveAt.gt(last_active_at))
-            .add(
-                Condition::all()
-                    .add(SessionColumn::LastActiveAt.eq(last_active_at))
-                    .add(SessionColumn::Id.gt(cursor.id)),
-            ),
-    }
 }
 
 #[async_trait]
@@ -551,17 +500,13 @@ mod tests {
     use identity_application::setting::SessionSettings;
     use identity_domain::auth::{
         AMR_PASSWORD, AuthenticationContextClass, SessionOid, SessionStatus,
-        model::Session,
         repository::{SessionRepository as _, SessionRepositoryError},
     };
     use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, sea_query::Value};
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::{
-        SessionPageDirection, SessionPageItem, SessionRepositoryImpl, SessionSortKey,
-        build_session_page,
-    };
+    use super::SessionRepositoryImpl;
     use crate::database::entity::{session, user::Model};
 
     fn reauthentication_models() -> (session::Model, Model) {
@@ -768,86 +713,5 @@ mod tests {
             .unwrap();
 
         assert!(!touched);
-    }
-
-    #[test]
-    fn backward_relay_page_restores_connection_order_and_reports_boundaries() {
-        let first_oid = Uuid::from_u128(1);
-        let second_oid = Uuid::from_u128(2);
-        let third_oid = Uuid::from_u128(3);
-        let page = build_session_page(
-            vec![
-                page_item(1, first_oid),
-                page_item(2, second_oid),
-                page_item(3, third_oid),
-            ],
-            2,
-            SessionPageDirection::Backward,
-            false,
-            true,
-        );
-
-        assert_eq!(
-            page.items
-                .iter()
-                .map(|item| Uuid::from(item.item.oid))
-                .collect::<Vec<_>>(),
-            vec![second_oid, first_oid]
-        );
-        assert!(page.has_previous_page);
-        assert!(page.has_next_page);
-    }
-
-    #[test]
-    fn first_relay_page_only_reports_a_next_page_when_one_more_row_exists() {
-        let page = build_session_page(
-            vec![
-                page_item(3, Uuid::from_u128(3)),
-                page_item(2, Uuid::from_u128(2)),
-                page_item(1, Uuid::from_u128(1)),
-            ],
-            2,
-            SessionPageDirection::Forward,
-            false,
-            false,
-        );
-
-        assert!(!page.has_previous_page);
-        assert!(page.has_next_page);
-    }
-
-    fn domain_session(oid: Uuid) -> Session {
-        let now = Utc::now();
-        Session {
-            oid: SessionOid(oid),
-            user_oid: Uuid::nil(),
-            status: SessionStatus::ACTIVE.to_owned(),
-            device_name: None,
-            device_type: None,
-            os_name: None,
-            os_version: None,
-            browser_name: None,
-            browser_version: None,
-            user_agent: None,
-            ip_address: None,
-            last_active_at: Some(now),
-            expires_at: None,
-            revoked_at: None,
-            created_at: now,
-            acr: None,
-            acr_expires_at: None,
-            amr: Vec::new(),
-        }
-    }
-
-    fn page_item(id: i64, oid: Uuid) -> SessionPageItem {
-        let item = domain_session(oid);
-        SessionPageItem {
-            cursor: SessionSortKey {
-                last_active_at: item.last_active_at.unwrap(),
-                id,
-            },
-            item,
-        }
     }
 }

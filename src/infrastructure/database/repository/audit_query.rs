@@ -14,17 +14,19 @@ use identity_domain::{
         AuditTextMatcher,
     },
     global_id::DecodedGlobalId,
-    pagination::finalize_keyset_page,
+    pagination::PageWindow,
 };
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, Order, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
     sea_query::{Expr, ExprTrait, Func, LikeExpr, SimpleExpr, extension::postgres::PgExpr},
 };
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::sql_support::escape_like;
+use super::{
+    keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+    sql_support::{contains_pattern, escape_like},
+};
 use crate::database::entity::audit::{
     Column as AuditColumn, Entity as AuditEntity, Model as AuditModel,
 };
@@ -78,58 +80,29 @@ async fn list(
     db: &DatabaseConnection,
     query: AuditEventQuery,
 ) -> Result<AuditEventPage, AuditQueryRepositoryError> {
-    let ascending = matches!(query.order.direction, AuditEventOrderDirection::Asc);
-    let descending = query.direction.order_is_descending(!ascending);
-
-    let mut condition = Condition::all().add(compile_expr(&query.expr));
-    if let Some(key) = query.cursor {
-        let at = key.occurred_at.fixed_offset();
-        condition = condition.add(if descending {
-            Condition::any().add(AuditColumn::OccurredAt.lt(at)).add(
-                AuditColumn::OccurredAt
-                    .eq(at)
-                    .and(AuditColumn::Id.lt(key.id)),
-            )
-        } else {
-            Condition::any().add(AuditColumn::OccurredAt.gt(at)).add(
-                AuditColumn::OccurredAt
-                    .eq(at)
-                    .and(AuditColumn::Id.gt(key.id)),
-            )
-        });
-    }
-
-    let order = if descending { Order::Desc } else { Order::Asc };
-    let limit = super::shared::page_fetch_limit_u64(query.limit).map_err(storage)?;
+    let order = KeysetOrder::new(
+        (AuditEntity, AuditColumn::OccurredAt),
+        (AuditEntity, AuditColumn::Id),
+        matches!(query.order.direction, AuditEventOrderDirection::Desc),
+    );
+    let (after, before) = match query.direction {
+        AuditEventPageDirection::Forward => (query.cursor, None),
+        AuditEventPageDirection::Backward => (None, query.cursor),
+    };
+    let window = PageWindow {
+        direction: query.direction,
+        after,
+        before,
+        limit: query.limit,
+    };
     let models = AuditEntity::find()
-        .filter(condition)
-        .order_by(AuditColumn::OccurredAt, order.clone())
-        .order_by(AuditColumn::Id, order)
-        .limit(limit)
+        .filter(compile_expr(&query.expr))
+        .keyset(&order, &window)
+        .map_err(storage)?
         .all(db)
         .await
         .map_err(storage)?;
-
-    let after_present =
-        matches!(query.direction, AuditEventPageDirection::Forward) && query.cursor.is_some();
-    let before_present =
-        matches!(query.direction, AuditEventPageDirection::Backward) && query.cursor.is_some();
-    let (models, has_previous_page, has_next_page) = finalize_keyset_page(
-        query.direction,
-        models,
-        query.limit,
-        after_present,
-        before_present,
-    );
-
-    Ok(AuditEventPage {
-        items: models
-            .into_iter()
-            .map(to_record)
-            .collect::<Result<_, _>>()?,
-        has_previous_page,
-        has_next_page,
-    })
+    KeysetRows::from_fetched(&window, models).into_page(to_record)
 }
 
 fn compile_expr(expr: &AuditQueryExpr) -> Condition {
@@ -297,10 +270,6 @@ const fn identifier_column(field: AuditQueryField) -> AuditColumn {
 /// `escape_like` and `wildcard_to_like` emit.
 fn like(pattern: String) -> LikeExpr {
     LikeExpr::new(pattern)
-}
-
-fn contains_pattern(text: &str) -> LikeExpr {
-    like(format!("%{}%", escape_like(text)))
 }
 
 fn wildcard_to_like(pattern: &str) -> String {

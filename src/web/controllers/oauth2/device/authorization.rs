@@ -1,4 +1,5 @@
-use crate::error::{error_message, log_app_error, with_request_catalog};
+use std::borrow::Cow;
+
 use http::StatusCode;
 use identity_application::{
     error::{
@@ -10,21 +11,20 @@ use identity_application::{
     },
     openid_connect::device::DeviceAuthorizationParams,
 };
-use salvo::{Depot, Request, Response, Writer, async_trait, handler, handler::HoopedHandler};
-use serde::{Deserialize, Serialize};
-use unic_langid::LanguageIdentifier;
+use salvo::{Depot, Request, handler, handler::HoopedHandler};
+use serde::Deserialize;
 
 use super::super::{
     client_credentials::ClientCredentials,
+    error::{Rfc6749Error, protocol_error},
     pipeline::{Endpoint, Extract, RequireState, take},
     token::is_client_auth_token_error,
 };
-use crate::{
-    controllers::response::{AppResponse, app_state, insert_no_store_headers, json_response},
-    infrastructure::i18n::I18n,
+use crate::controllers::response::{
+    AppResponse, app_state, insert_no_store_headers, json_response,
 };
 
-/// RFC 8628 搂3.2 request: a form POST carrying the client's credentials and an
+/// RFC 8628 §3.2 request: a form POST carrying the client's credentials and an
 /// optional scope.
 #[derive(Debug, Deserialize)]
 struct DeviceAuthorizationForm {
@@ -35,12 +35,6 @@ struct DeviceAuthorizationForm {
     client_assertion_type: Option<String>,
     client_assertion: Option<String>,
     scope: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct DeviceAuthorizationErrorResponse {
-    error: &'static str,
-    error_description: String,
 }
 
 fn device_code_to_rfc6749(code: DeviceAuthorizationErrorCode) -> &'static str {
@@ -88,45 +82,20 @@ fn device_error_code(error: &AppError) -> &'static str {
     }
 }
 
-fn device_error_status(error: &AppError) -> StatusCode {
-    match error.kind() {
-        ErrorKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-        _ if device_error_code(error) == "invalid_client" => StatusCode::UNAUTHORIZED,
-        _ => StatusCode::BAD_REQUEST,
+protocol_error! {
+    /// Device authorization endpoint error wrapper: RFC 6749 §5.2 JSON.
+    pub struct DeviceAuthorizationWebError;
+}
+
+impl Rfc6749Error for DeviceAuthorizationWebError {
+    const LOG_MESSAGE: &'static str = "device authorization request failed";
+
+    fn app_error(&self) -> &AppError {
+        &self.0
     }
-}
 
-fn device_error_response(error: AppError, i18n: &I18n, locale: &LanguageIdentifier) -> Response {
-    let status = device_error_status(&error);
-    let body = DeviceAuthorizationErrorResponse {
-        error: device_error_code(&error),
-        error_description: error_message(i18n, locale, &error),
-    };
-
-    let mut response = json_response(status, body);
-    insert_no_store_headers(&mut response);
-    response
-}
-
-/// Device authorization endpoint error wrapper.
-///
-/// Always answers with RFC 6749 搂5.2 JSON (`{ "error", "error_description" }`)
-/// and the matching status code, independent of the `Accept` header.
-pub struct DeviceAuthorizationWebError(pub AppError);
-
-impl From<AppError> for DeviceAuthorizationWebError {
-    fn from(error: AppError) -> Self {
-        Self(error)
-    }
-}
-
-#[async_trait]
-impl Writer for DeviceAuthorizationWebError {
-    async fn write(self, req: &mut Request, depot: &mut Depot, res: &mut Response) {
-        log_app_error(&self.0, "device authorization request failed");
-        *res = with_request_catalog(depot, req.headers(), |i18n, locale| {
-            device_error_response(self.0, i18n, locale)
-        });
+    fn rfc6749_error_code(&self) -> Cow<'static, str> {
+        Cow::Borrowed(device_error_code(&self.0))
     }
 }
 
@@ -186,6 +155,10 @@ mod tests {
     use super::*;
     use identity_application::error::codes::{device, token};
 
+    fn device_error_status(error: AppError) -> StatusCode {
+        DeviceAuthorizationWebError(error).rfc6749_status()
+    }
+
     #[test]
     fn missing_client_id_is_an_invalid_request() {
         // Client identifier resolution is shared with the token endpoint, so
@@ -193,7 +166,7 @@ mod tests {
         let error: AppError = token::error::ClientIdRequired.into();
 
         assert_eq!(device_error_code(&error), "invalid_request");
-        assert_eq!(device_error_status(&error), StatusCode::BAD_REQUEST);
+        assert_eq!(device_error_status(error), StatusCode::BAD_REQUEST);
     }
 
     #[test]
@@ -201,7 +174,7 @@ mod tests {
         let error: AppError = device::error::GrantNotAllowed.into();
 
         assert_eq!(device_error_code(&error), "unauthorized_client");
-        assert_eq!(device_error_status(&error), StatusCode::BAD_REQUEST);
+        assert_eq!(device_error_status(error), StatusCode::BAD_REQUEST);
     }
 
     #[test]
@@ -212,7 +185,7 @@ mod tests {
         ] {
             let code = error.code();
             assert_eq!(device_error_code(&error), "invalid_scope", "{code}");
-            assert_eq!(device_error_status(&error), StatusCode::BAD_REQUEST);
+            assert_eq!(device_error_status(error), StatusCode::BAD_REQUEST);
         }
     }
 
@@ -221,7 +194,7 @@ mod tests {
         let error: AppError = token::error::ClientAuthRequired.into();
 
         assert_eq!(device_error_code(&error), "invalid_client");
-        assert_eq!(device_error_status(&error), StatusCode::UNAUTHORIZED);
+        assert_eq!(device_error_status(error), StatusCode::UNAUTHORIZED);
     }
 
     #[test]
@@ -230,7 +203,7 @@ mod tests {
 
         assert_eq!(device_error_code(&error), "server_error");
         assert_eq!(
-            device_error_status(&error),
+            device_error_status(error),
             StatusCode::INTERNAL_SERVER_ERROR
         );
     }

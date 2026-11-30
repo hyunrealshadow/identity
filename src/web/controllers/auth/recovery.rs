@@ -15,44 +15,17 @@ pub(super) async fn password_reset(
 ) -> JsonWebResult<()> {
     let ctx = app_state(depot)?;
     let body: EmailCodeRequestBody = parse_json(req).await?;
-    let login_oid = ctx
-        .services()
-        .oidc_authorize()
-        .decrypt_login_id(&body.id)
-        .await?;
-    let ui_locales = ctx
-        .services()
-        .oidc_authorize()
-        .load_continue_context_by_login(&body.id)
-        .await
-        .ok()
-        .and_then(|context| context.stored.request.ui_locales);
-    let link_prefix = login_link_prefix(
-        &ctx,
-        "login/reset-password",
-        &body.id,
-        ui_locales.as_deref(),
-    )?;
-    let mut locales = ui_locales.unwrap_or_default();
-    locales.extend(body.locales);
+    let target = login_email_target(&ctx, "login/reset-password", &body.id, body.locales).await?;
     let sent = ctx
         .services()
         .login()
         .send_password_reset(login::PasswordResetRequest {
-            login_oid,
-            locales,
-            link_prefix,
+            login_oid: target.login_oid,
+            locales: target.locales,
+            link_prefix: target.link_prefix,
         })
         .await?;
-    render_json(
-        res,
-        StatusCode::OK,
-        EmailCodeResponse {
-            status: "sent",
-            expires_at: sent.expires_at,
-            resend_available_at: sent.resend_available_at,
-        },
-    );
+    render_email_sent(res, sent);
     Ok(())
 }
 
@@ -69,40 +42,18 @@ pub(super) async fn registration(
 ) -> JsonWebResult<()> {
     let ctx = app_state(depot)?;
     let body: RegistrationRequestBody = parse_json(req).await?;
-    let login_oid = ctx
-        .services()
-        .oidc_authorize()
-        .decrypt_login_id(&body.id)
-        .await?;
-    let ui_locales = ctx
-        .services()
-        .oidc_authorize()
-        .load_continue_context_by_login(&body.id)
-        .await
-        .ok()
-        .and_then(|context| context.stored.request.ui_locales);
-    let link_prefix = login_link_prefix(&ctx, "login/register", &body.id, ui_locales.as_deref())?;
-    let mut locales = ui_locales.unwrap_or_default();
-    locales.extend(body.locales);
+    let target = login_email_target(&ctx, "login/register", &body.id, body.locales).await?;
     let sent = ctx
         .services()
         .login()
         .send_registration(login::RegistrationRequest {
-            login_oid,
+            login_oid: target.login_oid,
             email: body.email,
-            locales,
-            link_prefix,
+            locales: target.locales,
+            link_prefix: target.link_prefix,
         })
         .await?;
-    render_json(
-        res,
-        StatusCode::OK,
-        EmailCodeResponse {
-            status: "sent",
-            expires_at: sent.expires_at,
-            resend_available_at: sent.resend_available_at,
-        },
-    );
+    render_email_sent(res, sent);
     Ok(())
 }
 

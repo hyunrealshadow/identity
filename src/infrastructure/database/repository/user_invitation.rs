@@ -21,8 +21,9 @@ use identity_domain::{
     user::{RequiredAction, User, UserOid},
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr,
-    EntityTrait, QueryFilter, QuerySelect, Set, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr,
+    EntityTrait, QueryFilter, QuerySelect, SelectExt, Set, TransactionTrait,
+    sea_query::{Expr, ExprTrait},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::to_value;
@@ -77,16 +78,23 @@ fn internal(error: impl std::error::Error + Send + Sync + 'static) -> AppError {
 }
 
 /// Whether the account has a usable password.
+/// Unexpired password credentials of one user; a replaced one is kept expired.
+pub(super) fn live_passwords(user_id: i64) -> sea_orm::Select<user_credential::Entity> {
+    user_credential::Entity::find()
+        .filter(user_credential::Column::UserId.eq(user_id))
+        .filter(user_credential::Column::Type.eq("password"))
+        .filter(
+            Condition::any()
+                .add(user_credential::Column::ExpiresAt.is_null())
+                .add(
+                    Expr::col((user_credential::Entity, user_credential::Column::ExpiresAt))
+                        .gt(Expr::current_timestamp()),
+                ),
+        )
+}
+
 pub(super) async fn has_password<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<bool, DbErr> {
-    Ok(db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT 1 AS present FROM user_credential WHERE user_id = $1 AND type = 'password' \
-             AND (expires_at IS NULL OR expires_at > now()) LIMIT 1",
-            [user_id.into()],
-        ))
-        .await?
-        .is_some())
+    live_passwords(user_id).exists(db).await
 }
 
 /// What became of a new invitation link.

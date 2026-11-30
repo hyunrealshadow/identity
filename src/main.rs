@@ -13,14 +13,16 @@ async fn main() -> AppResult<()> {
         .init_tracing()?
         .connect_database()
         .await?
-        .maybe_auto_install()
-        .await?
         .init_i18n_and_templates()?;
 
     let (state, config) = builder
         .load_runtime_settings()
         .await?
         .build_services()?
+        .maybe_auto_install()
+        .await?
+        .guard_installation()
+        .await?
         .build()?;
 
     let app = router::app_router(state.clone(), &config);

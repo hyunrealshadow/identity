@@ -7,13 +7,12 @@ use identity_application::{
     },
 };
 use identity_domain::key::{
-    AsymmetricKeyAlgorithm, AsymmetricKeyData, Key, KeyData, SymmetricKeyData,
+    AsymmetricKeyAlgorithm, AsymmetricKeyData, JwaSigningAlgorithm, Key, KeyData, SymmetricKeyData,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 use josekit::{
-    jwk::{KeyPair, alg::rsapss::RsaPssKeyPair},
+    jwk::alg::rsapss::RsaPssKeyPair,
     jws::{PS256, PS384, PS512},
-    util::HashAlgorithm,
 };
 use openssl::{nid::Nid, x509::X509};
 use rand::{RngExt, rng};
@@ -21,7 +20,7 @@ use uuid::Uuid;
 
 use super::{
     certificate::generate_self_signed_certificate,
-    key::{AsymmetricKeyGeneratorImpl, infer_algorithm_from_private_key_pem},
+    key::{AsymmetricKeyGeneratorImpl, generate_rsa_pss_key, infer_algorithm_from_private_key_pem},
     key_jwk::KeyJwkGeneratorImpl,
 };
 
@@ -69,26 +68,19 @@ fn generate_same_algorithm(
 ) -> Result<(AsymmetricKeyAlgorithm, AsymmetricKeyData), AppError> {
     let internal = || common::error::InternalError.into_error();
     if let Ok(previous) = RsaPssKeyPair::from_pem(previous_private_key, None, None, None) {
-        let (hash, salt_len) = if PS256.signer_from_pem(previous_private_key).is_ok() {
-            (HashAlgorithm::Sha256, 32)
+        let signing = if PS256.signer_from_pem(previous_private_key).is_ok() {
+            JwaSigningAlgorithm::Ps256
         } else if PS384.signer_from_pem(previous_private_key).is_ok() {
-            (HashAlgorithm::Sha384, 48)
+            JwaSigningAlgorithm::Ps384
         } else if PS512.signer_from_pem(previous_private_key).is_ok() {
-            (HashAlgorithm::Sha512, 64)
+            JwaSigningAlgorithm::Ps512
         } else {
             return Err(internal());
         };
         let bits = previous.key_len() as usize * 8;
-        let generated = RsaPssKeyPair::generate(bits as u32, hash, hash, salt_len)
-            .map_err(|error| internal().with_source(error))?;
-        let data = AsymmetricKeyData {
-            private_key: String::from_utf8(generated.to_pem_private_key())
-                .map_err(|error| internal().with_source(error))?,
-            public_key: String::from_utf8(generated.to_pem_public_key())
-                .map_err(|error| internal().with_source(error))?,
-            certificate: None,
-        };
         let algorithm = AsymmetricKeyAlgorithm::from_rsa_bits(bits).ok_or_else(internal)?;
+        let data =
+            generate_rsa_pss_key(bits, signing).map_err(|error| internal().with_source(error))?;
         return Ok((algorithm, data));
     }
     let algorithm = infer_algorithm_from_private_key_pem(previous_private_key)

@@ -6,6 +6,7 @@ use url::Url;
 use crate::controllers::response::app_state;
 
 const ALLOWED_HEADERS: &str = "authorization, content-type, accept-language";
+const EXPOSED_HEADERS: &str = "X-Request-ID, X-Trace-ID, WWW-Authenticate, Retry-After";
 
 /// CORS for protocol endpoints accessed by browser clients. The authorization
 /// endpoint deliberately does not install this handler.
@@ -40,12 +41,39 @@ fn canonical_origin(raw: &str) -> Option<&str> {
 }
 
 fn preflight_headers_allowed(raw: &str) -> bool {
-    raw.split(',').all(|header| {
-        matches!(
-            header.trim().to_ascii_lowercase().as_str(),
-            "authorization" | "content-type" | "accept-language"
-        )
+    raw.split(',').all(|requested| {
+        ALLOWED_HEADERS
+            .split(',')
+            .any(|allowed| allowed.trim().eq_ignore_ascii_case(requested.trim()))
     })
+}
+
+/// Mark a response whose CORS headers depend on the request's origin.
+pub(crate) fn vary_by_origin(res: &mut Response) {
+    res.headers_mut()
+        .append(header::VARY, HeaderValue::from_static("Origin"));
+}
+
+/// Let pages of `origin` read the response and its diagnostic headers.
+pub(crate) fn allow_origin(res: &mut Response, origin: HeaderValue) {
+    res.headers_mut().insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static(EXPOSED_HEADERS),
+    );
+    res.headers_mut()
+        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+}
+
+/// Answer a preflight with the allowed `methods` and request headers.
+pub(crate) fn allow_preflight(res: &mut Response, methods: &'static str) {
+    res.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static(methods),
+    );
+    res.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static(ALLOWED_HEADERS),
+    );
 }
 
 #[async_trait]
@@ -68,8 +96,7 @@ impl Handler for ClientCors {
         });
 
         if req.method() == Method::OPTIONS {
-            res.headers_mut()
-                .append(header::VARY, HeaderValue::from_static("Origin"));
+            vary_by_origin(res);
             let requested_method = req
                 .headers()
                 .get(header::ACCESS_CONTROL_REQUEST_METHOD)
@@ -99,14 +126,7 @@ impl Handler for ClientCors {
             };
             res.headers_mut()
                 .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_header);
-            res.headers_mut().insert(
-                header::ACCESS_CONTROL_ALLOW_METHODS,
-                HeaderValue::from_static(self.methods),
-            );
-            res.headers_mut().insert(
-                header::ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static(ALLOWED_HEADERS),
-            );
+            allow_preflight(res, self.methods);
             res.headers_mut().insert(
                 header::ACCESS_CONTROL_MAX_AGE,
                 HeaderValue::from_static("30"),
@@ -117,19 +137,13 @@ impl Handler for ClientCors {
         }
 
         ctrl.call_next(req, depot, res).await;
-        res.headers_mut()
-            .append(header::VARY, HeaderValue::from_static("Origin"));
+        vary_by_origin(res);
         if let Some(origin) = origin
             .as_deref()
             .filter(|_| allowed)
             .and_then(|o| HeaderValue::from_str(o).ok())
         {
-            res.headers_mut().insert(
-                header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                HeaderValue::from_static("X-Request-ID, X-Trace-ID, WWW-Authenticate, Retry-After"),
-            );
-            res.headers_mut()
-                .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            allow_origin(res, origin);
         }
     }
 }

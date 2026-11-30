@@ -1,6 +1,6 @@
 use std::mem;
 
-use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
 use salvo::{
     Depot, FlowCtrl, Request, Response, Writer, async_trait, handler, prelude::Json, writing::Text,
 };
@@ -160,13 +160,9 @@ fn redirect(res: &mut Response, status: StatusCode, location: &str) {
     }
 }
 
-pub fn append_header(res: &mut Response, name: HeaderName, value: HeaderValue) {
-    res.headers_mut().append(name, value);
-}
-
 pub fn append_set_cookie(res: &mut Response, cookie: &str) {
     if let Ok(value) = HeaderValue::from_str(cookie) {
-        append_header(res, header::SET_COOKIE, value);
+        res.headers_mut().append(header::SET_COOKIE, value);
     }
 }
 

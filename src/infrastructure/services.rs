@@ -114,7 +114,7 @@ pub struct AppServices {
     account: AccountService,
     session: SessionService,
     mfa: Arc<MfaService>,
-    key: AsymmetricKeyService,
+    key: Arc<AsymmetricKeyService>,
     key_rotation: KeyRotationService,
     key_management: KeyManagementService,
     instance_setting: InstanceSettingService,
@@ -149,13 +149,17 @@ pub struct AppServices {
 impl AppServices {
     pub fn from_db(db: DatabaseConnection, settings: &AppRuntimeSettings) -> Result<Self, Error> {
         let workload_authenticator = build_workload_authenticator(&WorkloadsConfig::default())?;
-        Self::from_db_with_workload_auth(db, settings, workload_authenticator)
+        Self::build(db, settings, workload_authenticator, None)
     }
 
-    pub fn from_db_with_workload_auth(
+    /// Compose every application service. Stateless dependencies are built once
+    /// and shared. `console_installation` provisions the Console client when
+    /// the instance is installed.
+    pub fn build(
         db: DatabaseConnection,
         settings: &AppRuntimeSettings,
         workload_authenticator: Arc<dyn WorkloadAuthenticator>,
+        console_installation: Option<ConsoleClientSeedConfig>,
     ) -> Result<Self, Error> {
         let remote_fetcher: Arc<
             dyn identity_application::openid_connect::remote::RemoteDocumentFetcher,
@@ -175,11 +179,19 @@ impl AppServices {
         let scope_catalog = Arc::new(ScopeCatalogRepositoryImpl::new(db.clone()));
         let oidc_client_repo = Arc::new(OpenIdConnectClientRepositoryImpl::new(db.clone()));
         let oidc_client_registration_repo: Arc<dyn OpenIdConnectClientRegistrationRepository> =
-            Arc::new(OpenIdConnectClientRepositoryImpl::new(db.clone()));
+            oidc_client_repo.clone();
         let oauth_resource_repo = Arc::new(OAuthResourceRepositoryImpl::new(db.clone()));
         let oidc_credential_repo = Arc::new(OpenIdConnectCredentialRepositoryImpl::new(db.clone()));
         let user_credential_repo = Arc::new(UserCredentialRepositoryImpl::new(db.clone()));
+        let user_repo = Arc::new(UserRepositoryImpl::new(db.clone()));
+        let session_repo = Arc::new(SessionRepositoryImpl::new(db.clone()));
+        let login_repo = Arc::new(LoginRepositoryImpl::new(db.clone()));
+        let device_repo = Arc::new(DeviceAuthorizationRepositoryImpl::new(db.clone()));
+        let invitation_repo = Arc::new(UserInvitationRepositoryImpl::new(db.clone()));
         let totp = Arc::new(TotpVerifierImpl);
+        let password_hasher = Arc::new(PasswordHasherImpl::new());
+        let key_generator = Arc::new(AsymmetricKeyGeneratorImpl);
+        let rotation_material = Arc::new(KeyRotationMaterialGeneratorImpl);
         let email_sender: Arc<dyn identity_application::email::EmailSender> =
             Arc::new(crate::email::SmtpEmailSender::new()?);
         let email_renderer: Arc<dyn identity_application::email::EmailTemplateRenderer> =
@@ -189,10 +201,14 @@ impl AppServices {
         let events = sink();
         let authorization = Arc::new(AuthorizationRepositoryImpl::new(db.clone()));
         let breach_checker = Arc::new(PwnedPasswordChecker::new()?);
+        // Challenges sent by email are queued with it.
+        let challenge_repo = Arc::new(
+            ChallengeRepositoryImpl::new(db.clone()).with_email_queue(email_queue.clone()),
+        );
         let passkey = Arc::new(
             PasskeyService::new(
                 user_credential_repo.clone(),
-                Arc::new(ChallengeRepositoryImpl::new(db.clone())),
+                challenge_repo.clone(),
                 Arc::new(WebAuthnAuthenticator::new(
                     settings.setting::<AppSettings>(),
                 )),
@@ -233,8 +249,8 @@ impl AppServices {
             client_repo: oidc_client_repo.clone(),
             credential_repo: oidc_credential_repo.clone(),
             client_authorization_repo: client_authorization_repo.clone(),
-            login_repo: Arc::new(LoginRepositoryImpl::new(db.clone())),
-            user_repo: Arc::new(UserRepositoryImpl::new(db.clone())),
+            login_repo: login_repo.clone(),
+            user_repo: user_repo.clone(),
             key_repo: key_repo.clone(),
             key_jwk_repo: key_jwk_repo.clone(),
             provider_service: Arc::clone(&oidc_provider),
@@ -244,7 +260,7 @@ impl AppServices {
         })
         .with_scope_catalog(scope_catalog.clone())
         .with_runtime_key_ring(settings.key_ring())
-        .with_session_repo(Arc::new(SessionRepositoryImpl::new(db.clone())))
+        .with_session_repo(session_repo.clone())
         .with_management_authority_repository(authorization.clone())
         .with_rbac_authorization_repository(rbac_authorization_repo.clone())
         .with_events(Arc::clone(&events));
@@ -256,6 +272,15 @@ impl AppServices {
             })
             .with_remote_fetcher(Arc::clone(&remote_fetcher)),
         );
+        let key_service = Arc::new(
+            AsymmetricKeyService::new(
+                key_repo.clone(),
+                key_generator.clone(),
+                key_jwk_generator.clone(),
+                Some(key_jwk_repo.clone()),
+            )
+            .with_runtime_key_ring(settings.key_ring()),
+        );
         Ok(Self {
             management_access: ManagementAccessService::new(
                 authorization.clone(),
@@ -264,11 +289,11 @@ impl AppServices {
             .with_session_settings(settings.setting()),
             passkey: passkey.clone(),
             login: LoginService::new(
-                Arc::new(UserRepositoryImpl::new(db.clone())),
+                user_repo.clone(),
                 user_credential_repo.clone(),
-                Arc::new(SessionRepositoryImpl::new(db.clone())),
-                Arc::new(LoginRepositoryImpl::new(db.clone())),
-                Arc::new(PasswordHasherImpl::new()),
+                session_repo.clone(),
+                login_repo.clone(),
+                password_hasher.clone(),
                 totp.clone(),
                 LoginSettings {
                     password: settings.setting(),
@@ -281,21 +306,19 @@ impl AppServices {
             .with_passkeys(passkey)
             .with_mfa_enrollment(LoginMfaEnrollmentDependencies {
                 mfa: Arc::clone(&mfa),
-                challenges: Arc::new(ChallengeRepositoryImpl::new(db.clone())),
+                challenges: challenge_repo.clone(),
             })
             .with_email(LoginEmailDependencies {
-                challenges: Arc::new(
-                    ChallengeRepositoryImpl::new(db.clone()).with_email_queue(email_queue.clone()),
-                ),
+                challenges: challenge_repo,
                 renderer: Arc::clone(&email_renderer),
                 protector: data_protector.clone(),
             })
             .with_registration(Arc::new(RegistrationRepositoryImpl::new(db.clone())))
             .with_events(Arc::clone(&events)),
-            session: SessionService::new(Arc::new(SessionRepositoryImpl::new(db.clone())))
+            session: SessionService::new(session_repo.clone())
                 .with_data_protector(data_protector.clone())
                 .with_events(Arc::clone(&events)),
-            account: AccountService::new(Arc::new(UserRepositoryImpl::new(db.clone())))
+            account: AccountService::new(user_repo.clone())
                 .with_email_verification(EmailVerificationDependencies {
                     repository: Arc::new(EmailVerificationRepositoryImpl::new(
                         db.clone(),
@@ -307,22 +330,16 @@ impl AppServices {
                 })
                 .with_events(Arc::clone(&events)),
             mfa,
-            key: AsymmetricKeyService::new(
-                key_repo.clone(),
-                Arc::new(AsymmetricKeyGeneratorImpl),
-                key_jwk_generator.clone(),
-                Some(key_jwk_repo.clone()),
-            )
-            .with_runtime_key_ring(settings.key_ring()),
+            key: key_service.clone(),
             key_rotation: KeyRotationService::new(
                 Arc::new(KeyRotationRepositoryImpl::new(db.clone())),
-                Arc::new(KeyRotationMaterialGeneratorImpl),
+                rotation_material.clone(),
                 settings.key_ring(),
             ),
             key_management: KeyManagementService::new(
                 Arc::new(KeyManagementRepositoryImpl::new(db.clone())),
-                Arc::new(KeyRotationMaterialGeneratorImpl),
-                Arc::new(AsymmetricKeyGeneratorImpl),
+                rotation_material.clone(),
+                key_generator.clone(),
                 key_jwk_generator.clone(),
                 settings.key_ring(),
                 data_protector.clone(),
@@ -342,13 +359,16 @@ impl AppServices {
             .with_events(Arc::clone(&events)),
             install: InstallService {
                 breach_checker: breach_checker.clone(),
-                password_hasher: Arc::new(PasswordHasherImpl::new()),
+                password_hasher: password_hasher.clone(),
                 installation: settings.setting(),
                 password: settings.setting(),
                 settings_refresher: settings.store(),
-                key_generator: Arc::new(AsymmetricKeyGeneratorImpl),
+                key_generator: key_generator.clone(),
                 certificate_generator: Arc::new(CertificateGeneratorImpl),
-                repository: Arc::new(InstallRepositoryImpl::new(db.clone())),
+                repository: Arc::new(
+                    InstallRepositoryImpl::new(db.clone())
+                        .with_console_client_config(console_installation),
+                ),
                 runtime_key_ring: settings.key_ring(),
                 cors_origins: Some(settings.cors_origins()),
                 client_secret_lifetime: BUILTIN_CLIENT_SECRET_LIFETIME,
@@ -365,7 +385,7 @@ impl AppServices {
                     UserManagementRepositoryImpl::new(db.clone())
                         .with_email_queue(email_queue.clone()),
                 ),
-                Arc::new(PasswordHasherImpl::new()),
+                password_hasher.clone(),
                 breach_checker.clone(),
                 settings.setting::<PasswordSettings>(),
                 settings.setting::<EmailPolicySettings>(),
@@ -377,12 +397,12 @@ impl AppServices {
                     app: settings.setting(),
                     email: settings.email_settings(),
                 },
-                repository: Arc::new(UserInvitationRepositoryImpl::new(db.clone())),
+                repository: invitation_repo.clone(),
             })
             .with_events(Arc::clone(&events)),
             invitation: InvitationService::new(
-                Arc::new(UserInvitationRepositoryImpl::new(db.clone())),
-                Arc::new(PasswordHasherImpl::new()),
+                invitation_repo.clone(),
+                password_hasher.clone(),
                 breach_checker.clone(),
                 settings.setting::<PasswordSettings>(),
             )
@@ -411,17 +431,15 @@ impl AppServices {
             pushed_authorization: PushedAuthorizationService::new(
                 Arc::clone(&client_authenticator),
                 oidc_authorize,
-                client_authorization_repo,
+                client_authorization_repo.clone(),
                 Arc::clone(&oidc_provider),
             ),
             oidc_token: TokenService::new(TokenServiceDependencies {
-                client_authorization_repo: Arc::new(ClientAuthorizationRepositoryImpl::new(
-                    db.clone(),
-                )),
-                device_repo: Arc::new(DeviceAuthorizationRepositoryImpl::new(db.clone())),
+                client_authorization_repo: client_authorization_repo.clone(),
+                device_repo: device_repo.clone(),
                 key_repo: key_repo.clone(),
                 key_jwk_repo: key_jwk_repo.clone(),
-                user_repo: Arc::new(UserRepositoryImpl::new(db.clone())),
+                user_repo: user_repo.clone(),
                 client_repo: oidc_client_repo.clone(),
                 credential_repo: oidc_credential_repo.clone(),
                 provider_service: Arc::clone(&oidc_provider),
@@ -430,7 +448,7 @@ impl AppServices {
             })
             .with_remote_fetcher(Arc::clone(&remote_fetcher))
             .with_runtime_key_ring(settings.key_ring())
-            .with_session_repo(Arc::new(SessionRepositoryImpl::new(db.clone())))
+            .with_session_repo(session_repo.clone())
             .with_management_authority_repository(authorization.clone())
             .with_rbac_authorization_repository(rbac_authorization_repo.clone())
             .with_events(Arc::clone(&events)),
@@ -443,26 +461,18 @@ impl AppServices {
                 backchannel_sender,
             })
             .with_runtime_key_ring(settings.key_ring())
-            .with_session_repo(Arc::new(SessionRepositoryImpl::new(db.clone())))
+            .with_session_repo(session_repo.clone())
             .with_events(Arc::clone(&events)),
             user_info: UserInfoService::new(
-                Arc::new(UserRepositoryImpl::new(db.clone())),
+                user_repo.clone(),
                 oidc_client_repo.clone(),
                 oidc_credential_repo.clone(),
-                Arc::new(ClientAuthorizationRepositoryImpl::new(db.clone())),
-                Arc::new(
-                    AsymmetricKeyService::new(
-                        key_repo.clone(),
-                        Arc::new(AsymmetricKeyGeneratorImpl),
-                        key_jwk_generator,
-                        Some(key_jwk_repo.clone()),
-                    )
-                    .with_runtime_key_ring(settings.key_ring()),
-                ),
+                client_authorization_repo.clone(),
+                key_service,
                 Arc::clone(&oidc_provider),
             )
-            .with_device_repository(Arc::new(DeviceAuthorizationRepositoryImpl::new(db.clone())))
-            .with_session_repo(Arc::new(SessionRepositoryImpl::new(db.clone())))
+            .with_device_repository(device_repo.clone())
+            .with_session_repo(session_repo.clone())
             .with_management_authority_repository(authorization.clone())
             .with_rbac_authorization_repository(rbac_authorization_repo.clone()),
             dynamic_client_registration: DynamicClientRegistrationService::new(
@@ -479,7 +489,7 @@ impl AppServices {
                 DeviceAuthorizationServiceDependencies {
                     client_authentication: client_authenticator,
                     client_repo: oidc_client_repo.clone(),
-                    device_repo: Arc::new(DeviceAuthorizationRepositoryImpl::new(db.clone())),
+                    device_repo: device_repo.clone(),
                     provider_service: Arc::clone(&oidc_provider),
                     app: settings.setting(),
                     oidc: settings.setting(),
@@ -684,15 +694,5 @@ impl AppServices {
     #[must_use]
     pub fn management_access(&self) -> &ManagementAccessService {
         &self.management_access
-    }
-
-    pub fn with_console_installation(
-        mut self,
-        db: DatabaseConnection,
-        config: Option<ConsoleClientSeedConfig>,
-    ) -> Self {
-        self.install.repository =
-            Arc::new(InstallRepositoryImpl::new(db).with_console_client_config(config));
-        self
     }
 }

@@ -15,8 +15,12 @@ use identity_domain::{
     audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
     authorization::ManagementScope,
     client::model::ClientOid,
+    pagination::{Page, PageItem, SortKey},
 };
-use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TransactionTrait,
+};
 use uuid::Uuid;
 
 use super::{
@@ -24,22 +28,23 @@ use super::{
     audit::scope_refs,
     catalog::{ensure_assignable_api_scope, ensure_assignable_protocol_scope, resolve_scopes},
     delegation,
-    scope::scope_from_row,
-    support::{
-        Binds, Page, PageItem, SortKey, corrupt, finalize_rows, not_found, push_keyset_window,
-        storage,
-    },
+    scope::to_record,
+    support::{corrupt, not_found, storage},
 };
 use crate::database::{
     client_authorization_boundary,
-    repository::management_authority::{append_guarded_audit, recheck_authority},
+    entity::{client, client_scope, scope},
+    repository::{
+        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        management_authority::{append_guarded_audit, recheck_authority},
+    },
 };
 
-const CLIENT_SCOPE_SELECT: &str = "SELECT s.id, s.oid, s.resource_id, s.code, s.name, s.names, \
-            s.description, s.descriptions, s.built_in, s.enabled, s.version, s.created_at, s.updated_at, \
-            cs.client_granted \
-     FROM \"scope\" s JOIN client_scope cs ON cs.scope_id = s.id \
-     JOIN client c ON c.id = cs.client_id";
+fn assignments(client_oid: ClientOid) -> sea_orm::Select<client_scope::Entity> {
+    client_scope::Entity::find()
+        .inner_join(client::Entity)
+        .filter(client::Column::Oid.eq(client_oid))
+}
 
 impl RbacManagementRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "client_scope.count"))]
@@ -47,11 +52,10 @@ impl RbacManagementRepositoryImpl {
         &self,
         client_oid: ClientOid,
     ) -> Result<u64, RbacManagementRepositoryError> {
-        let row = self.db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
-            format!("SELECT count(*)::bigint AS total_count FROM ({CLIENT_SCOPE_SELECT} WHERE c.oid = $1) counted"),
-            [client_oid.into()])).await.map_err(storage)?.ok_or_else(corrupt)?;
-        let value = row.try_get::<i64>("", "total_count").map_err(storage)?;
-        u64::try_from(value).map_err(|_| corrupt())
+        assignments(client_oid)
+            .count(&self.db)
+            .await
+            .map_err(storage)
     }
 
     pub(crate) async fn client_scope_list(
@@ -59,39 +63,25 @@ impl RbacManagementRepositoryImpl {
         query: ClientScopeQuery,
     ) -> Result<Page<ClientScopeRecord>, RbacManagementRepositoryError> {
         let column = match query.order {
-            ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => "s.created_at",
-            ScopeOrder::CodeAsc | ScopeOrder::CodeDesc => "s.code",
+            ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => scope::Column::CreatedAt,
+            ScopeOrder::CodeAsc | ScopeOrder::CodeDesc => scope::Column::Code,
         };
-        let mut binds = Binds::new();
-        let client_placeholder = binds.push(query.client_oid);
-        let mut conditions = vec![format!("c.oid = {client_placeholder}")];
-        let (direction_sql, limit_placeholder) = push_keyset_window(
-            column,
-            "s.id",
-            &query.window,
+        let order = KeysetOrder::new(
+            (scope::Entity, column),
+            (scope::Entity, scope::Column::Id),
             query.order.is_descending(),
-            &mut conditions,
-            &mut binds,
-        )
-        .map_err(storage)?;
-        let where_sql = conditions.join(" AND ");
-        let sql = format!(
-            "{CLIENT_SCOPE_SELECT} WHERE {where_sql} \
-             ORDER BY {column} {direction_sql}, s.id {direction_sql} LIMIT {limit_placeholder}"
         );
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                binds.into_values(),
-            ))
+        let rows = assignments(query.client_oid)
+            .find_also_related(scope::Entity)
+            .keyset(&order, &query.window)
+            .map_err(storage)?
+            .all(&self.db)
             .await
             .map_err(storage)?;
-        finalize_rows(&query.window, rows, |row| {
-            let id = row.try_get::<i64>("", "id").map_err(storage)?;
-            let scope = scope_from_row(&row)?;
-            let client_granted = row.try_get::<bool>("", "client_granted").map_err(storage)?;
+        KeysetRows::from_fetched(&query.window, rows).into_page(|(assignment, scope)| {
+            let scope = scope.ok_or_else(corrupt)?;
+            let id = scope.id;
+            let scope = to_record(scope)?;
             let cursor = match query.order {
                 ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => {
                     SortKey::created_at_id(scope.created_at, id)
@@ -104,7 +94,7 @@ impl RbacManagementRepositoryImpl {
                 cursor,
                 item: ClientScopeRecord {
                     scope,
-                    client_granted,
+                    client_granted: assignment.client_granted,
                 },
             })
         })
@@ -122,25 +112,20 @@ impl RbacManagementRepositoryImpl {
             None,
         )
         .await?;
-        let client_row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id, built_in, version FROM client WHERE oid = $1 FOR UPDATE",
-                [command.client_oid.into()],
-            ))
+        let client = client::Entity::find()
+            .filter(client::Column::Oid.eq(command.client_oid))
+            .lock_exclusive()
+            .one(&txn)
             .await
             .map_err(storage)?
             .ok_or_else(|| not_found(RbacEntityKind::Client))?;
-        let client_id = client_row.try_get::<i64>("", "id").map_err(storage)?;
-        if client_row
-            .try_get::<bool>("", "built_in")
-            .map_err(storage)?
-        {
+        if client.built_in {
             return Err(RbacManagementRepositoryError::Protected(
                 RbacProtectedKind::BuiltInClient,
             ));
         }
-        let current_version = client_row.try_get::<Uuid>("", "version").map_err(storage)?;
+        let client_id = client.id;
+        let current_version = client.version;
         if current_version != command.expected_version {
             return Err(RbacManagementRepositoryError::PolicyVersionStale { current_version });
         }
@@ -174,25 +159,17 @@ impl RbacManagementRepositoryImpl {
             }
             requested.insert(scope.id, assignment.client_granted);
         }
-        let current_rows = txn
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT s.id, cs.client_granted FROM client_scope cs \
-                 JOIN \"scope\" s ON s.id = cs.scope_id \
-                 WHERE cs.client_id = $1",
-                [client_id.into()],
-            ))
-            .await
-            .map_err(storage)?;
         // The submitted list is the complete assignment set, protocol and API
         // scopes alike.
-        let mut current = BTreeMap::new();
-        for row in current_rows {
-            current.insert(
-                row.try_get::<i64>("", "id").map_err(storage)?,
-                row.try_get::<bool>("", "client_granted").map_err(storage)?,
-            );
-        }
+        let current: BTreeMap<i64, bool> = client_scope::Entity::find()
+            .filter(client_scope::Column::ClientId.eq(client_id))
+            .order_by_asc(client_scope::Column::ScopeId)
+            .all(&txn)
+            .await
+            .map_err(storage)?
+            .into_iter()
+            .map(|row| (row.scope_id, row.client_granted))
+            .collect();
         let result_scopes = scopes
             .iter()
             .zip(&command.scopes)
@@ -238,49 +215,28 @@ impl RbacManagementRepositoryImpl {
             &scope_refs(&txn, &added).await?,
             &scope_refs(&txn, &removed).await?,
         );
-        if !current.is_empty() {
-            let mut binds = Binds::new();
-            let client = binds.push(client_id);
-            let ids = current
-                .keys()
-                .map(|id| binds.push(*id))
-                .collect::<Vec<_>>()
-                .join(", ");
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!(
-                    "DELETE FROM client_scope WHERE client_id = {client} AND scope_id IN ({ids})"
-                ),
-                binds.into_values(),
+        client_scope::Entity::delete_many()
+            .filter(client_scope::Column::ClientId.eq(client_id))
+            .exec(&txn)
+            .await
+            .map_err(storage)?;
+        if !requested.is_empty() {
+            client_scope::Entity::insert_many(requested.into_iter().map(
+                |(scope_id, client_granted)| client_scope::ActiveModel {
+                    client_id: Set(client_id),
+                    scope_id: Set(scope_id),
+                    client_granted: Set(client_granted),
+                    ..Default::default()
+                },
             ))
+            .exec_without_returning(&txn)
             .await
             .map_err(storage)?;
         }
-        for (scope_id, client_granted) in &requested {
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO client_scope(client_id, scope_id, client_granted, created_at) \
-                 VALUES($1, $2, $3, now())",
-                [
-                    client_id.into(),
-                    (*scope_id).into(),
-                    (*client_granted).into(),
-                ],
-            ))
-            .await
-            .map_err(storage)?;
-        }
-        let updated = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE client SET version = gen_random_uuid(), updated_at = now() \
-                 WHERE id = $1 RETURNING version",
-                [client_id.into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(corrupt)?;
-        let version = updated.try_get::<Uuid>("", "version").map_err(storage)?;
+        let mut active: client::ActiveModel = client.into();
+        active.version = Set(Uuid::new_v4());
+        active.updated_at = Set(Some(chrono::Utc::now().into()));
+        let version = active.update(&txn).await.map_err(storage)?.version;
         // Scope replacement is a real client boundary change. Withdraw every
         // prior artifact, including consumed code/RT parents, permanently.
         client_authorization_boundary::withdraw_client_authorizations(&txn, client_id)

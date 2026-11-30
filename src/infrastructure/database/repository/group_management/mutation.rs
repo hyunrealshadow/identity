@@ -7,44 +7,49 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use identity_application::rbac::{
-    AddGroupMemberTransaction, CreateGroupTransaction, DeleteGroupResult, DeleteGroupTransaction,
-    GroupEntityKind, GroupManagementRepositoryError, GroupMembershipMutationResult, GroupRecord,
-    GroupRoleMutationResult, GroupStateTransaction, RemoveGroupMemberTransaction,
-    SetGroupRolesTransaction, UpdateGroupTransaction,
+use chrono::Utc;
+use identity_application::{
+    authorization::ManagementAuthority,
+    rbac::{
+        AddGroupMemberTransaction, CreateGroupTransaction, DeleteGroupResult,
+        DeleteGroupTransaction, GroupEntityKind, GroupManagementRepositoryError,
+        GroupMembershipMutationResult, GroupRecord, GroupRoleMutationResult, GroupStateTransaction,
+        RemoveGroupMemberTransaction, SetGroupRolesTransaction, UpdateGroupTransaction,
+    },
 };
 use identity_domain::{
     audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
     authorization::ManagementScope,
-    rbac::{GroupMembershipOid, GroupRoleOid, LocalizedMetadata, LocalizedTextError, RoleOid},
+    rbac::{GroupMembershipOid, GroupOid, GroupRoleOid, LocalizedMetadata, LocalizedTextError},
     user::UserOid,
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseTransaction, DbBackend, Statement, TransactionTrait, Value,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set,
+    TransactionTrait,
+    sea_query::{Expr, Func},
 };
 use uuid::Uuid;
 
 use super::{
     GroupManagementRepositoryImpl,
-    authority::{
-        actor_user_id, ensure_delegable_permission_ids, ensure_delegation_subset,
-        group_permission_ids, lock_user_id, management_scopes_for_group,
-        management_scopes_for_roles, recheck_group_authority, require_actor_user,
-        roles_permission_ids,
-    },
-    query::{
-        GROUP_SELECT, group_from_row, group_id_by_oid_locked, load_group_by_id_locked,
-        load_membership_by_oid,
-    },
-    support::{Binds, corrupt, localized_json, not_found, storage},
+    authority::{ensure_delegable_roles, lock_user_id, recheck_group_authority},
+    query::{load_membership_by_oid, lock_group, to_record},
+    support::{not_found, storage},
 };
-use crate::database::repository::{
-    authorization_lifecycle::{
-        ensure_recoverable_authorization_administrator, lock_owner_lifecycle,
-        withdraw_user_authority_in_txn,
+use crate::database::{
+    entity::{group_membership, group_role, user_group},
+    repository::{
+        authorization_graph::{
+            actor_user_id, bound_role_ids, enabled_role_ids, live_group_role, live_membership,
+            lock_roles,
+        },
+        authorization_lifecycle::{
+            AuthorityChange, withdraw_affected_users_in_txn, withdraw_user_authority_in_txn,
+        },
+        localized,
+        management_authority::append_guarded_audit,
+        rbac_management::audit::{role_refs, user_ref},
     },
-    management_authority::append_semantic_audit,
-    rbac_management::audit::{role_refs, user_ref},
 };
 
 fn invalid_localized(error: LocalizedTextError) -> GroupManagementRepositoryError {
@@ -79,170 +84,127 @@ fn role_binding_changes(current: &BTreeSet<i64>, proposed: &BTreeSet<i64>) -> (V
     )
 }
 
-async fn renew_group_version(
-    txn: &DatabaseTransaction,
-    group_id: i64,
-) -> Result<Uuid, GroupManagementRepositoryError> {
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE user_group SET version = gen_random_uuid(), updated_at = now() \
-             WHERE id = $1 RETURNING version",
-            [group_id.into()],
-        ))
+/// A locked group and the actor's PRE-change delegation permissions.
+struct GroupWrite {
+    txn: DatabaseTransaction,
+    group: user_group::Model,
+    actor_permissions: BTreeSet<ManagementScope>,
+}
+
+impl GroupWrite {
+    /// Delegation ceiling for handing out the group's current roles.
+    async fn ensure_delegable(
+        &self,
+        authority: &ManagementAuthority,
+    ) -> Result<(), GroupManagementRepositoryError> {
+        ensure_delegable_roles(
+            &self.txn,
+            authority,
+            &self.actor_permissions,
+            bound_role_ids(self.group.id),
+        )
         .await
-        .map_err(storage)?
-        .ok_or_else(corrupt)?;
-    row.try_get::<Uuid>("", "version").map_err(storage)
+    }
 }
 
-async fn ensure_recovery(txn: &DatabaseTransaction) -> Result<(), GroupManagementRepositoryError> {
-    Ok(ensure_recoverable_authorization_administrator(txn).await?)
-}
-
-async fn active_member_ids(
-    txn: &DatabaseTransaction,
-    group_id: i64,
-) -> Result<Vec<i64>, GroupManagementRepositoryError> {
-    let rows = txn
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT DISTINCT user_id FROM group_membership \
-             WHERE group_id = $1 AND enabled = true AND revoked_at IS NULL \
-             ORDER BY user_id",
-            [group_id.into()],
-        ))
-        .await
-        .map_err(storage)?;
-    rows.into_iter()
-        .map(|row| row.try_get::<i64>("", "user_id").map_err(storage))
-        .collect()
-}
-
-async fn renew_members(
-    txn: &DatabaseTransaction,
-    group_id: i64,
-) -> Result<(), GroupManagementRepositoryError> {
-    for user_id in active_member_ids(txn, group_id).await? {
-        withdraw_user_authority_in_txn(txn, user_id)
-            .await
-            .map_err(storage)?;
+fn require_custom(group: &user_group::Model) -> Result<(), GroupManagementRepositoryError> {
+    if group.built_in {
+        return Err(GroupManagementRepositoryError::BuiltInProtected);
     }
     Ok(())
 }
 
-async fn non_locking_user_id(
-    txn: &DatabaseTransaction,
-    user_oid: UserOid,
-) -> Result<Option<i64>, GroupManagementRepositoryError> {
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id FROM \"user\" WHERE oid = $1",
-            [Uuid::from(user_oid).into()],
-        ))
-        .await
-        .map_err(storage)?;
-    row.map(|row| row.try_get::<i64>("", "id").map_err(storage))
-        .transpose()
+/// A locked group with its change token and modification time renewed.
+fn renewed(group: user_group::Model) -> user_group::ActiveModel {
+    let mut active: user_group::ActiveModel = group.into();
+    active.version = Set(Uuid::new_v4());
+    active.updated_at = Set(Some(Utc::now().into()));
+    active
 }
 
-struct LockedRole {
-    id: i64,
-    oid: RoleOid,
-    enabled: bool,
+/// Tombstone columns shared by every revoked group relation.
+macro_rules! revoke_relations {
+    ($entity:ident, $condition:expr) => {
+        $entity::Entity::update_many()
+            .col_expr($entity::Column::Enabled, Expr::value(false))
+            .col_expr($entity::Column::RevokedAt, Expr::current_timestamp())
+            .col_expr(
+                $entity::Column::Version,
+                Func::cust("gen_random_uuid").into(),
+            )
+            .col_expr($entity::Column::UpdatedAt, Expr::current_timestamp())
+            .filter($condition)
+    };
 }
 
-async fn lock_roles(
+async fn withdraw_members(
     txn: &DatabaseTransaction,
-    role_oids: &[RoleOid],
-) -> Result<Vec<LockedRole>, GroupManagementRepositoryError> {
-    if role_oids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut binds = Binds::new();
-    let placeholders = role_oids
-        .iter()
-        .map(|oid| binds.push(Uuid::from(*oid)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let rows = txn
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!(
-                "SELECT id, oid, enabled FROM \"role\" WHERE oid IN ({placeholders}) \
-                 ORDER BY id FOR UPDATE"
-            ),
-            binds.into_values(),
-        ))
+    group_id: i64,
+) -> Result<(), GroupManagementRepositoryError> {
+    withdraw_affected_users_in_txn(txn, AuthorityChange::Group(group_id))
         .await
-        .map_err(storage)?;
-    if rows.len() != role_oids.len() {
-        return Err(GroupManagementRepositoryError::NotFound(
-            GroupEntityKind::Role,
-        ));
-    }
-    let mut roles = Vec::with_capacity(rows.len());
-    for row in rows {
-        roles.push(LockedRole {
-            id: row.try_get::<i64>("", "id").map_err(storage)?,
-            oid: RoleOid(row.try_get::<Uuid>("", "oid").map_err(storage)?),
-            enabled: row.try_get::<bool>("", "enabled").map_err(storage)?,
-        });
-    }
-    Ok(roles)
+        .map_err(storage)
 }
 
 impl GroupManagementRepositoryImpl {
+    /// Open a group write: live authority, then the group row and its version.
+    async fn begin_group_write(
+        &self,
+        authority: &ManagementAuthority,
+        required: ManagementScope,
+        group_oid: GroupOid,
+        expected_version: Uuid,
+    ) -> Result<GroupWrite, GroupManagementRepositoryError> {
+        let txn = self.db.begin().await.map_err(storage)?;
+        let actor_permissions = recheck_group_authority(&txn, authority, required).await?;
+        let group = lock_group(&txn, group_oid).await?;
+        if matches!(
+            required,
+            ManagementScope::GroupsWrite
+                | ManagementScope::GroupsDelete
+                | ManagementScope::RoleAssignmentsWrite
+        ) {
+            // Definitions of built-in groups are immutable; their membership is
+            // managed separately.
+            require_custom(&group)?;
+        }
+        check_version(group.version, expected_version)?;
+        Ok(GroupWrite {
+            txn,
+            group,
+            actor_permissions,
+        })
+    }
+
     pub(crate) async fn group_create(
         &self,
         command: CreateGroupTransaction,
     ) -> Result<GroupRecord, GroupManagementRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        let _actor_permissions =
-            recheck_group_authority(&txn, &command.authority, ManagementScope::GroupsWrite).await?;
-        let metadata =
-            LocalizedMetadata::canonicalize(command.names.clone(), command.descriptions.clone())
-                .map_err(invalid_localized)?;
-        let names = localized_json(&metadata.names)?;
-        let descriptions = localized_json(&metadata.descriptions)?;
-        let row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO user_group(oid, built_in, names, descriptions, name, description, \
-                    enabled, version, created_at) \
-                 VALUES($1, false, $2::jsonb, $3::jsonb, $4, $5, true, gen_random_uuid(), now()) \
-                 RETURNING id",
-                [
-                    Uuid::from(command.group_oid).into(),
-                    names.to_string().into(),
-                    descriptions.to_string().into(),
-                    command.name.into(),
-                    command.description.into(),
-                ],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(corrupt)?;
-        let group_id = row.try_get::<i64>("", "id").map_err(storage)?;
-        ensure_recovery(&txn).await?;
-        append_semantic_audit(
+        recheck_group_authority(&txn, &command.authority, ManagementScope::GroupsWrite).await?;
+        let metadata = LocalizedMetadata::canonicalize(command.names, command.descriptions)
+            .map_err(invalid_localized)?;
+        let (names, descriptions) = localized::encode_metadata(&metadata);
+        let group = user_group::ActiveModel {
+            oid: Set(Uuid::from(command.group_oid)),
+            built_in: Set(false),
+            name: Set(command.name),
+            description: Set(command.description),
+            names: Set(names),
+            descriptions: Set(descriptions),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await
+        .map_err(storage)?;
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::GroupCreate, Uuid::from(command.group_oid)),
         )
         .await?;
-        let row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!("{GROUP_SELECT} WHERE ug.id = $1"),
-                [group_id.into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(GroupEntityKind::Group))?;
-        let record = group_from_row(&row)?;
+        let record = to_record(group)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }
@@ -251,16 +213,15 @@ impl GroupManagementRepositoryImpl {
         &self,
         command: UpdateGroupTransaction,
     ) -> Result<GroupRecord, GroupManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        let _actor_permissions =
-            recheck_group_authority(&txn, &command.authority, ManagementScope::GroupsWrite).await?;
-        let group_id = group_id_by_oid_locked(&txn, command.group_oid).await?;
-        let current = load_group_by_id_locked(&txn, group_id).await?;
-        if current.built_in {
-            return Err(GroupManagementRepositoryError::BuiltInProtected);
-        }
-        check_version(current.version, command.expected_version)?;
+        let GroupWrite { txn, group, .. } = self
+            .begin_group_write(
+                &command.authority,
+                ManagementScope::GroupsWrite,
+                command.group_oid,
+                command.expected_version,
+            )
+            .await?;
+        let current = to_record(group.clone())?;
         if command.name.is_none()
             && command.description.is_none()
             && command.names.is_none()
@@ -279,6 +240,16 @@ impl GroupManagementRepositoryImpl {
         let description = command
             .description
             .unwrap_or_else(|| current.description.clone());
+        if name == current.name
+            && description == current.description
+            && metadata.names == current.names
+            && metadata.descriptions == current.descriptions
+        {
+            // Re-submitting the same definition is not a change. Metadata edits
+            // never renew member authority.
+            txn.commit().await.map_err(storage)?;
+            return Ok(current);
+        }
         let mut changes = AuditChanges::new();
         changes
             .diff(AuditField::Name, &current.name, &name)
@@ -289,48 +260,21 @@ impl GroupManagementRepositoryImpl {
                 &current.descriptions,
                 &metadata.descriptions,
             );
-        let unchanged = name == current.name
-            && description == current.description
-            && metadata.names == current.names
-            && metadata.descriptions == current.descriptions;
-        if unchanged {
-            // Re-submitting the same definition is not a change. Metadata edits
-            // never renew member authority.
-            txn.commit().await.map_err(storage)?;
-            return Ok(current);
-        }
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE user_group SET names = $2::jsonb, descriptions = $3::jsonb, name = $4, description = $5, \
-              version = gen_random_uuid(), updated_at = now() WHERE id = $1",
-            [
-                group_id.into(),
-                localized_json(&metadata.names)?.to_string().into(),
-                localized_json(&metadata.descriptions)?.to_string().into(),
-                name.into(),
-                description.into(),
-            ],
-        ))
-        .await
-        .map_err(storage)?;
-        ensure_recovery(&txn).await?;
-        append_semantic_audit(
+        let (names, descriptions) = localized::encode_metadata(&metadata);
+        let mut active = renewed(group);
+        active.names = Set(names);
+        active.descriptions = Set(descriptions);
+        active.name = Set(name);
+        active.description = Set(description);
+        let group = active.update(&txn).await.map_err(storage)?;
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::GroupUpdate, Uuid::from(command.group_oid))
                 .changes(changes),
         )
         .await?;
-        let row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!("{GROUP_SELECT} WHERE ug.id = $1"),
-                [group_id.into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(GroupEntityKind::Group))?;
-        let record = group_from_row(&row)?;
+        let record = to_record(group)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }
@@ -340,44 +284,27 @@ impl GroupManagementRepositoryImpl {
         command: GroupStateTransaction,
         enabled: bool,
     ) -> Result<GroupRecord, GroupManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        let actor_permissions =
-            recheck_group_authority(&txn, &command.authority, ManagementScope::GroupsWrite).await?;
-        let group_id = group_id_by_oid_locked(&txn, command.group_oid).await?;
-        let current = load_group_by_id_locked(&txn, group_id).await?;
-        if current.built_in {
-            return Err(GroupManagementRepositoryError::BuiltInProtected);
-        }
-        check_version(current.version, command.expected_version)?;
-        if current.enabled == enabled {
-            txn.commit().await.map_err(storage)?;
-            return Ok(current);
-        }
-        if enabled {
-            let proposed = management_scopes_for_group(&txn, group_id).await?;
-            ensure_delegation_subset(&actor_permissions, &proposed)?;
-            let actor_oid = require_actor_user(&command.authority, ManagementScope::GroupsWrite)?;
-            let permission_ids = group_permission_ids(&txn, group_id).await?;
-            ensure_delegable_permission_ids(
-                &txn,
-                actor_oid,
-                &permission_ids,
-                actor_permissions.contains(&ManagementScope::PermissionDelegate),
+        let write = self
+            .begin_group_write(
+                &command.authority,
+                ManagementScope::GroupsWrite,
+                command.group_oid,
+                command.expected_version,
             )
             .await?;
+        if enabled && !write.group.enabled {
+            write.ensure_delegable(&command.authority).await?;
         }
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE user_group SET enabled = $2, version = gen_random_uuid(), \
-              updated_at = now() WHERE id = $1",
-            [group_id.into(), enabled.into()],
-        ))
-        .await
-        .map_err(storage)?;
-        renew_members(&txn, group_id).await?;
-        ensure_recovery(&txn).await?;
-        append_semantic_audit(
+        let GroupWrite { txn, group, .. } = write;
+        if group.enabled == enabled {
+            txn.commit().await.map_err(storage)?;
+            return to_record(group);
+        }
+        let mut active = renewed(group);
+        active.enabled = Set(enabled);
+        let group = active.update(&txn).await.map_err(storage)?;
+        withdraw_members(&txn, group.id).await?;
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(
@@ -386,16 +313,7 @@ impl GroupManagementRepositoryImpl {
             ),
         )
         .await?;
-        let row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!("{GROUP_SELECT} WHERE ug.id = $1"),
-                [group_id.into()],
-            ))
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| not_found(GroupEntityKind::Group))?;
-        let record = group_from_row(&row)?;
+        let record = to_record(group)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
     }
@@ -404,66 +322,43 @@ impl GroupManagementRepositoryImpl {
         &self,
         command: DeleteGroupTransaction,
     ) -> Result<DeleteGroupResult, GroupManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        let _actor_permissions =
-            recheck_group_authority(&txn, &command.authority, ManagementScope::GroupsDelete)
-                .await?;
-        let group_id = group_id_by_oid_locked(&txn, command.group_oid).await?;
-        let current = load_group_by_id_locked(&txn, group_id).await?;
-        if current.built_in {
-            return Err(GroupManagementRepositoryError::BuiltInProtected);
-        }
-        check_version(current.version, command.expected_version)?;
-        let member_ids = active_member_ids(&txn, group_id).await?;
+        let GroupWrite { txn, group, .. } = self
+            .begin_group_write(
+                &command.authority,
+                ManagementScope::GroupsDelete,
+                command.group_oid,
+                command.expected_version,
+            )
+            .await?;
+        // Members are withdrawn while their memberships are still live.
+        withdraw_members(&txn, group.id).await?;
         // Soft delete keeps the parent identity and every relation tombstone.
         // The stable OID and all relation OIDs remain reserved: a later group
         // is a separate definition, never revival.
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE group_membership \
-                SET enabled = false, revoked_at = now(), version = gen_random_uuid(), \
-                    updated_at = now() \
-              WHERE group_id = $1 AND enabled = true AND revoked_at IS NULL",
-            [group_id.into()],
-        ))
+        revoke_relations!(
+            group_membership,
+            live_membership().add(group_membership::Column::GroupId.eq(group.id))
+        )
+        .exec(&txn)
         .await
         .map_err(storage)?;
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE group_role \
-                SET enabled = false, revoked_at = now(), version = gen_random_uuid(), \
-                    updated_at = now() \
-              WHERE group_id = $1 AND enabled = true AND revoked_at IS NULL",
-            [group_id.into()],
-        ))
+        revoke_relations!(
+            group_role,
+            live_group_role().add(group_role::Column::GroupId.eq(group.id))
+        )
+        .exec(&txn)
         .await
         .map_err(storage)?;
-        let deleted = txn
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE user_group \
-                    SET enabled = false, deleted_at = now(), \
-                        version = gen_random_uuid(), updated_at = now() \
-                  WHERE id = $1 AND deleted_at IS NULL",
-                [group_id.into()],
-            ))
-            .await
-            .map_err(storage)?;
-        if deleted.rows_affected() != 1 {
-            return Err(not_found(GroupEntityKind::Group));
-        }
-        for user_id in member_ids {
-            withdraw_user_authority_in_txn(&txn, user_id)
-                .await
-                .map_err(storage)?;
-        }
-        ensure_recovery(&txn).await?;
-        append_semantic_audit(
+        let name = group.name.clone();
+        let mut active = renewed(group);
+        active.enabled = Set(false);
+        active.deleted_at = Set(Some(Utc::now().into()));
+        active.update(&txn).await.map_err(storage)?;
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::GroupDelete, Uuid::from(command.group_oid))
-                .label(current.name.clone()),
+                .label(name),
         )
         .await?;
         txn.commit().await.map_err(storage)?;
@@ -477,68 +372,46 @@ impl GroupManagementRepositoryImpl {
         &self,
         command: AddGroupMemberTransaction,
     ) -> Result<GroupMembershipMutationResult, GroupManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        let actor_permissions =
-            recheck_group_authority(&txn, &command.authority, ManagementScope::GroupMembersWrite)
-                .await?;
-        let group_id = group_id_by_oid_locked(&txn, command.group_oid).await?;
-        let current = load_group_by_id_locked(&txn, group_id).await?;
-        check_version(current.version, command.expected_version)?;
-        if !current.enabled {
+        let write = self
+            .begin_group_write(
+                &command.authority,
+                ManagementScope::GroupMembersWrite,
+                command.group_oid,
+                command.expected_version,
+            )
+            .await?;
+        if !write.group.enabled {
             return Err(GroupManagementRepositoryError::GroupDisabled);
         }
-        let proposed = management_scopes_for_group(&txn, group_id).await?;
-        ensure_delegation_subset(&actor_permissions, &proposed)?;
-        let actor_oid = require_actor_user(&command.authority, ManagementScope::GroupMembersWrite)?;
-        let permission_ids = group_permission_ids(&txn, group_id).await?;
-        ensure_delegable_permission_ids(
-            &txn,
-            actor_oid,
-            &permission_ids,
-            actor_permissions.contains(&ManagementScope::PermissionDelegate),
-        )
-        .await?;
+        write.ensure_delegable(&command.authority).await?;
+        let GroupWrite { txn, group, .. } = write;
         let user_id = lock_user_id(&txn, command.user_oid).await?;
-        let existing = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT 1 AS present FROM group_membership \
-                 WHERE group_id = $1 AND user_id = $2 AND enabled = true \
-                   AND revoked_at IS NULL FOR UPDATE",
-                [group_id.into(), user_id.into()],
-            ))
-            .await
-            .map_err(storage)?;
-        if existing.is_some() {
+        if lock_live_membership(&txn, group.id, user_id)
+            .await?
+            .is_some()
+        {
             return Err(GroupManagementRepositoryError::MembershipAlreadyActive);
         }
         let membership_oid = GroupMembershipOid::new();
-        let granted_by = match actor_user_id(&command.authority) {
-            Some(actor_oid) => non_locking_user_id(&txn, actor_oid).await?,
-            None => None,
-        };
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO group_membership(oid, group_id, user_id, granted_by_user_id, reason, \
-                enabled, version, created_at) \
-             VALUES($1, $2, $3, $4, $5, true, gen_random_uuid(), now())",
-            [
-                Uuid::from(membership_oid).into(),
-                group_id.into(),
-                user_id.into(),
-                Value::BigInt(granted_by),
-                command.reason.clone().into(),
-            ],
-        ))
+        group_membership::ActiveModel {
+            oid: Set(Uuid::from(membership_oid)),
+            group_id: Set(group.id),
+            user_id: Set(user_id),
+            granted_by_user_id: Set(actor_user_id(&txn, &command.authority)
+                .await
+                .map_err(storage)?),
+            reason: Set(command.reason.clone()),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(&txn)
         .await
         .map_err(storage)?;
-        let group_version = renew_group_version(&txn, group_id).await?;
+        let group = renewed(group).update(&txn).await.map_err(storage)?;
         withdraw_user_authority_in_txn(&txn, user_id)
             .await
             .map_err(storage)?;
-        ensure_recovery(&txn).await?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::GroupMemberAdd, Uuid::from(command.group_oid))
@@ -549,7 +422,7 @@ impl GroupManagementRepositoryImpl {
         txn.commit().await.map_err(storage)?;
         Ok(GroupMembershipMutationResult {
             group_oid: command.group_oid,
-            group_version,
+            group_version: group.version,
             membership,
         })
     }
@@ -558,40 +431,31 @@ impl GroupManagementRepositoryImpl {
         &self,
         command: RemoveGroupMemberTransaction,
     ) -> Result<GroupMembershipMutationResult, GroupManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        let _actor_permissions =
-            recheck_group_authority(&txn, &command.authority, ManagementScope::GroupMembersWrite)
-                .await?;
-        let group_id = group_id_by_oid_locked(&txn, command.group_oid).await?;
-        let current = load_group_by_id_locked(&txn, group_id).await?;
-        check_version(current.version, command.expected_version)?;
+        let GroupWrite { txn, group, .. } = self
+            .begin_group_write(
+                &command.authority,
+                ManagementScope::GroupMembersWrite,
+                command.group_oid,
+                command.expected_version,
+            )
+            .await?;
         let user_id = lock_user_id(&txn, command.user_oid).await?;
-        let row = txn
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT oid FROM group_membership WHERE group_id = $1 AND user_id = $2 \
-                  AND enabled = true AND revoked_at IS NULL FOR UPDATE",
-                [group_id.into(), user_id.into()],
-            ))
-            .await
-            .map_err(storage)?
+        let membership = lock_live_membership(&txn, group.id, user_id)
+            .await?
             .ok_or(GroupManagementRepositoryError::MembershipNotActive)?;
-        let membership_oid = GroupMembershipOid(row.try_get::<Uuid>("", "oid").map_err(storage)?);
-        txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE group_membership SET enabled = false, revoked_at = now(), \
-              version = gen_random_uuid(), updated_at = now() WHERE oid = $1",
-            [Uuid::from(membership_oid).into()],
-        ))
+        let membership_oid = GroupMembershipOid(membership.oid);
+        revoke_relations!(
+            group_membership,
+            group_membership::Column::Id.eq(membership.id)
+        )
+        .exec(&txn)
         .await
         .map_err(storage)?;
-        let group_version = renew_group_version(&txn, group_id).await?;
+        let group = renewed(group).update(&txn).await.map_err(storage)?;
         withdraw_user_authority_in_txn(&txn, user_id)
             .await
             .map_err(storage)?;
-        ensure_recovery(&txn).await?;
-        append_semantic_audit(
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(
@@ -605,7 +469,7 @@ impl GroupManagementRepositoryImpl {
         txn.commit().await.map_err(storage)?;
         Ok(GroupMembershipMutationResult {
             group_oid: command.group_oid,
-            group_version,
+            group_version: group.version,
             membership,
         })
     }
@@ -614,97 +478,81 @@ impl GroupManagementRepositoryImpl {
         &self,
         command: SetGroupRolesTransaction,
     ) -> Result<GroupRoleMutationResult, GroupManagementRepositoryError> {
-        let txn = self.db.begin().await.map_err(storage)?;
-        lock_owner_lifecycle(&txn).await.map_err(storage)?;
-        let actor_permissions = recheck_group_authority(
-            &txn,
-            &command.authority,
-            ManagementScope::RoleAssignmentsWrite,
-        )
-        .await?;
-        let group_id = group_id_by_oid_locked(&txn, command.group_oid).await?;
-        let current = load_group_by_id_locked(&txn, group_id).await?;
-        if current.built_in {
-            return Err(GroupManagementRepositoryError::BuiltInProtected);
-        }
-        check_version(current.version, command.expected_version)?;
-        let roles = lock_roles(&txn, &command.role_oids).await?;
+        let GroupWrite {
+            txn,
+            group,
+            actor_permissions,
+        } = self
+            .begin_group_write(
+                &command.authority,
+                ManagementScope::RoleAssignmentsWrite,
+                command.group_oid,
+                command.expected_version,
+            )
+            .await?;
+        let roles = lock_roles(&txn, &command.role_oids)
+            .await
+            .map_err(storage)?
+            .ok_or_else(|| not_found(GroupEntityKind::Role))?;
         if let Some(disabled) = roles.iter().find(|role| !role.enabled) {
             return Err(GroupManagementRepositoryError::RoleDisabled {
                 role_oid: disabled.oid,
             });
         }
-        let current_rows = txn
-            .query_all_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id, oid, role_id FROM group_role \
-                 WHERE group_id = $1 AND enabled = true AND revoked_at IS NULL FOR UPDATE",
-                [group_id.into()],
-            ))
+        let current: BTreeMap<i64, i64> = group_role::Entity::find()
+            .filter(group_role::Column::GroupId.eq(group.id))
+            .filter(live_group_role())
+            .lock_exclusive()
+            .all(&txn)
             .await
-            .map_err(storage)?;
-        let mut current_bindings: BTreeMap<i64, GroupRoleOid> = BTreeMap::new();
-        for row in current_rows {
-            current_bindings.insert(
-                row.try_get::<i64>("", "role_id").map_err(storage)?,
-                GroupRoleOid(row.try_get::<Uuid>("", "oid").map_err(storage)?),
-            );
-        }
+            .map_err(storage)?
+            .into_iter()
+            .map(|binding| (binding.role_id, binding.id))
+            .collect();
         let proposed_ids: BTreeSet<i64> = roles.iter().map(|role| role.id).collect();
-        let current_ids: BTreeSet<i64> = current_bindings.keys().copied().collect();
+        let current_ids: BTreeSet<i64> = current.keys().copied().collect();
         let (added_ids, removed_ids) = role_binding_changes(&current_ids, &proposed_ids);
+        let role_oids = roles.iter().map(|role| role.oid).collect();
         if added_ids.is_empty() && removed_ids.is_empty() {
             txn.commit().await.map_err(storage)?;
             return Ok(GroupRoleMutationResult {
                 group_oid: command.group_oid,
-                group_version: current.version,
-                role_oids: roles.iter().map(|role| role.oid).collect(),
+                group_version: group.version,
+                role_oids,
                 added_count: 0,
                 removed_count: 0,
             });
         }
-        let added_scopes = management_scopes_for_roles(&txn, &added_ids).await?;
-        ensure_delegation_subset(&actor_permissions, &added_scopes)?;
-        let actor_oid =
-            require_actor_user(&command.authority, ManagementScope::RoleAssignmentsWrite)?;
-        let added_permissions = roles_permission_ids(&txn, &added_ids).await?;
-        ensure_delegable_permission_ids(
+        ensure_delegable_roles(
             &txn,
-            actor_oid,
-            &added_permissions,
-            actor_permissions.contains(&ManagementScope::PermissionDelegate),
+            &command.authority,
+            &actor_permissions,
+            enabled_role_ids(added_ids.iter().copied()),
         )
         .await?;
-        let granted_by = match actor_user_id(&command.authority) {
-            Some(actor_oid) => non_locking_user_id(&txn, actor_oid).await?,
-            None => None,
-        };
-        for role_id in &removed_ids {
-            let binding_oid = current_bindings.get(role_id).copied().ok_or_else(corrupt)?;
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE group_role SET enabled = false, revoked_at = now(), \
-                  version = gen_random_uuid(), updated_at = now() WHERE oid = $1",
-                [Uuid::from(binding_oid).into()],
-            ))
+        let granted_by = actor_user_id(&txn, &command.authority)
             .await
             .map_err(storage)?;
+        if !removed_ids.is_empty() {
+            let bindings = removed_ids.iter().filter_map(|id| current.get(id)).copied();
+            revoke_relations!(group_role, group_role::Column::Id.is_in(bindings))
+                .exec(&txn)
+                .await
+                .map_err(storage)?;
         }
-        for role in roles.iter().filter(|role| added_ids.contains(&role.id)) {
-            let binding_oid = GroupRoleOid::new();
-            txn.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO group_role(oid, group_id, role_id, granted_by_user_id, \
-                    reason, enabled, version, created_at) \
-                 VALUES($1, $2, $3, $4, $5, true, gen_random_uuid(), now())",
-                [
-                    Uuid::from(binding_oid).into(),
-                    group_id.into(),
-                    role.id.into(),
-                    Value::BigInt(granted_by),
-                    command.reason.clone().into(),
-                ],
-            ))
+        if !added_ids.is_empty() {
+            group_role::Entity::insert_many(added_ids.iter().map(|role_id| {
+                group_role::ActiveModel {
+                    oid: Set(Uuid::from(GroupRoleOid::new())),
+                    group_id: Set(group.id),
+                    role_id: Set(*role_id),
+                    granted_by_user_id: Set(granted_by),
+                    reason: Set(command.reason.clone()),
+                    enabled: Set(true),
+                    ..Default::default()
+                }
+            }))
+            .exec_without_returning(&txn)
             .await
             .map_err(storage)?;
         }
@@ -714,10 +562,9 @@ impl GroupManagementRepositoryImpl {
             &role_refs(&txn, &added_ids).await.map_err(storage)?,
             &role_refs(&txn, &removed_ids).await.map_err(storage)?,
         );
-        let group_version = renew_group_version(&txn, group_id).await?;
-        renew_members(&txn, group_id).await?;
-        ensure_recovery(&txn).await?;
-        append_semantic_audit(
+        let group = renewed(group).update(&txn).await.map_err(storage)?;
+        withdraw_members(&txn, group.id).await?;
+        append_guarded_audit(
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::GroupRoleUpdate, Uuid::from(command.group_oid))
@@ -727,12 +574,27 @@ impl GroupManagementRepositoryImpl {
         txn.commit().await.map_err(storage)?;
         Ok(GroupRoleMutationResult {
             group_oid: command.group_oid,
-            group_version,
-            role_oids: roles.iter().map(|role| role.oid).collect(),
+            group_version: group.version,
+            role_oids,
             added_count: u32::try_from(added_ids.len()).unwrap_or(u32::MAX),
             removed_count: u32::try_from(removed_ids.len()).unwrap_or(u32::MAX),
         })
     }
+}
+
+async fn lock_live_membership(
+    txn: &DatabaseTransaction,
+    group_id: i64,
+    user_id: i64,
+) -> Result<Option<group_membership::Model>, GroupManagementRepositoryError> {
+    group_membership::Entity::find()
+        .filter(group_membership::Column::GroupId.eq(group_id))
+        .filter(group_membership::Column::UserId.eq(user_id))
+        .filter(live_membership())
+        .lock_exclusive()
+        .one(txn)
+        .await
+        .map_err(storage)
 }
 
 /// The membership change of one user, labelled with the user's name.

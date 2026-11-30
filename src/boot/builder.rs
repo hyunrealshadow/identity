@@ -3,27 +3,14 @@ use std::{
     sync::Arc,
 };
 
-use identity_application::{
-    error::codes::install,
-    install::{InstallInput, InstallService},
-    setting::{AppSettings, InstallationSettings, PasswordSettings},
-};
-use identity_domain::{key::JwaSigningAlgorithm, openid_connect::BUILTIN_CLIENT_SECRET_LIFETIME};
+use identity_application::{error::codes::install as install_codes, install::InstallInput};
+use identity_domain::key::JwaSigningAlgorithm;
 use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
-    auth::{
-        breached_password::PwnedPasswordChecker, password::PasswordHasherImpl,
-        workload::build_workload_authenticator,
-    },
+    auth::workload::build_workload_authenticator,
     config::{AppConfig, AppEnvironment, InstallConfig},
-    crypto::{certificate_generator::CertificateGeneratorImpl, key::AsymmetricKeyGeneratorImpl},
     database,
-    database::{
-        install_lock::InstallLockGuard,
-        repository::{install::InstallRepositoryImpl, setting::read_section},
-        seed,
-        seed::{console, console::ConsoleClientSeedConfig, login},
-    },
+    database::{install_lock::InstallLockGuard, seed, seed::console::ConsoleClientSeedConfig},
     i18n::I18n,
     observability,
     services::AppServices,
@@ -32,7 +19,6 @@ use identity_infrastructure::{
 use sea_orm::DatabaseConnection;
 use tera::Tera;
 use tracing::info;
-use url::Url;
 
 use super::{AppResult, install_guard::ensure_install_startup_guard};
 
@@ -40,7 +26,7 @@ use super::{AppResult, install_guard::ensure_install_startup_guard};
 ///
 /// Each method consumes `self` and returns the next stage, ensuring a clear
 /// sequential flow: config -> tracing -> database -> i18n/templates ->
-/// runtime settings -> services -> state.
+/// runtime settings -> services -> installation -> state.
 pub struct AppBuilder {
     config: AppConfig,
     environment: AppEnvironment,
@@ -102,9 +88,9 @@ impl AppBuilder {
         Ok(self)
     }
 
-    /// Load runtime settings from the database and enforce the installation
-    /// startup guard. Background settings refresh runs inside
-    /// `spawn_background_workers` so it participates in graceful shutdown.
+    /// Load runtime settings from the database. Background settings refresh
+    /// runs inside `spawn_background_workers` so it participates in graceful
+    /// shutdown.
     pub async fn load_runtime_settings(mut self) -> AppResult<Self> {
         let db = self
             .db
@@ -112,101 +98,7 @@ impl AppBuilder {
             .ok_or_else(|| Error::other("database must be connected first"))?;
 
         let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await?);
-        let installed = settings
-            .setting::<InstallationSettings>()
-            .current()
-            .initialized;
-        // Both first-party clients are system-managed and reconciled on start.
-        if installed {
-            login::ensure_login_client(db).await?;
-        }
-        if installed && let Some(config) = installed_console_seed_config(settings.as_ref())? {
-            console::ensure_console_client(db, &config).await?;
-        }
-        self.install_lock =
-            ensure_install_startup_guard(&self.config.database, settings.as_ref()).await?;
-
         self.runtime_settings = Some(settings);
-        Ok(self)
-    }
-
-    /// Attempt system installation from config.
-    ///
-    /// If the system is not yet installed AND the `install` config section
-    /// provides `domain` + `username` + `password`, performs installation
-    /// automatically. Otherwise this is a no-op (the installation API remains
-    /// available for the external application).
-    ///
-    /// Must be called after `connect_database` and before
-    /// `load_runtime_settings`.
-    pub async fn maybe_auto_install(self) -> AppResult<Self> {
-        if self.config.install.domain.is_none()
-            || self.config.install.username.is_none()
-            || self.config.install.password.is_none()
-        {
-            return Ok(self);
-        }
-
-        let db = self
-            .db
-            .as_ref()
-            .ok_or_else(|| Error::other("database must be connected first"))?;
-
-        if is_installed(db).await? {
-            return Ok(self);
-        }
-
-        info!("auto install: running from config");
-
-        let cfg = &self.config.install;
-        info!(
-            domain = %cfg.domain.as_deref().unwrap_or("<none>"),
-            username = %cfg.username.as_deref().unwrap_or("<none>"),
-            "auto install: config values"
-        );
-        let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await?);
-        // The configured key decides both the key type and the algorithm it
-        // signs with by default; keys that cannot sign are rejected here.
-        let unsupported =
-            || install::error::UnsupportedAlgorithm::new(cfg.key_algorithm).into_error();
-        let signing_algorithm = JwaSigningAlgorithm::primary_for_key_type(&cfg.key_algorithm)
-            .ok_or_else(unsupported)?;
-
-        let mut svc = build_install_service(&settings, db.clone())?;
-        svc.repository = Arc::new(
-            InstallRepositoryImpl::new(db.clone())
-                .with_console_client_config(console_seed_config(&self.config)?),
-        );
-
-        let domain = install_domain(cfg, &self.config);
-
-        svc.install(InstallInput {
-            username: cfg.username.clone().unwrap_or_default(),
-            email: cfg.email.clone().unwrap_or_else(|| {
-                format!(
-                    "{}@install.local",
-                    cfg.username.as_deref().unwrap_or("admin")
-                )
-            }),
-            password: cfg.password.clone().unwrap_or_default(),
-            domain,
-            application_url: cfg
-                .application_url
-                .clone()
-                .unwrap_or_else(|| "https://localhost:3000".to_owned()),
-            console_url: self
-                .config
-                .console
-                .validated_origin()
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "https://localhost:3100".to_owned()),
-            signing_algorithm,
-            key_algorithm: Some(cfg.key_algorithm),
-        })
-        .await?;
-
-        info!("auto install: complete");
         Ok(self)
     }
 
@@ -224,14 +116,97 @@ impl AppBuilder {
         let workload_authenticator = build_workload_authenticator(&self.config.internal.workloads)
             .map_err(|error| Error::new(ErrorKind::InvalidInput, error))?;
 
-        self.services = Some(Arc::new(
-            AppServices::from_db_with_workload_auth(
-                db.clone(),
-                settings.as_ref(),
-                workload_authenticator,
-            )?
-            .with_console_installation(db, console_seed_config(&self.config)?),
-        ));
+        self.services = Some(Arc::new(AppServices::build(
+            db,
+            settings.as_ref(),
+            workload_authenticator,
+            console_seed_config(&self.config)?,
+        )?));
+        Ok(self)
+    }
+
+    /// Attempt system installation from config.
+    ///
+    /// If the system is not yet installed AND the `install` config section
+    /// provides `domain` + `username` + `password`, performs installation
+    /// automatically. Otherwise this is a no-op (the installation API remains
+    /// available for the external application).
+    ///
+    /// Must be called after `build_services`.
+    pub async fn maybe_auto_install(self) -> AppResult<Self> {
+        if self.config.install.domain.is_none()
+            || self.config.install.username.is_none()
+            || self.config.install.password.is_none()
+        {
+            return Ok(self);
+        }
+
+        let install = self
+            .services
+            .as_ref()
+            .ok_or_else(|| Error::other("services must be built first"))?
+            .install();
+        if install.is_initialized() {
+            return Ok(self);
+        }
+
+        info!("auto install: running from config");
+
+        let cfg = &self.config.install;
+        info!(
+            domain = %cfg.domain.as_deref().unwrap_or("<none>"),
+            username = %cfg.username.as_deref().unwrap_or("<none>"),
+            "auto install: config values"
+        );
+        // The configured key decides both the key type and the algorithm it
+        // signs with by default; keys that cannot sign are rejected here.
+        let unsupported =
+            || install_codes::error::UnsupportedAlgorithm::new(cfg.key_algorithm).into_error();
+        let signing_algorithm = JwaSigningAlgorithm::primary_for_key_type(&cfg.key_algorithm)
+            .ok_or_else(unsupported)?;
+
+        let domain = install_domain(cfg, &self.config);
+
+        install
+            .install(InstallInput {
+                username: cfg.username.clone().unwrap_or_default(),
+                email: cfg.email.clone().unwrap_or_else(|| {
+                    format!(
+                        "{}@install.local",
+                        cfg.username.as_deref().unwrap_or("admin")
+                    )
+                }),
+                password: cfg.password.clone().unwrap_or_default(),
+                domain,
+                application_url: cfg
+                    .application_url
+                    .clone()
+                    .unwrap_or_else(|| "https://localhost:3000".to_owned()),
+                console_url: self
+                    .config
+                    .console
+                    .validated_origin()
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "https://localhost:3100".to_owned()),
+                signing_algorithm,
+                key_algorithm: Some(cfg.key_algorithm),
+            })
+            .await?;
+
+        info!("auto install: complete");
+        Ok(self)
+    }
+
+    /// Hold the installation lock while the instance is not installed, so only
+    /// one instance serves the installer.
+    pub async fn guard_installation(mut self) -> AppResult<Self> {
+        let settings = self
+            .runtime_settings
+            .as_ref()
+            .ok_or_else(|| Error::other("runtime settings must be loaded first"))?;
+        self.install_lock =
+            ensure_install_startup_guard(&self.config.database, settings.as_ref()).await?;
         Ok(self)
     }
 
@@ -263,48 +238,6 @@ impl AppBuilder {
     }
 }
 
-async fn is_installed(db: &DatabaseConnection) -> AppResult<bool> {
-    Ok(read_section::<InstallationSettings, _>(db)
-        .await?
-        .initialized)
-}
-
-/// Installed Console client addresses come only from database settings.
-fn installed_console_seed_config(
-    settings: &AppRuntimeSettings,
-) -> AppResult<Option<ConsoleClientSeedConfig>> {
-    let app = settings.setting::<AppSettings>().current();
-    if app.console_client_id.is_none() {
-        return Ok(None);
-    }
-    let Some(base) = app.console_domain.as_deref() else {
-        return Ok(None);
-    };
-    let base = Url::parse(&format!("{}/", base.trim_end_matches('/')))
-        .map_err(|error| Error::other(error.to_string()))?;
-    let origin = base.origin().ascii_serialization();
-    let domain = app
-        .domain
-        .as_deref()
-        .ok_or_else(|| Error::other("console requires the installed issuer domain"))?;
-    let issuer = issuer_from_domain(domain)?;
-    Ok(Some(ConsoleClientSeedConfig::new(
-        &origin,
-        issuer.as_str(),
-        base.join("callback")?.as_str(),
-    )?))
-}
-
-fn issuer_from_domain(domain: &str) -> AppResult<Url> {
-    let candidate = if domain.contains("://") {
-        domain.to_owned()
-    } else {
-        format!("https://{domain}")
-    };
-    let url = Url::parse(&candidate).map_err(|error| Error::other(error.to_string()))?;
-    Ok(url)
-}
-
 fn console_seed_config(config: &AppConfig) -> AppResult<Option<ConsoleClientSeedConfig>> {
     let Some(origin) = config.console.validated_origin().map_err(Error::other)? else {
         return Ok(None);
@@ -319,25 +252,6 @@ fn console_seed_config(config: &AppConfig) -> AppResult<Option<ConsoleClientSeed
         issuer,
         &format!("{origin}/callback"),
     )?))
-}
-
-fn build_install_service(
-    settings: &AppRuntimeSettings,
-    db: DatabaseConnection,
-) -> AppResult<InstallService> {
-    Ok(InstallService {
-        breach_checker: Arc::new(PwnedPasswordChecker::new()?),
-        password_hasher: Arc::new(PasswordHasherImpl::new()),
-        installation: settings.setting::<InstallationSettings>(),
-        password: settings.setting::<PasswordSettings>(),
-        settings_refresher: settings.store(),
-        key_generator: Arc::new(AsymmetricKeyGeneratorImpl),
-        certificate_generator: Arc::new(CertificateGeneratorImpl),
-        repository: Arc::new(InstallRepositoryImpl::new(db)),
-        runtime_key_ring: settings.key_ring(),
-        cors_origins: Some(settings.cors_origins()),
-        client_secret_lifetime: BUILTIN_CLIENT_SECRET_LIFETIME,
-    })
 }
 
 fn install_domain(cfg: &InstallConfig, config: &AppConfig) -> String {

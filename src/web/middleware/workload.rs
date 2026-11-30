@@ -1,6 +1,7 @@
 //! Authenticating internal workload callers.
 
 use super::*;
+use crate::bearer::bearer_token;
 
 pub(super) fn render_workload_unauthorized(
     req: &Request,
@@ -44,13 +45,7 @@ impl Handler for RequireWorkload {
         res: &mut Response,
         ctrl: &mut FlowCtrl,
     ) {
-        let token = req
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .filter(|value| !value.is_empty());
-        let Some(token) = token else {
+        let Ok(token) = bearer_token(req.headers()) else {
             render_workload_unauthorized(req, depot, res, false);
             ctrl.skip_rest();
             return;

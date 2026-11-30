@@ -2,23 +2,14 @@
 //! verified email address, accepted instead of the password as the first
 //! factor. A second factor the account has enrolled is still required.
 //!
-//! The send admission (resend interval, send limit, and verifier state) is
-//! kept on the outbound authentication challenge itself, so it behaves the
-//! same whether or not the identifier matched an account. While the interaction
-//! conceals whether an account exists, the email is composed and sent in the
-//! background and every outcome looks alike.
-
-use std::sync::Arc;
+//! While the interaction conceals whether an account exists, the email is
+//! composed and sent in the background and every outcome looks alike.
 
 use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{
         AMR_EMAIL, LoginFailureReason, LoginStatus,
-        challenge::{
-            AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
-            ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
-            DeliveryChallengeRequest, DeliveryChallengeState,
-        },
+        challenge::{AuthenticationChallenge, ChallengePurpose},
         model::Login,
     },
     user::User,
@@ -27,19 +18,18 @@ use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use subtle::ConstantTimeEq;
-use tracing::warn;
 use uuid::Uuid;
 
-use super::{ChallengeOutcome, LoginService, SessionContext};
-use crate::{
-    authentication::challenge::ChallengeRepository,
-    data_protection::DataProtector,
-    email::{
-        EmailRecipient, EmailTemplateKind, EmailTemplateRenderer, LinkToken, link_matches,
-        render_templated_email,
+use super::{
+    ChallengeOutcome, LoginService, SessionContext,
+    email_delivery::{
+        self, LoginEmailDependencies, LoginEmailDraft, LoginEmailKind, LoginEmailRecipient,
+        LoginEmailSent, challenge_context, live_verifier,
     },
+};
+use crate::{
+    email::{EmailTemplateKind, LinkToken, link_matches},
     error::{AppError, codes::auth},
-    observability::{BusinessEvent, EventValue},
     setting::{EmailDeliverySettings, SignInSettings},
 };
 
@@ -47,13 +37,14 @@ use crate::{
 const EMAIL_CODE_PURPOSE: &str = "authentication.email_code";
 const EMAIL_CODE_DIGITS: usize = 6;
 
-/// What email sign-in needs besides the login repositories.
-#[derive(Clone)]
-pub struct LoginEmailDependencies {
-    pub challenges: Arc<dyn ChallengeRepository>,
-    pub renderer: Arc<dyn EmailTemplateRenderer>,
-    pub protector: Arc<dyn DataProtector>,
-}
+/// Emails sent for this flow.
+const EMAIL: LoginEmailKind = LoginEmailKind {
+    purpose: ChallengePurpose::Authentication,
+    template: EmailTemplateKind::SignInCode,
+    login_status: LoginStatus::IDENTIFIER_VERIFIED,
+    delivery_failed: |error| auth::error::EmailDeliveryFailed.with_source(error),
+    resend_too_soon: |seconds| auth::error::EmailCodeResendTooSoon::new(seconds).into(),
+};
 
 /// A request to email a sign-in code for one login.
 pub struct EmailCodeRequest {
@@ -67,14 +58,7 @@ pub struct EmailCodeRequest {
     pub link_prefix: String,
 }
 
-/// The outcome of a send, identical whether or not an account matched.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EmailCodeSent {
-    pub expires_at: DateTime<Utc>,
-    pub resend_available_at: DateTime<Utc>,
-}
-
-/// Verifier state kept inside [`DeliveryChallengeState::verifier`].
+/// Verifier state kept inside the delivery challenge state.
 /// Never sent to a browser or written to logs.
 #[derive(Serialize, Deserialize)]
 struct EmailChallengeVerifier {
@@ -82,19 +66,6 @@ struct EmailChallengeVerifier {
     code: String,
     /// SHA-256 of the link token, base64url.
     link: String,
-}
-
-fn email_duration(value: std::time::Duration, fallback: Duration) -> Duration {
-    Duration::from_std(value).unwrap_or(fallback)
-}
-
-fn challenge_context(user_oid: Uuid, login_oid: Uuid) -> ChallengeContext {
-    ChallengeContext {
-        user_oid,
-        binding: ChallengeBinding::Login(login_oid),
-        method: ChallengeMethod::EmailOtp,
-        purpose: ChallengePurpose::Authentication,
-    }
 }
 
 /// Whether email sign-in is turned on and email can be sent.
@@ -132,22 +103,8 @@ impl LoginService {
         if login.status != LoginStatus::IDENTIFIER_VERIFIED {
             return Ok(None);
         }
-        let Some(dependencies) = self.email.as_ref() else {
-            return Ok(None);
-        };
-        let status = dependencies
-            .challenges
-            .delivery_status(
-                ChallengeBinding::Login(login.oid),
-                ChallengeMethod::EmailOtp,
-                ChallengePurpose::Authentication,
-            )
-            .await?;
-        let resend_interval = email_duration(
-            self.settings.email.policy.current().resend_interval(),
-            Duration::seconds(60),
-        );
-        Ok(status.map(|status| status.sent_at + resend_interval))
+        self.login_email_resend_available_at(login, EMAIL.purpose)
+            .await
     }
 
     /// Email a sign-in code and link for a login waiting for its first factor.
@@ -155,26 +112,18 @@ impl LoginService {
     pub async fn send_email_code(
         &self,
         request: EmailCodeRequest,
-    ) -> Result<EmailCodeSent, AppError> {
+    ) -> Result<LoginEmailSent, AppError> {
         let result = self.send_email_code_inner(request).await;
-        let mut event = BusinessEvent::business("authentication.email_code.sent");
-        event = match &result {
-            Ok(_) => event.outcome("accepted"),
-            Err(error) => event
-                .outcome("rejected")
-                .attribute("error_code", EventValue::Integer(i64::from(error.code()))),
-        };
-        self.events.emit(event);
+        self.record_login_email("authentication.email_code.sent", &result);
         result
     }
 
     async fn send_email_code_inner(
         &self,
         request: EmailCodeRequest,
-    ) -> Result<EmailCodeSent, AppError> {
+    ) -> Result<LoginEmailSent, AppError> {
         let login = self.get(request.login_oid).await?;
-        let now = Utc::now();
-        if login.expires_at <= now {
+        if login.expires_at <= Utc::now() {
             return Err(auth::error::LoginExpired.into());
         }
         if login.status != LoginStatus::IDENTIFIER_VERIFIED {
@@ -220,98 +169,40 @@ impl LoginService {
             (None, None)
         };
 
-        let email_policy = self.settings.email.policy.current();
-        let templates = self.settings.email.templates.current();
-        let lifetime = email_duration(email_policy.sign_in_code_lifetime(), Duration::minutes(10));
-        let expires_at = now + lifetime;
-        let (email, render_failed) = match recipient.as_ref().zip(generated.as_ref()) {
-            Some((user, (code, token))) => {
-                let locales: Vec<&str> = user
-                    .locale
-                    .as_deref()
-                    .into_iter()
-                    .chain(request.locales.iter().map(String::as_str))
-                    .collect();
-                let rendered = render_templated_email(
-                    dependencies.renderer.as_ref(),
-                    &templates.0,
-                    EmailTemplateKind::SignInCode,
-                    EmailRecipient {
-                        address: &user.email,
-                        name: Some(&user.name),
-                        locales: &locales,
-                    },
-                    expires_at,
-                    |locale| {
-                        json!({
-                            "code": code,
-                            "link": format!("{}{}", request.link_prefix, token),
-                            "expires_in_minutes": lifetime.num_minutes(),
-                            "user": { "name": user.name, "email": user.email },
-                            "application": request.application_name.as_ref().map(|name| json!({ "name": name })),
-                            "locale": locale,
-                        })
-                    },
-                );
-                match rendered {
-                    Ok(email) => (Some(email), false),
-                    // While the login conceals the account, the answer must
-                    // not depend on whether an email goes out.
-                    Err(error) if concealed => {
-                        warn!(error = %error, "sign-in email could not be composed");
-                        (None, true)
-                    }
-                    Err(error) => {
-                        return Err(auth::error::EmailDeliveryFailed.with_source(error));
-                    }
-                }
-            }
-            None => (None, false),
-        };
-        // The email is queued with the challenge it carries.
-        let sent = match dependencies
-            .challenges
-            .admit_delivery(
-                DeliveryChallengeContext {
-                    user_oid: login.user_oid,
-                    binding: ChallengeBinding::Login(login.oid),
-                    method: ChallengeMethod::EmailOtp,
-                    purpose: ChallengePurpose::Authentication,
-                },
-                DeliveryChallengeRequest {
-                    now,
-                    policy: email_policy.login_delivery_policy(),
-                    code_expires_at: expires_at,
-                    required_login_status: Some(LoginStatus::IDENTIFIER_VERIFIED),
-                    verifier: if render_failed { None } else { verifier },
-                    preserve_verifier: render_failed,
-                    expected_email_normalized: recipient
-                        .as_ref()
-                        .map(|user| user.email_normalized.clone()),
-                },
-                email,
-            )
-            .await?
-        {
-            DeliveryChallengeAdmission::Admitted {
-                resend_available_at,
-                ..
-            } => EmailCodeSent {
-                expires_at,
-                resend_available_at,
+        let lifetime = email_delivery::duration(
+            self.settings.email.policy.current().sign_in_code_lifetime(),
+            Duration::minutes(10),
+        );
+        self.deliver_login_email(
+            &dependencies,
+            &EMAIL,
+            LoginEmailDraft {
+                login: &login,
+                lifetime,
+                recipient: recipient
+                    .as_ref()
+                    .map(|user| LoginEmailRecipient::account(user, &request.locales)),
+                verifier,
+                conceal_failure: concealed,
             },
-            DeliveryChallengeAdmission::TooSoon { available_at } => {
-                let seconds = (available_at - now).num_seconds().max(1);
-                return Err(auth::error::EmailCodeResendTooSoon::new(seconds).into());
-            }
-            DeliveryChallengeAdmission::LimitReached => {
-                return Err(auth::error::TooManyAttempts.into());
-            }
-            DeliveryChallengeAdmission::InvalidState => {
-                return Err(auth::error::InvalidLoginState.into());
-            }
-        };
-        Ok(sent)
+            |minutes, locale| {
+                let (code, token) = generated.unzip();
+                json!({
+                    "code": code,
+                    "link": token.map(|token| format!("{}{token}", request.link_prefix)),
+                    "expires_in_minutes": minutes,
+                    "user": recipient
+                        .as_ref()
+                        .map(|user| json!({ "name": user.name, "email": user.email })),
+                    "application": request
+                        .application_name
+                        .as_ref()
+                        .map(|name| json!({ "name": name })),
+                    "locale": locale,
+                })
+            },
+        )
+        .await
     }
 
     /// Verify an emailed code, or the token of an emailed link, as the first
@@ -345,7 +236,7 @@ impl LoginService {
             Some(user) => {
                 dependencies
                     .challenges
-                    .latest(challenge_context(user.oid.into(), login.oid))
+                    .latest(challenge_context(EMAIL.purpose, user.oid.into(), login.oid))
                     .await?
             }
             None => None,
@@ -360,7 +251,10 @@ impl LoginService {
         // Consume the challenge so neither its code nor its link is used twice.
         if dependencies
             .challenges
-            .take(challenge_context(user.oid.into(), login.oid), challenge.id)
+            .take(
+                challenge_context(EMAIL.purpose, user.oid.into(), login.oid),
+                challenge.id,
+            )
             .await?
             .is_none()
         {
@@ -424,21 +318,7 @@ async fn matches(
     challenge: &AuthenticationChallenge,
     credential: &str,
 ) -> bool {
-    let now = Utc::now();
-    if challenge.expires_at <= now {
-        return false;
-    }
-    let Ok(state) = serde_json::from_value::<DeliveryChallengeState>(challenge.state.clone())
-    else {
-        return false;
-    };
-    if state.code_expires_at <= now {
-        return false;
-    }
-    let Some(verifier) = state
-        .verifier
-        .and_then(|value| serde_json::from_value::<EmailChallengeVerifier>(value).ok())
-    else {
+    let Some(verifier) = live_verifier::<EmailChallengeVerifier>(challenge) else {
         return false;
     };
     let is_code =
