@@ -68,23 +68,23 @@ impl From<SettingValidationError> for AppError {
     }
 }
 
-/// A strongly typed group of settings stored under `PREFIX`.
+/// A strongly typed group of settings bound from the keys under `PREFIX`.
 ///
-/// By default, each leaf field becomes its own dotted storage key (`PREFIX.a.b`)
-/// while fields listed in `OBJECT_FIELDS` stay stored as a single JSON object.
-/// When `ROOT_VALUE` is `true`, the whole value is stored directly at `PREFIX`.
+/// Each leaf field is its own dotted storage key (`PREFIX.a.b`), however deeply
+/// it is nested. Only the values in `ATOMIC_PATHS` are stored whole. A section
+/// must deserialize to its default from an empty object.
 pub trait SettingSection:
     Clone + PartialEq + Send + Sync + Serialize + DeserializeOwned + Default + 'static
 {
     const PREFIX: &'static str;
 
-    /// Object-valued fields stored at their own key instead of being split
-    /// into keys for every child field.
-    const OBJECT_FIELDS: &'static [&'static str] = &[];
-
-    /// Stores the serialized value directly at `PREFIX` rather than splitting
-    /// its fields into child keys (e.g., dynamic maps such as `email.templates`).
-    const ROOT_VALUE: bool = false;
+    /// Paths below `PREFIX` whose value is stored whole at its own key; the
+    /// empty path stores the entire section at `PREFIX`.
+    ///
+    /// Reserved for values whose set of fields varies: an enum with data or a
+    /// map. Writes never delete keys, so splitting one would leave the fields
+    /// of its previous shape behind. Structs with fixed fields are split.
+    const ATOMIC_PATHS: &'static [&'static str] = &[];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
         Ok(())

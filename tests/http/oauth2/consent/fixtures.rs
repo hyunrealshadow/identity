@@ -171,8 +171,8 @@ async fn consent_test_state_for(
     let device_authorization_setting = setting::Model {
         id: 10,
         oid: Uuid::new_v4(),
-        key: "openid_connect.device_authorization".to_owned(),
-        value: to_value(DeviceAuthorizationSettings::default()).unwrap(),
+        key: "openid_connect.device_authorization.polling_interval_seconds".to_owned(),
+        value: to_value(DeviceAuthorizationSettings::default().polling_interval_seconds).unwrap(),
         created_at: now.into(),
         updated_at: None,
     };

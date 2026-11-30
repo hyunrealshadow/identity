@@ -45,7 +45,7 @@ impl Default for PasswordSettings {
 
 impl SettingSection for PasswordSettings {
     const PREFIX: &'static str = "auth.password";
-    const OBJECT_FIELDS: &'static [&'static str] = &["hash_options"];
+    const ATOMIC_PATHS: &'static [&'static str] = &["hash_options"];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
         let HashOptions::Argon2(options) = &self.hash_options;

@@ -13,6 +13,7 @@ pub const AUTHORIZATION_CODE_LIFETIME_RANGE: SettingRange = SettingRange::new(30
 
 /// Tunables of the RFC 8628 device authorization flow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DeviceAuthorizationSettings {
     pub request_ttl_seconds: i64,
     pub polling_interval_seconds: i64,
@@ -84,8 +85,6 @@ pub struct OpenIdConnectSettings {
 
 impl SettingSection for OpenIdConnectSettings {
     const PREFIX: &'static str = "openid_connect";
-    const OBJECT_FIELDS: &'static [&'static str] =
-        &["device_authorization", "pushed_authorization", "tokens"];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
         PUSHED_AUTHORIZATION_LIFETIME_RANGE.check(
@@ -132,7 +131,7 @@ mod tests {
     use crate::setting::{SettingChanges, SettingsSnapshot};
 
     #[test]
-    fn binds_existing_openid_connect_keys() {
+    fn binds_every_field_to_its_own_key() {
         let settings = OpenIdConnectSettings {
             pushed_authorization: PushedAuthorizationSettings {
                 request_ttl_seconds: 120,
@@ -160,21 +159,24 @@ mod tests {
             .unwrap()
             .into_iter()
             .collect::<Vec<_>>();
-        assert_eq!(changes.len(), 5);
-        assert!(changes.iter().any(|(key, value)| {
-            key == "openid_connect.oauth_version" && value == &json!("2.1")
-        }));
-        assert!(changes.iter().any(|(key, value)| {
-            key == "openid_connect.dynamic_registration.enabled" && value == &json!(true)
-        }));
-        assert!(changes.iter().any(|(key, value)| {
-            key == "openid_connect.device_authorization"
-                && value
-                    == &json!({
-                        "request_ttl_seconds": 120,
-                        "polling_interval_seconds": 2
-                    })
-        }));
+        for (key, value) in [
+            ("openid_connect.oauth_version", json!("2.1")),
+            ("openid_connect.dynamic_registration.enabled", json!(true)),
+            (
+                "openid_connect.pushed_authorization.request_ttl_seconds",
+                json!(120),
+            ),
+            (
+                "openid_connect.device_authorization.polling_interval_seconds",
+                json!(2),
+            ),
+            (
+                "openid_connect.tokens.refresh_token_lifetime_days",
+                json!(14),
+            ),
+        ] {
+            assert!(changes.contains(&(key.to_owned(), value)), "{key}");
+        }
 
         assert_eq!(
             SettingChanges::default()

@@ -60,7 +60,6 @@ impl SessionSettings {
 
 impl SettingSection for SessionSettings {
     const PREFIX: &'static str = "auth.session";
-    const OBJECT_FIELDS: &'static [&'static str] = &[];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
         SESSION_LIFETIME_HOURS_RANGE

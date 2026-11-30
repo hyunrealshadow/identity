@@ -629,7 +629,7 @@ async fn postgres_settings_store_syncs_incrementally_by_updated_at_and_reconcile
         // A corrupt value written directly in SQL is rejected while keeping the last valid value.
         sql(
             &db,
-            "UPDATE setting SET value = '{\"request_ttl_seconds\":0,\"polling_interval_seconds\":5}'::jsonb, updated_at = NOW() WHERE key = 'openid_connect.device_authorization'",
+            "UPDATE setting SET value = '0'::jsonb, updated_at = NOW() WHERE key = 'openid_connect.device_authorization.request_ttl_seconds'",
         )
         .await;
         store.refresh().await.unwrap();

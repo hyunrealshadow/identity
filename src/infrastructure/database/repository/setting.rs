@@ -27,7 +27,11 @@ where
     C: ConnectionTrait,
 {
     let rows = SettingEntity::find()
-        .filter(SettingColumn::Key.starts_with(format!("{}.", T::PREFIX)))
+        .filter(
+            SettingColumn::Key
+                .eq(T::PREFIX)
+                .or(SettingColumn::Key.starts_with(format!("{}.", T::PREFIX))),
+        )
         .all(db)
         .await
         .map_err(AppError::internal)?;

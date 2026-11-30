@@ -135,7 +135,7 @@ impl EmailDeliverySettings {
 
 impl SettingSection for EmailDeliverySettings {
     const PREFIX: &'static str = "email.delivery";
-    const OBJECT_FIELDS: &'static [&'static str] = &["authentication"];
+    const ATOMIC_PATHS: &'static [&'static str] = &["authentication"];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
         SMTP_PORT_RANGE.check(i64::from(self.port), "port")?;
@@ -161,7 +161,7 @@ pub struct EmailTemplatesSettings(pub EmailTemplates);
 
 impl SettingSection for EmailTemplatesSettings {
     const PREFIX: &'static str = "email.templates";
-    const ROOT_VALUE: bool = true;
+    const ATOMIC_PATHS: &'static [&'static str] = &[""];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
         for template in self.0.values() {
@@ -267,7 +267,6 @@ impl EmailPolicySettings {
 
 impl SettingSection for EmailPolicySettings {
     const PREFIX: &'static str = "email.policy";
-    const OBJECT_FIELDS: &'static [&'static str] = &[];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
         EMAIL_SIGN_IN_CODE_LIFETIME_MINUTES_RANGE.check(

@@ -65,7 +65,6 @@ impl SignInSettings {
 
 impl SettingSection for SignInSettings {
     const PREFIX: &'static str = "auth.login";
-    const OBJECT_FIELDS: &'static [&'static str] = &[];
 
     fn validate(&self) -> Result<(), SettingValidationError> {
         MAX_FAILED_ATTEMPTS_RANGE

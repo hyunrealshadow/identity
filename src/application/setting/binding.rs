@@ -60,24 +60,17 @@ impl SettingsSnapshot {
 pub fn decode_section_from_values<T: SettingSection>(
     values: &HashMap<String, Value>,
 ) -> Result<T, SettingError> {
-    let section = if T::ROOT_VALUE {
-        match values.get(T::PREFIX) {
-            Some(raw) => T::deserialize(raw.clone()).map_err(SettingError::Deserialize)?,
-            None => T::default(),
-        }
-    } else {
-        let mut entries = values
-            .iter()
-            .filter_map(|(key, value)| Some((key, section_path(key, T::PREFIX)?, value)))
-            .collect::<Vec<_>>();
-        // Parents first, so a child key refines the object stored above it.
-        entries.sort_unstable_by_key(|(key, ..)| *key);
-        let mut tree = Value::Object(Map::new());
-        for (_, path, value) in entries {
-            merge_at(&mut tree, &path, value.clone());
-        }
-        T::deserialize(tree).map_err(SettingError::Deserialize)?
-    };
+    let mut entries = values
+        .iter()
+        .filter_map(|(key, value)| Some((key, section_path(key, T::PREFIX)?, value)))
+        .collect::<Vec<_>>();
+    // Parents first, so a child key refines the object stored above it.
+    entries.sort_unstable_by_key(|(key, ..)| *key);
+    let mut tree = Value::Object(Map::new());
+    for (_, path, value) in entries {
+        merge_at(&mut tree, &path, value.clone());
+    }
+    let section = T::deserialize(tree).map_err(SettingError::Deserialize)?;
     section
         .validate()
         .map_err(|error| SettingError::Validation(error.to_string()))?;
@@ -119,40 +112,35 @@ fn merge(node: &mut Value, value: Value) {
 
 #[must_use]
 pub fn section_leaves<T: SettingSection>(value: &Value) -> Vec<(String, Value)> {
-    if T::ROOT_VALUE {
-        return vec![(T::PREFIX.to_owned(), value.clone())];
-    }
-
-    fn visit(
-        prefix: &str,
-        object_fields: &[&str],
-        path: &mut Vec<String>,
-        value: &Value,
-        leaves: &mut Vec<(String, Value)>,
-    ) {
+    fn visit<T: SettingSection>(path: &str, value: &Value, leaves: &mut Vec<(String, Value)>) {
         if let Value::Object(fields) = value
             && !fields.is_empty()
-            && !object_fields.contains(&path.join(".").as_str())
+            && !T::ATOMIC_PATHS.contains(&path)
         {
             for (name, child) in fields {
-                path.push(name.clone());
-                visit(prefix, object_fields, path, child, leaves);
-                path.pop();
+                let path = if path.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{path}.{name}")
+                };
+                visit::<T>(&path, child, leaves);
             }
-        } else if !path.is_empty() {
-            leaves.push((format!("{prefix}.{}", path.join(".")), value.clone()));
+        } else if !path.is_empty() || T::ATOMIC_PATHS.contains(&"") {
+            leaves.push((storage_key::<T>(path), value.clone()));
         }
     }
 
     let mut leaves = Vec::new();
-    visit(
-        T::PREFIX,
-        T::OBJECT_FIELDS,
-        &mut Vec::new(),
-        value,
-        &mut leaves,
-    );
+    visit::<T>("", value, &mut leaves);
     leaves
+}
+
+fn storage_key<T: SettingSection>(path: &str) -> String {
+    if path.is_empty() {
+        T::PREFIX.to_owned()
+    } else {
+        format!("{}.{path}", T::PREFIX)
+    }
 }
 
 /// A typed batch of setting writes, validated before it reaches storage.
@@ -162,7 +150,7 @@ pub struct SettingChanges {
 }
 
 impl SettingChanges {
-    /// Writes the fields of a section as separate dotted keys (or one key when `ROOT_VALUE`).
+    /// Writes every storage key of a section.
     pub fn set_section<T: SettingSection>(mut self, section: &T) -> Result<Self, SettingError> {
         section
             .validate()
@@ -185,11 +173,7 @@ impl SettingChanges {
             .validate()
             .map_err(|error| SettingError::Validation(error.to_string()))?;
         let value = to_value(section).map_err(SettingError::Serialize)?;
-        let key = if path.is_empty() && T::ROOT_VALUE {
-            T::PREFIX.to_owned()
-        } else {
-            format!("{}.{}", T::PREFIX, path)
-        };
+        let key = storage_key::<T>(path);
         let (_, value) = section_leaves::<T>(&value)
             .into_iter()
             .find(|(candidate, _)| candidate == &key)
@@ -245,16 +229,28 @@ mod tests {
         enabled: bool,
     }
 
+    /// The fields stored depend on the variant.
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "method", rename_all = "snake_case")]
+    enum Authentication {
+        #[default]
+        None,
+        Password {
+            username: String,
+        },
+    }
+
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
     #[serde(default)]
     struct OpenIdConnect {
         dynamic_registration: DynamicRegistration,
         device_authorization: DeviceAuthorizationSettings,
+        authentication: Authentication,
     }
 
     impl SettingSection for OpenIdConnect {
         const PREFIX: &'static str = "test";
-        const OBJECT_FIELDS: &'static [&'static str] = &["device_authorization"];
+        const ATOMIC_PATHS: &'static [&'static str] = &["authentication"];
 
         fn validate(&self) -> Result<(), SettingValidationError> {
             if self.device_authorization.request_ttl_seconds < 1
@@ -272,7 +268,7 @@ mod tests {
 
     impl SettingSection for DynamicMap {
         const PREFIX: &'static str = "test.map";
-        const ROOT_VALUE: bool = true;
+        const ATOMIC_PATHS: &'static [&'static str] = &[""];
     }
 
     fn raw(entries: &[(&str, Value)]) -> HashMap<String, Value> {
@@ -283,12 +279,15 @@ mod tests {
     }
 
     #[test]
-    fn with_section_writes_back_object_and_leaf_keys() {
+    fn nested_structs_are_split_and_variant_values_stay_whole() {
         let section = OpenIdConnect {
             dynamic_registration: DynamicRegistration { enabled: true },
             device_authorization: DeviceAuthorizationSettings {
                 request_ttl_seconds: 30,
                 polling_interval_seconds: 2,
+            },
+            authentication: Authentication::Password {
+                username: "mailer".to_owned(),
             },
         };
 
@@ -300,13 +299,34 @@ mod tests {
             Some(&json!(true))
         );
         assert_eq!(
-            snapshot.raw_value("test.device_authorization"),
-            Some(&json!({ "request_ttl_seconds": 30, "polling_interval_seconds": 2 }))
+            snapshot.raw_value("test.device_authorization.request_ttl_seconds"),
+            Some(&json!(30))
+        );
+        assert_eq!(
+            snapshot.raw_value("test.device_authorization.polling_interval_seconds"),
+            Some(&json!(2))
+        );
+        assert_eq!(snapshot.raw_value("test.device_authorization"), None);
+        assert_eq!(
+            snapshot.raw_value("test.authentication"),
+            Some(&json!({ "method": "password", "username": "mailer" }))
+        );
+
+        // Switching the variant replaces the stored value, leaving no field behind.
+        let cleared = OpenIdConnect {
+            authentication: Authentication::None,
+            ..section
+        };
+        let snapshot = snapshot.with_section(&cleared);
+        assert_eq!(snapshot.section::<OpenIdConnect>(), cleared);
+        assert_eq!(
+            snapshot.raw_value("test.authentication"),
+            Some(&json!({ "method": "none" }))
         );
     }
 
     #[test]
-    fn root_value_section_binds_and_emits_single_prefix_key() {
+    fn empty_atomic_path_stores_the_whole_section_at_its_prefix() {
         let map = DynamicMap(BTreeMap::from([("welcome".to_owned(), "hi".to_owned())]));
         let snapshot = SettingsSnapshot::default().with_section(&map);
         assert_eq!(snapshot.section::<DynamicMap>(), map);
@@ -345,10 +365,12 @@ mod tests {
     fn filter_unchanged_drops_entries_matching_current_storage() {
         let current = raw(&[
             ("test.dynamic_registration.enabled", json!(true)),
+            ("test.device_authorization.request_ttl_seconds", json!(600)),
             (
-                "test.device_authorization",
-                json!({ "request_ttl_seconds": 600, "polling_interval_seconds": 5 }),
+                "test.device_authorization.polling_interval_seconds",
+                json!(5),
             ),
+            ("test.authentication", json!({ "method": "none" })),
         ]);
         let next = OpenIdConnect {
             dynamic_registration: DynamicRegistration { enabled: true },
@@ -356,6 +378,7 @@ mod tests {
                 request_ttl_seconds: 300,
                 polling_interval_seconds: 5,
             },
+            authentication: Authentication::None,
         };
         let changes = SettingChanges::default()
             .set_section(&next)
@@ -365,8 +388,8 @@ mod tests {
         assert_eq!(
             changes.into_iter().collect::<Vec<_>>(),
             vec![(
-                "test.device_authorization".to_owned(),
-                json!({ "request_ttl_seconds": 300, "polling_interval_seconds": 5 })
+                "test.device_authorization.request_ttl_seconds".to_owned(),
+                json!(300)
             )]
         );
     }

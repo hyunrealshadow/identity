@@ -1084,8 +1084,8 @@ fn setting_rows(now: DateTime<Utc>) -> Vec<setting::Model> {
         setting_model(11, "app.login_domain", json!("https://ui.example.com"), now),
         setting_model(
             10,
-            "openid_connect.device_authorization",
-            json!(DeviceAuthorizationSettings::default()),
+            "openid_connect.device_authorization.polling_interval_seconds",
+            json!(DeviceAuthorizationSettings::default().polling_interval_seconds),
             now,
         ),
     ]

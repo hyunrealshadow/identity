@@ -237,7 +237,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .collect();
-        assert_eq!(defaults.len(), 44);
+        assert_eq!(defaults.len(), 49);
         for key in [
             "app.domain",
             "app.login_domain",
@@ -263,9 +263,14 @@ mod tests {
             "auth.session.login_lifetime_minutes",
             "openid_connect.oauth_version",
             "openid_connect.dynamic_registration.enabled",
-            "openid_connect.pushed_authorization",
-            "openid_connect.device_authorization",
-            "openid_connect.tokens",
+            "openid_connect.pushed_authorization.request_ttl_seconds",
+            "openid_connect.pushed_authorization.require_pushed_authorization_requests",
+            "openid_connect.device_authorization.request_ttl_seconds",
+            "openid_connect.device_authorization.polling_interval_seconds",
+            "openid_connect.tokens.access_token_lifetime_seconds",
+            "openid_connect.tokens.id_token_lifetime_seconds",
+            "openid_connect.tokens.refresh_token_lifetime_days",
+            "openid_connect.tokens.authorization_code_lifetime_seconds",
             "email.delivery.enabled",
             "email.delivery.host",
             "email.delivery.port",

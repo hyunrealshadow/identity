@@ -288,7 +288,7 @@ mod tests {
         AppSettings, DeviceAuthorizationSettings, OpenIdConnectSettings,
     };
     use sea_orm::{DatabaseBackend, MockDatabase};
-    use serde_json::{Value, json, to_value};
+    use serde_json::{Value, json};
     use uuid::Uuid;
 
     use super::*;
@@ -320,18 +320,15 @@ mod tests {
             ),
             row_at(
                 4,
-                "openid_connect.device_authorization",
-                to_value(DeviceAuthorizationSettings::default()).unwrap(),
+                "openid_connect.device_authorization.polling_interval_seconds",
+                json!(DeviceAuthorizationSettings::default().polling_interval_seconds),
             ),
         ];
         let mut updated = initial.clone();
         updated[1].value = json!("https://login.example");
         // Whole OpenIdConnectSettings fails validation when polling interval is 0.
         updated[2].value = json!(true);
-        updated[3].value = json!({
-            "request_ttl_seconds": 0,
-            "polling_interval_seconds": 5
-        });
+        updated[3].value = json!(0);
         let db = MockDatabase::new(DatabaseBackend::Postgres)
             .append_query_results([initial])
             .append_query_results([updated])

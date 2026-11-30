@@ -111,7 +111,7 @@ clients cannot update their registration through this endpoint.
 
 Device authorization uses a 10-minute request lifetime and a 5-second polling
 interval by default, configurable through
-`openid_connect.device_authorization`. Polling enforces pending, slow-down,
+the `openid_connect.device_authorization.*` settings. Polling enforces pending, slow-down,
 expiry, denial, and single-use issuance. Device-issued tokens follow the device
 authorization relation rather than the browser session that approved it.
 User-code lookup does not currently have a dedicated rate limiter.
@@ -258,9 +258,9 @@ authorization proceeds.
 
 ### Runtime policy and Request Objects
 
-The runtime setting `openid_connect.pushed_authorization` defaults to
-`{"request_ttl_seconds":90,"require_pushed_authorization_requests":false}`.
-Lifetime must be between 1 and 600 seconds. Setting the global requirement or
+The runtime settings `openid_connect.pushed_authorization.request_ttl_seconds` and
+`openid_connect.pushed_authorization.require_pushed_authorization_requests`
+default to `90` and `false`. Lifetime must be between 10 and 600 seconds. Setting the global requirement or
 client metadata `require_pushed_authorization_requests` to `true` requires PAR
 for that client. Dynamic registration and replacement updates accept this metadata.
 OIDC discovery and OAuth server metadata publish the PAR endpoint and global
