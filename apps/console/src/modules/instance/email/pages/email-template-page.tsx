@@ -260,6 +260,8 @@ function EmailTemplateForm({ template }: { template: EmailTemplate }) {
         </FieldLabel>
         {name === 'html' ? (
           <HtmlCodeEditor
+            // One editor per language, so undo never restores another language's text.
+            key={languageKey(activeLanguage) || 'default'}
             id={id}
             labelId={`${id}-label`}
             value={content[name]}

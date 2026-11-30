@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { EditorView } from '@identity/codemirror/view'
 import { createRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { LuceneInput, type LuceneInputHandle } from './LuceneInput'
@@ -269,6 +270,79 @@ describe('LuceneInput (React)', () => {
     fireEvent.keyDown(editor, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true })
     fireEvent.keyDown(editor, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true })
     expect(onChange).toHaveBeenLastCalledWith('act')
+  })
+
+  describe('undo', () => {
+    const QUERY = 'occurredAt:[now-15m TO now]'
+    const BROKEN = 'occurredAt:now-15m TO now]'
+
+    async function focusEditor() {
+      const editor = screen.getByRole('combobox', { name: 'Query' })
+      await act(async () => {
+        editor.focus()
+        fireEvent.focus(editor)
+      })
+      const view = EditorView.findFromDOM(editor)!
+      return {
+        view,
+        text: () => view.state.doc.toString(),
+        remove: (from: number, to: number) =>
+          act(async () => view.dispatch({ changes: { from, to }, userEvent: 'delete.backward' })),
+        undo: () =>
+          act(async () => {
+            fireEvent.keyDown(editor, { key: 'z', code: 'KeyZ', keyCode: 90, ctrlKey: true })
+          }),
+        redo: () =>
+          act(async () => {
+            fireEvent.keyDown(editor, { key: 'y', code: 'KeyY', keyCode: 89, ctrlKey: true })
+          }),
+      }
+    }
+
+    it('restores a deleted bracket and redoes the deletion', async () => {
+      const onChange = vi.fn()
+      render(<LuceneInput value={QUERY} onChange={onChange} fields={fields} ariaLabel="Query" />)
+      const editor = await focusEditor()
+
+      await editor.remove(11, 12)
+      expect(editor.text()).toBe(BROKEN)
+      await editor.undo()
+      expect(onChange).toHaveBeenLastCalledWith(QUERY)
+      // Nothing is left to undo; the initial query stays.
+      await editor.undo()
+      expect(editor.text()).toBe(QUERY)
+      await editor.redo()
+      expect(onChange).toHaveBeenLastCalledWith(BROKEN)
+    })
+
+    it('ignores values the host returns after the text moved on', async () => {
+      const props = { onChange: vi.fn(), fields, ariaLabel: 'Query' }
+      const host = render(<LuceneInput value={QUERY} {...props} />)
+      const editor = await focusEditor()
+
+      await editor.remove(11, 12)
+      await editor.undo()
+      host.rerender(<LuceneInput value={BROKEN} {...props} />)
+      expect(editor.text()).toBe(QUERY)
+      host.rerender(<LuceneInput value={QUERY} {...props} />)
+      expect(editor.text()).toBe(QUERY)
+      await editor.redo()
+      expect(editor.text()).toBe(BROKEN)
+    })
+
+    it('undoes a replacement by the host separately from typing', async () => {
+      const props = { onChange: vi.fn(), fields, ariaLabel: 'Query' }
+      const host = render(<LuceneInput value={QUERY} {...props} />)
+      const editor = await focusEditor()
+
+      await editor.remove(11, 12)
+      host.rerender(<LuceneInput value="" {...props} />)
+      expect(editor.text()).toBe('')
+      await editor.undo()
+      expect(editor.text()).toBe(BROKEN)
+      await editor.undo()
+      expect(editor.text()).toBe(QUERY)
+    })
   })
 
   describe('problems in the popover', () => {

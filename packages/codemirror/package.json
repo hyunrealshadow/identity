@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./state": "./src/state.ts",
     "./view": "./src/view.ts",
+    "./commands": "./src/commands.ts",
     "./language": "./src/language.ts",
     "./autocomplete": "./src/autocomplete.ts",
     "./lang-html": "./src/lang-html.ts",
@@ -27,6 +28,7 @@
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.1",
     "@codemirror/lang-html": "6.4.12",
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",

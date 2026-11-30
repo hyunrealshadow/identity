@@ -14,6 +14,7 @@ import {
   sameDiagnostic,
   setShownDiagnostics
 } from './diagnostics';
+import { luceneUndo, ownUndoStep } from './undo';
 import { describeProblem, type LuceneProblemsState } from '../problems';
 import { luceneEditorTheme } from './theme';
 import { getLuceneDiagnostics } from '../diagnostics';
@@ -91,6 +92,9 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
   let historyIndex = -1;
   let historyDraft = '';
   let browsingHistory = false;
+  // Values reported to the host that it has not passed back yet. A host may
+  // return them late (e.g. through the URL), after the text has moved on.
+  let unacknowledged: string[] = [];
 
   const initialValue = sanitizeSingleLineValue(config.value);
   const completionController = new FieldCompletionController(fields, locale, messages);
@@ -270,6 +274,7 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
         ...preventNewlineKeymap
       ])
     ),
+    luceneUndo(),
     luceneSyntaxHighlighting(),
     EditorView.lineWrapping,
     placeholderCompartment.of(placeholder(config.placeholder ?? '')),
@@ -280,6 +285,10 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
       if (update.docChanged || (update.focusChanged && !update.view.hasFocus)) {
         // Editing or leaving the input ends the list of a rejected submit.
         submitted = false;
+      }
+      if (update.focusChanged && !update.view.hasFocus) {
+        // Values arriving after the user left come from the host itself.
+        unacknowledged = [];
       }
       if (
         update.focusChanged &&
@@ -307,6 +316,7 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
           historyIndex = -1;
         }
         const nextValue = sanitizeSingleLineValue(update.state.doc.toString());
+        unacknowledged.push(nextValue);
         config.onChange?.(nextValue);
         notifyDiagnostics(update.view);
       }
@@ -356,7 +366,8 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
     browsingHistory = true;
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: text },
-      selection: { anchor: text.length }
+      selection: { anchor: text.length },
+      annotations: ownUndoStep
     });
     browsingHistory = false;
     completionUi.close();
@@ -381,6 +392,13 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
       const sanitized = sanitizeSingleLineValue(value);
       const current = view.state.doc.toString();
       if (current === sanitized) {
+        unacknowledged = [];
+        return;
+      }
+      // A late echo of earlier typing must not overwrite what followed it.
+      const echoed = unacknowledged.indexOf(sanitized);
+      if (echoed !== -1) {
+        unacknowledged = unacknowledged.slice(echoed + 1);
         return;
       }
 
@@ -392,7 +410,8 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
 
       view.dispatch({
         changes: { from: 0, to: current.length, insert: sanitized },
-        selection: { anchor: nextAnchor }
+        selection: { anchor: nextAnchor },
+        annotations: ownUndoStep
       });
       notifyDiagnostics(view);
     },
