@@ -15,7 +15,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
         build_token_service_with_key(repo.clone(), key_for_algorithm("RS256"), user_oid);
     let resource = business_resource("urn:orders", &["orders.read", "orders.write"]);
     let user_state = delegated_user_state(&resource, UserOid(user_oid));
-    let rbac = TestRbacRepository::shared(vec![user_state.clone()]);
+    let rbac = TestRbacRepository::shared(vec![user_state]);
     let provider = Arc::try_unwrap(provider_service())
         .ok()
         .unwrap()
@@ -38,7 +38,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
         ))
         .with_rbac_authorization_repository(rbac.clone());
     service.provider_service = Arc::new(provider);
-    service = service.with_rbac_authorization_repository(rbac);
+    service = service.with_rbac_authorization_repository(rbac.clone());
     service.client_repo = Arc::new(AssignedScopesClientRepository {
         scopes: vec![
             "openid".into(),
@@ -69,7 +69,6 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
                 claims: None,
                 redirect_uri: "https://client.example.com/callback".into(),
                 redirect_uri_was_supplied: true,
-                management: Some(delegated_snapshot(&user_state)),
             }),
             Utc::now() + Duration::minutes(10),
         )
@@ -102,8 +101,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
     )
     .unwrap();
     assert_eq!(payload["scope"], response.scope);
-    // The authorization snapshot stays server-side; the JWT carries only
-    // RFC 9068 and OIDC authentication claims.
+    // The JWT carries only RFC 9068 and OIDC authentication claims.
     let mut claim_names = payload
         .as_object()
         .unwrap()
@@ -126,26 +124,6 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
             "sub"
         ]
     );
-    let access_token_oid = identity_domain::openid_connect::identifier::parse_access_token_id(
-        payload["jti"].as_str().unwrap(),
-    )
-    .unwrap();
-    let ClientAuthorizationData::AccessToken(access_token_data) = repo
-        .find_by_oid(access_token_oid)
-        .await
-        .unwrap()
-        .unwrap()
-        .data
-    else {
-        panic!("jti must identify an access token record");
-    };
-    assert!(
-        access_token_data
-            .management
-            .as_ref()
-            .and_then(|snapshot| snapshot.as_business())
-            .is_some()
-    );
     let refresh = RefreshTokenGrantParams {
         resources: vec!["urn:orders".into()],
         refresh_token: response.refresh_token.unwrap(),
@@ -157,6 +135,27 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
         client_secret_basic: true,
         client_assertion_type: None,
         client_assertion: None,
+    };
+    // A refreshed token carries the permissions held now. The grant is kept, so
+    // a restored permission returns without a new authorization.
+    let mut current = refresh.clone();
+    current.scope = None;
+    rbac.set_roles_enabled(false);
+    let without_role = service
+        .exchange_refresh_token(current.clone())
+        .await
+        .unwrap();
+    assert_eq!(without_role.scope, "openid offline_access");
+    rbac.set_roles_enabled(true);
+    current.refresh_token = without_role.refresh_token.unwrap();
+    let restored = service.exchange_refresh_token(current).await.unwrap();
+    assert_eq!(
+        restored.scope,
+        "openid offline_access orders.read orders.write"
+    );
+    let refresh = RefreshTokenGrantParams {
+        refresh_token: restored.refresh_token.unwrap(),
+        ..refresh
     };
     let mut expansion = refresh.clone();
     expansion.scope = Some("orders".into());

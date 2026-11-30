@@ -1,4 +1,11 @@
-use crate::{observability::NoopEventSink, openid_connect::signing::OidcTokenCrypto};
+use crate::{
+    error::codes::token,
+    observability::NoopEventSink,
+    openid_connect::{
+        rbac::{LiveScopePorts, ScopeSubject, current_scope},
+        signing::OidcTokenCrypto,
+    },
+};
 
 use super::*;
 
@@ -118,6 +125,30 @@ impl TokenService {
                 .with_remote_fetcher(remote_fetcher),
         );
         self
+    }
+
+    /// The part of a user's granted scope that is usable now.
+    pub(super) async fn current_user_scope(
+        &self,
+        client: &OpenIdConnectClient,
+        user_oid: &str,
+        resources: &[String],
+        granted: &ScopeSet,
+    ) -> Result<ScopeSet, AppError> {
+        let user_oid =
+            Uuid::parse_str(user_oid).map_err(token::error::StoredUserOidInvalid::map_source())?;
+        current_scope(
+            &LiveScopePorts {
+                management: self.management_authority_repo.as_ref(),
+                rbac: self.rbac_authorization_repo.as_ref(),
+                provider: &self.provider_service,
+            },
+            client,
+            ScopeSubject::User(UserOid(user_oid)),
+            resources,
+            granted,
+        )
+        .await
     }
 
     pub(super) fn token_lifetimes(&self) -> crate::setting::TokenLifetimeSettings {

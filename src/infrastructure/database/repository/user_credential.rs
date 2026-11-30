@@ -412,7 +412,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
             }
         }
         if authority_changed {
-            // Removing or replacing a fingerprinted credential (password,
+            // Removing or replacing a sign-in credential (password,
             // passkey or OTP) is a permanent authorization boundary. Rotate the
             // CAS token and tombstone every subject artifact, including already
             // consumed single-use parents, so later re-creation cannot revive
@@ -500,7 +500,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
         .insert(&txn)
         .await
         .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
-        // Adding a fingerprinted OTP credential is an authority boundary even
+        // Adding an OTP credential is an authority boundary even
         // though this path is reached only when TOTP was disabled. Any artifact
         // issued under the earlier credential set must stay withdrawn, except
         // the pending request of the sign-in this enrollment completes.
@@ -767,7 +767,7 @@ impl PasskeyCredentialRepository for UserCredentialRepositoryImpl {
         .insert(&txn)
         .await
         .map_err(AppError::internal)?;
-        // A new passkey is a fingerprinted credential addition. Permanently
+        // A new passkey changes the credential set. Permanently
         // withdraw authority so artifacts from the prior credential set cannot
         // be revived by later removal/replacement. A passkey registered inside
         // a sign-in keeps the pending request of that interaction.

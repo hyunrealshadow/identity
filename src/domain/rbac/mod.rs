@@ -12,13 +12,10 @@ pub mod group;
 pub mod ids;
 pub mod metadata;
 pub mod model;
-pub mod snapshot;
 
 pub use authorization::{
-    BusinessAuthorizationSnapshot, BusinessSnapshotError, RbacAuthorizationError,
-    RbacAuthorizationRepository, RbacAuthorizationState, RbacResourceState,
-    RoleAuthorizationSnapshot, effective_permissions, effective_scope_names,
-    validate_business_snapshot,
+    RbacAuthorizationError, RbacAuthorizationRepository, RbacAuthorizationState, RbacResourceState,
+    effective_permissions, effective_scope_names,
 };
 pub use boundary::{
     ACCOUNT_SELF_SERVICE_SCOPES, BusinessScopeBoundaryError, STANDARD_OIDC_SCOPES,
@@ -47,7 +44,4 @@ pub use model::{
     EffectivePermissionSources, GroupRolePath, PermissionCode, RbacLifecycleError,
     RbacValidationError, ResourcePermission, Role, RolePermission, UserRole,
     project_effective_permissions, project_scope_names,
-};
-pub use snapshot::{
-    BindingSnapshotError, UserAuthorizationSnapshot, UserRoleSnapshot, validate_binding_snapshot,
 };

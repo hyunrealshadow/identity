@@ -42,7 +42,7 @@ impl ClientMutation {
             .services()
             .client_management()
             .create_client(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 CreateClientCommand {
                     name: input.name,
                     description: input.description,
@@ -75,7 +75,7 @@ impl ClientMutation {
             .services()
             .client_management()
             .update_client(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UpdateClientCommand {
                     client_oid,
                     expected_version: input.expected_version,
@@ -134,7 +134,7 @@ impl ClientMutation {
         let client_oid = request_context(ctx)?
             .services()
             .client_management()
-            .delete_client(&request_authority(ctx).await?, command)
+            .delete_client(&request_authority(ctx)?, command)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(DeleteClientPayload {
@@ -212,7 +212,7 @@ impl ClientMutation {
             .services()
             .client_management()
             .add_client_public_key(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 AddClientPublicKeyCommand {
                     client_oid,
                     expected_version: input.expected_version,
@@ -249,7 +249,7 @@ impl ClientMutation {
             .services()
             .client_management()
             .add_client_jwks_uri(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 AddClientJwksUriCommand {
                     client_oid,
                     expected_version: input.expected_version,
@@ -285,7 +285,7 @@ impl ClientMutation {
             .services()
             .client_management()
             .revoke_client_credential(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 RevokeClientCredentialCommand {
                     client_oid,
                     credential_oid,
@@ -321,7 +321,7 @@ async fn set_enabled(
 ) -> Result<ClientPayload> {
     let client_mutation_id = input.client_mutation_id.clone();
     let command = state_command(ctx, input)?;
-    let authority = request_authority(ctx).await?;
+    let authority = request_authority(ctx)?;
     let service = request_context(ctx)?.services().client_management();
     let record = if enabled {
         service.enable_client(&authority, command).await
@@ -341,7 +341,7 @@ async fn issue_secret(
     let result = request_context(ctx)?
         .services()
         .client_management()
-        .create_client_secret(&request_authority(ctx).await?, command)
+        .create_client_secret(&request_authority(ctx)?, command)
         .await
         .map_err(|error| app_error(ctx, error))?;
     Ok(ClientSecretPayload {

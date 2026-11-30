@@ -726,7 +726,6 @@ async fn device_refresh_token(repo: &Arc<MockClientAuthorizationRepository>, sco
         authorization_code_oid: None,
         device_authorization_oid: Some("33333333-3333-3333-3333-333333333333".to_owned()),
         client_authentication_mode: None,
-        management: None,
     };
     let record = repo
         .create(
@@ -879,7 +878,6 @@ async fn refreshing_a_device_token_requires_a_live_relation() {
         authorization_code_oid: None,
         device_authorization_oid: Some("33333333-3333-3333-3333-333333333333".to_owned()),
         client_authentication_mode: None,
-        management: None,
     };
     let repo = Arc::new(mock_client_auth_repo());
     let record = repo
@@ -945,7 +943,6 @@ async fn a_live_relation_allows_refreshing_a_device_token() {
         authorization_code_oid: None,
         device_authorization_oid: Some("33333333-3333-3333-3333-333333333333".to_owned()),
         client_authentication_mode: None,
-        management: None,
     };
     let repo = Arc::new(mock_client_auth_repo());
     let record = repo

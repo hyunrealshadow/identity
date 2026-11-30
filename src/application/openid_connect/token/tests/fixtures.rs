@@ -31,8 +31,7 @@ pub(super) use clients::{
     RestrictedGrantClientRepository, ScopedClaimsClientRepository,
 };
 pub(super) use rbac::{
-    TestOAuthResources, TestRbacRepository, business_resource, delegated_snapshot,
-    delegated_user_state, oauth_resource,
+    TestOAuthResources, TestRbacRepository, business_resource, delegated_user_state, oauth_resource,
 };
 
 pub(super) const CLIENT_SECRET_JWT_SECRET: &str =

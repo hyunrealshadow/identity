@@ -1,6 +1,5 @@
 use super::authorization_lifecycle;
 use crate::database::{
-    authority_snapshot::user_authority_fingerprint,
     entity::{
         client,
         client::Entity as ClientEntity,
@@ -37,7 +36,7 @@ use sea_orm::{
     TransactionTrait,
     sea_query::{Expr, ExprTrait, Func},
 };
-use serde_json::{Value, from_value};
+use serde_json::from_value;
 use std::error::Error;
 use uuid::Uuid;
 
@@ -291,29 +290,15 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
                 )
             })?;
         // Both the client and its protocol registration must still exist.
-        // Derive semantic authority under those share locks, held through INSERT.
-        let (client_configured, client_fingerprint) =
-            client_authority::lock_live_client_boundary(&transaction, client_id)
-                .await
-                .map_err(query_error("client_authorization.create"))?;
+        let client_configured = client_authority::lock_live_client(&transaction, client_id)
+            .await
+            .map_err(query_error("client_authorization.create"))?;
         if !client_configured {
             return Err(query_failed(
                 "client_authorization.create",
                 LiveAuthorizationState::ClientInactive,
             ));
         }
-
-        // Derive the subject authority fingerprint only after the inactive
-        // user, session and client guards above, from this same transaction.
-        // Machine grants have no user subject and are never assigned one.
-        let authority_fingerprint = match user_oid {
-            Some(oid) => Some(
-                user_authority_fingerprint(&transaction, UserOid(oid))
-                    .await
-                    .map_err(query_error("client_authorization.create"))?,
-            ),
-            None => None,
-        };
 
         // Code redemption/refresh may have passed application validation before
         // a concurrent disable/re-enable cycle. Re-read their original records
@@ -362,7 +347,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
             );
             let live = ClientAuthorizationEntity::find()
                 .select_only()
-                .column(ClientAuthorizationColumn::Data)
+                .column(ClientAuthorizationColumn::Id)
                 .filter(ClientAuthorizationColumn::Oid.eq(parent))
                 .filter(ClientAuthorizationColumn::ClientId.eq(client_id))
                 .filter(ClientAuthorizationColumn::Type.eq(parent_type))
@@ -390,38 +375,11 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
                     .gt(Expr::current_timestamp()),
                 )
                 .lock_shared()
-                .into_tuple::<Value>()
+                .into_tuple::<i64>()
                 .one(&transaction)
                 .await
                 .map_err(query_error("client_authorization.create"))?;
-            let original = live.ok_or_else(|| {
-                query_failed(
-                    "client_authorization.create",
-                    LiveAuthorizationState::ParentInactive,
-                )
-            })?;
-            // Single-use codes/RTs are marked revoked when consumed. Their
-            // derived subject and client-authority fingerprints distinguish
-            // that consumption from a later account/client change, including
-            // disable/re-enable cycles. A missing or malformed fingerprint is
-            // corruption and must fail closed; there is no constant baseline
-            // fallback or record-version alias.
-            let original_client_fingerprint = original
-                .get("_issuance_client_fingerprint")
-                .and_then(Value::as_str)
-                .and_then(|value| Uuid::parse_str(value).ok());
-            let original_authority_fingerprint = original
-                .get("_issuance_authority_fingerprint")
-                .and_then(Value::as_str)
-                .and_then(|value| Uuid::parse_str(value).ok());
-            let version_matches = original_client_fingerprint == Some(client_fingerprint.as_uuid())
-                && match authority_fingerprint {
-                    Some(fingerprint) => {
-                        original_authority_fingerprint == Some(fingerprint.as_uuid())
-                    }
-                    None => original_authority_fingerprint.is_none(),
-                };
-            if !version_matches {
+            if live.is_none() {
                 return Err(query_failed(
                     "client_authorization.create",
                     LiveAuthorizationState::ParentInactive,
@@ -430,19 +388,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
         }
 
         let now = Utc::now();
-        let mut data = serialize_data(&data)?;
-        if let Some(object) = data.as_object_mut() {
-            object.insert(
-                "_issuance_client_fingerprint".into(),
-                client_fingerprint.as_uuid().to_string().into(),
-            );
-            if let Some(fingerprint) = authority_fingerprint {
-                object.insert(
-                    "_issuance_authority_fingerprint".into(),
-                    fingerprint.as_uuid().to_string().into(),
-                );
-            }
-        }
+        let data = serialize_data(&data)?;
         let model = client_authorization::ActiveModel {
             id: Default::default(),
             oid: Set(Uuid::new_v4()),
@@ -651,7 +597,6 @@ mod tests {
             device_authorization_oid: None,
             client_authentication_mode: None,
             claims: None,
-            management: None,
         });
         assert_eq!(subject_user_oid(&machine).unwrap(), None);
 
@@ -671,7 +616,6 @@ mod tests {
             redirect_uri_was_supplied: true,
             auth_time: None,
             claims: None,
-            management: None,
         });
         assert_eq!(subject_user_oid(&human).unwrap(), Some(subject));
     }

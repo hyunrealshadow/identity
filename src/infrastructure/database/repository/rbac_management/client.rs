@@ -32,7 +32,6 @@ use super::{
     support::{corrupt, not_found, storage},
 };
 use crate::database::{
-    client_authorization_boundary,
     entity::{client, client_scope, scope},
     repository::{
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
@@ -237,11 +236,6 @@ impl RbacManagementRepositoryImpl {
         active.version = Set(Uuid::new_v4());
         active.updated_at = Set(Some(chrono::Utc::now().into()));
         let version = active.update(&txn).await.map_err(storage)?.version;
-        // Scope replacement is a real client boundary change. Withdraw every
-        // prior artifact, including consumed code/RT parents, permanently.
-        client_authorization_boundary::withdraw_client_authorizations(&txn, client_id)
-            .await
-            .map_err(storage)?;
         append_guarded_audit(
             &txn,
             &command.authority,

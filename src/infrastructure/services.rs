@@ -473,7 +473,6 @@ impl AppServices {
             )
             .with_device_repository(device_repo.clone())
             .with_session_repo(session_repo.clone())
-            .with_management_authority_repository(authorization.clone())
             .with_rbac_authorization_repository(rbac_authorization_repo.clone()),
             dynamic_client_registration: DynamicClientRegistrationService::new(
                 settings.setting::<OpenIdConnectSettings>(),

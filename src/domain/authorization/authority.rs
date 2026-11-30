@@ -5,9 +5,6 @@
 //! role binding and every active group membership/group-role path. Display
 //! names, built-in role flags and built-in group membership are never
 //! consulted: only the exact trusted permission identities are.
-//!
-//! Codes and tokens carry an opaque authority-state identifier. It must be
-//! compared for equality and must not be interpreted as a change counter.
 
 use std::collections::BTreeSet;
 
@@ -15,20 +12,14 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use uuid::Uuid;
 
 use crate::{
-    authorization::{
-        catalog::ManagementScope,
-        ids::{AuthorizationVersion, PolicyVersion},
-    },
-    client::model::ClientOid,
-    rbac::built_in_permission_oid,
-    user::UserOid,
+    authorization::catalog::ManagementScope, client::model::ClientOid,
+    rbac::built_in_permission_oid, user::UserOid,
 };
 
-/// Effective management permissions for one user and the associated state.
+/// Effective management permissions of one user.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UserPermissionAuthority {
     pub user_oid: UserOid,
-    pub version: AuthorizationVersion,
     #[serde(
         serialize_with = "serialize_permissions",
         deserialize_with = "deserialize_permissions"
@@ -38,14 +29,9 @@ pub struct UserPermissionAuthority {
 
 impl UserPermissionAuthority {
     #[must_use]
-    pub fn new(
-        user_oid: UserOid,
-        version: AuthorizationVersion,
-        permissions: impl IntoIterator<Item = ManagementScope>,
-    ) -> Self {
+    pub fn new(user_oid: UserOid, permissions: impl IntoIterator<Item = ManagementScope>) -> Self {
         Self {
             user_oid,
-            version,
             permissions: permissions.into_iter().collect(),
         }
     }
@@ -65,14 +51,12 @@ impl UserPermissionAuthority {
 ///
 /// This is not a grant table and not a client-management switch. `permissions`
 /// is exactly the set of trusted management scopes present in the client's live
-/// `client_scope` rows for the GraphQL resource, and `boundary` is the opaque
-/// semantic fingerprint of that ceiling. Issuance may only shrink a token to
-/// this set; later ceiling changes permanently withdraw old artifacts.
+/// `client_scope` rows for the GraphQL resource. A token is limited to this set
+/// whenever it is used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientScopeAuthority {
     pub client_oid: ClientOid,
     pub permissions: BTreeSet<ManagementScope>,
-    pub boundary: PolicyVersion,
 }
 
 impl ClientScopeAuthority {
@@ -80,12 +64,10 @@ impl ClientScopeAuthority {
     pub fn new(
         client_oid: ClientOid,
         permissions: impl IntoIterator<Item = ManagementScope>,
-        boundary: PolicyVersion,
     ) -> Self {
         Self {
             client_oid,
             permissions: permissions.into_iter().collect(),
-            boundary,
         }
     }
 
@@ -172,10 +154,7 @@ mod tests {
         UserPermissionAuthority, full_management_permissions, is_trusted_management_permission,
         trusted_built_in_permission_oid,
     };
-    use crate::{
-        authorization::{catalog::ManagementScope, ids::AuthorizationVersion},
-        user::UserOid,
-    };
+    use crate::{authorization::catalog::ManagementScope, user::UserOid};
 
     #[test]
     fn trusted_permission_oid_is_deterministic_and_versioned() {
@@ -217,22 +196,18 @@ mod tests {
         let all = full_management_permissions();
         assert_eq!(all.len(), ManagementScope::ALL.len());
         assert!(
-            UserPermissionAuthority::new(user, AuthorizationVersion::new(), all.iter().copied())
+            UserPermissionAuthority::new(user, all.iter().copied())
                 .has_full_management_permissions()
         );
         let mut subset = all;
         subset.remove(&ManagementScope::SettingsWrite);
-        assert!(
-            !UserPermissionAuthority::new(user, AuthorizationVersion::new(), subset)
-                .has_full_management_permissions()
-        );
+        assert!(!UserPermissionAuthority::new(user, subset).has_full_management_permissions());
     }
 
     #[test]
     fn serde_uses_stable_scope_names() {
         let authority = UserPermissionAuthority::new(
             UserOid(Uuid::new_v4()),
-            AuthorizationVersion::new(),
             [ManagementScope::UsersRead, ManagementScope::GroupsWrite],
         );
         let encoded = serde_json::to_value(&authority).unwrap();

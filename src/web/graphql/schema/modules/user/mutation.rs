@@ -58,7 +58,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .create_user(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 CreateUserCommand {
                     username,
                     email,
@@ -102,7 +102,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .send_user_invitation(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 SendUserInvitationCommand {
                     user_oid: user,
                     reason,
@@ -157,7 +157,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .update_user(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UpdateUserCommand {
                     user_oid: user,
                     username,
@@ -202,7 +202,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .enable_user(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UserStateCommand {
                     user_oid: user,
                     expected_version,
@@ -242,7 +242,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .disable_user(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UserStateCommand {
                     user_oid: user,
                     expected_version,
@@ -282,7 +282,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .unlock_user(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UserStateCommand {
                     user_oid: user,
                     expected_version,
@@ -327,7 +327,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .reset_user_password(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UserStateCommand {
                     user_oid: user,
                     expected_version,
@@ -373,7 +373,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .reset_user_mfa(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UserStateCommand {
                     user_oid: user,
                     expected_version,
@@ -425,7 +425,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .revoke_user_sessions(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 RevokeUserSessionsCommand {
                     user_oid: user,
                     sessions,
@@ -467,7 +467,7 @@ impl UserManagementMutation {
             .services()
             .user_management()
             .delete_user(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UserStateCommand {
                     user_oid: user,
                     expected_version,

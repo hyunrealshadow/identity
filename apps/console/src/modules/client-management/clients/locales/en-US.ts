@@ -216,7 +216,7 @@ const messages = {
   clientsScopesSave: 'Save scopes',
   clientsScopesUnsaved: 'You have unsaved scope changes.',
   clientsScopesSavedToast: 'Scopes saved',
-  clientsScopesSavedWithdrawn: 'Tokens the client was already issued were withdrawn.',
+  clientsScopesSavedApplied: 'Tokens the client was already issued follow the new scopes at once.',
   clientsScopeColumn: 'Scope',
   clientsScopeClientGranted: 'Granted to client',
   clientsScopeClientGrantedFor: 'Grant {code} to the client itself',

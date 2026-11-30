@@ -5,24 +5,22 @@
 //! code in another resource never authorizes the target audience. RBAC state is
 //! built from the same canonical scope rows a real repository would project.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 use chrono::Utc;
 use identity_domain::{
-    authorization::ids::AuthorizationVersion,
     client::model::ClientOid,
-    client_authorization::{
-        AccessTokenPrincipal, AuthorizationSnapshotData, BusinessAuthorizationSnapshotData,
-    },
+    client_authorization::AccessTokenPrincipal,
     openid_connect::resource::{
         OAuthResource, OAuthResourceRepository, OAuthResourceRepositoryError,
     },
     rbac::{
-        BusinessAuthorizationSnapshot, RbacAuthorizationError, RbacAuthorizationRepository,
-        RbacAuthorizationState, RbacResourceState, ResourceOid, ResourcePermission,
-        ResourcePermissionOid, Role, RoleAuthorizationSnapshot, RoleOid, RolePermission,
-        RolePermissionOid, STANDARD_OIDC_SCOPES, UserRole, UserRoleOid, UserRoleSnapshot,
-        validate_business_snapshot,
+        RbacAuthorizationError, RbacAuthorizationRepository, RbacAuthorizationState,
+        RbacResourceState, ResourceOid, ResourcePermission, ResourcePermissionOid, Role, RoleOid,
+        RolePermission, RolePermissionOid, STANDARD_OIDC_SCOPES, UserRole, UserRoleOid,
     },
     user::UserOid,
 };
@@ -132,20 +130,29 @@ impl OAuthResourceRepository for TestOAuthResources {
     }
 }
 
-/// In-memory authoritative RBAC state. `validate_snapshot` performs the same
-/// exact snapshot check as the database adapter, so stale or forged fixtures
-/// cannot silently pass.
+/// In-memory authoritative RBAC state.
 pub(in crate::openid_connect) struct TestRbacRepository {
-    states: Vec<RbacAuthorizationState>,
+    states: Mutex<Vec<RbacAuthorizationState>>,
 }
 
 impl TestRbacRepository {
     pub(in crate::openid_connect) fn new(states: Vec<RbacAuthorizationState>) -> Self {
-        Self { states }
+        Self {
+            states: Mutex::new(states),
+        }
     }
 
     pub(in crate::openid_connect) fn shared(states: Vec<RbacAuthorizationState>) -> Arc<Self> {
         Arc::new(Self::new(states))
+    }
+
+    /// Enable or disable every role, as an administrator would.
+    pub(in crate::openid_connect) fn set_roles_enabled(&self, enabled: bool) {
+        for state in self.states.lock().unwrap().iter_mut() {
+            for role in &mut state.roles {
+                role.enabled = enabled;
+            }
+        }
     }
 }
 
@@ -156,6 +163,8 @@ impl RbacAuthorizationRepository for TestRbacRepository {
         resource_uri: &str,
     ) -> Result<RbacResourceState, RbacAuthorizationError> {
         self.states
+            .lock()
+            .unwrap()
             .iter()
             .find(|state| state.resource.resource_uri == resource_uri)
             .map(|state| state.resource.clone())
@@ -168,36 +177,12 @@ impl RbacAuthorizationRepository for TestRbacRepository {
         resource_uri: &str,
     ) -> Result<RbacAuthorizationState, RbacAuthorizationError> {
         self.states
+            .lock()
+            .unwrap()
             .iter()
-            .find(|state| {
-                state.resource.resource_uri == resource_uri && state.user_oid == Some(user)
-            })
+            .find(|state| state.resource.resource_uri == resource_uri && state.user_oid == user)
             .cloned()
             .ok_or(RbacAuthorizationError::UserNotFound)
-    }
-
-    async fn validate_snapshot(
-        &self,
-        snapshot: &BusinessAuthorizationSnapshot,
-    ) -> Result<RbacAuthorizationState, RbacAuthorizationError> {
-        let state = self
-            .states
-            .iter()
-            .find(|state| {
-                state.resource.resource_uri == snapshot.resource_uri
-                    && state.user_oid == snapshot.user_oid
-            })
-            .ok_or(RbacAuthorizationError::ResourceNotFound)?;
-        validate_business_snapshot(snapshot, state)?;
-        Ok(state.clone())
-    }
-
-    async fn client_scope_codes(
-        &self,
-        _client: ClientOid,
-        _resource_uri: &str,
-    ) -> Result<BTreeSet<String>, RbacAuthorizationError> {
-        Ok(BTreeSet::new())
     }
 }
 
@@ -216,7 +201,6 @@ pub(in crate::openid_connect) fn business_resource(uri: &str, codes: &[&str]) ->
     RbacResourceState {
         resource_oid,
         resource_uri: uri.to_owned(),
-        policy_version: AuthorizationVersion::new(),
         enabled: true,
         accepted_scopes: codes.iter().map(|code| (*code).to_owned()).collect(),
         permissions,
@@ -244,40 +228,14 @@ pub(in crate::openid_connect) fn delegated_user_state(
         .collect();
     RbacAuthorizationState {
         resource: resource.clone(),
-        user_oid: Some(user),
-        user_authorization_version: Some(AuthorizationVersion::new()),
-        user_enabled: Some(true),
-        user_locked: Some(false),
+        user_oid: user,
+        user_enabled: true,
+        user_locked: false,
         bindings: vec![binding],
         group_paths: Vec::new(),
         roles: vec![role],
         memberships,
     }
-}
-
-/// Snapshot data matching [`delegated_user_state`], suitable for a code or
-/// refresh token. The exact binding and role identities are preserved.
-pub(in crate::openid_connect) fn delegated_snapshot(
-    state: &RbacAuthorizationState,
-) -> AuthorizationSnapshotData {
-    let snapshot = BusinessAuthorizationSnapshot::for_user(
-        &state.resource,
-        state.user_oid.expect("human state"),
-        state
-            .user_authorization_version
-            .expect("human authorization version"),
-        state
-            .bindings
-            .iter()
-            .map(UserRoleSnapshot::from_binding)
-            .collect(),
-        state
-            .roles
-            .iter()
-            .map(|role| RoleAuthorizationSnapshot { role_oid: role.oid })
-            .collect(),
-    );
-    AuthorizationSnapshotData::Business(BusinessAuthorizationSnapshotData::from_snapshot(&snapshot))
 }
 
 /// OAuth resource projection for one of the canonical business resources.

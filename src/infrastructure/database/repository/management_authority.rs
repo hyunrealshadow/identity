@@ -18,13 +18,13 @@ use identity_application::{
 };
 use identity_domain::{
     audit::AuditRecord,
-    authorization::{
-        ActorPrincipal, ManagementScope, authority::UserPermissionAuthority, policy_fingerprint,
-    },
+    authorization::{ActorPrincipal, ManagementScope, authority::UserPermissionAuthority},
+    openid_connect::API_RESOURCE,
     user::UserOid,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, JoinType,
+    PaginatorTrait, QueryFilter, QuerySelect, RelationTrait,
 };
 
 use super::{
@@ -36,7 +36,10 @@ use super::{
     client_authority::load_client_scope_authority,
     setting::read_section,
 };
-use crate::database::{audit, client_authorization_boundary, entity::client};
+use crate::database::{
+    audit,
+    entity::{client, client_scope, resource, scope},
+};
 
 /// Failure of a shared management authority or audit step. Every management
 /// repository error converts from it.
@@ -110,19 +113,16 @@ impl_from_recoverable_admin_error!(
     RbacManagementRepositoryError => LastRecoverableAdministrator,
 );
 
-/// Lock the issuing client row and re-derive its live authorization boundary.
-///
-/// The credential carries the original boundary fingerprint. A missing client,
-/// a changed live boundary, or a stale fingerprint fails closed. Display text,
-/// metadata and the client's UUID CAS version never participate.
+/// Lock the issuing client row. A deleted or disabled client fails closed.
 async fn recheck_issuing_client(
     txn: &DatabaseTransaction,
     authority: &ManagementAuthority,
 ) -> Result<(), ManagementAuthorityError> {
-    let client_id = client::Entity::find()
+    client::Entity::find()
         .select_only()
         .column(client::Column::Id)
         .filter(client::Column::Oid.eq(authority.client_oid))
+        .filter(client::Column::Enabled.eq(true))
         .lock_exclusive()
         .into_tuple::<i64>()
         .one(txn)
@@ -131,13 +131,33 @@ async fn recheck_issuing_client(
         .ok_or(ManagementAuthorityError::Authorization(
             ManagementAuthorizationError::NoCurrentGrant,
         ))?;
-    let (_, fingerprint) =
-        client_authorization_boundary::client_boundary_fingerprint(txn, client_id)
-            .await
-            .map_err(ManagementAuthorityError::Storage)?;
-    if fingerprint != authority.client_policy_version {
+    Ok(())
+}
+
+/// Require the operation's scope to still be within the issuing client's
+/// current ceiling. The caller holds the client row.
+async fn recheck_client_ceiling(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+    required: ManagementScope,
+) -> Result<(), ManagementAuthorityError> {
+    let assigned = client_scope::Entity::find()
+        .inner_join(client::Entity)
+        .inner_join(scope::Entity)
+        .join(JoinType::InnerJoin, scope::Relation::Resource.def())
+        .filter(client::Column::Oid.eq(authority.client_oid))
+        .filter(scope::Column::Code.eq(required.name()))
+        .filter(scope::Column::Enabled.eq(true))
+        .filter(resource::Column::Uri.eq(API_RESOURCE))
+        .filter(resource::Column::Enabled.eq(true))
+        .count(txn)
+        .await
+        .map_err(ManagementAuthorityError::Storage)?;
+    if assigned == 0 {
         return Err(ManagementAuthorityError::Authorization(
-            ManagementAuthorizationError::SnapshotPolicyMismatch,
+            ManagementAuthorizationError::PermissionNotAuthorized {
+                permission: required,
+            },
         ));
     }
     Ok(())
@@ -222,6 +242,7 @@ pub(crate) async fn recheck_actor_authority(
     required: ManagementScope,
     target_user: Option<UserOid>,
 ) -> Result<CurrentManagementAuthority, ManagementAuthorityError> {
+    recheck_client_ceiling(txn, authority, required).await?;
     let current = load_current_authority(txn, authority)
         .await
         .map_err(ManagementAuthorityError::Storage)?;
@@ -241,9 +262,6 @@ pub(crate) async fn recheck_actor_authority(
         required,
         target,
         current_authority: current.as_ref(),
-        snapshot: authority.snapshot.as_ref(),
-        credential_client_boundary: Some(authority.client_policy_version),
-        current_policy_version: policy_fingerprint(),
         now: Utc::now(),
         recent_aal2_ttl,
     })

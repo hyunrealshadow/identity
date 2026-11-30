@@ -188,7 +188,7 @@ impl ClientScopeMutation {
             .services()
             .rbac_management()
             .set_client_scopes(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 SetClientScopesCommand {
                     client_oid,
                     scopes,

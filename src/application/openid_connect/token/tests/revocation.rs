@@ -58,7 +58,6 @@ async fn refresh_token_revokes_its_grant() {
                 authorization_code_oid: None,
                 device_authorization_oid: None,
                 client_authentication_mode: None,
-                management: None,
             }),
             Utc::now() + Duration::hours(1),
         )
@@ -91,7 +90,6 @@ async fn public_flow_disabled_blocks_revocation_of_previously_public_token() {
                 authorization_code_oid: None,
                 device_authorization_oid: None,
                 client_authentication_mode: Some(ClientAuthenticationMode::Public),
-                management: None,
             }),
             Utc::now() + Duration::hours(1),
         )
@@ -126,7 +124,6 @@ async fn disabled_public_method_cannot_revoke_a_confidential_token_without_crede
                 authorization_code_oid: None,
                 device_authorization_oid: None,
                 client_authentication_mode: Some(ClientAuthenticationMode::Confidential),
-                management: None,
             }),
             Utc::now() + Duration::hours(1),
         )
@@ -159,7 +156,6 @@ async fn another_clients_refresh_token_is_rejected() {
                 authorization_code_oid: None,
                 device_authorization_oid: None,
                 client_authentication_mode: None,
-                management: None,
             }),
             Utc::now() + Duration::hours(1),
         )
@@ -199,7 +195,6 @@ async fn signed_access_token_revokes_only_its_record() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
-                management: None,
             }),
             Utc::now() + Duration::hours(1),
         )

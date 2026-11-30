@@ -120,10 +120,10 @@ User-code lookup does not currently have a dedicated rate limiter.
 
 Access tokens are RFC 9068 JWTs (`typ: at+jwt`) carrying `iss`, `sub`, `aud`,
 `exp`, `iat`, `jti`, `client_id`, `scope`, and, for user tokens, the OIDC
-authentication claims `sid`, `auth_time`, `acr`, and `amr`. Authorization
-snapshots used for revocation stay server-side, keyed by `jti`: Identity
-checks them against live authorization on every GraphQL, UserInfo, and
-introspection request. The OIDC `claims` request parameter is likewise kept
+authentication claims `sid`, `auth_time`, `acr`, and `amr`. The token record
+stays server-side, keyed by `jti`: Identity checks it for revocation and limits
+its scope to [live authorization](authorization.md#credential-authority) on every
+GraphQL, UserInfo, and introspection request. The OIDC `claims` request parameter is likewise kept
 with the token record for UserInfo rather than copied into the JWT. External
 resource servers should rely on `scope`,
 `aud`, and `client_id`, and use introspection when they need live state.

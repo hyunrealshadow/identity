@@ -48,7 +48,6 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
-                management: None,
             }),
             Utc::now() + Duration::hours(1),
         )
@@ -163,7 +162,6 @@ async fn refresh_token_checks_owner_expiry_revocation_and_unknown_tokens() {
                     authorization_code_oid: None,
                     device_authorization_oid: None,
                     client_authentication_mode: None,
-                    management: None,
                 }),
                 Utc::now() + Duration::seconds(if expired { -60 } else { 3600 }),
             )
@@ -205,12 +203,15 @@ async fn refresh_token_checks_owner_expiry_revocation_and_unknown_tokens() {
 async fn machine_access_token_introspects_with_the_client_subject() {
     let repo = Arc::new(fixtures::mock_client_auth_repo());
     let user_oid = Uuid::new_v4();
-    let service = fixtures::build_token_service(repo.clone(), user_oid);
+    let mut service = fixtures::build_token_service(repo.clone(), user_oid);
+    service.client_repo = Arc::new(fixtures::AssignedScopesClientRepository {
+        scopes: vec!["management.user.read".to_owned()],
+    });
     let record = repo
         .create(
             Uuid::nil(),
             ClientAuthorizationData::AccessToken(AccessTokenData {
-                scope: "user.read".to_owned(),
+                scope: "management.user.read".to_owned(),
                 resources: Vec::new(),
                 user_oid: None,
                 principal: AccessTokenPrincipal::Client,
@@ -221,7 +222,6 @@ async fn machine_access_token_introspects_with_the_client_subject() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
-                management: None,
             }),
             Utc::now() + Duration::hours(1),
         )
@@ -252,7 +252,7 @@ async fn machine_access_token_introspects_with_the_client_subject() {
             client: &client,
             user: None,
             protected_session_id: None,
-            scope: "user.read",
+            scope: "management.user.read",
             auth_time: None,
             acr: None,
             amr: &[],
@@ -263,7 +263,7 @@ async fn machine_access_token_introspects_with_the_client_subject() {
     let result = service.introspect_token(request(token)).await.unwrap();
     assert_eq!(result["active"], true);
     assert_eq!(result["sub"], client_id);
-    assert_eq!(result["scope"], "user.read");
+    assert_eq!(result["scope"], "management.user.read");
 }
 
 #[tokio::test]
@@ -315,7 +315,6 @@ async fn introspection_allows_expired_temporary_lock_and_rejects_active_or_perma
                     authorization_code_oid: None,
                     device_authorization_oid: None,
                     client_authentication_mode: None,
-                    management: None,
                 }),
                 now + Duration::hours(1),
             )

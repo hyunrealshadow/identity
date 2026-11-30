@@ -718,9 +718,7 @@ mod tests {
 
     fn test_authority() -> ManagementAuthority {
         use identity_domain::{
-            authorization::{
-                ActorContext, HumanAuthenticationContext, ManagementScope, PolicyVersion, RequestId,
-            },
+            authorization::{ActorContext, HumanAuthenticationContext, ManagementScope, RequestId},
             user::UserOid,
         };
         ManagementAuthority::new(
@@ -731,9 +729,7 @@ mod tests {
                 None,
             ),
             [ManagementScope::SettingsWrite].into_iter().collect(),
-            None,
             Uuid::new_v4(),
-            PolicyVersion(Uuid::new_v4()),
         )
     }
 

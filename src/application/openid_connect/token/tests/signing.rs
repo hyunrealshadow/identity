@@ -644,7 +644,6 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
-                management: None,
             },
         )
     };

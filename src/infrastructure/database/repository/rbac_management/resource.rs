@@ -25,14 +25,12 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::{
-    super::oauth_resource::withdraw_resource_authorization_artifacts,
     RbacManagementRepositoryImpl, delegation,
     support::{check_version, corrupt, not_found, storage},
 };
 use crate::database::{
     entity::{resource, scope},
     repository::{
-        authorization_lifecycle::{AuthorityChange, withdraw_affected_users_in_txn},
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
         management_authority::{append_guarded_audit, recheck_authority},
         sql_support::{contains_text, utc},
@@ -315,12 +313,6 @@ impl RbacManagementRepositoryImpl {
         let mut active = renewed(resource);
         active.enabled = Set(enabled);
         let resource = active.update(&txn).await.map_err(storage)?;
-        withdraw_resource_authorization_artifacts(&txn, resource.oid)
-            .await
-            .map_err(storage)?;
-        withdraw_affected_users_in_txn(&txn, AuthorityChange::Resource(resource.oid))
-            .await
-            .map_err(storage)?;
         append_guarded_audit(
             &txn,
             &command.authority,

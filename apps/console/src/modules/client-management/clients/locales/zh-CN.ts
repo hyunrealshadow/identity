@@ -204,7 +204,7 @@ const messages = {
   clientsScopesSave: '保存权限范围',
   clientsScopesUnsaved: '权限范围有未保存的更改',
   clientsScopesSavedToast: '已保存权限范围',
-  clientsScopesSavedWithdrawn: '客户端已签发的令牌已撤回',
+  clientsScopesSavedApplied: '已签发的令牌也立即按新的权限范围生效',
   clientsScopeColumn: '权限范围',
   clientsScopeClientGranted: '授予客户端本身',
   clientsScopeClientGrantedFor: '将 {code} 授予客户端本身',

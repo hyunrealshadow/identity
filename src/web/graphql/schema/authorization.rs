@@ -4,14 +4,11 @@ use async_graphql::{Context, Guard, Result};
 use chrono::Utc;
 use identity_application::{
     authorization::ManagementAuthority,
-    error::{
-        AppError, StepUpChallenge,
-        codes::{authorization, graphql},
-    },
+    error::{AppError, StepUpChallenge, codes::graphql},
 };
 use identity_domain::{
     auth::{AuthenticationContextClass, authentication_is_fresh},
-    authorization::{ManagementScope, PolicyVersion},
+    authorization::ManagementScope,
     openid_connect::ApiScope,
 };
 
@@ -23,62 +20,24 @@ pub(super) fn request_context<'a>(ctx: &'a Context<'_>) -> Result<&'a RequestCon
 }
 
 /// The authority of the current request for a management write.
-pub(super) async fn request_authority(ctx: &Context<'_>) -> Result<ManagementAuthority> {
-    management_authority(request_context(ctx)?)
-        .await
-        .map_err(|error| app_error(ctx, error))
+pub(super) fn request_authority(ctx: &Context<'_>) -> Result<ManagementAuthority> {
+    Ok(management_authority(request_context(ctx)?))
 }
 
-/// Immutable request authority for every management write. The service never treats it
-/// as proof and re-loads the live binding/grant in its transaction.
-///
-/// The authority carries only verified request facts: the authenticated actor,
-/// the delegated management scopes and the optional management snapshot. None
-/// of these values come from caller input.
-async fn management_authority(
-    request: &RequestContext,
-) -> StdResult<ManagementAuthority, AppError> {
-    let token_scopes = request
-        .claims
-        .scope
-        .management_scopes()
-        .into_iter()
-        .collect::<BTreeSet<ManagementScope>>();
-    if request.claims.client_oid.is_nil() {
-        return Err(authorization::error::AuthorizationSnapshotExpired.into());
-    }
-    let (snapshot, boundary) = if request.claims.principal.is_machine() {
-        // The transport validated this client credential. Capture its live
-        // boundary here; the write transaction compares it under its locks.
-        let current = request
-            .services()
-            .management_access()
-            .client_scope_authority(request.claims.client_oid)
-            .await?
-            .ok_or_else(|| authorization::error::AuthorizationSnapshotExpired.into_error())?;
-        (None, current.boundary)
-    } else {
-        let management = request
-            .claims
-            .management
-            .as_ref()
-            .filter(|data| !data.client_policy_version.is_nil())
-            .ok_or_else(|| authorization::error::AuthorizationSnapshotExpired.into_error())?;
-        let snapshot = management
-            .to_snapshot()
-            .map_err(|_| authorization::error::AuthorizationSnapshotExpired.into_error())?;
-        (
-            Some(snapshot),
-            PolicyVersion(management.client_policy_version),
-        )
-    };
-    Ok(ManagementAuthority::new(
+/// Immutable request authority for every management write: the authenticated
+/// actor and the delegated management scopes, never caller input. The service
+/// does not treat it as proof and re-loads live authority in its transaction.
+fn management_authority(request: &RequestContext) -> ManagementAuthority {
+    ManagementAuthority::new(
         request.actor.clone(),
-        token_scopes,
-        snapshot,
+        request
+            .claims
+            .scope
+            .management_scopes()
+            .into_iter()
+            .collect::<BTreeSet<ManagementScope>>(),
         request.claims.client_oid,
-        boundary,
-    ))
+    )
 }
 
 /// Result of the principal-specific effective-permission adapter. The default

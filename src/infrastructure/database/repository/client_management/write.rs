@@ -21,7 +21,7 @@ use identity_application::{
 };
 use identity_domain::{
     audit::{AuditAction, AuditRecord},
-    authorization::{ManagementScope, PolicyVersion},
+    authorization::ManagementScope,
     client::model::ClientOid,
     openid_connect::{
         GrantType, OpenIdConnectClientPlatform, OpenIdConnectClientSettings,
@@ -41,7 +41,7 @@ use super::{
     support::{corrupt, storage},
 };
 use crate::database::{
-    client_authorization_boundary::{client_boundary_fingerprint, withdraw_client_authorizations},
+    client_authorization_boundary::{client_boundary, withdraw_client_authorizations},
     entity::{
         client,
         client::{Column as ClientColumn, Entity as ClientEntity},
@@ -104,16 +104,6 @@ async fn lock_client(
         });
     }
     Ok(model)
-}
-
-async fn boundary(
-    txn: &DatabaseTransaction,
-    client_id: i64,
-) -> Result<PolicyVersion, ClientManagementRepositoryError> {
-    client_boundary_fingerprint(txn, client_id)
-        .await
-        .map(|(_, fingerprint)| fingerprint)
-        .map_err(storage)
 }
 
 /// Replace the version, withdraw issued artifacts when required, audit and
@@ -414,7 +404,7 @@ pub(super) async fn update(
 ) -> Result<ClientRecord, ClientManagementRepositoryError> {
     let txn = begin(db, &command.authority, ManagementScope::ClientsWrite).await?;
     let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
-    let before = boundary(&txn, model.id).await?;
+    let before = client_boundary(&txn, model.id).await.map_err(storage)?;
     let mut active: client::ActiveModel = model.clone().into();
     if let Some(name) = command.name {
         active.name = Set(name);
@@ -442,9 +432,8 @@ pub(super) async fn update(
             .ok_or_else(corrupt)?;
         subject_identity_changed = write_advanced(&txn, row, advanced).await?.subject_identity;
     }
-    // The fingerprint omits the sector identifier, which moves pairwise
-    // subjects, so that change withdraws issued credentials explicitly.
-    let changed = subject_identity_changed || boundary(&txn, model.id).await? != before;
+    let after = client_boundary(&txn, model.id).await.map_err(storage)?;
+    let changed = subject_identity_changed || before.withdrawn_by(&after);
     finish(
         txn,
         model,

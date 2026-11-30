@@ -1,6 +1,6 @@
 //! Live management access for an authenticated request.
 //!
-//! Transports pass the request's principal, token scopes and parsed snapshot;
+//! Transports pass the request's principal and token scopes;
 //! this service loads the live authority and evaluates the shared policy, so
 //! no transport reads authorization repositories itself.
 
@@ -8,10 +8,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use chrono::Utc;
 use identity_domain::{
-    authorization::{
-        ActorContext, ClientScopeAuthority, ManagementAuthorityRepository,
-        ManagementAuthorizationSnapshot, ManagementScope,
-    },
+    authorization::{ActorContext, ManagementAuthorityRepository, ManagementScope},
     client::model::ClientOid,
     openid_connect::{API_RESOURCE, ScopeSet, resource::OAuthResourceRepository},
     user::UserOid,
@@ -38,7 +35,6 @@ pub struct ManagementAccessRequest<'a> {
     pub actor: &'a ActorContext,
     pub principal: ManagementPrincipal,
     pub token_scopes: &'a BTreeSet<ManagementScope>,
-    pub snapshot: Option<&'a ManagementAuthorizationSnapshot>,
 }
 
 /// Management scopes the principal could request, and those the current
@@ -96,14 +92,6 @@ impl ManagementAccessService {
         })
     }
 
-    /// Live machine ceiling of `client`; `None` when the client is gone.
-    pub async fn client_scope_authority(
-        &self,
-        client: ClientOid,
-    ) -> Result<Option<ClientScopeAuthority>, AppError> {
-        Ok(self.authority.find_client_scope_authority(client).await?)
-    }
-
     /// Require `required` on `target` for this request.
     pub async fn authorize(
         &self,
@@ -120,16 +108,12 @@ impl ManagementAccessService {
                 .find_user_permission_authority(UserOid(target.oid))
                 .await?
                 .is_some_and(|authority| authority.has_full_management_permissions());
-        let policy_version = self.authority.current_policy_version().await?;
         evaluate_management_authority(&ManagementAuthorizationRequest {
             actor: request.actor,
             token_scopes: request.token_scopes,
             required,
             target,
             current_authority: current.as_ref(),
-            snapshot: request.snapshot,
-            credential_client_boundary: None,
-            current_policy_version: policy_version,
             now: Utc::now(),
             recent_aal2_ttl: self.recent_aal2_ttl(),
         })?;
@@ -166,7 +150,6 @@ impl ManagementAccessService {
             .copied()
             .filter(|scope| allowed.contains(scope))
             .collect::<BTreeSet<_>>();
-        let policy_version = self.authority.current_policy_version().await?;
         let effective = requestable
             .iter()
             .copied()
@@ -177,9 +160,6 @@ impl ManagementAccessService {
                     required: *scope,
                     target: ManagementTarget::instance(),
                     current_authority: Some(&current),
-                    snapshot: request.snapshot,
-                    credential_client_boundary: None,
-                    current_policy_version: policy_version,
                     now: Utc::now(),
                     recent_aal2_ttl: self.recent_aal2_ttl(),
                 })

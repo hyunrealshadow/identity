@@ -18,7 +18,6 @@ use crate::{
 };
 use identity_domain::{
     auth::AuthenticationContextClass,
-    client_authorization::ManagementAuthorizationSnapshotData,
     openid_connect::{AuthorizationRequestData, CodeChallengeMethod, ResponseType, ScopeSet},
     user::UserOid,
 };
@@ -115,7 +114,6 @@ impl AuthorizeService {
         clipped_request.scope = clipped_scope.to_scope_string();
 
         if granted.is_empty() {
-            clipped_request.management = None;
             Span::current().record(
                 "management_requested",
                 requested_scope.management_scopes().len() as i64,
@@ -138,22 +136,6 @@ impl AuthorizeService {
             // Defensive: allowed scopes cannot be non-empty without authority.
             return Err(authorize::error::ClientGrantNotAllowed.into_error());
         };
-        let policy_version = binding_repo
-            .current_policy_version()
-            .await
-            .map_err(authorize::error::LoadRequestFailed::map_source())?;
-        let client_fingerprint = self
-            .provider_service
-            .client_authority_fingerprint(&client)
-            .await
-            .map_err(authorize::error::LoadRequestFailed::map_source())?;
-        let data = ManagementAuthorizationSnapshotData::for_user_permission_authority(
-            &authority,
-            policy_version,
-            client_fingerprint,
-        );
-        clipped_request.management = Some(data);
-
         Span::current().record(
             "management_requested",
             requested_scope.management_scopes().len() as i64,

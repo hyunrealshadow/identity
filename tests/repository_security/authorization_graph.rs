@@ -1,5 +1,5 @@
 //! Role, scope and group changes against PostgreSQL: the delegation ceiling,
-//! optimistic locking and permanent withdrawal through direct and group paths.
+//! optimistic locking and the permissions held through direct and group paths.
 
 use identity_application::{
     authorization::ManagementAuthority,
@@ -12,13 +12,18 @@ use identity_application::{
     },
 };
 use identity_domain::{
-    authorization::ManagementScope,
-    rbac::{GroupOid, LocalizedMetadata, RoleOid, built_in_permission_oid},
+    authorization::{ManagementAuthorityRepository, ManagementScope},
+    rbac::{
+        GroupOid, LocalizedMetadata, RbacAuthorizationRepository, RoleOid, built_in_permission_oid,
+        effective_scope_names,
+    },
     user::UserOid,
 };
 use identity_infrastructure::database::{
     repository::{
+        authorization::AuthorizationRepositoryImpl,
         group_management::GroupManagementRepositoryImpl,
+        rbac_authorization::RbacAuthorizationRepositoryImpl,
         rbac_management::RbacManagementRepositoryImpl,
     },
     seed,
@@ -58,6 +63,24 @@ async fn issue(db: &DatabaseConnection, user: UserOid) -> Uuid {
     ))
     .await;
     oid
+}
+
+async fn holds_users_read(db: &DatabaseConnection, user: UserOid) -> bool {
+    AuthorizationRepositoryImpl::new(db.clone())
+        .find_user_permission_authority(user)
+        .await
+        .unwrap()
+        .is_some_and(|authority| authority.authorizes(ManagementScope::UsersRead))
+}
+
+async fn holds_orders(db: &DatabaseConnection, user: UserOid) -> bool {
+    let state = RbacAuthorizationRepositoryImpl::new(db.clone())
+        .authorization_state(user, "urn:orders")
+        .await
+        .unwrap();
+    effective_scope_names(&state)
+        .unwrap()
+        .contains("orders.read")
 }
 
 async fn withdrawn(db: &DatabaseConnection, credential: Uuid) -> bool {
@@ -109,7 +132,7 @@ async fn role(
 
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
-async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_withdraw_members() {
+async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_credentials() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
@@ -188,9 +211,7 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_withdraw_
         assert_eq!(same.group_version, set.group_version);
 
         let member = user(&db, "member").await;
-        let outsider = user(&db, "outsider").await;
-        let before_joining = issue(&db, member).await;
-        let untouched = issue(&db, outsider).await;
+        let credential = issue(&db, member).await;
         let added = groups.add_group_member(AddGroupMemberTransaction {
             group_oid: group.oid,
             user_oid: member,
@@ -199,16 +220,15 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_withdraw_
             authority: authority.clone(),
         }).await.unwrap();
         assert_eq!(added.membership.user_oid, member);
-        assert!(withdrawn(&db, before_joining).await);
+        assert!(holds_users_read(&db, member).await);
 
-        // A group state change reaches its members, and only them.
-        let credential = issue(&db, member).await;
+        // Permissions follow the group at once; credentials are kept.
         let disabled = groups.set_group_enabled(GroupStateTransaction {
             group_oid: group.oid,
             expected_version: added.group_version,
             authority: authority.clone(),
         }, false).await.unwrap();
-        assert!(!disabled.enabled && withdrawn(&db, credential).await);
+        assert!(!disabled.enabled && !holds_users_read(&db, member).await);
         let enabled = groups.set_group_enabled(GroupStateTransaction {
             group_oid: group.oid,
             expected_version: disabled.version,
@@ -222,6 +242,7 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_withdraw_
             authority: authority.clone(),
         }).await.unwrap();
         assert!(!removed.membership.enabled && removed.membership.revoked_at.is_some());
+        assert!(!holds_users_read(&db, member).await);
         let rejoined = groups.add_group_member(AddGroupMemberTransaction {
             group_oid: group.oid,
             user_oid: member,
@@ -230,15 +251,15 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_withdraw_
             authority: authority.clone(),
         }).await.unwrap();
         assert_ne!(rejoined.membership.oid, removed.membership.oid);
+        assert!(holds_users_read(&db, member).await);
 
-        let credential = issue(&db, member).await;
         groups.delete_group(DeleteGroupTransaction {
             group_oid: group.oid,
             expected_version: rejoined.group_version,
             authority: authority.clone(),
         }).await.unwrap();
-        assert!(withdrawn(&db, credential).await);
-        assert!(!withdrawn(&db, untouched).await);
+        assert!(!holds_users_read(&db, member).await);
+        assert!(!withdrawn(&db, credential).await);
         assert!(groups.find_group(group.oid).await.unwrap().is_none());
         assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM group_membership
             WHERE enabled OR revoked_at IS NULL").await, 0);
@@ -247,7 +268,7 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_withdraw_
 
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
-async fn postgres_scope_state_withdraws_holders_through_direct_and_group_paths() {
+async fn postgres_scope_state_applies_to_holders_through_direct_and_group_paths() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
@@ -291,15 +312,31 @@ async fn postgres_scope_state_withdraws_holders_through_direct_and_group_paths()
             issue(&db, dormant).await,
         ];
         let scope = ScopeOid(scalar(&db, "SELECT oid AS value FROM scope WHERE code='orders.read'").await);
-        rbac.set_scope_enabled(ScopeStateTransaction {
+        let disabled = rbac.set_scope_enabled(ScopeStateTransaction {
             scope_oid: scope,
             expected_version: scalar(&db, "SELECT version AS value FROM scope WHERE code='orders.read'").await,
-            authority,
+            authority: authority.clone(),
         }, false).await.unwrap();
-        let mut states = Vec::new();
-        for credential in credentials {
-            states.push(withdrawn(&db, credential).await);
+        for holder in [direct, grouped, dormant] {
+            assert!(!holds_orders(&db, holder).await);
         }
-        assert_eq!(states, [true, true, false], "a disabled group grants nothing");
+        rbac.set_scope_enabled(ScopeStateTransaction {
+            scope_oid: scope,
+            expected_version: disabled.version,
+            authority,
+        }, true).await.unwrap_err();
+        sql(&db, "UPDATE scope SET enabled=true WHERE code='orders.read'").await;
+        assert_eq!(
+            [
+                holds_orders(&db, direct).await,
+                holds_orders(&db, grouped).await,
+                holds_orders(&db, dormant).await,
+            ],
+            [true, true, false],
+            "a disabled group grants nothing"
+        );
+        for credential in credentials {
+            assert!(!withdrawn(&db, credential).await);
+        }
     }).await;
 }

@@ -96,13 +96,6 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                         })
                         .collect(),
                 );
-                query_results.push(vec![BTreeMap::from([
-                    ("kind".to_owned(), Value::from("subject")),
-                    (
-                        "payload".to_owned(),
-                        Value::from(serde_json::json!([recovery_user, true, false, null])),
-                    ),
-                ])]);
             }
             exec_results.push(MockExecResult {
                 rows_affected: 0,

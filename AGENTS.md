@@ -3,7 +3,7 @@
 ## Architecture and Domain Language
 
 - Identity is a self-hosted OAuth 2.0 authorization server and OpenID Connect provider. Preserve protocol behavior alongside account self-service and instance management.
-- Use `CONTEXT.md` for domain terminology and `docs/README.md` as the reference documentation index. Update affected pages when concepts, invariants, or user-visible behavior change; treat executable code as authoritative over older notes.
+- Use `docs/README.md` as the reference documentation index, including domain terminology. Update affected pages when concepts, invariants, or user-visible behavior change; treat executable code as authoritative over older notes.
 - Keep Rust workspace boundaries strict: `src/domain` defines models, invariants, and repository ports; `src/application` coordinates use cases; `src/infrastructure` implements persistence and external services; `src/web` handles HTTP/GraphQL transport; `src/boot` and the root binary compose startup and lifecycle. Domain and application code must not depend on infrastructure, web, transport types, or SeaORM entities.
 - Organize backend and frontend code by functional module. Keep `src/application` top-level modules as directories (`Cargo.toml` and `mod.rs` only at top level; no single-file top-level modules).
 - Manage runtime settings as section-based `SettingSection`s registered through `SettingRegistrar::register` in `src/application/setting`. `src/infrastructure/settings` owns `SettingRegistry`, incremental `updated_at` sync with periodic full reconcile, and lock-free `Setting<T>` slots. Inject scoped `Setting<T>` handles (or grouped runtime structs) instead of a whole-bag settings source, keep `SettingsSnapshot` scoped to transactional management and tests, and keep `InstanceSettingRepository` generic over raw setting rows. Use `ReloadableCache<T>` and `SettingsRefresher` for reloadable runtime caches.
@@ -31,7 +31,9 @@
 - Custom roles may reference built-in scopes. Enforce the actor's delegation ceiling and explicit permission-delegation capability when editing roles or groups.
 - Preserve the last recoverable authorization administrator under concurrent changes based on actual access and credentials.
 - `version` is a UUID used solely for optimistic locking (compare submitted version and replace on change, never as proof of authority).
-- Evaluate credential authority from live authorization, semantic dependency fingerprints, and permanent withdrawal facts. Profile edits must not invalidate grants; re-enabling or regranting must not revive withdrawn credentials.
+- A credential's authority is always live: its own scope, within the client's current ceiling, within the user's current effective permissions. Never store or compare authority fingerprints or snapshots on credentials; removed permissions stop working at once, restored ones return, and refresh re-evaluates the scope without exceeding the grant.
+- Security events (account disablement, password or sign-in credential changes, session revocation, client disablement, security settings or credential revocation, and code or refresh-token replay) withdraw issued credentials permanently. Role, group, permission, scope, and resource changes do not.
+- Reject a credential on `revoked_at` alone. The `_authority_withdrawn` marker in artifact `data` only records why it was revoked and stops a successor being issued from an already consumed code or refresh token.
 
 ## Persistence, Migrations, and Audit
 

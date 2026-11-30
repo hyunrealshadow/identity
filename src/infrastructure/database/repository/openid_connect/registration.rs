@@ -209,15 +209,11 @@ impl OpenIdConnectClientRepositoryImpl {
                     } else {
                         Vec::new()
                     };
-                    // Capture the authority boundary before any of the update
-                    // writes. Display-only edits must not advance it.
-                    let before_fingerprint = if let Some((client_model, _)) = &existing {
+                    // Security settings before any of the update writes.
+                    let before = if let Some((client_model, _)) = &existing {
                         Some(
-                            client_authorization_boundary::client_boundary_fingerprint(
-                                txn,
-                                client_model.id,
-                            )
-                            .await?,
+                            client_authorization_boundary::client_boundary(txn, client_model.id)
+                                .await?,
                         )
                     } else {
                         None
@@ -520,18 +516,12 @@ impl OpenIdConnectClientRepositoryImpl {
                         .await?;
                     }
 
-                    // Only a real change to the issuance boundary withdraws
-                    // existing artifacts. A metadata-only write renews the
-                    // public record version without advancing authority.
-                    if let (Some(before), Some((target, _))) =
-                        (before_fingerprint, existing.as_ref())
-                    {
-                        let after = client_authorization_boundary::client_boundary_fingerprint(
-                            txn, target.id,
-                        )
-                        .await?;
-                        if after.1 != before.1 {
-                            client_authorization_boundary::withdraw_on_boundary_change(
+                    // Only a security change withdraws existing artifacts.
+                    if let (Some(before), Some((target, _))) = (before, existing.as_ref()) {
+                        let after =
+                            client_authorization_boundary::client_boundary(txn, target.id).await?;
+                        if before.withdrawn_by(&after) {
+                            client_authorization_boundary::withdraw_client_authorizations(
                                 txn, target.id,
                             )
                             .await?;

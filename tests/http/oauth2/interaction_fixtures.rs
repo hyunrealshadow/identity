@@ -124,7 +124,6 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
         r#type: ClientAuthorizationType::AuthorizationRequest.to_string(),
         data: to_value(StoredAuthorizationRequest {
             request: AuthorizationRequestData {
-                management: None,
                 resources: Vec::new(),
                 response_type: "code".parse().unwrap(),
                 response_mode: None,
@@ -322,8 +321,8 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
         // Reusable browser session selected from the OP session cookie.
         .append_query_results([[(active_session.clone(), active_user)]])
         // Create the authorization request: take the shared issuance lock,
-        // lock the client row and its OIDC configuration, derive the semantic
-        // client boundary, then return the inserted record. This request has no
+        // lock the client row and its OIDC configuration, then return the
+        // inserted record. This request has no
         // target resources, so it takes no resource row lock.
         .append_query_results([[BTreeMap::from([(
             "id".to_owned(),
@@ -336,13 +335,6 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
         .append_query_results([[BTreeMap::from([(
             "client_id".to_owned(),
             Value::from(client_model.id),
-        )])]])
-        .append_query_results([[BTreeMap::from([(
-            "dependencies".to_owned(),
-            Value::from(json!([[
-                "client",
-                [client_oid.to_string(), "openid_connect"]
-            ]])),
         )])]])
         .append_query_results([[inserted_authorization_model.clone()]])
         // Create the pending login: client, authorization request, insert.

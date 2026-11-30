@@ -233,9 +233,7 @@ impl AuthorizeService {
         // Management admission above uses the class actually established;
         // the client sees the most preferred class it asked for that is met.
         let acr = reported_acr(acr, request.acr_values.as_deref().unwrap_or_default());
-        let rbac = self.clip_rbac_for_approval(&request, user_oid).await?;
-        let request = rbac.request;
-        let rbac_snapshot = rbac.snapshot;
+        let request = self.clip_rbac_for_approval(&request, user_oid).await?;
         let protected_session_id = match protected_session_id {
             Some(protected_session_id) => protected_session_id,
             None => self.encrypt_session_id(session_oid).await?,
@@ -247,9 +245,6 @@ impl AuthorizeService {
         }
 
         let redirect = if response_type.is_implicit() {
-            if rbac_snapshot.is_some() {
-                return Err(authorize::error::ResponseTypeInvalid::new(response_type).into_error());
-            }
             self.approve_implicit_flow(
                 &request,
                 session_oid,
@@ -264,9 +259,6 @@ impl AuthorizeService {
             )
             .await?
         } else if response_type.uses_front_channel_response() {
-            if rbac_snapshot.is_some() {
-                return Err(authorize::error::ResponseTypeInvalid::new(response_type).into_error());
-            }
             self.approve_hybrid_flow(
                 &request,
                 authorization_request_id,
@@ -294,7 +286,6 @@ impl AuthorizeService {
                         acr,
                         amr: &amr,
                     },
-                    rbac_snapshot: rbac_snapshot.as_ref(),
                 },
             )
             .await?

@@ -80,8 +80,9 @@ reason it exists rather than against an adopted convention.
 - **Audit writes share the business transaction.** A failed audit insert rolls
   back the change, and the audit store exposes append and read only.
   [Details](security.md#security-auditing)
-- **Withdrawal is permanent.** Disabling, rotating, or revoking retires the
-  artifacts issued under the old grant; re-granting access never revives them.
+- **Permissions are live, withdrawal is permanent.** A credential is limited to
+  what its client and user may do when it is used. Security events such as
+  disabling an account or revoking a credential retire issued artifacts for good.
   [Details](authorization.md#credential-authority)
 - **Reauthentication never replays a pending write.** The popup returns a
   result, the client restores the user's draft, and the user submits again.

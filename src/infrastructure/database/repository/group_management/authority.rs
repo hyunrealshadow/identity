@@ -153,22 +153,7 @@ pub(crate) async fn lock_user_id(
 mod tests {
     use std::collections::BTreeSet;
 
-    use chrono::{TimeZone, Utc};
-    use identity_application::authorization::{
-        CurrentManagementAuthority, DEFAULT_RECENT_AAL2_TTL, ManagementAuthorizationError,
-        ManagementAuthorizationRequest, ManagementTarget, evaluate_management_authority,
-    };
-    use identity_domain::{
-        authorization::{
-            ManagementScope,
-            actor::{ActorContext, HumanAuthenticationContext, RequestId},
-            authority::UserPermissionAuthority,
-            ids::{AuthorizationVersion, PolicyVersion},
-            snapshot::ManagementAuthorizationSnapshot,
-        },
-        user::UserOid,
-    };
-    use uuid::Uuid;
+    use identity_domain::authorization::ManagementScope;
 
     use super::effective_delegation_permissions;
 
@@ -223,48 +208,5 @@ mod tests {
         let effective = effective_delegation_permissions(&live, &token);
         assert_eq!(effective, live);
         assert!(!effective.contains(&ManagementScope::PermissionDelegate));
-    }
-
-    #[test]
-    fn group_write_rejects_a_stale_authorization_snapshot() {
-        let user = UserOid(Uuid::new_v4());
-        let issued = UserPermissionAuthority::new(
-            user,
-            AuthorizationVersion::fresh(),
-            [ManagementScope::RoleAssignmentsWrite],
-        );
-        let policy_version = PolicyVersion::fresh();
-        let snapshot =
-            ManagementAuthorizationSnapshot::for_user_permissions(&issued, policy_version);
-        let current = UserPermissionAuthority::new(
-            user,
-            AuthorizationVersion::fresh(),
-            [ManagementScope::RoleAssignmentsWrite],
-        );
-        let current = CurrentManagementAuthority::UserPermissions(current);
-        let actor = ActorContext::for_user(
-            user,
-            HumanAuthenticationContext::aal2(None),
-            RequestId::new("group-stale-snapshot").expect("request id"),
-            None,
-        );
-        let token_scopes = scopes(&[ManagementScope::RoleAssignmentsWrite]);
-        let now = Utc.timestamp_opt(1_000, 0).single().expect("timestamp");
-        let request = ManagementAuthorizationRequest {
-            actor: &actor,
-            token_scopes: &token_scopes,
-            required: ManagementScope::RoleAssignmentsWrite,
-            target: ManagementTarget::instance(),
-            current_authority: Some(&current),
-            snapshot: Some(&snapshot),
-            credential_client_boundary: None,
-            current_policy_version: policy_version,
-            now,
-            recent_aal2_ttl: DEFAULT_RECENT_AAL2_TTL,
-        };
-        assert!(matches!(
-            evaluate_management_authority(&request),
-            Err(ManagementAuthorizationError::SnapshotStale { .. })
-        ));
     }
 }

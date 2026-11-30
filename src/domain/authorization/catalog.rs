@@ -10,8 +10,6 @@
 
 use std::{collections::HashSet, fmt};
 
-use crate::{authorization::ids::PolicyVersion, rbac::deterministic_oid};
-
 pub const MANAGEMENT_SCOPE_PREFIX: &str = "management.";
 pub const MANAGEMENT_SCOPE_COUNT: usize = <ManagementScope as strum::EnumCount>::COUNT;
 
@@ -635,41 +633,6 @@ pub fn validate_catalog() -> Result<(), ManagementCatalogError> {
     Ok(())
 }
 
-/// Deterministic fingerprint of the trusted catalog's *security* semantics.
-///
-/// The value covers each scope's stable name, action,
-/// human-authentication requirement, machine/user flow allowance,
-/// owner-target sensitivity and the explicit human-only set. Display text,
-/// descriptions, database rows, record optimistic-lock versions and timestamps
-/// never participate.
-///
-/// It is an equality token for issued authorization snapshots, not a counter or
-/// persisted policy state. Any semantic catalog change produces a different
-/// fingerprint; changing only translations or ordering does not.
-#[must_use]
-pub fn policy_fingerprint() -> PolicyVersion {
-    let mut entries = Vec::with_capacity(MANAGEMENT_SCOPES.len() + HUMAN_ONLY_SCOPES.len());
-    for definition in MANAGEMENT_SCOPES {
-        entries.push(format!(
-            "scope|{}|{}|{}|{}|{}|{}",
-            definition.name,
-            definition.action,
-            definition.human_authentication.as_str(),
-            definition.flows.user_authorization_code,
-            definition.flows.confidential_client_credentials,
-            definition.scope.is_owner_target_sensitive(),
-        ));
-    }
-    for scope in HUMAN_ONLY_SCOPES {
-        entries.push(format!("human-only|{}", scope.name()));
-    }
-    entries.sort_unstable();
-    PolicyVersion::from_uuid(deterministic_oid(&format!(
-        "identity/authorization/catalog-policy/v1/{}",
-        entries.join("\n")
-    )))
-}
-
 fn valid_management_name_shape(name: &str) -> bool {
     let Some(rest) = name.strip_prefix(MANAGEMENT_SCOPE_PREFIX) else {
         return false;
@@ -704,7 +667,7 @@ mod tests {
     use super::{
         HUMAN_ONLY_SCOPES, HumanAuthenticationRequirement, ManagementScope, ManagementScopeError,
         RENAMED_MANAGEMENT_SCOPES, RETIRED_MANAGEMENT_SCOPE_NAMES, is_reserved_management_name,
-        m2m_allowed_scopes, policy_fingerprint, validate_catalog,
+        m2m_allowed_scopes, validate_catalog,
     };
 
     #[test]
@@ -723,15 +686,6 @@ mod tests {
                 "unexpected alias: {name}"
             );
         }
-    }
-
-    #[test]
-    fn policy_fingerprint_is_deterministic_and_covers_security_semantics() {
-        let first = policy_fingerprint();
-        let second = policy_fingerprint();
-        assert_eq!(first, second);
-        assert!(!first.as_uuid().is_nil());
-        assert_eq!(first.as_uuid().get_version_num(), 8);
     }
 
     #[test]

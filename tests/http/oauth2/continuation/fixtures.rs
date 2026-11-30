@@ -172,7 +172,6 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
     };
     let authorization_request = StoredAuthorizationRequest {
         request: AuthorizationRequestData {
-            management: None,
             resources: Vec::new(),
             response_type: "code".parse().unwrap(),
             response_mode: None,
@@ -585,8 +584,7 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
             .append_query_results([[(authorization_model.clone(), client_model.clone())]])
             .append_query_results([approval_session_and_user])
             // `client_authorization.create`: live user and session guards,
-            // client/config share locks, semantic client boundary, subject
-            // authority fingerprint, then the inserted code.
+            // client/config share locks, then the inserted code.
             .append_query_results([[BTreeMap::from([("id".to_owned(), Value::from(1i64))])]])
             .append_query_results([[BTreeMap::from([("id".to_owned(), Value::from(1i64))])]])
             .append_query_results([[BTreeMap::from([(
@@ -601,25 +599,6 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
                 "client_id".to_owned(),
                 Value::from(client_model.id),
             )])]])
-            .append_query_results([[BTreeMap::from([(
-                "dependencies".to_owned(),
-                Value::from(json!([[
-                    "client",
-                    [client_oid.to_string(), "openid_connect"]
-                ]])),
-            )])]])
-            .append_query_results([[BTreeMap::from([
-                ("kind".to_owned(), Value::from("subject")),
-                (
-                    "payload".to_owned(),
-                    Value::from(json!([
-                        selected_user_oid.unwrap_or_else(Uuid::new_v4),
-                        true,
-                        false,
-                        null
-                    ])),
-                ),
-            ])]])
             .append_query_results([[authorization_code_model]])
             .append_exec_results([
                 // `client_authorization.create` takes the shared authorization

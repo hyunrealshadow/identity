@@ -1,24 +1,26 @@
-//! Live client authorization-boundary helpers.
+//! Live client scope ceilings and the withdrawal of issued credentials.
 //!
-//! There is no client-management policy row, no enable switch and no separate
-//! machine grant. A client's usable ceiling is exactly its live `client_scope`
-//! rows joined to canonical `scope` rows and their owning resources. The
-//! fingerprint helpers are opaque semantic equality tokens used by issued
-//! artifacts; record optimistic-lock versions and display metadata never
-//! participate.
+//! A client's usable ceiling is exactly its live `client_scope` rows joined to
+//! canonical `scope` rows and their owning resources; it applies whenever a
+//! credential is used. Security events of the client or its user withdraw
+//! credentials permanently.
 
-use identity_domain::{
-    authorization::PolicyVersion, client::model::ClientOid, rbac::deterministic_oid,
-};
+use std::collections::{BTreeMap, BTreeSet};
+
+use identity_domain::client::model::ClientOid;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, JoinType, QueryFilter,
-    QueryOrder, QuerySelect, RelationTrait, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
+    QuerySelect, RelationTrait,
     sea_query::{Expr, Func},
 };
 use serde_json::json;
+use uuid::Uuid;
 
 use super::{
-    entity::{client, client_authorization, client_scope, resource, scope},
+    entity::{
+        client, client_authorization, client_openid_connect, client_openid_connect_credential,
+        client_openid_connect_platform, client_scope, resource, scope,
+    },
     query::jsonb_set,
 };
 
@@ -46,7 +48,8 @@ pub(crate) async fn withdraw_artifacts<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Artifact data carrying the durable withdrawal marker.
+/// Artifact data recording that `revoked_at` came from a withdrawal rather than
+/// from using up a single-use artifact, whose successors may still be issued.
 pub(crate) fn authority_withdrawn() -> Expr {
     jsonb_set(
         (
@@ -86,142 +89,74 @@ pub(crate) async fn withdraw_client_authorizations<C: ConnectionTrait>(
     .await
 }
 
-/// Share-lock the live client row for issuance and derive its boundary.
-pub async fn lock_client_boundary<C: ConnectionTrait>(
+/// Security settings of a client that its issued credentials rely on. A change
+/// withdraws them; display text, scopes and additional credentials do not.
+#[derive(PartialEq)]
+pub(crate) struct ClientBoundary {
+    settings: Option<client_openid_connect::Model>,
+    platforms: BTreeMap<String, serde_json::Value>,
+    credentials: BTreeSet<Uuid>,
+}
+
+impl ClientBoundary {
+    /// Whether moving to `after` withdraws what was issued under `self`.
+    pub(crate) fn withdrawn_by(&self, after: &Self) -> bool {
+        self.settings != after.settings
+            || self.platforms != after.platforms
+            || !self.credentials.is_subset(&after.credentials)
+    }
+}
+
+pub(crate) async fn client_boundary<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
-) -> Result<PolicyVersion, DbErr> {
-    client::Entity::find_by_id(client_id)
-        .select_only()
-        .column(client::Column::Id)
-        .lock_shared()
-        .into_tuple::<i64>()
+) -> Result<ClientBoundary, DbErr> {
+    let settings = client_openid_connect::Entity::find()
+        .filter(client_openid_connect::Column::ClientId.eq(client_id))
         .one(db)
         .await?
-        .ok_or_else(|| DbErr::RecordNotFound("client is missing".to_owned()))?;
-    let (_, fingerprint) = client_boundary_fingerprint(db, client_id).await?;
-    Ok(fingerprint)
-}
-
-/// Persist a real issuance-boundary change by permanently withdrawing existing
-/// credentials. The exact `client_scope` rows must be updated by the caller in
-/// the same transaction.
-#[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "client_authorization_boundary.withdraw"))]
-pub async fn withdraw_on_boundary_change<C: ConnectionTrait>(
-    db: &C,
-    client_id: i64,
-) -> Result<(), DbErr> {
-    withdraw_client_authorizations(db, client_id).await
-}
-
-/// Derive the exact client authority from one statement snapshot.
-///
-/// Inputs participate only when they constrain issuance: client OID/protocol,
-/// live `client_scope` scope OIDs/codes with their owning resource identities,
-/// issuance-relevant OIDC settings and authentication/grant/response methods,
-/// platform redirect targets, and stable credential OID/type/expiry/revocation.
-/// Client display text, descriptions, CORS presentation, usage counters, record
-/// CAS versions and timestamps are excluded. Credential secret/hash/data is
-/// never read.
-///
-/// Static SQL: every input must come from one statement snapshot, and the
-/// ordered `jsonb_agg` payload is the fingerprint's stored encoding.
-pub(crate) async fn client_boundary_fingerprint<C: ConnectionTrait>(
-    db: &C,
-    client_id: i64,
-) -> Result<(bool, PolicyVersion), DbErr> {
-    let row = db
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r#"
-WITH target AS (
-    SELECT c.id, c.oid, c.protocol
-    FROM client c
-    WHERE c.id = $1
-), dependencies AS (
-    SELECT 'client' AS kind,
-           jsonb_build_array(target.oid, target.protocol) AS payload
-    FROM target
-    UNION ALL
-    SELECT 'scope',
-           jsonb_build_array(
-               scope.oid,
-               scope.code,
-               membership.client_granted,
-               scope.built_in,
-               scope.enabled,
-               resource.oid,
-               resource.uri,
-               resource.enabled
-           )
-    FROM client_scope membership
-    JOIN scope ON scope.id = membership.scope_id
-    LEFT JOIN resource ON resource.oid = scope.resource_id
-    WHERE membership.client_id = $1
-    UNION ALL
-    SELECT 'oidc',
-           jsonb_build_array(
-               oidc.token_endpoint_auth_methods,
-               oidc.token_endpoint_auth_signing_algs,
-               oidc.grant_types,
-               oidc.response_types,
-               oidc.request_object_signing_algs,
-               oidc.request_object_encryption_algs,
-               oidc.request_object_encryption_encs,
-               oidc.request_uris,
-               oidc.subject_type,
-               oidc.default_acr_values,
-               oidc.default_max_age,
-               oidc.require_auth_time,
-               oidc.post_logout_redirect_uris,
-               oidc.frontchannel_logout_uri,
-               oidc.frontchannel_logout_session_required,
-               oidc.backchannel_logout_uri,
-               oidc.backchannel_logout_session_required,
-               oidc.settings
-           )
-    FROM client_openid_connect oidc
-    WHERE oidc.client_id = $1
-    UNION ALL
-    SELECT 'platform', jsonb_build_array(platform.platform, platform.redirect_uris)
-    FROM client_openid_connect_platform platform
-    WHERE platform.client_id = $1
-    UNION ALL
-    SELECT 'credential',
-           jsonb_build_array(
-               credential.oid,
-               credential.type,
-               credential.expires_at,
-               credential.revoked_at
-           )
-    FROM client_openid_connect_credential credential
-    WHERE credential.client_id = $1
-)
-SELECT true AS present,
-       COALESCE(
-           jsonb_agg(
-               jsonb_build_array(dependencies.kind, dependencies.payload)
-               ORDER BY dependencies.kind, dependencies.payload::text
-           ) FILTER (WHERE dependencies.kind IS NOT NULL),
-           '[]'::jsonb
-       ) AS dependencies
-FROM target
-LEFT JOIN dependencies ON true
-GROUP BY target.id
-"#,
-            [client_id.into()],
-        ))
+        .map(|model| client_openid_connect::Model {
+            // Presentation and response formats, which no credential relies on.
+            // The sector identifier is compared by the subjects it moves.
+            contacts: None,
+            logo_uri: None,
+            client_uri: None,
+            policy_uri: None,
+            tos_uri: None,
+            sector_identifier_uri: None,
+            initiate_login_uri: None,
+            id_token_signed_response_algs: None,
+            id_token_encrypted_response_algs: None,
+            id_token_encrypted_response_encs: None,
+            userinfo_signed_response_algs: None,
+            userinfo_encrypted_response_algs: None,
+            userinfo_encrypted_response_encs: None,
+            created_at: Default::default(),
+            updated_at: None,
+            ..model
+        });
+    let platforms = client_openid_connect_platform::Entity::find()
+        .filter(client_openid_connect_platform::Column::ClientId.eq(client_id))
+        .all(db)
         .await?
-        .ok_or_else(|| DbErr::RecordNotFound("client is missing".to_owned()))?;
-    let dependencies = row.try_get::<serde_json::Value>("", "dependencies")?;
-    let encoded =
-        serde_json::to_string(&dependencies).map_err(|error| DbErr::Custom(error.to_string()))?;
-    Ok((
-        true,
-        PolicyVersion::from_uuid(deterministic_oid(&format!(
-            "identity/authorization/client-boundary/v2/{client_id}/{encoded}"
-        ))),
-    ))
+        .into_iter()
+        .map(|model| (model.platform, model.redirect_uris.unwrap_or_default()))
+        .collect();
+    let credentials = client_openid_connect_credential::Entity::find()
+        .select_only()
+        .column(client_openid_connect_credential::Column::Oid)
+        .filter(client_openid_connect_credential::Column::ClientId.eq(client_id))
+        .filter(client_openid_connect_credential::Column::RevokedAt.is_null())
+        .into_tuple::<Uuid>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(ClientBoundary {
+        settings,
+        platforms,
+        credentials,
+    })
 }
 
 /// Exact client-scope codes for one target resource.
@@ -230,19 +165,20 @@ GROUP BY target.id
 /// included only when their owning resource is the target. A same-code scope in
 /// another resource is never returned. With `client_granted_only`, only rows
 /// granted to the client itself qualify; other rows merely bound requests made
-/// on behalf of a user.
+/// on behalf of a user. An unknown client or resource has no scopes.
 pub(crate) async fn client_scope_codes<C: ConnectionTrait>(
     db: &C,
-    client_id: i64,
+    client_oid: ClientOid,
     resource_uri: &str,
     client_granted_only: bool,
 ) -> Result<Vec<String>, DbErr> {
     let mut scopes = client_scope::Entity::find()
         .select_only()
         .column(scope::Column::Code)
+        .inner_join(client::Entity)
         .inner_join(scope::Entity)
         .join(JoinType::LeftJoin, scope::Relation::Resource.def())
-        .filter(client_scope::Column::ClientId.eq(client_id))
+        .filter(client::Column::Oid.eq(client_oid))
         .filter(scope::Column::Enabled.eq(true))
         .filter(
             Condition::any()
@@ -272,19 +208,4 @@ pub(crate) async fn client_id_by_oid<C: ConnectionTrait>(
         .into_tuple::<i64>()
         .one(db)
         .await
-}
-
-#[cfg(test)]
-mod tests {
-    use identity_domain::authorization::policy_fingerprint;
-    use uuid::Uuid;
-
-    #[test]
-    fn policy_fingerprint_is_not_a_record_version_and_is_stable() {
-        let first = policy_fingerprint();
-        let second = policy_fingerprint();
-        assert_eq!(first, second);
-        assert_ne!(first.as_uuid(), Uuid::nil());
-        assert_eq!(first.as_uuid().get_version_num(), 8);
-    }
 }

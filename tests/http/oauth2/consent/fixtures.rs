@@ -255,7 +255,6 @@ async fn consent_test_state_for(
     };
     let authorization_request = StoredAuthorizationRequest {
         request: AuthorizationRequestData {
-            management: None,
             resources: Vec::new(),
             response_type: "code".parse().unwrap(),
             response_mode: None,

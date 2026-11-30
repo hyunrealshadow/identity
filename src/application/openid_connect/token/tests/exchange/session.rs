@@ -69,7 +69,6 @@ async fn authorization_code_for(
             auth_time: None,
             redirect_uri: "https://client.example.com/callback".to_owned(),
             redirect_uri_was_supplied: true,
-            management: None,
             claims: None,
         }),
         Utc::now() + Duration::minutes(10),
@@ -213,7 +212,6 @@ async fn refresh_record_for(
             authorization_code_oid: None,
             device_authorization_oid,
             client_authentication_mode: None,
-            management: None,
         }),
         Utc::now() + Duration::days(30),
     )

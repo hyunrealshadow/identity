@@ -146,10 +146,11 @@ refresh or finish a pending flow. Sessions are bound to the sign-in they came
 from, so signing out does not leave a half-authenticated flow behind.
 
 Interactive tokens carry a `sid` claim naming their session. Revoking the
-session makes pending code exchanges fail and stops the session's refresh
-tokens from refreshing. Access tokens already issued stay valid until they
-expire; use the token revocation endpoint when a specific access or refresh
-token must be withdrawn. Machine tokens have no session and are withdrawn
+session makes pending code exchanges fail, stops the session's refresh tokens
+from refreshing, and makes its access tokens inactive for UserInfo, GraphQL and
+introspection. An API that only verifies the JWT accepts them until they expire;
+use the token revocation endpoint when a specific access or refresh token must be
+withdrawn. Machine tokens have no session and are withdrawn
 through the client credential that issued them.
 
 ## API authorization
@@ -180,11 +181,12 @@ The parts most relevant to a security review:
   commit, that at least one enabled user with usable credentials still holds the
   complete management permission set. The check is serialized, so concurrent
   withdrawals cannot remove the last recoverable administrator.
-- **Withdrawal is permanent.** Scope or client withdrawal, role and group
-  changes, and resource disablement invalidate the credentials issued under the
-  old grant during online checks. Re-enabling the object or re-granting access
-  does not revive them. Display edits, metadata edits, and optimistic-lock
-  version changes do not invalidate anything.
+- **Permissions are live.** Scope, role, group, resource, and client-scope changes
+  apply to issued credentials the next time they are used, without revoking them.
+- **Withdrawal is permanent.** Account, sign-in credential, session, and client
+  security events revoke issued credentials; enabling the account or client again
+  does not revive them. Display edits, metadata edits, and optimistic-lock version
+  changes do not invalidate anything.
 - **Offline validation has a known gap.** An external API that verifies JWTs
   without introspection sees the claims frozen at issuance, so it must either
   accept that window or introspect for current state.

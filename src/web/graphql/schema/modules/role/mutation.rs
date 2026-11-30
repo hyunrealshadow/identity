@@ -52,7 +52,7 @@ impl RoleMutation {
             .services()
             .rbac_management()
             .create_role(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 CreateRoleCommand {
                     name,
                     description,
@@ -90,7 +90,7 @@ impl RoleMutation {
             .services()
             .rbac_management()
             .update_role(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UpdateRoleCommand {
                     name,
                     description,
@@ -147,7 +147,7 @@ impl RoleMutation {
             .services()
             .rbac_management()
             .set_role_permissions(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 SetRolePermissionsCommand {
                     role_oid,
                     scope_oids,
@@ -185,7 +185,7 @@ impl RoleMutation {
             .services()
             .rbac_management()
             .assign_user_roles(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 AssignUserRolesCommand {
                     user_oid,
                     role_oids,
@@ -223,7 +223,7 @@ impl RoleMutation {
             .services()
             .rbac_management()
             .revoke_user_roles(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 RevokeUserRolesCommand {
                     user_oid,
                     role_oids,
@@ -258,13 +258,13 @@ async fn state(ctx: &Context<'_>, input: RoleStateInput, enabled: bool) -> Resul
         request
             .services()
             .rbac_management()
-            .enable_role(&request_authority(ctx).await?, command)
+            .enable_role(&request_authority(ctx)?, command)
             .await
     } else {
         request
             .services()
             .rbac_management()
-            .disable_role(&request_authority(ctx).await?, command)
+            .disable_role(&request_authority(ctx)?, command)
             .await
     }
     .map_err(|error| app_error(ctx, error))?;

@@ -2,10 +2,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{
-    authorization::ids::PolicyVersion, client::model::ClientOid,
-    client_authorization::AccessTokenPrincipal,
-};
+use crate::{client::model::ClientOid, client_authorization::AccessTokenPrincipal};
 
 /// A resource server accepted by this authorization server.
 ///
@@ -50,17 +47,6 @@ pub trait OAuthResourceRepository: Send + Sync {
         &self,
         _client: ClientOid,
     ) -> Result<Option<Vec<String>>, OAuthResourceRepositoryError> {
-        Ok(None)
-    }
-
-    /// Opaque semantic fingerprint of the live client ceiling: client identity,
-    /// exact `client_scope` scope OIDs/codes, resources, OIDC issuance settings,
-    /// platforms and stable credential identifiers. Display text and record
-    /// optimistic-lock versions never participate.
-    async fn client_authority_fingerprint(
-        &self,
-        _client: ClientOid,
-    ) -> Result<Option<PolicyVersion>, OAuthResourceRepositoryError> {
         Ok(None)
     }
 }

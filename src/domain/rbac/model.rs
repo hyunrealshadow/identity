@@ -446,24 +446,18 @@ impl EffectivePermission {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EffectivePermissionError {
-    #[error("supplied user authorization version is stale")]
-    StaleAuthorizationVersion,
     #[error("a business scope is mapped to more than one permission")]
     DuplicateScopeReference,
 }
 
 /// The authoritative snapshot one effective-permission projection reads.
 ///
-/// The caller passes the user authorization version it verified and the
-/// authoritative current version. Group paths must come from active
-/// memberships, enabled built-in/custom groups and active group-role relations
+/// Group paths must come from active memberships, enabled built-in/custom groups and active group-role relations
 /// loaded in the same snapshot.
 #[derive(Debug, Clone, Copy)]
 pub struct EffectivePermissionSources<'a> {
     pub user_oid: UserOid,
     pub requested_resource: ResourceOid,
-    pub expected_authorization_version: AuthorizationVersion,
-    pub current_authorization_version: AuthorizationVersion,
     pub bindings: &'a [UserRole],
     pub group_paths: &'a [GroupRolePath],
     pub roles: &'a [Role],
@@ -484,18 +478,12 @@ pub fn project_effective_permissions(
     let EffectivePermissionSources {
         user_oid,
         requested_resource,
-        expected_authorization_version,
-        current_authorization_version,
         bindings,
         group_paths,
         roles,
         memberships,
         permissions,
     } = sources;
-    if expected_authorization_version != current_authorization_version {
-        return Err(EffectivePermissionError::StaleAuthorizationVersion);
-    }
-
     let roles_by_oid: BTreeMap<RoleOid, &Role> =
         roles.iter().map(|role| (role.oid, role)).collect();
     let permissions_by_oid: BTreeMap<ResourcePermissionOid, &ResourcePermission> = permissions
@@ -689,12 +677,11 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        EffectivePermissionError, EffectivePermissionSources, PermissionCode, RbacLifecycleError,
-        RbacValidationError, ResourcePermission, Role, RolePermission, UserRole,
-        project_effective_permissions, project_scope_names,
+        EffectivePermissionSources, PermissionCode, RbacLifecycleError, RbacValidationError,
+        ResourcePermission, Role, RolePermission, UserRole, project_effective_permissions,
+        project_scope_names,
     };
     use crate::{
-        authorization::ids::AuthorizationVersion,
         rbac::{
             LocalizedMetadata,
             ids::{ResourceOid, ResourcePermissionOid, RoleOid, RolePermissionOid, UserRoleOid},
@@ -760,12 +747,9 @@ mod tests {
                 created_at: at(),
             },
         ];
-        let version = binding.version;
         let effective = project_effective_permissions(EffectivePermissionSources {
             user_oid: binding.user_oid,
             requested_resource: commerce,
-            expected_authorization_version: version,
-            current_authorization_version: version,
             bindings: slice::from_ref(&binding),
             group_paths: &[],
             roles: slice::from_ref(&role),
@@ -793,12 +777,9 @@ mod tests {
             created_at: at(),
         };
 
-        let version = binding.version;
         let effective = project_effective_permissions(EffectivePermissionSources {
             user_oid: user,
             requested_resource: resource,
-            expected_authorization_version: version,
-            current_authorization_version: version,
             bindings: slice::from_ref(&binding),
             group_paths: &[],
             roles: slice::from_ref(&role),
@@ -813,8 +794,6 @@ mod tests {
             project_effective_permissions(EffectivePermissionSources {
                 user_oid: user,
                 requested_resource: resource,
-                expected_authorization_version: binding.version,
-                current_authorization_version: binding.version,
                 bindings: slice::from_ref(&binding),
                 group_paths: &[],
                 roles: slice::from_ref(&role),
@@ -832,8 +811,6 @@ mod tests {
             project_effective_permissions(EffectivePermissionSources {
                 user_oid: user,
                 requested_resource: resource,
-                expected_authorization_version: binding.version,
-                current_authorization_version: binding.version,
                 bindings: slice::from_ref(&binding),
                 group_paths: &[],
                 roles: slice::from_ref(&role),
@@ -858,8 +835,6 @@ mod tests {
             project_effective_permissions(EffectivePermissionSources {
                 user_oid: user,
                 requested_resource: resource,
-                expected_authorization_version: binding.version,
-                current_authorization_version: binding.version,
                 bindings: slice::from_ref(&binding),
                 group_paths: &[],
                 roles: slice::from_ref(&role),
@@ -896,12 +871,9 @@ mod tests {
                 created_at: at(),
             },
         ];
-        let version = binding_a.version;
         let effective = project_effective_permissions(EffectivePermissionSources {
             user_oid: user,
             requested_resource: resource,
-            expected_authorization_version: version,
-            current_authorization_version: version,
             bindings: &[binding_a, binding_b],
             group_paths: &[],
             roles: &[role_a, role_b],
@@ -941,26 +913,6 @@ mod tests {
         assert_eq!(
             custom.name, "Owner",
             "translation edits preserve default text"
-        );
-    }
-
-    #[test]
-    fn stale_user_version_is_rejected() {
-        let user = UserOid(Uuid::new_v4());
-        let resource = ResourceOid::new();
-        assert_eq!(
-            project_effective_permissions(EffectivePermissionSources {
-                user_oid: user,
-                requested_resource: resource,
-                expected_authorization_version: AuthorizationVersion::new(),
-                current_authorization_version: AuthorizationVersion::new(),
-                bindings: &[],
-                group_paths: &[],
-                roles: &[],
-                memberships: &[],
-                permissions: &[]
-            }),
-            Err(EffectivePermissionError::StaleAuthorizationVersion)
         );
     }
 

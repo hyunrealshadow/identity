@@ -1,20 +1,15 @@
-//! Shared business RBAC issuance and online-validation policy.
+//! Business RBAC issuance policy and the live scope of a credential.
 //!
 //! The helpers here never infer authority from a scope name, role key or
-//! audience. They validate the immutable snapshot persisted with a credential
-//! against current authoritative state, then intersect the token's already
-//! granted business scopes with the current projection. They cannot add a
-//! scope that was not originally granted.
+//! audience. A credential's scope only narrows what its client and user may do
+//! now; it records no authority of its own.
 
 use std::{collections::BTreeSet, sync::Arc};
 
 use identity_domain::{
-    authorization::catalog::is_management_scope_name,
-    client_authorization::{
-        AccessTokenPrincipal, AuthorizationSnapshotData, BusinessAuthorizationSnapshotData,
-        ManagementAuthorizationSnapshotData,
-    },
-    openid_connect::{OpenIdConnectClient, ScopeSet},
+    authorization::{ManagementAuthorityRepository, catalog::is_management_scope_name},
+    client_authorization::AccessTokenPrincipal,
+    openid_connect::{API_RESOURCE, OpenIdConnectClient, ScopeSet},
     rbac::{
         ACCOUNT_SELF_SERVICE_SCOPES, RbacAuthorizationRepository, STANDARD_OIDC_SCOPES,
         effective_scope_names,
@@ -27,18 +22,12 @@ use crate::{
     error::{AppError, codes::openid_connect},
 };
 
-#[must_use]
-pub(crate) fn business_snapshot(
-    snapshot: Option<&AuthorizationSnapshotData>,
-) -> Option<&BusinessAuthorizationSnapshotData> {
-    snapshot.and_then(AuthorizationSnapshotData::as_business)
-}
-
-#[must_use]
-pub(crate) fn management_snapshot(
-    snapshot: Option<&AuthorizationSnapshotData>,
-) -> Option<&ManagementAuthorizationSnapshotData> {
-    snapshot.and_then(AuthorizationSnapshotData::as_management)
+/// Business scopes name a permission of an API resource: neither protocol
+/// controls, account/session self-service nor management scopes.
+fn is_business_scope_name(name: &str) -> bool {
+    !STANDARD_OIDC_SCOPES.contains(&name)
+        && !ACCOUNT_SELF_SERVICE_SCOPES.contains(&name)
+        && !is_management_scope_name(name)
 }
 
 /// Scope names that are neither protocol controls nor account/session
@@ -49,11 +38,7 @@ pub(crate) fn business_scope_names(scope: &ScopeSet) -> BTreeSet<String> {
     scope
         .names()
         .into_iter()
-        .filter(|name| {
-            !STANDARD_OIDC_SCOPES.contains(name)
-                && !ACCOUNT_SELF_SERVICE_SCOPES.contains(name)
-                && !is_management_scope_name(name)
-        })
+        .filter(|name| is_business_scope_name(name))
         .map(|name| (*name).to_owned())
         .collect()
 }
@@ -73,135 +58,95 @@ pub(crate) fn clip_scope(requested: &ScopeSet, business_scopes: &BTreeSet<String
     names.join(" ")
 }
 
-/// Resource permissions carried by a machine token. Protocol controls are
-/// excluded; management and custom API scopes are included because machines
-/// have no human account/self-service identity.
-#[must_use]
-pub(crate) fn machine_resource_scope_names(scope: &ScopeSet) -> BTreeSet<String> {
-    scope
-        .names()
-        .into_iter()
-        .filter(|name| !STANDARD_OIDC_SCOPES.contains(name))
-        .map(|name| (*name).to_owned())
-        .collect()
+pub(crate) struct LiveScopePorts<'a> {
+    /// Absent where every management operation re-checks the user's current
+    /// permissions itself, so the token's management scopes stay as issued.
+    pub management: Option<&'a Arc<dyn ManagementAuthorityRepository>>,
+    pub rbac: Option<&'a Arc<dyn RbacAuthorizationRepository>>,
+    pub provider: &'a Arc<OpenIdProviderService>,
 }
 
-/// A delegated human business token may not carry account/session
-/// self-service or management scopes. Identity scopes remain protocol controls.
-#[must_use]
-pub(crate) fn has_non_business_authorization_scope(scope: &ScopeSet) -> bool {
-    scope
-        .names()
-        .into_iter()
-        .any(|name| ACCOUNT_SELF_SERVICE_SCOPES.contains(&name) || is_management_scope_name(name))
+/// Who a credential acts for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ScopeSubject {
+    User(UserOid),
+    Client,
 }
 
-pub(crate) struct BusinessLivePorts<'a> {
-    pub repository: Option<&'a Arc<dyn RbacAuthorizationRepository>>,
-    pub provider_service: &'a Arc<OpenIdProviderService>,
-}
-
-/// The token-side facts checked against live business authorization.
-pub(crate) struct BusinessTokenAuthorization<'a> {
-    pub live_client: &'a OpenIdConnectClient,
-    pub persisted: &'a BusinessAuthorizationSnapshotData,
-    pub persisted_scope: &'a str,
-    pub scope: &'a ScopeSet,
-    pub principal: AccessTokenPrincipal,
-    pub subject_user_oid: Option<UserOid>,
-    pub audience: &'a [String],
-}
-
-/// Live validation used by UserInfo, GraphQL bearer validation and token
-/// introspection. Missing ports fail closed for a business snapshot.
-pub(crate) async fn validate_business_authorization(
-    ports: BusinessLivePorts<'_>,
-    token: BusinessTokenAuthorization<'_>,
-) -> Result<(), AppError> {
-    let BusinessTokenAuthorization {
-        live_client,
-        persisted,
-        persisted_scope,
-        scope,
-        principal,
-        subject_user_oid,
-        audience,
-    } = token;
+/// The part of a granted scope that is usable now: the granted scope, within
+/// the client's current ceiling for the target resources, within the user's
+/// current permissions. Removed permissions drop out and restored ones return;
+/// nothing outside the granted scope is ever added.
+///
+/// Without a target resource only protocol scopes are in play and the grant is
+/// returned unchanged.
+pub(crate) async fn current_scope(
+    ports: &LiveScopePorts<'_>,
+    client: &OpenIdConnectClient,
+    subject: ScopeSubject,
+    resources: &[String],
+    granted: &ScopeSet,
+) -> Result<ScopeSet, AppError> {
+    if resources.is_empty() {
+        return Ok(granted.clone());
+    }
     let invalid = || openid_connect::error::InvalidToken.into_error();
-    if principal == AccessTokenPrincipal::User && has_non_business_authorization_scope(scope) {
-        return Err(invalid());
-    }
-    if principal == AccessTokenPrincipal::Client && scope.has_api_scopes() {
-        return Err(invalid());
-    }
-    if audience.len() != 1 || audience[0] != persisted.resource_uri {
-        return Err(invalid());
-    }
-    let snapshot = persisted
-        .to_snapshot()
-        .map_err(openid_connect::error::InvalidToken::map_source())?;
-    let repository = ports.repository.ok_or_else(invalid)?;
-    let state = repository
-        .validate_snapshot(&snapshot)
-        .await
-        .map_err(openid_connect::error::InvalidToken::map_source())?;
-
-    match (principal, snapshot.user_oid) {
-        (AccessTokenPrincipal::User, Some(snapshot_user)) => {
-            if subject_user_oid != Some(snapshot_user) {
-                return Err(invalid());
-            }
-            if state.user_enabled == Some(false) || state.user_locked == Some(true) {
-                return Err(invalid());
-            }
-        }
-        (AccessTokenPrincipal::Client, None) => {}
-        _ => return Err(invalid()),
-    }
-
-    // The client ceiling is exact for the token's resource, not a flat list of
-    // names that could belong to another resource with the same code.
-    let client_scopes = ports
-        .provider_service
-        .client_scopes_for_resource(live_client, &persisted.resource_uri, principal)
-        .await
-        .map_err(openid_connect::error::InvalidToken::map_source())?;
-    if scope
-        .names()
-        .into_iter()
-        .any(|name| !client_scopes.contains(name))
-    {
-        return Err(invalid());
-    }
-
-    let resource = [persisted.resource_uri.clone()];
-    let selection = ports
-        .provider_service
-        .select_resources(&resource, &resource, persisted_scope)
-        .await
-        .map_err(openid_connect::error::InvalidToken::map_source())?;
-    if selection.resources.len() != 1
-        || selection.resources[0] != persisted.resource_uri
-        || ScopeSet::parse(&selection.scope)
-            .map(|selected| selected.to_scope_string())
-            .ok()
-            .as_deref()
-            != Some(persisted_scope)
-    {
-        return Err(invalid());
-    }
-
-    let effective =
-        effective_scope_names(&state).map_err(openid_connect::error::InvalidToken::map_source())?;
-    let required = match principal {
-        AccessTokenPrincipal::User => business_scope_names(scope),
-        AccessTokenPrincipal::Client => machine_resource_scope_names(scope),
+    let principal = match subject {
+        ScopeSubject::User(_) => AccessTokenPrincipal::User,
+        ScopeSubject::Client => AccessTokenPrincipal::Client,
     };
-    if !required.iter().all(|scope| effective.contains(scope)) {
-        return Err(invalid());
+    let names = granted.names();
+    let mut usable = BTreeSet::new();
+    for resource in resources {
+        let mut ceiling = ports
+            .provider
+            .client_scopes_for_resource(client, resource, principal)
+            .await?;
+        ceiling.retain(|name| names.contains(&name.as_str()));
+        if let ScopeSubject::User(user) = subject
+            && resource != API_RESOURCE
+            && ceiling.iter().any(|name| is_business_scope_name(name))
+        {
+            let state = ports
+                .rbac
+                .ok_or_else(invalid)?
+                .authorization_state(user, resource)
+                .await
+                .map_err(openid_connect::error::InvalidToken::map_source())?;
+            let held = if state.resource.enabled && state.user_enabled && !state.user_locked {
+                effective_scope_names(&state)
+                    .map_err(openid_connect::error::InvalidToken::map_source())?
+            } else {
+                BTreeSet::new()
+            };
+            ceiling.retain(|name| !is_business_scope_name(name) || held.contains(name));
+        }
+        usable.extend(ceiling);
     }
-
-    Ok(())
+    let kept = names
+        .into_iter()
+        .filter(|name| usable.contains(*name))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut scope =
+        ScopeSet::parse(&kept).map_err(openid_connect::error::InvalidToken::map_source())?;
+    if let ScopeSubject::User(user) = subject
+        && let Some(management) = ports.management
+        && scope.has_management_scopes()
+    {
+        let authority = management.find_user_permission_authority(user).await?;
+        let held = scope
+            .management_scopes()
+            .into_iter()
+            .filter(|scope| {
+                authority
+                    .as_ref()
+                    .is_some_and(|authority| authority.authorizes(*scope))
+            })
+            .collect::<Vec<_>>();
+        scope.replace_management_scopes(held);
+    }
+    Ok(scope)
 }
 
 #[cfg(test)]

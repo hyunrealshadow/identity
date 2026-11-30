@@ -1,9 +1,7 @@
 //! Live scope authority for a client principal at the first-party resource.
 
 use identity_domain::{
-    authorization::{
-        ClientScopeAuthority, ManagementScope, PolicyVersion, is_trusted_management_permission,
-    },
+    authorization::{ClientScopeAuthority, ManagementScope, is_trusted_management_permission},
     client::model::ClientOid,
     openid_connect::API_RESOURCE,
 };
@@ -48,22 +46,19 @@ pub(crate) async fn load_client_scope_authority<C: ConnectionTrait>(
             permissions.insert(scope);
         }
     }
-    let (_, boundary) =
-        client_authorization_boundary::client_boundary_fingerprint(db, client_id).await?;
     Ok(Some(ClientScopeAuthority {
         client_oid,
         permissions,
-        boundary,
     }))
 }
 
-/// Lock the actual configured client while issuance keeps its existing active,
-/// session, user and permanent-revocation checks. No management policy exists.
-#[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "lock_live_client_boundary"))]
-pub(crate) async fn lock_live_client_boundary<C: ConnectionTrait>(
+/// Share-lock the client and its protocol registration for issuance; `false`
+/// when the client has no registration.
+#[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "lock_live_client"))]
+pub(crate) async fn lock_live_client<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
-) -> Result<(bool, PolicyVersion), DbErr> {
+) -> Result<bool, DbErr> {
     client::Entity::find_by_id(client_id)
         .select_only()
         .column(client::Column::Id)
@@ -81,7 +76,5 @@ pub(crate) async fn lock_live_client_boundary<C: ConnectionTrait>(
         .one(db)
         .await?
         .is_some();
-    let (_, fingerprint) =
-        client_authorization_boundary::client_boundary_fingerprint(db, client_id).await?;
-    Ok((configured, fingerprint))
+    Ok(configured)
 }

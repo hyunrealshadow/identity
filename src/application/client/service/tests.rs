@@ -242,9 +242,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
     use async_trait::async_trait;
     use chrono::Utc;
     use identity_domain::{
-        authorization::{
-            ActorContext, HumanAuthenticationContext, ManagementScope, PolicyVersion, RequestId,
-        },
+        authorization::{ActorContext, HumanAuthenticationContext, ManagementScope, RequestId},
         client::model::ClientOid,
         data_protection::DataProtectionError,
         user::UserOid,
@@ -449,9 +447,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
             None,
         ),
         [ManagementScope::ClientsWrite].into_iter().collect(),
-        None,
         Uuid::new_v4(),
-        PolicyVersion(Uuid::new_v4()),
     );
 
     service

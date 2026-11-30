@@ -5,7 +5,7 @@ use super::{
     parse_device_request, query_failed, transition_failed,
 };
 use crate::database::{
-    audit, authority_snapshot,
+    audit,
     entity::{
         client_authorization,
         client_authorization::{
@@ -15,7 +15,7 @@ use crate::database::{
         session::{Column as SessionColumn, Entity as SessionEntity},
     },
     repository::{
-        authorization_lifecycle, client_authority,
+        authorization_lifecycle,
         shared::{lock_resource_rows, non_expiring_timestamp},
     },
 };
@@ -28,14 +28,13 @@ use identity_domain::{
         DevicePollOutcome, SLOW_DOWN_INCREMENT_SECONDS,
     },
     openid_connect::ScopeSet,
-    user::UserOid,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect, Set,
     TransactionTrait,
     sea_query::{Expr, SimpleExpr},
 };
-use serde_json::{Value, to_value};
+use serde_json::to_value;
 use uuid::Uuid;
 
 pub(super) async fn claim_device_request(
@@ -253,36 +252,7 @@ pub(super) async fn approve_device_request(
         request_oid,
         approved_at: decided_at,
     };
-    let issued_client_fingerprint = model
-        .data
-        .get("_issuance_client_fingerprint")
-        .and_then(Value::as_str)
-        .and_then(|value| Uuid::parse_str(value).ok());
-    let (client_enabled, client_fingerprint) =
-        client_authority::lock_live_client_boundary(&transaction, model.client_id)
-            .await
-            .map_err(query_failed)?;
-    if !client_enabled || issued_client_fingerprint != Some(client_fingerprint.as_uuid()) {
-        return Ok(None);
-    }
-    // All inactive-user/session/device/client guards have passed. Bind the
-    // relation to the current semantic authority state, never to a record
-    // version.
-    let authority_fingerprint =
-        authority_snapshot::user_authority_fingerprint(&transaction, UserOid(user_oid))
-            .await
-            .map_err(query_failed)?;
-    let mut relation_data = to_value(&relation).map_err(query_failed)?;
-    if let Some(object) = relation_data.as_object_mut() {
-        object.insert(
-            "_issuance_client_fingerprint".into(),
-            client_fingerprint.as_uuid().to_string().into(),
-        );
-        object.insert(
-            "_issuance_authority_fingerprint".into(),
-            authority_fingerprint.as_uuid().to_string().into(),
-        );
-    }
+    let relation_data = to_value(&relation).map_err(query_failed)?;
     client_authorization::ActiveModel {
         id: Default::default(),
         oid: Set(relation_oid),

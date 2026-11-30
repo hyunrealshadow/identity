@@ -15,7 +15,7 @@ use crate::{
     error::codes::token,
     observability::{BusinessEvent, EventValue},
     openid_connect::{
-        management, rbac as shared,
+        management,
         signing::{AccessTokenJwtInput, IdTokenJwtInput},
     },
 };
@@ -143,34 +143,18 @@ impl TokenService {
         };
         let code_scope = ScopeSet::parse(&data.scope)
             .map_err(token::error::DeserializeCodeFailed::map_source())?;
-        let management_snapshot = shared::management_snapshot(data.management.as_ref());
-        let business_snapshot = shared::business_snapshot(data.management.as_ref());
-        let management = management_snapshot.is_some() || code_scope.has_management_scopes();
-        let business_resource = !code_scope.has_management_scopes()
+        let management = code_scope.has_management_scopes();
+        let business = !management
             && self
                 .provider_service
                 .has_rbac_resource(&data.resources)
                 .await?;
-        let business = business_snapshot.is_some() || business_resource;
-        if management && business {
-            return Err(token::error::AuthCodeInvalid.into_error());
-        }
-        if business && business_snapshot.is_none() {
-            return Err(token::error::AuthCodeInvalid.into_error());
-        }
         if management {
-            // A management code is authoritative only with S256 PKCE, the
-            // single GraphQL resource, no refresh grant, and a live binding
-            // snapshot. Anything missing fails closed.
-            let snapshot_data =
-                management_snapshot.ok_or_else(|| token::error::AuthCodeInvalid.into_error())?;
-            if !code_scope.has_management_scopes() {
-                return Err(token::error::AuthCodeInvalid.into_error());
-            }
-            if code_scope.contains_offline_access() {
-                return Err(token::error::AuthCodeInvalid.into_error());
-            }
-            if !management::is_single_graphql_resource(&data.resources) {
+            // A management code requires S256 PKCE, the single GraphQL
+            // resource and no refresh grant. Anything else fails closed.
+            if code_scope.contains_offline_access()
+                || !management::is_single_graphql_resource(&data.resources)
+            {
                 return Err(token::error::AuthCodeInvalid.into_error());
             }
             if data.code_challenge.as_deref().is_none_or(str::is_empty)
@@ -181,32 +165,9 @@ impl TokenService {
                 )
                 .into_error());
             }
-
-            let client_fingerprint = self
-                .provider_service
-                .client_authority_fingerprint(&authenticated_client)
-                .await
-                .map_err(token::error::AuthCodeInvalid::map_source())?;
-            if client_fingerprint.as_uuid() != snapshot_data.client_policy_version {
-                return Err(token::error::AuthCodeInvalid.into_error());
-            }
-
-            let binding_repo = self
-                .management_authority_repo
-                .as_ref()
-                .ok_or_else(|| token::error::AuthCodeInvalid.into_error())?;
-            let snapshot = snapshot_data
-                .to_snapshot()
-                .map_err(|_| token::error::AuthCodeInvalid.into_error())?;
-            binding_repo
-                .validate_snapshot(&snapshot)
-                .await
-                .map_err(|_| token::error::AuthCodeInvalid.into_error())?;
         }
         if business {
-            let snapshot =
-                business_snapshot.ok_or_else(|| token::error::AuthCodeInvalid.into_error())?;
-            if data.resources.len() != 1 || data.resources[0] != snapshot.resource_uri {
+            if data.resources.len() != 1 {
                 return Err(token::error::AuthCodeInvalid.into_error());
             }
             if data.code_challenge.as_deref().is_none_or(str::is_empty)
@@ -219,17 +180,6 @@ impl TokenService {
             {
                 return Err(token::error::AuthCodeInvalid.into_error());
             }
-            let repository = self
-                .rbac_authorization_repo
-                .as_ref()
-                .ok_or_else(|| token::error::AuthCodeInvalid.into_error())?;
-            let persisted = snapshot
-                .to_snapshot()
-                .map_err(token::error::AuthCodeInvalid::map_source())?;
-            repository
-                .validate_snapshot(&persisted)
-                .await
-                .map_err(token::error::AuthCodeInvalid::map_source())?;
         }
         if management && self.session_repo.is_none() {
             return Err(token::error::AuthCodeInvalid.into_error());
@@ -322,9 +272,29 @@ impl TokenService {
             oauth_version,
         )?;
 
+        // The code's scope is the ceiling; the token carries the part of it the
+        // client and user may use now.
+        let code_resources = if data.resources.is_empty() {
+            &params.resources
+        } else {
+            &data.resources
+        };
+        let usable_scope = self
+            .current_user_scope(
+                &authenticated_client,
+                &data.user_oid,
+                code_resources,
+                &code_scope,
+            )
+            .await
+            .map_err(token::error::AuthCodeInvalid::map_source())?;
         let selection = self
             .provider_service
-            .select_resources(&params.resources, &data.resources, &data.scope)
+            .select_resources(
+                &params.resources,
+                &data.resources,
+                &usable_scope.to_scope_string(),
+            )
             .await?;
         let selected_scope_set = ScopeSet::parse(&selection.scope)
             .map_err(token::error::AuthCodeInvalid::map_source())?;
@@ -337,53 +307,14 @@ impl TokenService {
             )
             .await
             .map_err(token::error::AuthCodeInvalid::map_source())?;
-        if management {
-            // Never expand or silently drop management at exchange time. The
-            // signed token must carry exactly the clipped code scope at the
-            // single GraphQL audience.
-            let selected = ScopeSet::parse(&selection.scope)
-                .map_err(token::error::AuthCodeInvalid::map_source())?;
-            if !management::is_single_graphql_resource(&selection.resources)
-                || selected.management_scopes() != code_scope.management_scopes()
-            {
-                return Err(token::error::AuthCodeInvalid.into_error());
-            }
+        if management
+            && (!management::is_single_graphql_resource(&selection.resources)
+                || selected_scope_set.management_scopes() != usable_scope.management_scopes())
+        {
+            return Err(token::error::AuthCodeInvalid.into_error());
         }
-        if business {
-            // The code's original business scope is the immutable ceiling. A
-            // live intersection may shrink but must never add or silently
-            // remove an already granted business scope.
-            let snapshot_data =
-                business_snapshot.ok_or_else(|| token::error::AuthCodeInvalid.into_error())?;
-            let selected = ScopeSet::parse(&selection.scope)
-                .map_err(token::error::AuthCodeInvalid::map_source())?;
-            if selection.resources.len() != 1
-                || selection.resources[0] != snapshot_data.resource_uri
-                || shared::business_scope_names(&selected)
-                    != shared::business_scope_names(&code_scope)
-            {
-                return Err(token::error::AuthCodeInvalid.into_error());
-            }
-            shared::validate_business_authorization(
-                shared::BusinessLivePorts {
-                    repository: self.rbac_authorization_repo.as_ref(),
-                    provider_service: &self.provider_service,
-                },
-                shared::BusinessTokenAuthorization {
-                    live_client: &authenticated_client,
-                    persisted: snapshot_data,
-                    persisted_scope: &selection.scope,
-                    scope: &selected,
-                    principal: AccessTokenPrincipal::User,
-                    subject_user_oid: Some(UserOid(
-                        Uuid::parse_str(&data.user_oid)
-                            .map_err(token::error::StoredUserOidInvalid::map_source())?,
-                    )),
-                    audience: &selection.resources,
-                },
-            )
-            .await
-            .map_err(token::error::AuthCodeInvalid::map_source())?;
+        if business && selection.resources != data.resources {
+            return Err(token::error::AuthCodeInvalid.into_error());
         }
         let refresh_resources = if data.resources.is_empty() {
             &selection.resources
@@ -471,7 +402,6 @@ impl TokenService {
                     device_authorization_oid: None,
                     client_authentication_mode: Some(client_authentication_mode),
                     claims: data.claims.clone(),
-                    management: data.management.clone(),
                 }),
                 Utc::now() + Duration::seconds(lifetimes.access_token_lifetime_seconds),
             )
@@ -536,7 +466,6 @@ impl TokenService {
         };
         let refresh_scope_string = code_scope.to_scope_string();
         let refresh_token = if !management
-            && !code_scope.has_management_scopes()
             && authenticated_client.allows_grant(GrantType::RefreshToken)
             && code_scope.contains_offline_access()
         {
@@ -557,7 +486,6 @@ impl TokenService {
                         rotated_from: None,
                         authorization_code_oid: Some(record.oid.to_string()),
                         client_authentication_mode: Some(client_authentication_mode),
-                        management: data.management.clone(),
                     },
                     event,
                 )

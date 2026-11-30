@@ -19,11 +19,7 @@ use identity_domain::{
             ClientScopeAuthority, UserPermissionAuthority, is_trusted_management_permission,
         },
         catalog::ManagementScope,
-        ids::PolicyVersion,
-        policy_fingerprint,
         repository::{ManagementAuthorityRepository, ManagementRepositoryError},
-        snapshot,
-        snapshot::ManagementAuthorizationSnapshot,
     },
     client::model::ClientOid,
     openid_connect::API_RESOURCE,
@@ -35,7 +31,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::database::{authority_snapshot::user_authority_fingerprint, entity::scope};
+use crate::database::entity::scope;
 
 pub struct AuthorizationRepositoryImpl {
     db: DatabaseConnection,
@@ -70,9 +66,6 @@ pub(crate) async fn load_user_permission_authority(
     txn: &DatabaseTransaction,
     user_oid: UserOid,
 ) -> Result<Option<UserPermissionAuthority>, DbErr> {
-    // The permission set and the derived authority fingerprint must come from
-    // one transaction snapshot. Callers open repeatable read when they only
-    // read; mutating callers already own a transaction.
     let Some(user_id) = enabled_user_id(txn, user_oid).await? else {
         return Ok(None);
     };
@@ -92,13 +85,8 @@ pub(crate) async fn load_user_permission_authority(
         })
         .collect::<BTreeSet<_>>();
 
-    // The authority identity is the derived semantic fingerprint, never the
-    // user record's optimistic-lock version.
-    let version = user_authority_fingerprint(txn, user_oid).await?;
-
     Ok(Some(UserPermissionAuthority {
         user_oid,
-        version,
         permissions,
     }))
 }
@@ -123,10 +111,6 @@ impl ManagementAuthorityRepository for AuthorizationRepositoryImpl {
         }
     }
 
-    async fn current_policy_version(&self) -> Result<PolicyVersion, ManagementRepositoryError> {
-        Ok(policy_fingerprint())
-    }
-
     async fn find_client_scope_authority(
         &self,
         client_oid: ClientOid,
@@ -139,37 +123,6 @@ impl ManagementAuthorityRepository for AuthorizationRepositoryImpl {
             Ok(authority) => {
                 txn.commit().await.map_err(storage)?;
                 Ok(authority)
-            }
-            Err(error) => {
-                let _ = txn.rollback().await;
-                Err(error)
-            }
-        }
-    }
-
-    async fn validate_snapshot(
-        &self,
-        snapshot: &ManagementAuthorizationSnapshot,
-    ) -> Result<(), ManagementRepositoryError> {
-        // Effective permissions, the derived authority fingerprint and
-        // the policy version must all come from one repeatable-read
-        // view; otherwise an old permission set could be paired with a
-        // freshly rotated fingerprint.
-        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
-        let current = load_user_permission_authority(&txn, UserOid(snapshot.grant_oid)).await;
-        let result = match current {
-            Ok(current) => snapshot::validate_user_permission_snapshot(
-                snapshot,
-                current.as_ref(),
-                policy_fingerprint(),
-            )
-            .map_err(|_| ManagementRepositoryError::StaleSnapshot),
-            Err(error) => Err(storage(error)),
-        };
-        match result {
-            Ok(()) => {
-                txn.commit().await.map_err(storage)?;
-                Ok(())
             }
             Err(error) => {
                 let _ = txn.rollback().await;

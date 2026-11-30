@@ -121,9 +121,9 @@ is what `effectivePermissions` exposes and what the Console and account center
 display. The projection is a *view*: admission re-checks live relations, so a
 stale projection cannot grant anything.
 
-Revocation is permanent for the withdrawn relation. Revoking a binding and
-granting it again creates a new relation; re-enabling an object or re-granting
-access does not revive credentials that were withdrawn before.
+Revoking a binding and granting it again creates a new relation. Permissions
+follow the relations in force, so credentials in use lose and regain them with
+the user.
 
 ## Client authority
 
@@ -144,9 +144,8 @@ Additional rules:
 - Public dynamic registration may request protocol and intrinsic account
   self-service scopes; it cannot declare arbitrary API permissions.
 - Replacing a client's scopes replaces the complete set, API and protocol scopes
-  alike; when the authorization boundary actually changes, previously issued
-  client artifacts are withdrawn. The client's UUID `version` is the optimistic
-  lock. Protocol scopes need no delegation ceiling and are never granted to the
+  alike. The new set limits issued credentials the next time they are used; none
+  are withdrawn. The client's UUID `version` is the optimistic lock. Protocol scopes need no delegation ceiling and are never granted to the
   client itself.
 - A new interactive client starts with `openid`, `profile`, `email`, plus
   `offline_access` when it may refresh. A machine client starts with none.
@@ -225,32 +224,45 @@ preset does.
 
 ## Credential authority
 
-Credentials issued for an API request or a token record retain the semantic
-authorization facts they were issued under:
+A credential records what was requested and approved, not the authority it was
+issued under. Whenever it is used, its usable scope is:
 
-- the resource identity and its authorization policy version,
-- the user identity and the user's authorization version, plus the bindings and
-  roles that were in force.
+> token scope ∩ the client's current ceiling ∩ the user's current permissions
 
-When such a credential is used, Identity re-validates those facts. Withdrawal of
-a scope assignment, a revoked role or group relation, resource disablement, or a
-changed policy version invalidates affected credentials during the online check.
-Restoring the relationship does not revive the old credential; a new grant
-creates a new relation with a new identity.
+A machine credential has no user; it is limited to the scopes currently granted
+to the client itself. Removing a permission, role, group membership, scope, or
+resource takes effect on the next use without revoking the credential, and
+restoring it makes the permission usable again. A scope that is no longer usable
+drops out; the rest of the credential keeps working. A credential whose whole
+scope is unusable is inactive.
 
-The following do **not** invalidate authority by themselves:
+Exchanging a code, redeeming a device code, and refreshing apply the same rule to
+the new access token. The refresh token keeps the original grant, so a later
+refresh can carry a restored permission but never one outside the grant.
 
-- display-name, description, or translation edits,
-- record `version` changes used for optimistic locking,
-- re-enabling an object whose grant was never revoked.
+Security events revoke issued credentials permanently:
 
-`version` is a UUID equality token, not a counter and not proof of authority:
-compare the submitted value, replace it on success, and never use equality as an
-authorization argument. A resource's policy version is a semantic fingerprint of
-its authorization meaning, not a modification count.
+- disabling an account, changing its password, or adding or removing a sign-in
+  credential,
+- revoking the session or device authorization a credential belongs to,
+- disabling a client, changing its security settings, or revoking one of its
+  credentials,
+- replaying an authorization code or refresh token.
 
-Clients that validate JWTs offline cannot see these checks; they must rely on
-short token lifetimes or call introspection for current state.
+Revoked credentials stay revoked when the account or client is enabled again. A
+credential is rejected because `revoked_at` is set. Since a used authorization
+code or refresh token also has `revoked_at`, withdrawal additionally records
+`_authority_withdrawn` in the stored data: it shows why the artifact was revoked
+and prevents a successor from being issued while the exchange is in progress.
+
+Display-name, description, or translation edits, additional client credentials,
+and record `version` changes revoke nothing. `version` is a UUID equality token,
+not a counter and not proof of authority: compare the submitted value, replace it
+on success, and never use equality as an authorization argument.
+
+Clients that validate JWTs offline see the scope frozen at issuance. They learn of
+a change at the next refresh, or immediately by calling introspection, which
+returns the usable scope.
 
 ## Built-in definitions
 

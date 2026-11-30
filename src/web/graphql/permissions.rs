@@ -17,13 +17,6 @@ impl EffectivePermissionsProvider for LiveEffectivePermissions {
         &self,
         request: &RequestContext,
     ) -> Result<EffectivePermissionsView, AppError> {
-        let snapshot = request
-            .claims
-            .management
-            .as_ref()
-            .map(|snapshot| snapshot.to_snapshot())
-            .transpose()
-            .map_err(AppError::map_internal("graphql.management_snapshot"))?;
         let scopes = request
             .claims
             .scope
@@ -38,7 +31,6 @@ impl EffectivePermissionsProvider for LiveEffectivePermissions {
                 actor: &request.actor,
                 principal: request.management_principal(),
                 token_scopes: &scopes,
-                snapshot: snapshot.as_ref(),
             })
             .await?;
         let names = |scopes: Vec<_>| {

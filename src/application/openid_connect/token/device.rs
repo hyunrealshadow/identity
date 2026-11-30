@@ -186,9 +186,22 @@ impl TokenService {
             // release. Reject instead of issuing a permissive legacy token.
             return Err(token::error::ClientGrantNotAllowed.into_error());
         }
+        let device_resources = if data.resources.is_empty() {
+            &params.resources
+        } else {
+            &data.resources
+        };
+        let usable_scope = self
+            .current_user_scope(&client, &approval.user_oid, device_resources, &scope)
+            .await
+            .map_err(token::error::DeviceRequestStateInvalid::map_source())?;
         let selection = self
             .provider_service
-            .select_resources(&params.resources, &data.resources, &scope.to_scope_string())
+            .select_resources(
+                &params.resources,
+                &data.resources,
+                &usable_scope.to_scope_string(),
+            )
             .await?;
         let refresh_resources = if data.resources.is_empty() {
             &selection.resources
@@ -392,7 +405,6 @@ impl TokenService {
                 device_authorization_oid: Some(device_authorization_oid.to_string()),
                 client_authentication_mode: Some(client_authentication_mode),
                 claims: None,
-                management: None,
             }),
             expires_at: now
                 + Duration::seconds(self.token_lifetimes().access_token_lifetime_seconds),
@@ -414,7 +426,6 @@ impl TokenService {
                     authorization_code_oid: None,
                     device_authorization_oid: Some(device_authorization_oid.to_string()),
                     client_authentication_mode: Some(client_authentication_mode),
-                    management: None,
                 }),
                 expires_at: now
                     + Duration::days(self.token_lifetimes().refresh_token_lifetime_days),

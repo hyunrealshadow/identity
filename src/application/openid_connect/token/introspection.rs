@@ -99,7 +99,7 @@ impl TokenService {
         {
             return Ok(json!({"active": false}));
         }
-        let (scope, subject, user_oid, session, protected_session_id, device, issuance, principal) =
+        let (scope, subject, user_oid, session, protected_session_id, device, principal) =
             match &record.data {
                 ClientAuthorizationData::AccessToken(data) if access => {
                     let subject = match data.principal {
@@ -125,7 +125,6 @@ impl TokenService {
                         data.session_oid,
                         data.protected_session_id.as_deref(),
                         data.device_authorization_oid.as_deref(),
-                        data.management.as_ref(),
                         data.principal,
                     )
                 }
@@ -140,7 +139,6 @@ impl TokenService {
                         data.session_oid,
                         None,
                         data.device_authorization_oid.as_deref(),
-                        data.management.as_ref(),
                         AccessTokenPrincipal::User,
                     )
                 }
@@ -161,7 +159,7 @@ impl TokenService {
             }
         };
 
-        match verify_live_token_authorization(
+        let live_scope = match verify_live_token_authorization(
             LiveTokenPorts {
                 client_repo: &*self.client_repo,
                 user_repo: &*self.user_repo,
@@ -181,15 +179,13 @@ impl TokenService {
                 device_authorization_oid: device,
                 persisted_scope: scope,
                 presented_scope: None,
-                management: issuance,
                 audience: &audience,
-                require_resource_scope_match: false,
                 now,
             },
         )
         .await
         {
-            Ok(_) => {}
+            Ok(verified) => verified.scope.to_scope_string(),
             Err(LiveTokenError::Inactive | LiveTokenError::Authority(_)) => {
                 return Ok(json!({"active": false}));
             }
@@ -204,16 +200,13 @@ impl TokenService {
             Err(LiveTokenError::ClientLookup(source)) => {
                 return Err(token::error::ClientLookupFailed::map_source()(source));
             }
-            Err(LiveTokenError::Provider(app)) => {
-                return Err(token::error::ClientLookupFailed::map_source()(app));
-            }
             Err(LiveTokenError::SessionLookup) => {
                 return Err(token::error::RefreshTokenLookupFailed.into_error());
             }
-        }
+        };
 
         let mut response = json!({
-            "active": true, "scope": scope, "client_id": identity_domain::openid_connect::identifier::client_id(record.client_oid),
+            "active": true, "scope": live_scope, "client_id": identity_domain::openid_connect::identifier::client_id(record.client_oid),
             "sub": subject, "iss": self.provider_service.issuer()?.as_str(),
             "exp": record.expires_at.timestamp(), "iat": record.created_at.timestamp(),
             "jti": identity_domain::openid_connect::identifier::access_token_id(record.oid)

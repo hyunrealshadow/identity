@@ -51,7 +51,7 @@ impl GroupMutation {
             .services()
             .group_management()
             .create_group(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 CreateGroupCommand {
                     name,
                     description,
@@ -93,7 +93,7 @@ impl GroupMutation {
             .services()
             .group_management()
             .update_group(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UpdateGroupCommand {
                     name,
                     description,
@@ -140,13 +140,13 @@ impl GroupMutation {
             request
                 .services()
                 .group_management()
-                .enable_group(&request_authority(ctx).await?, command)
+                .enable_group(&request_authority(ctx)?, command)
                 .await
         } else {
             request
                 .services()
                 .group_management()
-                .disable_group(&request_authority(ctx).await?, command)
+                .disable_group(&request_authority(ctx)?, command)
                 .await
         }
         .map_err(|error| app_error(ctx, error))?;
@@ -176,7 +176,7 @@ impl GroupMutation {
             .services()
             .group_management()
             .delete_group(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 DeleteGroupCommand {
                     group_oid,
                     expected_version,
@@ -218,7 +218,7 @@ impl GroupMutation {
             .services()
             .group_management()
             .add_group_member(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 AddGroupMemberCommand {
                     group_oid,
                     user_oid,
@@ -257,7 +257,7 @@ impl GroupMutation {
             .services()
             .group_management()
             .remove_group_member(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 RemoveGroupMemberCommand {
                     group_oid,
                     user_oid,
@@ -296,7 +296,7 @@ impl GroupMutation {
             .services()
             .group_management()
             .set_group_roles(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 SetGroupRolesCommand {
                     group_oid,
                     role_oids,

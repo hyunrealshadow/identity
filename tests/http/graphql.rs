@@ -45,8 +45,7 @@ use serde_json::{Value, json, to_value};
 use uuid::Uuid;
 
 use identity_domain::{
-    client_authorization::AccessTokenPrincipal,
-    openid_connect::{API_RESOURCE as RESOURCE_AUDIENCE, ScopeSet},
+    client_authorization::AccessTokenPrincipal, openid_connect::API_RESOURCE as RESOURCE_AUDIENCE,
 };
 use identity_web::graphql::router;
 
@@ -844,7 +843,6 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         data: to_value(AccessTokenData {
             principal: AccessTokenPrincipal::User,
             claims: None,
-            management: None,
             scope: options.scope.to_owned(),
             resources: Vec::new(),
             user_oid: Some(user_oid.to_string()),
@@ -879,10 +877,8 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
     };
     let metadata = test_metadata(client_model.id, now);
     let session = test_session(session_oid, user_model.id, now);
-    // `load_user_permission_authority` reads the enabled user's id, then its
-    // held management scopes (none here); the authority identity is the derived
-    // semantic fingerprint read by a separate dependency query, never the user
-    // record's optimistic-lock version.
+    // `load_user_permission_authority` reads the enabled user's id, then its held
+    // management scopes (none here).
     let user_permission_authority_rows = || {
         [
             vec![BTreeMap::from([(
@@ -892,17 +888,6 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
             Vec::new(),
         ]
     };
-    // `user_authority_fingerprint` reads `{kind, payload}` dependency rows from
-    // the same transaction. An ordinary user always has its subject row.
-    let user_authority_fingerprint_rows = || {
-        [BTreeMap::from([
-            ("kind".to_owned(), SeaOrmValue::from("subject")),
-            (
-                "payload".to_owned(),
-                SeaOrmValue::from(json!([user_oid, true, false, null])),
-            ),
-        ])]
-    };
     let resource_row = || ResourceModel {
         oid: Uuid::new_v4(),
         uri: RESOURCE_AUDIENCE.to_owned(),
@@ -911,10 +896,6 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         enabled: true,
         created_at: now.into(),
         updated_at: None,
-    };
-    let rbac_resource_state_row = || ResourceModel {
-        uri: options.audience.to_owned(),
-        ..resource_row()
     };
     // Startup reads settings, CORS origins and the symmetric/asymmetric key
     // ring. This fixture intentionally keeps signing keys out of the initial
@@ -935,30 +916,8 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         .append_query_results([scope_rows()])
         .append_query_results([[user_model.clone()]])
         .append_query_results([[(session, Some(user_model.clone()))]]);
-    let db = if ScopeSet::parse(options.scope)
-        .unwrap()
-        .has_resource_permissions()
-    {
-        // Resource selection resolves the live catalog for the audience, then
-        // derives the accepted-scope projection from the resource's own scope
-        // rows. There is no policy row.
-        let db = db
-            .append_query_results([scope_rows()])
-            .append_query_results([[resource_row()]])
-            .append_query_results([scope_rows()]);
-        if options.audience == RESOURCE_AUDIENCE {
-            db
-        } else {
-            // A non-default business audience reads its live resource state in
-            // its own repeatable-read transaction before the self-service
-            // scope is rejected.
-            db.append_exec_results([MockExecResult::default()])
-                .append_query_results([[rbac_resource_state_row()]])
-                .append_query_results([Vec::<BTreeMap<String, sea_orm::Value>>::new()])
-        }
-    } else {
-        db
-    };
+    // The client's current ceiling for the audience limits the token's scope.
+    let db = db.append_query_results([scope_rows()]);
     // The handler's own account lookup (relation-free repository read).
     let db = db.append_query_results([[user_model.clone()]]);
     let db = match options.tail {
@@ -970,16 +929,13 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
             .append_exec_results([MockExecResult::default(), MockExecResult::default()])
             // The actor has no live management authority.
             .append_query_results(user_permission_authority_rows())
-            .append_query_results([user_authority_fingerprint_rows()])
             // The foreign target is not a recoverable owner either.
-            .append_query_results(user_permission_authority_rows())
-            .append_query_results([user_authority_fingerprint_rows()]),
+            .append_query_results(user_permission_authority_rows()),
         FixtureTail::EffectivePermissions => db
             // `find_user_permission_authority` opens one repeatable-read
             // transaction and executes the isolation statement first.
             .append_exec_results([MockExecResult::default()])
             .append_query_results(user_permission_authority_rows())
-            .append_query_results([user_authority_fingerprint_rows()])
             // The provider projects the live GraphQL resource and its owned
             // scope rows; client policy reads no longer exist.
             .append_query_results([[resource_row()]])
@@ -988,8 +944,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
             // The instance-targeted guard opens one repeatable-read authority
             // transaction before denying the ordinary user.
             .append_exec_results([MockExecResult::default()])
-            .append_query_results(user_permission_authority_rows())
-            .append_query_results([user_authority_fingerprint_rows()]),
+            .append_query_results(user_permission_authority_rows()),
     };
     let db = db.into_connection();
     let i18n = build_i18n().unwrap();

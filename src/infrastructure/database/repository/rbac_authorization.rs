@@ -1,25 +1,14 @@
 //! SeaORM implementation of business RBAC token authorization reads.
 //!
-//! Every public read runs in one repeatable-read transaction so the resource
-//! boundary fingerprint, derived user authority fingerprint, binding identities,
-//! semantic role dependency identities, memberships and enabled canonical scope
-//! rows all belong to the same authoritative snapshot. Record version UUIDs
-//! remain optimistic-lock tokens and are not credential authority; resource and
-//! scope fingerprints are derived from semantic fields only and therefore
-//! exclude display names, descriptions and serialized versions. Missing users,
+//! Every public read runs in one repeatable-read transaction. Missing users,
 //! resources or scope rows fail closed.
-
-use std::collections::BTreeSet;
 
 use chrono::Utc;
 use identity_domain::{
     authorization::ids::AuthorizationVersion,
-    client::model::ClientOid,
     rbac::{
         LocalizedMetadata, RbacAuthorizationError, RbacAuthorizationRepository,
         RbacAuthorizationState, RbacResourceState,
-        authorization::{BusinessAuthorizationSnapshot, validate_business_snapshot},
-        deterministic_oid,
         ids::{
             GroupMembershipOid, GroupOid, GroupRoleOid, ResourceOid, ResourcePermissionOid,
             RoleOid, RolePermissionOid, UserRoleOid,
@@ -32,7 +21,7 @@ use identity_domain::{
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, JoinType,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
     entity::prelude::DateTimeWithTimeZone,
     sea_query::{Alias, Expr},
 };
@@ -44,13 +33,9 @@ use super::authorization_graph::{
 };
 use super::localized::{self, LocalizedJsonError};
 use super::sql_support::{begin_snapshot, utc};
-use crate::database::{
-    authority_snapshot::user_authority_fingerprint,
-    client_authorization_boundary,
-    entity::{
-        group_membership, group_role, resource, role, role_permission, scope, user, user_group,
-        user_role,
-    },
+use crate::database::entity::{
+    group_membership, group_role, resource, role, role_permission, scope, user, user_group,
+    user_role,
 };
 
 /// Read-only business RBAC adapter.
@@ -85,44 +70,6 @@ fn localized_metadata(
 
 fn authorization_version(value: Uuid) -> AuthorizationVersion {
     AuthorizationVersion::from_uuid(value)
-}
-
-/// Derive the opaque resource-boundary fingerprint from semantic resource and
-/// canonical scope facts only.
-///
-/// Record versions are deliberately absent: they are optimistic-lock tokens,
-/// not authorization identity. Display metadata (name, localized names and
-/// descriptions) is also absent, so a rename does not revoke credentials. The
-/// resource identity/URI/enabled flag and every enabled canonical scope's
-/// OID/code/built-in flag participate.
-fn resource_boundary_fingerprint(
-    resource_oid: ResourceOid,
-    resource_uri: &str,
-    enabled: bool,
-    permissions: &[ResourcePermission],
-) -> Result<AuthorizationVersion, RbacAuthorizationError> {
-    let mut permission_bounds = permissions
-        .iter()
-        .map(|permission| {
-            (
-                permission.oid.0.to_string(),
-                permission.code.as_str().to_owned(),
-                permission.scope.clone(),
-                permission.built_in,
-            )
-        })
-        .collect::<Vec<_>>();
-    permission_bounds.sort();
-    let encoded = serde_json::to_string(&serde_json::json!([
-        resource_oid.0.to_string(),
-        resource_uri,
-        enabled,
-        permission_bounds,
-    ]))
-    .map_err(|_| corrupt())?;
-    Ok(authorization_version(deterministic_oid(&format!(
-        "identity/authorization/resource-boundary/v2/{encoded}"
-    ))))
 }
 
 async fn load_resource_state<C: ConnectionTrait>(
@@ -166,8 +113,6 @@ async fn load_resource_state<C: ConnectionTrait>(
         })
         .collect::<Result<Vec<_>, RbacAuthorizationError>>()?;
 
-    let policy_version =
-        resource_boundary_fingerprint(resource_oid, &resource_uri, enabled, &permissions)?;
     let accepted_scopes = permissions
         .iter()
         .map(|permission| permission.scope.clone())
@@ -176,7 +121,6 @@ async fn load_resource_state<C: ConnectionTrait>(
     Ok(RbacResourceState {
         resource_oid,
         resource_uri,
-        policy_version,
         enabled,
         accepted_scopes,
         permissions,
@@ -390,46 +334,25 @@ async fn load_memberships<C: ConnectionTrait>(
 
 async fn load_state(
     txn: &sea_orm::DatabaseTransaction,
-    user: Option<UserOid>,
+    user: UserOid,
     resource_uri: &str,
 ) -> Result<RbacAuthorizationState, RbacAuthorizationError> {
     let resource = load_resource_state(txn, resource_uri).await?;
-    match user {
-        Some(user_oid) => {
-            let current_user = load_user(txn, user_oid).await?;
-            let bindings = load_bindings(txn, &current_user).await?;
-            let group_paths = load_group_paths(txn, current_user.id).await?;
-            let roles = load_roles(txn, current_user.id).await?;
-            let memberships = load_memberships(txn, resource.resource_oid).await?;
-            // Derived from the same repeatable-read view as the permission
-            // rows above. The user record version is intentionally not used.
-            let authority_fingerprint = user_authority_fingerprint(txn, current_user.oid)
-                .await
-                .map_err(storage)?;
-            Ok(RbacAuthorizationState {
-                resource,
-                user_oid: Some(current_user.oid),
-                user_authorization_version: Some(authority_fingerprint),
-                user_enabled: Some(current_user.enabled),
-                user_locked: Some(current_user.locked),
-                bindings,
-                group_paths,
-                roles,
-                memberships,
-            })
-        }
-        None => Ok(RbacAuthorizationState {
-            resource,
-            user_oid: None,
-            user_authorization_version: None,
-            user_enabled: None,
-            user_locked: None,
-            bindings: Vec::new(),
-            group_paths: Vec::new(),
-            roles: Vec::new(),
-            memberships: Vec::new(),
-        }),
-    }
+    let user = load_user(txn, user).await?;
+    let bindings = load_bindings(txn, &user).await?;
+    let group_paths = load_group_paths(txn, user.id).await?;
+    let roles = load_roles(txn, user.id).await?;
+    let memberships = load_memberships(txn, resource.resource_oid).await?;
+    Ok(RbacAuthorizationState {
+        resource,
+        user_oid: user.oid,
+        user_enabled: user.enabled,
+        user_locked: user.locked,
+        bindings,
+        group_paths,
+        roles,
+        memberships,
+    })
 }
 
 #[async_trait::async_trait]
@@ -460,69 +383,11 @@ impl RbacAuthorizationRepository for RbacAuthorizationRepositoryImpl {
         resource_uri: &str,
     ) -> Result<RbacAuthorizationState, RbacAuthorizationError> {
         let txn = begin_snapshot(&self.db).await.map_err(storage)?;
-        let state = load_state(&txn, Some(user), resource_uri).await;
+        let state = load_state(&txn, user, resource_uri).await;
         match state {
             Ok(state) => {
                 txn.commit().await.map_err(storage)?;
                 Ok(state)
-            }
-            Err(error) => {
-                let _ = txn.rollback().await;
-                Err(error)
-            }
-        }
-    }
-
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "rbac_authorization.validate_snapshot"))]
-    async fn validate_snapshot(
-        &self,
-        snapshot: &BusinessAuthorizationSnapshot,
-    ) -> Result<RbacAuthorizationState, RbacAuthorizationError> {
-        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
-        let state = load_state(&txn, snapshot.user_oid, &snapshot.resource_uri).await;
-        let state = match state {
-            Ok(state) => state,
-            Err(error) => {
-                let _ = txn.rollback().await;
-                return Err(error);
-            }
-        };
-        if let Err(error) = validate_business_snapshot(snapshot, &state) {
-            let _ = txn.rollback().await;
-            return Err(RbacAuthorizationError::Snapshot(error));
-        }
-        txn.commit().await.map_err(storage)?;
-        Ok(state)
-    }
-
-    async fn client_scope_codes(
-        &self,
-        client: ClientOid,
-        resource_uri: &str,
-    ) -> Result<BTreeSet<String>, RbacAuthorizationError> {
-        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
-        let result = async {
-            let client_id = client_authorization_boundary::client_id_by_oid(&txn, client)
-                .await
-                .map_err(storage)?
-                .ok_or(RbacAuthorizationError::ResourceNotFound)?;
-            let present = resource::Entity::find()
-                .filter(resource::Column::Uri.eq(resource_uri))
-                .count(&txn)
-                .await
-                .map_err(storage)?;
-            if present == 0 {
-                return Err(RbacAuthorizationError::ResourceNotFound);
-            }
-            client_authorization_boundary::client_scope_codes(&txn, client_id, resource_uri, false)
-                .await
-                .map_err(storage)
-        }
-        .await;
-        match result {
-            Ok(codes) => {
-                txn.commit().await.map_err(storage)?;
-                Ok(codes.into_iter().collect())
             }
             Err(error) => {
                 let _ = txn.rollback().await;

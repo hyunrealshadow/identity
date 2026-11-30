@@ -245,7 +245,7 @@ export function ClientScopesPage() {
       }
       setDraft(null)
       toast.success(t('clientsScopesSavedToast'), {
-        description: t('clientsScopesSavedWithdrawn'),
+        description: t('clientsScopesSavedApplied'),
       })
       void query.reload()
     } finally {

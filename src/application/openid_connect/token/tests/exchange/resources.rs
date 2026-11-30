@@ -170,7 +170,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
     let mut service = build_token_service_with_key(repo.clone(), key, user_oid);
     let resource = business_resource(ORDERS, &["orders.read", "orders.write"]);
     let user_state = delegated_user_state(&resource, UserOid(user_oid));
-    let rbac = TestRbacRepository::shared(vec![user_state.clone()]);
+    let rbac = TestRbacRepository::shared(vec![user_state]);
     let provider = Arc::try_unwrap(provider_service())
         .ok()
         .unwrap()
@@ -224,7 +224,6 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
                 claims: None,
                 redirect_uri: "https://client.example.com/callback".to_owned(),
                 redirect_uri_was_supplied: true,
-                management: Some(delegated_snapshot(&user_state)),
             }),
             Utc::now() + Duration::minutes(10),
         )

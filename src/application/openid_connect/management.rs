@@ -1,24 +1,14 @@
-//! Shared management-scope policy helpers for OAuth issuance and validation.
+//! Shared management-scope policy helpers for OAuth issuance.
 //!
 //! These helpers never infer authority from a scope name. They filter exact
 //! trusted catalog entries against authoritative human RBAC state and the live
 //! `client_scope` ceiling for the GraphQL resource. There is no separate
 //! machine-management grant or client-management switch.
 
-use std::sync::Arc;
-
 use identity_domain::{
     auth::AuthenticationContextClass,
-    authorization::{
-        ManagementAuthorityRepository, authority::UserPermissionAuthority, catalog::ManagementScope,
-    },
-    client_authorization::{AccessTokenPrincipal, ManagementAuthorizationSnapshotData},
-    openid_connect::{API_RESOURCE, OpenIdConnectClient, ScopeSet},
-};
-
-use crate::{
-    application::openid_connect::provider::OpenIdProviderService,
-    error::{AppError, codes::openid_connect},
+    authorization::{authority::UserPermissionAuthority, catalog::ManagementScope},
+    openid_connect::{API_RESOURCE, ScopeSet},
 };
 
 /// Use the session's effective class. Historical AMR values survive the
@@ -28,91 +18,6 @@ pub(crate) fn human_authentication_is_multi_factor(
     acr: Option<AuthenticationContextClass>,
 ) -> bool {
     acr.is_some_and(|acr| acr.satisfies(AuthenticationContextClass::MultiFactor))
-}
-
-/// Ports needed to revalidate a management authorization snapshot against
-/// current authoritative state.
-pub(crate) struct ManagementLivePorts<'a> {
-    pub binding_repo: Option<&'a Arc<dyn ManagementAuthorityRepository>>,
-    pub provider_service: &'a Arc<OpenIdProviderService>,
-}
-
-/// Shared live validation for management authorization snapshots. Used by both
-/// UserInfo/GraphQL bearer validation and token introspection so the two paths
-/// never diverge: grant identity+fingerprint, catalog policy fingerprint, the
-/// exact resource-owned client ceiling and resource scope membership are all
-/// rechecked. No record optimistic-lock version participates.
-pub(crate) async fn validate_management_authorization(
-    ports: ManagementLivePorts<'_>,
-    live_client: &OpenIdConnectClient,
-    persisted: &ManagementAuthorizationSnapshotData,
-    persisted_scope: &str,
-    scope: &ScopeSet,
-    principal: AccessTokenPrincipal,
-) -> Result<(), AppError> {
-    let invalid = || openid_connect::error::InvalidToken.into_error();
-    if !scope.has_management_scopes() {
-        return Err(invalid());
-    }
-    let snapshot_management = persisted.management_scopes();
-    if !scope
-        .management_scopes()
-        .iter()
-        .copied()
-        .all(|scope| snapshot_management.contains(&scope))
-    {
-        return Err(invalid());
-    }
-
-    let snapshot = persisted.to_snapshot().map_err(|_| invalid())?;
-    if principal != AccessTokenPrincipal::User {
-        return Err(invalid());
-    }
-    let repository = ports.binding_repo.ok_or_else(invalid)?;
-    repository
-        .validate_snapshot(&snapshot)
-        .await
-        .map_err(|_| invalid())?;
-
-    let client_fingerprint = ports
-        .provider_service
-        .client_authority_fingerprint(live_client)
-        .await
-        .map_err(|_| invalid())?;
-    if client_fingerprint.as_uuid() != persisted.client_policy_version {
-        return Err(invalid());
-    }
-
-    let client_scopes = ports
-        .provider_service
-        .client_scopes_for_resource(live_client, API_RESOURCE, principal)
-        .await
-        .map_err(|_| invalid())?;
-    if scope
-        .names()
-        .into_iter()
-        .any(|name| !client_scopes.contains(name))
-    {
-        return Err(invalid());
-    }
-    let selection = ports
-        .provider_service
-        .select_resources(
-            &[API_RESOURCE.to_owned()],
-            &[API_RESOURCE.to_owned()],
-            persisted_scope,
-        )
-        .await
-        .map_err(|_| invalid())?;
-    let selected = ScopeSet::parse(&selection.scope).map_err(|_| invalid())?;
-    if selection.resources.len() != 1
-        || selection.resources[0] != API_RESOURCE
-        || selected.management_scopes() != scope.management_scopes()
-    {
-        return Err(invalid());
-    }
-
-    Ok(())
 }
 
 /// Management requests must use the authorization code response and exactly
@@ -166,9 +71,7 @@ mod tests {
     use uuid::Uuid;
 
     use identity_domain::{
-        authorization::{
-            authority::UserPermissionAuthority, catalog::ManagementScope, ids::AuthorizationVersion,
-        },
+        authorization::{authority::UserPermissionAuthority, catalog::ManagementScope},
         openid_connect::ScopeSet,
         user::UserOid,
     };
@@ -181,11 +84,7 @@ mod tests {
     fn authority(
         permissions: impl IntoIterator<Item = ManagementScope>,
     ) -> UserPermissionAuthority {
-        UserPermissionAuthority::new(
-            UserOid(Uuid::new_v4()),
-            AuthorizationVersion::new(),
-            permissions,
-        )
+        UserPermissionAuthority::new(UserOid(Uuid::new_v4()), permissions)
     }
 
     #[test]

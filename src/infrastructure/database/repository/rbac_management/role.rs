@@ -30,7 +30,6 @@ use super::{
 use crate::database::{
     entity::{role, role_permission, scope},
     repository::{
-        authorization_lifecycle::{AuthorityChange, withdraw_affected_users_in_txn},
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
         localized,
         management_authority::{append_guarded_audit, recheck_authority},
@@ -101,17 +100,6 @@ async fn permission_ids(
         .map_err(storage)?
         .into_iter()
         .collect())
-}
-
-/// Permanently withdraw every user whose effective authority includes this
-/// role. Callers already hold the unified authorization lifecycle lock.
-async fn withdraw_role_users(
-    txn: &DatabaseTransaction,
-    role_id: i64,
-) -> Result<(), RbacManagementRepositoryError> {
-    withdraw_affected_users_in_txn(txn, AuthorityChange::Role(role_id))
-        .await
-        .map_err(storage)
 }
 
 /// Any translation of a localized column matching `term`.
@@ -348,7 +336,6 @@ impl RbacManagementRepositoryImpl {
         let mut active = renewed(role);
         active.enabled = Set(enabled);
         let role = active.update(&txn).await.map_err(storage)?;
-        withdraw_role_users(&txn, role.id).await?;
         append_guarded_audit(
             &txn,
             &command.authority,
@@ -414,7 +401,6 @@ impl RbacManagementRepositoryImpl {
             .map_err(storage)?;
         }
         let role = renewed(role).update(&txn).await.map_err(storage)?;
-        withdraw_role_users(&txn, role.id).await?;
         append_guarded_audit(
             &txn,
             &command.authority,

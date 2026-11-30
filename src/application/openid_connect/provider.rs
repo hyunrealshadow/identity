@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use identity_domain::{
-    authorization::{PolicyVersion, catalog, catalog::ManagementScope},
+    authorization::{catalog, catalog::ManagementScope},
     client_authorization::AccessTokenPrincipal,
     key::{KeyJwkRepository, repository::KeyRepository},
     openid_connect::{
@@ -18,7 +18,7 @@ use identity_domain::{
         resource::OAuthResourceRepository, scope_catalog::ScopeCatalogRepository,
         scope_pattern_matches,
     },
-    rbac::{RbacAuthorizationRepository, deterministic_oid},
+    rbac::RbacAuthorizationRepository,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -149,31 +149,6 @@ impl OpenIdProviderService {
             return Ok(codes.into_iter().collect());
         }
         Ok(client.assigned_scopes().iter().cloned().collect())
-    }
-
-    /// Opaque semantic fingerprint of the live client ceiling. Production
-    /// derives it from exact `client_scope` rows; the fallback is only for
-    /// in-memory adapters without the resource relation.
-    pub async fn client_authority_fingerprint(
-        &self,
-        client: &OpenIdConnectClient,
-    ) -> Result<PolicyVersion, AppError> {
-        if let Some(repo) = &self.resource_repo
-            && let Some(fingerprint) = repo
-                .client_authority_fingerprint(client.client().oid)
-                .await
-                .map_err(common::error::ResourceLookupFailed::map_source())?
-        {
-            return Ok(fingerprint);
-        }
-        let mut scopes = client.assigned_scopes().to_vec();
-        scopes.sort();
-        scopes.dedup();
-        Ok(PolicyVersion::from_uuid(deterministic_oid(&format!(
-            "identity/authorization/client-scope-fallback/v1/{}|{}",
-            client.client().oid,
-            scopes.join(",")
-        ))))
     }
 
     pub fn with_scope_catalog(mut self, repo: Arc<dyn ScopeCatalogRepository>) -> Self {

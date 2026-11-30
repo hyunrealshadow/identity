@@ -32,7 +32,6 @@ use super::{
 use crate::database::{
     entity::{resource, role, role_permission, scope},
     repository::{
-        authorization_lifecycle::{AuthorityChange, withdraw_affected_users_in_txn},
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
         localized,
         management_authority::{append_guarded_audit, recheck_authority},
@@ -348,12 +347,6 @@ impl RbacManagementRepositoryImpl {
         let mut active = renewed(scope);
         active.enabled = Set(enabled);
         let scope = active.update(&txn).await.map_err(storage)?;
-        // Scope enable/disable is a real authority change: the durable
-        // withdrawal marker prevents a disable/enable cycle from reviving an
-        // older credential.
-        withdraw_affected_users_in_txn(&txn, AuthorityChange::Scope(scope.id))
-            .await
-            .map_err(storage)?;
         append_guarded_audit(
             &txn,
             &command.authority,

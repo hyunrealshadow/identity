@@ -3,9 +3,7 @@ use std::{collections::BTreeSet, sync::Arc};
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use identity_domain::{
-    authorization::{
-        ActorContext, ActorPrincipal, HumanAuthenticationContext, PolicyVersion, RequestId,
-    },
+    authorization::{ActorContext, ActorPrincipal, HumanAuthenticationContext, RequestId},
     user::{RequiredAction, RequiredActions, User, UserOid},
 };
 use uuid::Uuid;
@@ -231,9 +229,7 @@ fn authority() -> ManagementAuthority {
             None,
         ),
         BTreeSet::new(),
-        None,
         Uuid::new_v4(),
-        PolicyVersion::from_uuid(Uuid::new_v4()),
     )
 }
 
@@ -494,9 +490,7 @@ async fn self_credential_actions_are_refused_for_users_only() {
             None,
         ),
         BTreeSet::new(),
-        None,
         Uuid::new_v4(),
-        PolicyVersion::from_uuid(Uuid::new_v4()),
     );
     let err = service
         .reset_user_mfa(

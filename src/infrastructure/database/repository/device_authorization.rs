@@ -12,7 +12,6 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use identity_domain::{
     auth::SessionOid,
-    authorization::PolicyVersion,
     client::model::ClientOid,
     client_authorization::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationRepositoryError,
@@ -99,33 +98,19 @@ fn parse_device_request(
     from_value(data).map_err(query_failed)
 }
 
-/// Issuance and withdrawal markers are not part of the typed request document.
-/// Rewriting a request after a poll/claim/decision must carry them forward or a
-/// later approval/redemption would lose its authority comparison and permanent
-/// tombstone.
-const PRESERVED_REQUEST_MARKERS: [&str; 3] = [
-    "_issuance_client_fingerprint",
-    "_issuance_authority_fingerprint",
-    "_authority_withdrawn",
-];
-
-fn preserve_request_markers(original: &Value, updated: &mut Value) {
-    let (Some(source), Some(target)) = (original.as_object(), updated.as_object_mut()) else {
-        return;
-    };
-    for key in PRESERVED_REQUEST_MARKERS {
-        if let Some(value) = source.get(key) {
-            target.insert(key.to_owned(), value.clone());
-        }
-    }
-}
+/// The withdrawal marker is not part of the typed request document. Rewriting
+/// a request after a poll/claim/decision must carry it forward.
+const WITHDRAWN_MARKER: &str = "_authority_withdrawn";
 
 fn request_data_with_markers(
     original: &Value,
     request: &DeviceAuthorizationRequestData,
 ) -> Result<Value, DeviceAuthorizationRepositoryError> {
     let mut updated = to_value(request).map_err(query_failed)?;
-    preserve_request_markers(original, &mut updated);
+    if let (Some(marker), Some(object)) = (original.get(WITHDRAWN_MARKER), updated.as_object_mut())
+    {
+        object.insert(WITHDRAWN_MARKER.to_owned(), marker.clone());
+    }
     Ok(updated)
 }
 
@@ -188,22 +173,20 @@ impl DeviceAuthorizationRepositoryImpl {
     async fn lock_live_client<C: ConnectionTrait>(
         transaction: &C,
         client_id: i64,
-    ) -> Result<PolicyVersion, DeviceAuthorizationRepositoryError> {
-        let (enabled, fingerprint) =
-            client_authority::lock_live_client_boundary(transaction, client_id)
-                .await
-                .map_err(query_failed)?;
-        if !enabled {
+    ) -> Result<(), DeviceAuthorizationRepositoryError> {
+        if !client_authority::lock_live_client(transaction, client_id)
+            .await
+            .map_err(query_failed)?
+        {
             return Err(query_failed(DbErr::RecordNotFound(
                 "client is inactive".into(),
             )));
         }
-        Ok(fingerprint)
+        Ok(())
     }
 
     /// Serialize with credential/account transitions and fail closed when the
-    /// user is inactive. The authority fingerprint is computed separately after
-    /// the remaining session/client guards, from the same transaction.
+    /// user is inactive.
     async fn lock_live_user<C: ConnectionTrait>(
         transaction: &C,
         user: Uuid,
@@ -274,7 +257,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
             })?;
 
         let now = Utc::now();
-        let client_fingerprint = Self::lock_live_client(&transaction, client_model.id).await?;
+        Self::lock_live_client(&transaction, client_model.id).await?;
         // Release an expired owner immediately, even if the scheduled expiry
         // job has not reached it yet. The unique index still serializes active
         // owners across instances.
@@ -297,9 +280,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
             .await
             .map_err(query_failed)?;
 
-        let mut stored_data = to_value(&data).map_err(query_failed)?;
-        stored_data["_issuance_client_fingerprint"] =
-            client_fingerprint.as_uuid().to_string().into();
+        let stored_data = to_value(&data).map_err(query_failed)?;
         let model = client_authorization::ActiveModel {
             id: Default::default(),
             oid: Set(Uuid::new_v4()),

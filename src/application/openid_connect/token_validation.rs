@@ -5,9 +5,8 @@ use identity_domain::{
     auth::{AuthenticationContextClass, SessionOid, SessionStatus, repository::SessionRepository},
     authorization::ManagementAuthorityRepository,
     client_authorization::{
-        AccessTokenData, AccessTokenPrincipal, AuthorizationSnapshotData,
-        BusinessAuthorizationSnapshotData, DeviceAuthorizationRepository,
-        DeviceAuthorizationRepositoryError, ManagementAuthorizationSnapshotData,
+        AccessTokenData, AccessTokenPrincipal, DeviceAuthorizationRepository,
+        DeviceAuthorizationRepositoryError,
     },
     key::{JwaSigningAlgorithm, Key, KeyData},
     openid_connect::{
@@ -32,9 +31,8 @@ use crate::{
     error::AppError,
     openid_connect::{
         jose::asymmetric_verifier_from_pem,
-        management::{ManagementLivePorts, validate_management_authorization},
         provider::OpenIdProviderService,
-        rbac as shared,
+        rbac::{LiveScopePorts, ScopeSubject, current_scope},
     },
 };
 
@@ -81,6 +79,7 @@ pub(super) struct LiveTokenPorts<'a> {
     pub user_repo: &'a dyn UserRepository,
     pub session_repo: Option<&'a Arc<dyn SessionRepository>>,
     pub device_repo: Option<&'a Arc<dyn DeviceAuthorizationRepository>>,
+    /// See [`LiveScopePorts::management`].
     pub management_authority_repo: Option<&'a Arc<dyn ManagementAuthorityRepository>>,
     pub rbac_authorization_repo: Option<&'a Arc<dyn RbacAuthorizationRepository>>,
     pub provider_service: &'a Arc<OpenIdProviderService>,
@@ -96,9 +95,7 @@ pub(super) struct LiveAccessTokenCheck<'a> {
     pub device_authorization_oid: Option<&'a str>,
     pub persisted_scope: &'a str,
     pub presented_scope: Option<&'a str>,
-    pub management: Option<&'a AuthorizationSnapshotData>,
     pub audience: &'a [String],
-    pub require_resource_scope_match: bool,
     pub now: DateTime<Utc>,
 }
 
@@ -109,7 +106,6 @@ impl<'a> LiveAccessTokenCheck<'a> {
         subject: &'a str,
         presented_scope: Option<&'a str>,
         audience: &'a [String],
-        require_resource_scope_match: bool,
         now: DateTime<Utc>,
     ) -> Self {
         Self {
@@ -122,9 +118,7 @@ impl<'a> LiveAccessTokenCheck<'a> {
             device_authorization_oid: data.device_authorization_oid.as_deref(),
             persisted_scope: &data.scope,
             presented_scope,
-            management: data.management.as_ref(),
             audience,
-            require_resource_scope_match,
             now,
         }
     }
@@ -133,10 +127,9 @@ impl<'a> LiveAccessTokenCheck<'a> {
 pub(super) struct VerifiedLiveToken {
     pub principal: AccessTokenPrincipal,
     pub user_oid: Option<UserOid>,
+    /// The token's scope that is usable now.
     pub scope: ScopeSet,
     pub session_is_multi_factor: Option<bool>,
-    pub persisted_management: Option<ManagementAuthorizationSnapshotData>,
-    pub persisted_business: Option<BusinessAuthorizationSnapshotData>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -149,8 +142,6 @@ pub(super) enum LiveTokenError {
     ClientLookup(#[from] OpenIdConnectClientRepositoryError),
     #[error(transparent)]
     DeviceLookup(#[from] DeviceAuthorizationRepositoryError),
-    #[error(transparent)]
-    Provider(#[from] AppError),
     #[error(transparent)]
     Authority(AppError),
     #[error("session lookup failed")]
@@ -261,95 +252,36 @@ pub(super) async fn verify_live_token_authorization(
         return Err(LiveTokenError::Inactive);
     }
 
-    let resource_audience = check
+    if check.principal == AccessTokenPrincipal::Client && scope.has_api_scopes() {
+        return Err(LiveTokenError::Inactive);
+    }
+    let resources = check
         .audience
         .iter()
         .filter(|uri| valid_resource_uri(uri))
         .cloned()
         .collect::<Vec<_>>();
-    if check.require_resource_scope_match
-        && scope.has_resource_permissions()
-        && !resource_audience.is_empty()
-    {
-        let selection = ports
-            .provider_service
-            .select_resources(
-                &resource_audience,
-                &resource_audience,
-                check.persisted_scope,
-            )
-            .await
-            .map_err(LiveTokenError::Provider)?;
-        if ScopeSet::parse(&selection.scope).ok().as_ref() != Some(&scope) {
-            return Err(LiveTokenError::Inactive);
-        }
-    }
-
-    let persisted_management = shared::management_snapshot(check.management);
-    let persisted_business = shared::business_snapshot(check.management);
-    if check.principal == AccessTokenPrincipal::Client
-        && scope.has_management_scopes()
-        && persisted_business.is_none()
-    {
-        return Err(LiveTokenError::Inactive);
-    }
-
-    let management = persisted_management.is_some()
-        || (check.principal == AccessTokenPrincipal::User && scope.has_management_scopes());
-    if management {
-        let persisted = persisted_management.ok_or(LiveTokenError::Inactive)?;
-        validate_management_authorization(
-            ManagementLivePorts {
-                binding_repo: ports.management_authority_repo,
-                provider_service: ports.provider_service,
-            },
-            &live_client,
-            persisted,
-            check.persisted_scope,
-            &scope,
-            check.principal,
-        )
-        .await
-        .map_err(LiveTokenError::Authority)?;
-    }
-
-    let resource_is_rbac = if resource_audience.is_empty() {
-        false
-    } else {
-        ports
-            .provider_service
-            .has_rbac_resource(&resource_audience)
-            .await
-            .map_err(LiveTokenError::Provider)?
-    };
-    if let Some(persisted) = persisted_business {
-        shared::validate_business_authorization(
-            shared::BusinessLivePorts {
-                repository: ports.rbac_authorization_repo,
-                provider_service: ports.provider_service,
-            },
-            shared::BusinessTokenAuthorization {
-                live_client: &live_client,
-                persisted,
-                persisted_scope: check.persisted_scope,
-                scope: &scope,
-                principal: check.principal,
-                subject_user_oid: user_oid,
-                audience: check.audience,
-            },
-        )
-        .await
-        .map_err(LiveTokenError::Authority)?;
-    } else if resource_is_rbac {
+    let usable = current_scope(
+        &LiveScopePorts {
+            management: ports.management_authority_repo,
+            rbac: ports.rbac_authorization_repo,
+            provider: ports.provider_service,
+        },
+        &live_client,
+        user_oid.map_or(ScopeSubject::Client, ScopeSubject::User),
+        &resources,
+        &scope,
+    )
+    .await
+    .map_err(LiveTokenError::Authority)?;
+    if usable.names().is_empty() && !scope.names().is_empty() {
         return Err(LiveTokenError::Inactive);
     }
 
     Ok(VerifiedLiveToken {
         principal: check.principal,
         user_oid,
-        scope,
+        scope: usable,
         session_is_multi_factor,
-        persisted_management: persisted_management.cloned(),
-        persisted_business: persisted_business.cloned(),
     })
 }

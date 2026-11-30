@@ -10,7 +10,6 @@ use identity_domain::{
         owner::OwnerProtectionError,
         reason::GrantReasonError,
         repository::ManagementRepositoryError,
-        snapshot::SnapshotValidationError,
     },
 };
 
@@ -35,18 +34,8 @@ impl From<ManagementAuthorizationError> for AppError {
             | Error::PermissionNotAuthorized { .. } => {
                 AuthzError::ForbiddenManagementAuthority::new().into()
             }
-            Error::ClientScopeBoundaryMismatch => AuthzError::AuthorizationSnapshotExpired.into(),
             Error::HumanOnlyCapability { scope } => {
                 AuthzError::HumanOnlyManagementCapability::new(scope.name()).into()
-            }
-            Error::SnapshotMissing => AuthzError::AuthorizationSnapshotExpired.into(),
-            Error::SnapshotKindMismatch => AuthzError::AuthorizationSnapshotOidMismatch.into(),
-            Error::SnapshotStale { .. } | Error::SnapshotVersionInvalid { .. } => {
-                AuthzError::AuthorizationVersionStale.into()
-            }
-            Error::SnapshotOidMismatch => AuthzError::AuthorizationSnapshotOidMismatch.into(),
-            Error::SnapshotPolicyMismatch | Error::SnapshotPermissionsMismatch => {
-                AuthzError::AuthorizationSnapshotExpired.into()
             }
             Error::AuthenticationRequired { required } => {
                 let err: AppError =
@@ -120,24 +109,6 @@ impl From<GrantReasonError> for AppError {
     }
 }
 
-impl From<SnapshotValidationError> for AppError {
-    fn from(error: SnapshotValidationError) -> Self {
-        match error {
-            SnapshotValidationError::GrantNotFound => AuthzError::GrantNotFound.into(),
-            SnapshotValidationError::OidMismatch { .. } => {
-                AuthzError::AuthorizationSnapshotOidMismatch.into()
-            }
-            SnapshotValidationError::VersionMismatch { .. } => {
-                AuthzError::AuthorizationVersionStale.into()
-            }
-            SnapshotValidationError::PolicyVersionMismatch { .. }
-            | SnapshotValidationError::PermissionsMismatch => {
-                AuthzError::AuthorizationSnapshotExpired.into()
-            }
-        }
-    }
-}
-
 impl From<ManagementRepositoryError> for AppError {
     fn from(error: ManagementRepositoryError) -> Self {
         match error {
@@ -145,9 +116,6 @@ impl From<ManagementRepositoryError> for AppError {
                 AuthzError::RbacPolicyUnavailable.with_source(error)
             }
             ManagementRepositoryError::CorruptRecord => AuthzError::RbacPolicyUnavailable.into(),
-            ManagementRepositoryError::StaleSnapshot => {
-                AuthzError::AuthorizationSnapshotExpired.into()
-            }
             error @ ManagementRepositoryError::AuditFailed(_) => {
                 AuthzError::AuditWriteFailed.with_source(error)
             }

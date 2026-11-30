@@ -13,10 +13,7 @@ use crate::{
     domain::auth::SessionStatus,
     error::codes::token,
     observability::{BusinessEvent, EventValue},
-    openid_connect::{
-        rbac as shared,
-        signing::{AccessTokenJwtInput, IdTokenJwtInput},
-    },
+    openid_connect::signing::{AccessTokenJwtInput, IdTokenJwtInput},
 };
 
 use super::*;
@@ -118,13 +115,6 @@ impl TokenService {
                 return Err(token::error::DeserializeRefreshFailed.into_error());
             }
         };
-        let management_snapshot = shared::management_snapshot(refresh_data.management.as_ref());
-        let business_snapshot = shared::business_snapshot(refresh_data.management.as_ref());
-        if management_snapshot.is_some() {
-            // Management refresh is deferred: a management grant must never be
-            // extended by rotating a refresh token.
-            return Err(token::error::RefreshScopeNotAllowed.into_error());
-        }
         let issued_mode = refresh_data.client_authentication_mode.unwrap_or_else(|| {
             if authenticated_client
                 .metadata()
@@ -207,29 +197,10 @@ impl TokenService {
         if granted_scope.has_management_scopes() {
             return Err(token::error::RefreshScopeNotAllowed.into_error());
         }
-        let business_resource = self
+        let business = self
             .provider_service
             .has_rbac_resource(&refresh_data.resources)
             .await?;
-        let business = business_snapshot.is_some() || business_resource;
-        if business && business_snapshot.is_none() {
-            return Err(token::error::RefreshTokenInvalid.into_error());
-        }
-        if let Some(snapshot_data) = business_snapshot {
-            // The original snapshot must still be authoritative before any
-            // requested/current-scope intersection is calculated.
-            let repository = self
-                .rbac_authorization_repo
-                .as_ref()
-                .ok_or_else(|| token::error::RefreshTokenInvalid.into_error())?;
-            let persisted = snapshot_data
-                .to_snapshot()
-                .map_err(token::error::RefreshTokenInvalid::map_source())?;
-            repository
-                .validate_snapshot(&persisted)
-                .await
-                .map_err(token::error::RefreshTokenInvalid::map_source())?;
-        }
         let resolved_scope = match params
             .scope
             .as_deref()
@@ -246,42 +217,32 @@ impl TokenService {
         };
         let requested_scope = refresh_scope(&granted_scope, resolved_scope.as_deref())?;
         let grant_scope = requested_scope.to_scope_string();
-        let selection = self
-            .provider_service
-            .select_resources(&params.resources, &refresh_data.resources, &grant_scope)
-            .await?;
-        if business {
-            let snapshot_data =
-                business_snapshot.ok_or_else(|| token::error::RefreshTokenInvalid.into_error())?;
-            let selected = ScopeSet::parse(&selection.scope)
-                .map_err(token::error::RefreshTokenInvalid::map_source())?;
-            if selection.resources.len() != 1
-                || selection.resources[0] != snapshot_data.resource_uri
-                || !shared::business_scope_names(&selected)
-                    .is_subset(&shared::business_scope_names(&granted_scope))
-            {
-                return Err(token::error::RefreshTokenInvalid.into_error());
-            }
-            shared::validate_business_authorization(
-                shared::BusinessLivePorts {
-                    repository: self.rbac_authorization_repo.as_ref(),
-                    provider_service: &self.provider_service,
-                },
-                shared::BusinessTokenAuthorization {
-                    live_client: &authenticated_client,
-                    persisted: snapshot_data,
-                    persisted_scope: &selection.scope,
-                    scope: &selected,
-                    principal: AccessTokenPrincipal::User,
-                    subject_user_oid: Some(UserOid(
-                        Uuid::parse_str(&refresh_data.user_oid)
-                            .map_err(token::error::RefreshTokenSubInvalid::map_source())?,
-                    )),
-                    audience: &selection.resources,
-                },
+        // Permissions may have changed since the grant: the new access token
+        // carries what is usable now, while the refresh token keeps the grant.
+        let grant_resources = if refresh_data.resources.is_empty() {
+            &params.resources
+        } else {
+            &refresh_data.resources
+        };
+        let usable_scope = self
+            .current_user_scope(
+                &authenticated_client,
+                &refresh_data.user_oid,
+                grant_resources,
+                &requested_scope,
             )
             .await
             .map_err(token::error::RefreshTokenInvalid::map_source())?;
+        let selection = self
+            .provider_service
+            .select_resources(
+                &params.resources,
+                &refresh_data.resources,
+                &usable_scope.to_scope_string(),
+            )
+            .await?;
+        if business && selection.resources.len() != 1 {
+            return Err(token::error::RefreshTokenInvalid.into_error());
         }
         let refresh_resources = if refresh_data.resources.is_empty() {
             &selection.resources
@@ -365,7 +326,6 @@ impl TokenService {
                     refresh_token_oid: Some(refresh_record.oid.to_string()),
                     client_authentication_mode: Some(issued_mode),
                     claims: None,
-                    management: refresh_data.management.clone(),
                 }),
                 Utc::now()
                     + Duration::seconds(self.token_lifetimes().access_token_lifetime_seconds),
@@ -458,7 +418,6 @@ impl TokenService {
                         .and_then(|oid| oid.parse::<Uuid>().ok())
                         .map(|oid| oid.to_string()),
                     client_authentication_mode: Some(issued_mode),
-                    management: refresh_data.management.clone(),
                 },
                 event,
             )
@@ -555,11 +514,8 @@ impl TokenService {
         data: RefreshTokenData,
         event: &mut BusinessEvent,
     ) -> Result<(Uuid, String), AppError> {
-        // Never persist a refresh token for a management scope/snapshot. A
-        // business RBAC snapshot is preserved unchanged across rotation.
-        if shared::management_snapshot(data.management.as_ref()).is_some()
-            || ScopeSet::parse(&data.scope).is_ok_and(|scope| scope.has_management_scopes())
-        {
+        // Never persist a refresh token for a management scope.
+        if ScopeSet::parse(&data.scope).is_ok_and(|scope| scope.has_management_scopes()) {
             return Err(token::error::RefreshScopeNotAllowed.into_error());
         }
         let is_rotation = data.rotated_from.is_some();

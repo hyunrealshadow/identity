@@ -45,7 +45,7 @@ impl SettingMutation {
         let result = request
             .services()
             .instance_setting()
-            .update_protocol(&request_authority(ctx).await?, input.into_command())
+            .update_protocol(&request_authority(ctx)?, input.into_command())
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
@@ -67,7 +67,7 @@ impl SettingMutation {
         let result = request
             .services()
             .instance_setting()
-            .update_authentication(&request_authority(ctx).await?, input.into_command())
+            .update_authentication(&request_authority(ctx)?, input.into_command())
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
@@ -89,7 +89,7 @@ impl SettingMutation {
         let result = request
             .services()
             .instance_setting()
-            .update_session(&request_authority(ctx).await?, input.into_command())
+            .update_session(&request_authority(ctx)?, input.into_command())
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
@@ -112,7 +112,7 @@ impl SettingMutation {
             .services()
             .instance_setting()
             .update_email_delivery(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UpdateEmailDeliveryCommand {
                     enabled: input.enabled,
                     host: input.host,
@@ -146,7 +146,7 @@ impl SettingMutation {
         let result = request
             .services()
             .instance_setting()
-            .update_email_policy(&request_authority(ctx).await?, input.into_command())
+            .update_email_policy(&request_authority(ctx)?, input.into_command())
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
@@ -170,7 +170,7 @@ impl SettingMutation {
             .services()
             .instance_setting()
             .update_email_template(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UpdateEmailTemplateCommand {
                     kind: input.kind.into(),
                     template: input.content.map(Into::into),

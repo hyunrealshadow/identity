@@ -140,9 +140,7 @@ impl RbacManagementRepositoryImpl {
         let version = if granted.is_empty() {
             current
         } else {
-            // A real direct-grant change rotates the CAS token and permanently
-            // withdraws every existing subject credential.
-            authorization_lifecycle::withdraw_user_authority_in_txn(&txn, user_id)
+            authorization_lifecycle::renew_user_version_in_txn(&txn, user_id)
                 .await
                 .map_err(storage)?
                 .as_uuid()
@@ -201,10 +199,7 @@ impl RbacManagementRepositoryImpl {
         let version = if user_role_oids.is_empty() {
             current
         } else {
-            // Revoking a direct grant is a permanent boundary: running CAS plus
-            // durable withdrawal prevents a remove/re-add cycle from reviving
-            // old codes, refresh tokens or access tokens.
-            authorization_lifecycle::withdraw_user_authority_in_txn(&txn, user_id)
+            authorization_lifecycle::renew_user_version_in_txn(&txn, user_id)
                 .await
                 .map_err(storage)?
                 .as_uuid()

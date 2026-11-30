@@ -53,7 +53,7 @@ impl ScopeMutation {
             .services()
             .rbac_management()
             .create_scope(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 CreateScopeCommand {
                     resource_oid,
                     code,
@@ -99,7 +99,7 @@ impl ScopeMutation {
             .services()
             .rbac_management()
             .update_scope(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UpdateScopeCommand {
                     scope_oid,
                     name,
@@ -161,13 +161,13 @@ async fn state(ctx: &Context<'_>, input: ScopeStateInput, enabled: bool) -> Resu
         request
             .services()
             .rbac_management()
-            .enable_scope(&request_authority(ctx).await?, command)
+            .enable_scope(&request_authority(ctx)?, command)
             .await
     } else {
         request
             .services()
             .rbac_management()
-            .disable_scope(&request_authority(ctx).await?, command)
+            .disable_scope(&request_authority(ctx)?, command)
             .await
     }
     .map_err(|error| app_error(ctx, error))?;

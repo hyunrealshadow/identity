@@ -37,7 +37,7 @@ impl KeyMutation {
             .services()
             .key_management()
             .create_signing_key(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 CreateSigningKeyCommand {
                     algorithm: input.algorithm.into(),
                     key_algorithm: input.key_algorithm.map(Into::into),
@@ -94,7 +94,7 @@ impl KeyMutation {
             .services()
             .key_management()
             .revoke(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 KeyLifecycleCommand {
                     key_oid,
                     client_mutation_id: input.client_mutation_id,
@@ -114,7 +114,7 @@ async fn replace(
     let key_oid = decode_key_oid(ctx, &input.id)?;
     let request = request_context(ctx)?;
     let client_mutation_id = input.client_mutation_id.clone();
-    let authority = request_authority(ctx).await?;
+    let authority = request_authority(ctx)?;
     let service = request.services().key_management();
     let command = KeyLifecycleCommand {
         key_oid,

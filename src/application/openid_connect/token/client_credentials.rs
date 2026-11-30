@@ -1,11 +1,8 @@
 use chrono::{Duration, Utc};
 use identity_domain::{
-    client_authorization::{
-        AccessTokenPrincipal, AuthorizationSnapshotData, BusinessAuthorizationSnapshotData,
-        ClientAuthenticationMode,
-    },
+    client_authorization::{AccessTokenPrincipal, ClientAuthenticationMode},
     openid_connect::{API_RESOURCE, ScopeSet},
-    rbac::{BusinessAuthorizationSnapshot, STANDARD_OIDC_SCOPES},
+    rbac::STANDARD_OIDC_SCOPES,
 };
 
 use super::exchange::issuance_result;
@@ -123,7 +120,7 @@ impl TokenService {
             .await
             .map_err(|_| token::error::ClientCredentialsScopeNotAllowed.into_error())?;
 
-        let authorization_snapshot = if selected.has_resource_permissions() {
+        if selected.has_resource_permissions() {
             if selection.resources.len() != 1 {
                 return Err(token::error::ClientCredentialsScopeNotAllowed.into_error());
             }
@@ -149,14 +146,7 @@ impl TokenService {
                     return Err(token::error::ClientCredentialsScopeNotAllowed.into_error());
                 }
             }
-            Some(AuthorizationSnapshotData::Business(
-                BusinessAuthorizationSnapshotData::from_snapshot(
-                    &BusinessAuthorizationSnapshot::for_machine(&resource),
-                ),
-            ))
-        } else {
-            None
-        };
+        }
         let (scope, resources) = (selection.scope, selection.resources);
         let client_oid = client.client().oid;
         let issuer = self.provider_service.issuer()?;
@@ -182,7 +172,6 @@ impl TokenService {
                     device_authorization_oid: None,
                     client_authentication_mode: Some(ClientAuthenticationMode::Confidential),
                     claims: None,
-                    management: authorization_snapshot.clone(),
                 }),
                 Utc::now()
                     + Duration::seconds(self.token_lifetimes().access_token_lifetime_seconds),

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use super::OpenIdConnectClientRepositoryImpl;
 use crate::database::entity::{
     client, client_authorization, client_openid_connect, client_openid_connect_credential,
+    client_openid_connect_platform,
 };
 use chrono::{Duration, Utc};
 use identity_domain::{
@@ -17,19 +18,6 @@ use identity_domain::{
     },
 };
 use uuid::Uuid;
-
-fn fingerprint_row(oid: Uuid) -> BTreeMap<String, Value> {
-    BTreeMap::from([
-        ("enabled".to_owned(), Value::from(true)),
-        (
-            "dependencies".to_owned(),
-            Value::from(json!([[
-                "client",
-                [oid.to_string(), "openid_connect", true]
-            ]])),
-        ),
-    ])
-}
 
 fn registration(oid: Uuid) -> OpenIdConnectClientRegistration {
     OpenIdConnectClientRegistration {
@@ -187,10 +175,14 @@ async fn update_replaces_metadata_in_one_transaction_without_deleting_grants() {
         .append_query_results([vec![auth_row()]])
         .append_query_results([vec![metadata_row()]])
         .append_query_results([Vec::<client_openid_connect_credential::Model>::new()])
-        .append_query_results([vec![fingerprint_row(oid)]])
+        .append_query_results([vec![metadata_row()]])
+        .append_query_results([Vec::<client_openid_connect_platform::Model>::new()])
+        .append_query_results([Vec::<BTreeMap<String, Value>>::new()])
         .append_query_results([vec![client_row(oid)]])
         .append_query_results([vec![metadata_row()]])
-        .append_query_results([vec![fingerprint_row(oid)]])
+        .append_query_results([vec![metadata_row()]])
+        .append_query_results([Vec::<client_openid_connect_platform::Model>::new()])
+        .append_query_results([Vec::<BTreeMap<String, Value>>::new()])
         // ensure, platform/cors/scope replacement, CAS renewal, audit.
         .append_exec_results((0..6).map(|_| MockExecResult {
             last_insert_id: 1,
@@ -222,10 +214,20 @@ async fn metadata_only_update_preserves_the_same_client_secret_identity() {
         .append_query_results([vec![auth_row()]])
         .append_query_results([vec![metadata_row()]])
         .append_query_results([vec![credential_row(credential_oid)]])
-        .append_query_results([vec![fingerprint_row(oid)]])
+        .append_query_results([vec![metadata_row()]])
+        .append_query_results([Vec::<client_openid_connect_platform::Model>::new()])
+        .append_query_results([vec![BTreeMap::from([(
+            "oid".to_owned(),
+            Value::from(credential_oid),
+        )])]])
         .append_query_results([vec![client_row(oid)]])
         .append_query_results([vec![metadata_row()]])
-        .append_query_results([vec![fingerprint_row(oid)]])
+        .append_query_results([vec![metadata_row()]])
+        .append_query_results([Vec::<client_openid_connect_platform::Model>::new()])
+        .append_query_results([vec![BTreeMap::from([(
+            "oid".to_owned(),
+            Value::from(credential_oid),
+        )])]])
         .append_exec_results((0..6).map(|_| MockExecResult {
             last_insert_id: 1,
             rows_affected: 1,

@@ -771,6 +771,54 @@ async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
 
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn a_withdrawal_between_code_consumption_and_issuance_blocks_the_token() {
+    use identity_domain::client_authorization::{
+        AccessTokenData, AccessTokenPrincipal, ClientAuthorizationData,
+        ClientAuthorizationRepository,
+    };
+    use identity_infrastructure::database::repository::client_authorization::ClientAuthorizationRepositoryImpl;
+
+    common::isolated(|db| async move {
+        let client = Uuid::new_v4();
+        let code = Uuid::new_v4();
+        // A consumed code is revoked too; only the marker means withdrawal.
+        sql(&db, &format!(r#"
+            INSERT INTO client (oid,name,protocol) VALUES ('{client}','race-test','openid_connect');
+            INSERT INTO client_openid_connect (client_id) SELECT id FROM client WHERE oid='{client}';
+            INSERT INTO client_authorization (oid,client_id,type,data,expires_at,revoked_at)
+              SELECT '{code}',id,'authorization_code','{{}}',now()+interval '5 minutes',now() FROM client WHERE oid='{client}';
+        "#)).await;
+        let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
+        let issue = || {
+            repo.create(
+                client,
+                ClientAuthorizationData::AccessToken(AccessTokenData {
+                    scope: "openid".to_owned(),
+                    resources: Vec::new(),
+                    user_oid: None,
+                    principal: AccessTokenPrincipal::Client,
+                    session_oid: None,
+                    protected_session_id: None,
+                    authorization_code_oid: Some(code.to_string()),
+                    refresh_token_oid: None,
+                    device_authorization_oid: None,
+                    client_authentication_mode: None,
+                    claims: None,
+                }),
+                Utc::now() + ChronoDuration::hours(1),
+            )
+        };
+        issue().await.unwrap();
+        sql(&db, &format!(
+            "UPDATE client_authorization SET data = data || '{{\"_authority_withdrawn\":true}}' WHERE oid='{code}'"
+        )).await;
+        assert!(issue().await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn token_revocation_audits_each_token_kind_once() {
     use identity_domain::client_authorization::ClientAuthorizationRepository;
     use identity_infrastructure::database::repository::client_authorization::ClientAuthorizationRepositoryImpl;
@@ -1464,13 +1512,7 @@ async fn user_mgmt_authority(db: &DatabaseConnection, request_id: &str) -> Manag
     let admin = client_management::administrator(db, &[ManagementScope::UsersWrite]).await;
     let mut actor = admin.actor;
     actor.request_id = RequestId::new(request_id).unwrap();
-    ManagementAuthority::new(
-        actor,
-        admin.token_scopes,
-        admin.snapshot,
-        admin.client_oid,
-        admin.client_policy_version,
-    )
+    ManagementAuthority::new(actor, admin.token_scopes, admin.client_oid)
 }
 
 #[tokio::test]

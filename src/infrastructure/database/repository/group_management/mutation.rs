@@ -43,9 +43,7 @@ use crate::database::{
             actor_user_id, bound_role_ids, enabled_role_ids, live_group_role, live_membership,
             lock_roles,
         },
-        authorization_lifecycle::{
-            AuthorityChange, withdraw_affected_users_in_txn, withdraw_user_authority_in_txn,
-        },
+        authorization_lifecycle::renew_user_version_in_txn,
         localized,
         management_authority::append_guarded_audit,
         rbac_management::audit::{role_refs, user_ref},
@@ -135,15 +133,6 @@ macro_rules! revoke_relations {
             .col_expr($entity::Column::UpdatedAt, Expr::current_timestamp())
             .filter($condition)
     };
-}
-
-async fn withdraw_members(
-    txn: &DatabaseTransaction,
-    group_id: i64,
-) -> Result<(), GroupManagementRepositoryError> {
-    withdraw_affected_users_in_txn(txn, AuthorityChange::Group(group_id))
-        .await
-        .map_err(storage)
 }
 
 impl GroupManagementRepositoryImpl {
@@ -303,7 +292,6 @@ impl GroupManagementRepositoryImpl {
         let mut active = renewed(group);
         active.enabled = Set(enabled);
         let group = active.update(&txn).await.map_err(storage)?;
-        withdraw_members(&txn, group.id).await?;
         append_guarded_audit(
             &txn,
             &command.authority,
@@ -331,7 +319,6 @@ impl GroupManagementRepositoryImpl {
             )
             .await?;
         // Members are withdrawn while their memberships are still live.
-        withdraw_members(&txn, group.id).await?;
         // Soft delete keeps the parent identity and every relation tombstone.
         // The stable OID and all relation OIDs remain reserved: a later group
         // is a separate definition, never revival.
@@ -408,7 +395,7 @@ impl GroupManagementRepositoryImpl {
         .await
         .map_err(storage)?;
         let group = renewed(group).update(&txn).await.map_err(storage)?;
-        withdraw_user_authority_in_txn(&txn, user_id)
+        renew_user_version_in_txn(&txn, user_id)
             .await
             .map_err(storage)?;
         append_guarded_audit(
@@ -452,7 +439,7 @@ impl GroupManagementRepositoryImpl {
         .await
         .map_err(storage)?;
         let group = renewed(group).update(&txn).await.map_err(storage)?;
-        withdraw_user_authority_in_txn(&txn, user_id)
+        renew_user_version_in_txn(&txn, user_id)
             .await
             .map_err(storage)?;
         append_guarded_audit(
@@ -563,7 +550,6 @@ impl GroupManagementRepositoryImpl {
             &role_refs(&txn, &removed_ids).await.map_err(storage)?,
         );
         let group = renewed(group).update(&txn).await.map_err(storage)?;
-        withdraw_members(&txn, group.id).await?;
         append_guarded_audit(
             &txn,
             &command.authority,

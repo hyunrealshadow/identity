@@ -24,11 +24,9 @@ use crate::{
     },
     domain::{
         auth::{SessionOid, repository::SessionRepository},
-        authorization::ManagementAuthorityRepository,
         client_authorization::{
-            AccessTokenPrincipal, BusinessAuthorizationSnapshotData, ClientAuthorizationData,
-            ClientAuthorizationRepository, ClientAuthorizationType, DeviceAuthorizationRepository,
-            ManagementAuthorizationSnapshotData,
+            AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationRepository,
+            ClientAuthorizationType, DeviceAuthorizationRepository,
         },
         key::KeyData,
         openid_connect::{
@@ -55,9 +53,6 @@ pub struct UserInfoService {
     /// old unit factories; production must supply it so a token cannot outlive
     /// a revoked, expired or mismatched session.
     session_repo: Option<Arc<dyn SessionRepository>>,
-    /// Management ports. Management access tokens fail closed when a required
-    /// port is absent; pure self-service tokens do not use them.
-    management_authority_repo: Option<Arc<dyn ManagementAuthorityRepository>>,
     /// Live business RBAC state. A business token fails closed when absent.
     rbac_authorization_repo: Option<Arc<dyn RbacAuthorizationRepository>>,
 }
@@ -76,8 +71,6 @@ pub struct PrincipalClaims {
     pub auth_time: Option<i64>,
     pub acr: Option<AuthenticationContextClass>,
     pub amr: Vec<String>,
-    pub management: Option<ManagementAuthorizationSnapshotData>,
-    pub business: Option<BusinessAuthorizationSnapshotData>,
 }
 
 pub struct TokenClaims {
@@ -112,7 +105,6 @@ impl UserInfoService {
             provider_service,
             device_repo: None,
             session_repo: None,
-            management_authority_repo: None,
             rbac_authorization_repo: None,
         }
     }
@@ -131,15 +123,6 @@ impl UserInfoService {
     #[must_use]
     pub fn with_session_repo(mut self, session_repo: Arc<dyn SessionRepository>) -> Self {
         self.session_repo = Some(session_repo);
-        self
-    }
-
-    #[must_use]
-    pub fn with_management_authority_repository(
-        mut self,
-        repository: Arc<dyn ManagementAuthorityRepository>,
-    ) -> Self {
-        self.management_authority_repo = Some(repository);
         self
     }
 
@@ -289,9 +272,8 @@ impl UserInfoService {
     }
 
     /// Common principal-aware bearer validation for resource servers such as
-    /// GraphQL. Pure self-service tokens keep their previous behavior; a
-    /// management token additionally proves its snapshot against live state.
-    /// Required management ports are fail-closed.
+    /// GraphQL. The returned scope is limited to what the client, and for
+    /// business scopes the user, may use now.
     #[tracing::instrument(
         skip_all,
         name = "access_token.validate_principal",
@@ -389,7 +371,8 @@ impl UserInfoService {
                 user_repo: &*self.user_repo,
                 session_repo: self.session_repo.as_ref(),
                 device_repo: self.device_repo.as_ref(),
-                management_authority_repo: self.management_authority_repo.as_ref(),
+                // Every management field and write re-checks live permissions.
+                management_authority_repo: None,
                 rbac_authorization_repo: self.rbac_authorization_repo.as_ref(),
                 provider_service: &self.provider_service,
             },
@@ -399,7 +382,6 @@ impl UserInfoService {
                 sub,
                 Some(presented_scope),
                 &audience,
-                true,
                 now,
             ),
         )
@@ -413,9 +395,8 @@ impl UserInfoService {
             other => openid_connect::error::InvalidToken::map_source()(other),
         })?;
 
-        let management = verified.persisted_management.is_some()
-            || (verified.principal == AccessTokenPrincipal::User
-                && verified.scope.has_management_scopes());
+        let management = verified.principal == AccessTokenPrincipal::User
+            && verified.scope.has_management_scopes();
         Span::current().record("management", management);
 
         let claims = access_token_data.claims.clone();
@@ -459,8 +440,6 @@ impl UserInfoService {
             auth_time,
             acr,
             amr,
-            management: verified.persisted_management,
-            business: verified.persisted_business,
         })
     }
 

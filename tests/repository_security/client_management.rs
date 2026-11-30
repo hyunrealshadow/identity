@@ -19,22 +19,17 @@ use identity_application::{
 };
 use identity_domain::{
     audit::AuditAction,
-    authorization::{
-        ActorContext, HumanAuthenticationContext, ManagementAuthorityRepository,
-        ManagementAuthorizationSnapshot, ManagementScope, RequestId,
-    },
+    authorization::{ActorContext, HumanAuthenticationContext, ManagementScope, RequestId},
     openid_connect::{
         GrantType, OpenIdConnectClientPlatformType, OpenIdConnectClientRepository,
         OpenIdConnectCredentialData, OpenIdConnectCredentialOid, SubjectType,
-        TokenEndpointAuthMethod, resource::OAuthResourceRepository,
+        TokenEndpointAuthMethod,
     },
     user::UserOid,
 };
 use identity_infrastructure::database::{
     repository::{
-        authorization::AuthorizationRepositoryImpl,
         client_management::ClientManagementRepositoryImpl,
-        oauth_resource::OAuthResourceRepositoryImpl,
         openid_connect::OpenIdConnectClientRepositoryImpl,
         rbac_management::RbacManagementRepositoryImpl,
     },
@@ -94,17 +89,10 @@ pub(super) async fn machine(
             SELECT c.id,s.id,true FROM client c, scope s
             WHERE c.oid='{oid}' AND s.built_in AND s.code IN ({codes});
     "#)).await;
-    let boundary = OAuthResourceRepositoryImpl::new(db.clone())
-        .client_authority_fingerprint(oid)
-        .await
-        .unwrap()
-        .unwrap();
     ManagementAuthority::new(
         ActorContext::for_client(oid, RequestId::new("client-management-test").unwrap(), None),
         scopes.iter().copied().collect::<BTreeSet<_>>(),
-        None,
         oid,
-        boundary,
     )
 }
 
@@ -236,6 +224,24 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
         assert!(enabled.enabled);
         assert!(protocol.find_by_oid(created.oid).await.unwrap().is_some());
         assert!(withdrawn(&db, later).await);
+
+        // A write is limited by what the issuing client holds now, and works
+        // again once the scope is assigned again.
+        let rename = |version: Uuid| repo.update_client(UpdateClientTransaction {
+            client_oid: created.oid,
+            expected_version: version,
+            name: Some("Orders desk".to_owned()),
+            description: None, names: None, descriptions: None, settings: None, advanced: None,
+            authority: authority.clone(),
+        });
+        let scope_rows = format!("client_id=(SELECT id FROM client WHERE oid='{}')", authority.client_oid);
+        sql(&db, &format!("UPDATE client_scope SET client_granted=false WHERE {scope_rows}")).await;
+        assert!(matches!(
+            rename(enabled.version).await,
+            Err(ClientManagementRepositoryError::Authorization(_))
+        ));
+        sql(&db, &format!("UPDATE client_scope SET client_granted=true WHERE {scope_rows}")).await;
+        let enabled = rename(enabled.version).await.unwrap();
 
         // Human-only operations reject a machine principal even when the
         // scope row exists, and change nothing.
@@ -405,7 +411,7 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
         );
 
         // Moving a pairwise sector moves every subject, so it withdraws even
-        // though the boundary fingerprint does not cover the sector itself.
+        // though the compared settings do not cover the sector itself.
         let pairwise = repo
             .update_client(update(
                 stricter.version,
@@ -544,7 +550,8 @@ async fn postgres_client_protocol_scopes_default_on_create_and_replace_with_the_
             authority: authority.clone(),
         }).await.unwrap();
         assert_eq!(assigned_codes(&db, web.oid).await, ["openid"]);
-        assert!(withdrawn(&db, artifact).await);
+        // The ceiling applies whenever a credential is used, so nothing is withdrawn.
+        assert!(!withdrawn(&db, artifact).await);
         assert_eq!(audit_count(&db, AuditAction::ClientScopeUpdate, web.oid).await, 1);
 
         // A protocol scope is never held by the client itself; the rejected
@@ -790,13 +797,6 @@ pub(super) async fn administrator(
     let machine = machine(db, scopes).await;
     let user =
         UserOid(scalar::<Uuid>(db, r#"SELECT oid AS value FROM "user" WHERE name='owner'"#).await);
-    let authorization = AuthorizationRepositoryImpl::new(db.clone());
-    let current = authorization
-        .find_user_permission_authority(user)
-        .await
-        .unwrap()
-        .expect("owner has management permissions");
-    let policy = authorization.current_policy_version().await.unwrap();
     ManagementAuthority::new(
         ActorContext::for_user(
             user,
@@ -805,11 +805,7 @@ pub(super) async fn administrator(
             None,
         ),
         scopes.iter().copied().collect::<BTreeSet<_>>(),
-        Some(ManagementAuthorizationSnapshot::for_user_permissions(
-            &current, policy,
-        )),
         machine.client_oid,
-        machine.client_policy_version,
     )
 }
 

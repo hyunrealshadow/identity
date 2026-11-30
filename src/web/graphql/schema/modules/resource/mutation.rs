@@ -43,7 +43,7 @@ impl ResourceMutation {
             .services()
             .rbac_management()
             .create_resource(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 CreateResourceCommand {
                     uri,
                     name,
@@ -83,7 +83,7 @@ impl ResourceMutation {
             .services()
             .rbac_management()
             .update_resource(
-                &request_authority(ctx).await?,
+                &request_authority(ctx)?,
                 UpdateResourceCommand {
                     resource_oid,
                     name,
@@ -146,13 +146,13 @@ async fn state(
         request
             .services()
             .rbac_management()
-            .enable_resource(&request_authority(ctx).await?, command)
+            .enable_resource(&request_authority(ctx)?, command)
             .await
     } else {
         request
             .services()
             .rbac_management()
-            .disable_resource(&request_authority(ctx).await?, command)
+            .disable_resource(&request_authority(ctx)?, command)
             .await
     }
     .map_err(|error| app_error(ctx, error))?;

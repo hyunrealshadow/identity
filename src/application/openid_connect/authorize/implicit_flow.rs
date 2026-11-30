@@ -120,7 +120,6 @@ impl AuthorizeService {
                         device_authorization_oid: None,
                         client_authentication_mode: Some(front_channel_token_mode(&client)),
                         claims: claims.clone(),
-                        management: None,
                     },
                 )
                 .await?;
@@ -245,7 +244,6 @@ impl AuthorizeService {
                     session_oid,
                     protected_session_id,
                     authentication,
-                    rbac_snapshot: None,
                 },
             )
             .await?;
@@ -296,7 +294,6 @@ impl AuthorizeService {
                         device_authorization_oid: None,
                         client_authentication_mode: Some(front_channel_token_mode(&client)),
                         claims: claims.clone(),
-                        management: None,
                     },
                 )
                 .await?;

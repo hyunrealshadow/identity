@@ -496,17 +496,12 @@ async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
         assert!(codes(AccessTokenPrincipal::Client).await.is_empty());
         let machine = authority.find_client_scope_authority(client_oid).await.unwrap().unwrap();
         assert!(machine.permissions.is_empty());
-        let before = resources.client_authority_fingerprint(client_oid).await.unwrap().unwrap();
 
         sql(&db, &format!("UPDATE client_scope SET client_granted=true WHERE client_id={client_id}")).await;
 
         assert_eq!(codes(AccessTokenPrincipal::Client).await, vec!["orders.read".to_owned()]);
         let machine = authority.find_client_scope_authority(client_oid).await.unwrap().unwrap();
         assert_eq!(machine.permissions.into_iter().collect::<Vec<_>>(), vec![ManagementScope::from_name("management.user.read").unwrap()]);
-        // Granting the client itself changes its boundary, so issued artifacts
-        // bound to the previous fingerprint stop validating.
-        let after = resources.client_authority_fingerprint(client_oid).await.unwrap().unwrap();
-        assert_ne!(before, after);
     })
     .await;
 }

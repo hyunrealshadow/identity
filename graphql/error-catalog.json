@@ -4676,26 +4676,6 @@
     "module": "authorization.policy"
   },
   {
-    "code": 27005,
-    "group": "AuthorizationErrorCode",
-    "name": "AuthorizationVersionStale",
-    "kind": "unauthorized",
-    "fluentKey": "E27005",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "authorization.snapshot"
-  },
-  {
-    "code": 27006,
-    "group": "AuthorizationErrorCode",
-    "name": "AuthorizationSnapshotExpired",
-    "kind": "unauthorized",
-    "fluentKey": "E27006",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "authorization.snapshot"
-  },
-  {
     "code": 27007,
     "group": "AuthorizationErrorCode",
     "name": "LastOwnerProtected",
@@ -4714,16 +4694,6 @@
     "requiredParams": [],
     "optionalParams": [],
     "module": "authorization.owner"
-  },
-  {
-    "code": 27011,
-    "group": "AuthorizationErrorCode",
-    "name": "GrantNotFound",
-    "kind": "not_found",
-    "fluentKey": "E27011",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "authorization.snapshot"
   },
   {
     "code": 27014,
@@ -4840,16 +4810,6 @@
     "requiredParams": [],
     "optionalParams": [],
     "module": "authorization.policy"
-  },
-  {
-    "code": 27024,
-    "group": "AuthorizationErrorCode",
-    "name": "AuthorizationSnapshotOidMismatch",
-    "kind": "unauthorized",
-    "fluentKey": "E27024",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "authorization.snapshot"
   },
   {
     "code": 27026,

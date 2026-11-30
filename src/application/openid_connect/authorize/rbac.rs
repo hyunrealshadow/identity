@@ -1,21 +1,15 @@
 //! Approval-time business RBAC clipping.
 //!
-//! This is the only place a human authorization request is converted into an
-//! immutable business snapshot. The stored authorization request/code carries
-//! the exact clipped business scope; unknown, unassigned or client-invalid
+//! The stored authorization request/code carries the exact clipped business
+//! scope; unknown, unassigned or client-invalid
 //! requests fail instead of silently falling back to the historical scope-only
 //! path.
 
 use std::collections::BTreeSet;
 
 use identity_domain::{
-    client_authorization::BusinessAuthorizationSnapshotData,
     openid_connect::{AuthorizationRequestData, CodeChallengeMethod, ResponseType, ScopeSet},
-    rbac::{
-        BusinessAuthorizationSnapshot, EffectivePermission, RbacAuthorizationError,
-        RbacAuthorizationState, RoleAuthorizationSnapshot, UserRoleSnapshot, effective_permissions,
-        effective_scope_names,
-    },
+    rbac::{RbacAuthorizationError, effective_scope_names},
     user::UserOid,
 };
 use tracing::Span;
@@ -31,11 +25,6 @@ use crate::{
 };
 
 use super::AuthorizeService;
-
-pub(super) struct RbacApproval {
-    pub request: AuthorizationRequestData,
-    pub snapshot: Option<BusinessAuthorizationSnapshotData>,
-}
 
 impl AuthorizeService {
     /// Clips business scopes for an approving human. Legacy resources and
@@ -54,19 +43,15 @@ impl AuthorizeService {
         &self,
         request: &AuthorizationRequestData,
         user_oid: Uuid,
-    ) -> Result<RbacApproval, AppError> {
+    ) -> Result<AuthorizationRequestData, AppError> {
         let requested =
             ScopeSet::parse(&request.scope).map_err(authorize::error::ScopeInvalid::map_source())?;
         if requested.has_management_scopes() {
             // Management has its own clipping path.
-            return Ok(RbacApproval {
-                request: request.clone(),
-                snapshot: None,
-            });
+            return Ok(request.clone());
         }
         let requested_business = shared::business_scope_names(&requested);
-        // Only requests targeting a business resource are forced through the
-        // snapshot path. The first-party GraphQL resource keeps account/session
+        // Only requests targeting a business resource are clipped here. The first-party GraphQL resource keeps account/session
         // self-service intrinsic and management on its own clipping path.
         let targets_rbac = !request.resources.is_empty()
             && self
@@ -74,10 +59,7 @@ impl AuthorizeService {
                 .has_rbac_resource(&request.resources)
                 .await?;
         if !targets_rbac && requested_business.is_empty() {
-            return Ok(RbacApproval {
-                request: request.clone(),
-                snapshot: None,
-            });
+            return Ok(request.clone());
         }
 
         if request.resources.len() != 1 {
@@ -135,7 +117,7 @@ impl AuthorizeService {
         // Re-resolve accepted scopes and permission mappings against live
         // resource state. Only a request that actually asks for business
         // scopes needs the full-coverage check; an identity-only request keeps
-        // its protocol scopes and is still bound to the resource below.
+        // its protocol scopes.
         if !requested_business.is_empty() {
             let selection = self
                 .provider_service
@@ -154,22 +136,19 @@ impl AuthorizeService {
             .authorization_state(UserOid(user_oid), resource_uri)
             .await
             .map_err(rbac_authorization_error)?;
-        if state.user_enabled == Some(false) || state.user_locked == Some(true) {
+        if !state.user_enabled || state.user_locked {
             return Err(authorize::error::ImplicitUserNotFound.into_error());
         }
-        // Never mint a business snapshot for a resource that is no longer live.
+        // Never approve a resource that is no longer live.
         if !state.resource.enabled {
             return Err(common::error::InvalidTarget.into_error());
         }
 
         let requested_count = requested_business.len() as i64;
-        let (granted, effective) = if requested_business.is_empty() {
-            // Identity-only access needs no business permission projection at
-            // all. It is still bound to the resource/user generation below.
-            (BTreeSet::new(), Vec::new())
+        let granted = if requested_business.is_empty() {
+            // Identity-only access needs no business permission projection.
+            BTreeSet::new()
         } else {
-            let effective = effective_permissions(&state)
-                .map_err(authorize::error::ScopeInvalid::map_source())?;
             let effective_scopes = effective_scope_names(&state)
                 .map_err(authorize::error::ScopeInvalid::map_source())?;
 
@@ -182,16 +161,14 @@ impl AuthorizeService {
                 }
             }
 
-            let granted = requested_business
+            requested_business
                 .into_iter()
                 .filter(|scope| effective_scopes.contains(scope))
-                .collect::<BTreeSet<_>>();
-            (granted, effective)
+                .collect::<BTreeSet<_>>()
         };
 
         let mut clipped_request = request.clone();
         clipped_request.scope = shared::clip_scope(&requested, &granted);
-        let snapshot_data = build_approval_snapshot(&state, user_oid, &effective, &granted)?;
 
         Span::current().record("business_requested", requested_count);
         Span::current().record("business_granted", granted.len() as i64);
@@ -214,93 +191,8 @@ impl AuthorizeService {
                 ),
         );
 
-        Ok(RbacApproval {
-            request: clipped_request,
-            snapshot: Some(snapshot_data),
-        })
+        Ok(clipped_request)
     }
-}
-
-/// Build the immutable approval snapshot for exactly the granted business
-/// scopes. An empty granted set is valid and still binds the resource/user
-/// generation; it only omits binding and role rows.
-fn build_approval_snapshot(
-    state: &RbacAuthorizationState,
-    user_oid: Uuid,
-    effective: &[EffectivePermission],
-    granted: &BTreeSet<String>,
-) -> Result<BusinessAuthorizationSnapshotData, AppError> {
-    let mut binding_oids = BTreeSet::new();
-    let mut role_oids = BTreeSet::new();
-    for permission in effective
-        .iter()
-        .filter(|permission| granted.contains(&permission.scope))
-    {
-        for source in &permission.sources {
-            binding_oids.insert(source.user_role_oid);
-            role_oids.insert(source.role_oid);
-        }
-    }
-
-    let mut bindings = Vec::with_capacity(binding_oids.len());
-    for binding_oid in &binding_oids {
-        let binding = state
-            .bindings
-            .iter()
-            .find(|binding| binding.oid == *binding_oid)
-            .ok_or_else(|| {
-                authorize::error::ScopeInvalid.with_source(RbacApprovalError::MissingBinding)
-            })?;
-        if !binding.is_active() || !role_oids.contains(&binding.role_oid) {
-            return Err(
-                authorize::error::ScopeInvalid.with_source(RbacApprovalError::InactiveBinding)
-            );
-        }
-        bindings.push(UserRoleSnapshot::from_binding(binding));
-    }
-    let mut roles = Vec::with_capacity(role_oids.len());
-    for role_oid in &role_oids {
-        let role = state
-            .roles
-            .iter()
-            .find(|role| role.oid == *role_oid)
-            .ok_or_else(|| {
-                authorize::error::ScopeInvalid.with_source(RbacApprovalError::MissingRole)
-            })?;
-        if !role.enabled {
-            return Err(authorize::error::ScopeInvalid.with_source(RbacApprovalError::DisabledRole));
-        }
-        roles.push(RoleAuthorizationSnapshot { role_oid: role.oid });
-    }
-
-    let user_version = state.user_authorization_version.ok_or_else(|| {
-        authorize::error::ScopeInvalid
-            .with_source(RbacApprovalError::MissingUserAuthorizationVersion)
-    })?;
-    let snapshot = BusinessAuthorizationSnapshot::for_user(
-        &state.resource,
-        UserOid(user_oid),
-        user_version,
-        bindings,
-        roles,
-    );
-    Ok(BusinessAuthorizationSnapshotData::from_snapshot(&snapshot))
-}
-
-/// Internal reason categories for a failed approval snapshot. They are never
-/// exposed as public English parameters; the public code stays localized.
-#[derive(Debug, thiserror::Error)]
-enum RbacApprovalError {
-    #[error("effective binding source is missing")]
-    MissingBinding,
-    #[error("effective binding source is not active")]
-    InactiveBinding,
-    #[error("effective role source is missing")]
-    MissingRole,
-    #[error("effective role source is disabled")]
-    DisabledRole,
-    #[error("user authorization generation is missing")]
-    MissingUserAuthorizationVersion,
 }
 
 fn rbac_authorization_error(error: RbacAuthorizationError) -> AppError {
@@ -309,94 +201,8 @@ fn rbac_authorization_error(error: RbacAuthorizationError) -> AppError {
         RbacAuthorizationError::ResourceNotFound | RbacAuthorizationError::CorruptRecord => {
             common::error::InvalidTarget.into_error()
         }
-        other @ RbacAuthorizationError::Snapshot(_) => {
-            common::error::InvalidTarget.with_source(other)
-        }
         other @ RbacAuthorizationError::Storage(_) => {
             authorization::error::RbacPolicyUnavailable.with_source(other)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use identity_domain::{
-        authorization::ids::AuthorizationVersion,
-        rbac::{
-            RbacAuthorizationState, RbacResourceState, ResourceOid, validate_business_snapshot,
-        },
-        user::UserOid,
-    };
-    use uuid::Uuid;
-
-    use super::build_approval_snapshot;
-
-    fn version(value: u128) -> AuthorizationVersion {
-        AuthorizationVersion::from_uuid(Uuid::from_u128(value))
-    }
-
-    fn state(
-        user_version: AuthorizationVersion,
-        policy_version: AuthorizationVersion,
-    ) -> RbacAuthorizationState {
-        RbacAuthorizationState {
-            resource: RbacResourceState {
-                resource_oid: ResourceOid::new(),
-                resource_uri: "https://api.example.test".to_owned(),
-                policy_version,
-                enabled: true,
-                accepted_scopes: Vec::new(),
-                permissions: Vec::new(),
-            },
-            user_oid: Some(UserOid(Uuid::new_v4())),
-            user_authorization_version: Some(user_version),
-            user_enabled: Some(true),
-            user_locked: Some(false),
-            bindings: Vec::new(),
-            roles: Vec::new(),
-            memberships: Vec::new(),
-            group_paths: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn identity_only_snapshot_binds_resource_and_user_generation() {
-        let user_version = version(4);
-        let policy_version = version(7);
-        let state = self::state(user_version, policy_version);
-        let user_oid = state.user_oid.unwrap();
-        let snapshot = build_approval_snapshot(&state, user_oid.0, &[], &BTreeSet::new()).unwrap();
-
-        assert_eq!(snapshot.user_oid, Some(user_oid.0.to_string()));
-        assert_eq!(
-            snapshot.user_authorization_version,
-            Some(user_version.as_uuid())
-        );
-        assert_eq!(
-            snapshot.resource_oid,
-            state.resource.resource_oid.0.to_string()
-        );
-        assert_eq!(snapshot.policy_version, policy_version.as_uuid());
-        assert!(snapshot.bindings.is_empty());
-        assert!(snapshot.roles.is_empty());
-    }
-
-    #[test]
-    fn identity_only_snapshot_cannot_be_revived_by_a_later_generation() {
-        let user_version = version(4);
-        let policy_version = version(7);
-        let state = self::state(user_version, policy_version);
-        let user_oid = state.user_oid.unwrap();
-        let snapshot = build_approval_snapshot(&state, user_oid.0, &[], &BTreeSet::new())
-            .unwrap()
-            .to_snapshot()
-            .unwrap();
-        validate_business_snapshot(&snapshot, &state).unwrap();
-
-        let mut later = state;
-        later.user_authorization_version = Some(version(5));
-        assert!(validate_business_snapshot(&snapshot, &later).is_err());
     }
 }
