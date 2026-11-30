@@ -4,7 +4,7 @@ use identity_domain::client_authorization::{
 };
 
 use crate::{
-    error::{code::AppErrorCode, codes::token::TokenErrorCode},
+    error::{code::AppErrorCode, codes::token::TokenErrorCode, kind::ErrorKind},
     openid_connect::{signing::AccessTokenJwtInput, token::TokenRevocationParams},
 };
 
@@ -237,4 +237,18 @@ async fn signed_access_token_revokes_only_its_record() {
         .await
         .unwrap();
     service.revoke_token(request(token)).await.unwrap();
+}
+
+#[tokio::test]
+async fn unreadable_key_material_fails_the_revocation() {
+    let mut service =
+        fixtures::build_token_service(Arc::new(fixtures::mock_client_auth_repo()), Uuid::new_v4());
+    service.data_protector = Arc::new(fixtures::UnreadableKeyProtector);
+
+    let error = service
+        .revoke_token(request(STANDARD.encode(Uuid::new_v4().as_bytes())))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Internal);
 }

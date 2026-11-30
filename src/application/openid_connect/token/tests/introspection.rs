@@ -6,7 +6,7 @@ use identity_domain::{
 use serde_json::json;
 
 use crate::{
-    error::{code::AppErrorCode, codes::token::TokenErrorCode},
+    error::{code::AppErrorCode, codes::token::TokenErrorCode, kind::ErrorKind},
     openid_connect::{
         jose::asymmetric_signer_from_pem, signing::AccessTokenJwtInput,
         token::TokenRevocationParams,
@@ -32,7 +32,7 @@ fn request(token: String) -> TokenRevocationParams {
 async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
     let repo = Arc::new(fixtures::mock_client_auth_repo());
     let user_oid = Uuid::new_v4();
-    let service = fixtures::build_token_service(repo.clone(), user_oid);
+    let mut service = fixtures::build_token_service(repo.clone(), user_oid);
     let record = repo
         .create(
             Uuid::nil(),
@@ -92,6 +92,8 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
             .unwrap(),
         json!({"active": false})
     );
+    // An access token is recognized by its format, without the key ring.
+    service.data_protector = Arc::new(fixtures::UnreadableKeyProtector);
     let result = service
         .introspect_token(request(token.clone()))
         .await
@@ -324,4 +326,18 @@ async fn introspection_allows_expired_temporary_lock_and_rejects_active_or_perma
         let result = service.introspect_token(request(token)).await.unwrap();
         assert_eq!(result["active"], expected_active);
     }
+}
+
+#[tokio::test]
+async fn unreadable_key_material_is_an_error_not_an_inactive_token() {
+    let mut service =
+        fixtures::build_token_service(Arc::new(fixtures::mock_client_auth_repo()), Uuid::new_v4());
+    service.data_protector = Arc::new(fixtures::UnreadableKeyProtector);
+
+    let error = service
+        .introspect_token(request(STANDARD.encode(Uuid::new_v4().as_bytes())))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Internal);
 }

@@ -9,7 +9,7 @@ use identity_domain::{
     key::{Key, KeyData, KeyOid},
 };
 use sha2::Sha256;
-use tracing::warn;
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::key::runtime::RuntimeKeyRingProvider;
@@ -114,7 +114,7 @@ impl DataProtector for DataProtectorImpl {
 
     async fn unprotect(&self, purpose: &str, token: &str) -> Result<Vec<u8>, DataProtectionError> {
         let payload = ProtectedPayload::decode(token).map_err(|reason| {
-            warn!(reason, "failed to decode protected payload");
+            debug!(reason, "failed to decode protected payload");
             DataProtectionError::InvalidProtectedPayload
         })?;
 
@@ -141,7 +141,7 @@ impl DataProtector for DataProtectorImpl {
         self.cipher
             .decrypt(&subkey, &payload.nonce, &payload.ciphertext, &aad)
             .map_err(|_| {
-                warn!("decryption failed for protected payload");
+                debug!("decryption failed for protected payload");
                 DataProtectionError::InvalidProtectedPayload
             })
     }

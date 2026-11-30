@@ -11,6 +11,7 @@ use serde_json::{Value, from_slice, json};
 
 use super::RecordingSink;
 use crate::{
+    error::kind::ErrorKind,
     key::asymmetric::AsymmetricKeyService,
     observability::EventValue,
     openid_connect::{
@@ -1616,4 +1617,29 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
             assert_eq!(result.unwrap_err().code(), 24007);
         }
     }
+}
+
+#[tokio::test]
+async fn unreadable_key_material_is_not_an_invalid_code() {
+    let mut service = build_token_service(Arc::new(mock_client_auth_repo()), Uuid::new_v4());
+    service.data_protector = Arc::new(UnreadableKeyProtector);
+
+    let error = service
+        .exchange_authorization_code(AuthorizationCodeGrantParams {
+            resources: Vec::new(),
+            code: STANDARD.encode(Uuid::new_v4().as_bytes()),
+            redirect_uri: Some("https://client.example.com/callback".to_owned()),
+            client_id: Some(identity_domain::openid_connect::identifier::client_id(
+                Uuid::nil(),
+            )),
+            client_secret: Some("secret-123".to_owned()),
+            client_secret_basic: true,
+            client_assertion_type: None,
+            client_assertion: None,
+            code_verifier: None,
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Internal);
 }

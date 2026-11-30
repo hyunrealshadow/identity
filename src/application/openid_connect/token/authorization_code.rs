@@ -90,13 +90,10 @@ impl TokenService {
             return Err(token::error::ClientGrantNotAllowed.into_error());
         }
 
-        let code_oid_bytes = self
-            .data_protector
-            .unprotect("authorization-code", &params.code)
-            .await
-            .map_err(token::error::AuthCodeNotFound::map_source())?;
-        let code_oid = Uuid::from_slice(&code_oid_bytes)
-            .map_err(token::error::AuthCodeNotFound::map_source())?;
+        let code_oid = self
+            .presented_artifact_oid("authorization-code", &params.code)
+            .await?
+            .ok_or_else(|| token::error::AuthCodeNotFound.into_error())?;
         event.attributes.push((
             "authorization_code_id",
             EventValue::Text(code_oid.to_string()),

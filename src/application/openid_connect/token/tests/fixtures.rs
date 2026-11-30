@@ -119,6 +119,32 @@ fn preferred_rsa_algorithm(pem: &[u8]) -> JwaSigningAlgorithm {
     }
 }
 
+/// A protector whose key material cannot be read.
+pub(super) struct UnreadableKeyProtector;
+
+#[async_trait::async_trait]
+impl DataProtector for UnreadableKeyProtector {
+    async fn protect(
+        &self,
+        _purpose: &str,
+        _plaintext: &[u8],
+    ) -> Result<String, DataProtectionError> {
+        Err(unreadable_key())
+    }
+
+    async fn unprotect(
+        &self,
+        _purpose: &str,
+        _token: &str,
+    ) -> Result<Vec<u8>, DataProtectionError> {
+        Err(unreadable_key())
+    }
+}
+
+fn unreadable_key() -> DataProtectionError {
+    DataProtectionError::Internal(Box::new(std::io::Error::other("unreadable key")))
+}
+
 #[async_trait::async_trait]
 impl DataProtector for InMemoryDataProtector {
     async fn protect(

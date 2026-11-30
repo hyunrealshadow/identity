@@ -18,6 +18,7 @@ use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use subtle::ConstantTimeEq;
+use tracing::warn;
 use uuid::Uuid;
 
 use super::{
@@ -324,14 +325,17 @@ async fn matches(
     let is_code =
         credential.len() == EMAIL_CODE_DIGITS && credential.bytes().all(|b| b.is_ascii_digit());
     if is_code {
-        let Ok(code) = dependencies
+        return match dependencies
             .protector
             .unprotect(EMAIL_CODE_PURPOSE, &verifier.code)
             .await
-        else {
-            return false;
+        {
+            Ok(code) => bool::from(code.as_slice().ct_eq(credential.as_bytes())),
+            Err(error) => {
+                warn!(error = %error, "stored sign-in code could not be read");
+                false
+            }
         };
-        return bool::from(code.as_slice().ct_eq(credential.as_bytes()));
     }
     link_matches(credential, &verifier.link)
 }

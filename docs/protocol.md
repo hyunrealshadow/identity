@@ -87,6 +87,9 @@ Introspection requires confidential client authentication and discloses only
 tokens issued to the authenticated client. Unknown, expired, revoked, or
 unauthorized tokens return only `{"active":false}`. A token type hint is
 optional and does not restrict which supported token formats are checked.
+If key material cannot be read, introspection, revocation, and the
+authorization-code and refresh-token grants answer `server_error` (HTTP 500)
+instead of treating the presented value as unknown.
 
 ### Dynamic registration
 

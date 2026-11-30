@@ -76,13 +76,10 @@ impl TokenService {
             return Err(token::error::ClientGrantNotAllowed.into_error());
         }
 
-        let refresh_oid_bytes = self
-            .data_protector
-            .unprotect("refresh-token", &params.refresh_token)
-            .await
-            .map_err(token::error::RefreshTokenNotFound::map_source())?;
-        let refresh_oid = Uuid::from_slice(&refresh_oid_bytes)
-            .map_err(token::error::RefreshTokenNotFound::map_source())?;
+        let refresh_oid = self
+            .presented_refresh_token_oid(&params.refresh_token)
+            .await?
+            .ok_or_else(|| token::error::RefreshTokenNotFound.into_error())?;
         event.attributes.push((
             "refresh_token_oid",
             EventValue::Text(refresh_oid.to_string()),

@@ -8,6 +8,7 @@ use serde_json::{Value, from_slice, json};
 
 use super::{RecordingSink, decode_unverified_payload};
 use crate::{
+    error::kind::ErrorKind,
     observability::EventValue,
     openid_connect::{tests::fixtures::mocks::MockDeviceAuthorizationRepository, token::TokenType},
 };
@@ -770,4 +771,28 @@ async fn refresh_token_accepts_expired_temporary_lock_and_rejects_active_or_perm
             );
         }
     }
+}
+
+#[tokio::test]
+async fn unreadable_key_material_is_not_an_invalid_refresh_token() {
+    let mut service = build_token_service(Arc::new(mock_client_auth_repo()), Uuid::new_v4());
+    service.data_protector = Arc::new(UnreadableKeyProtector);
+
+    let error = service
+        .exchange_refresh_token(RefreshTokenGrantParams {
+            resources: Vec::new(),
+            scope: None,
+            refresh_token: STANDARD.encode(Uuid::new_v4().as_bytes()),
+            client_id: Some(identity_domain::openid_connect::identifier::client_id(
+                Uuid::nil(),
+            )),
+            client_secret: Some("secret-123".to_owned()),
+            client_secret_basic: true,
+            client_assertion_type: None,
+            client_assertion: None,
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::Internal);
 }

@@ -9,6 +9,7 @@ use crate::{
         client_authorization::{
             ClientAuthenticationMode, ClientAuthorizationData, ClientAuthorizationType,
         },
+        data_protection::DataProtectionError,
         openid_connect::{
             OpenIdConnectClientMetadata, TokenEndpointAuthMethod, model::claim::JwtClaimNames,
         },
@@ -81,12 +82,7 @@ impl TokenService {
         );
 
         let client_oid = client.client().oid;
-        if let Ok(bytes) = self
-            .data_protector
-            .unprotect("refresh-token", &params.token)
-            .await
-            && let Ok(oid) = Uuid::from_slice(&bytes)
-        {
+        if let Some(oid) = self.presented_refresh_token_oid(&params.token).await? {
             let record = self
                 .client_authorization_repo
                 .find_by_oid(oid)
@@ -152,9 +148,7 @@ impl TokenService {
         client_oid: Uuid,
         token: &str,
     ) -> Result<(), AppError> {
-        if let Ok(bytes) = self.data_protector.unprotect("refresh-token", token).await
-            && let Ok(oid) = Uuid::from_slice(&bytes)
-        {
+        if let Some(oid) = self.presented_refresh_token_oid(token).await? {
             let record = self
                 .client_authorization_repo
                 .find_by_oid(oid)
@@ -199,6 +193,35 @@ impl TokenService {
             }
         }
         Err(token::error::ClientAuthRequired.into_error())
+    }
+
+    /// The record a presented refresh token names, or `None` when the token is
+    /// not a refresh token of this server. Access tokens are JWTs, whose `.`
+    /// separators never occur in a protected payload.
+    pub(super) async fn presented_refresh_token_oid(
+        &self,
+        token: &str,
+    ) -> Result<Option<Uuid>, AppError> {
+        if token.contains('.') {
+            return Ok(None);
+        }
+        self.presented_artifact_oid("refresh-token", token).await
+    }
+
+    /// The record a presented code or refresh token names, or `None` when the
+    /// value was not issued by this server for `purpose`. Unreadable key
+    /// material is an error: treating it as an unknown value would make clients
+    /// discard a live credential, or report a revocation that never happened.
+    pub(super) async fn presented_artifact_oid(
+        &self,
+        purpose: &str,
+        value: &str,
+    ) -> Result<Option<Uuid>, AppError> {
+        match self.data_protector.unprotect(purpose, value).await {
+            Ok(bytes) => Ok(Uuid::from_slice(&bytes).ok()),
+            Err(DataProtectionError::InvalidProtectedPayload) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub(super) async fn verified_access_token_oid(

@@ -18,7 +18,7 @@ use crate::{
 
 impl TokenService {
     /// RFC 7662. Disclosure is restricted to the authenticated issuing client.
-    /// A hint is intentionally ignored: both token formats are always checked.
+    /// A hint is intentionally ignored: the token format decides.
     #[tracing::instrument(skip_all, name = "token.introspect")]
     pub async fn introspect_token(
         &self,
@@ -44,12 +44,7 @@ impl TokenService {
             .await?;
         let mut access = false;
         let mut jwt_payload = None;
-        let oid = if let Ok(bytes) = self
-            .data_protector
-            .unprotect("refresh-token", &params.token)
-            .await
-            && let Ok(oid) = Uuid::from_slice(&bytes)
-        {
+        let oid = if let Some(oid) = self.presented_refresh_token_oid(&params.token).await? {
             oid
         } else if let Some(payload) = self.verified_access_token_payload(&params.token).await? {
             if validate_required_exp_and_optional_window(&payload, Utc::now().timestamp()).is_err()
