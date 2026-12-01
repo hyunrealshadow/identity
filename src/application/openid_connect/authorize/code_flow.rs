@@ -5,12 +5,14 @@ use crate::{
     observability::{BusinessEvent, EventValue},
     openid_connect::session::calculate_session_state,
 };
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     auth::SessionOid,
     client_authorization::{AuthorizationCodeData, ClientAuthorizationData},
     openid_connect::AuthorizationRequestData,
 };
 use jiff::{SignedDuration, Timestamp};
+use rand::RngExt;
 use url::Url;
 use uuid::Uuid;
 
@@ -20,6 +22,7 @@ pub(super) struct AuthorizationCodeContext<'a> {
     pub user_oid: Uuid,
     pub session_oid: SessionOid,
     pub protected_session_id: &'a str,
+    pub op_browser_state: &'a str,
     pub authentication: AuthenticationContext<'a>,
 }
 
@@ -42,7 +45,7 @@ impl AuthorizeService {
             .append_pair("iss", self.provider_service.issuer()?.as_str())
             .append_pair(
                 "session_state",
-                &session_state_for_authorize_response(request, context.protected_session_id)?,
+                &session_state_for_authorize_response(request, context.op_browser_state)?,
             );
 
         Ok(redirect)
@@ -58,6 +61,7 @@ impl AuthorizeService {
             user_oid,
             session_oid,
             protected_session_id,
+            op_browser_state: _,
             authentication,
         } = context;
         let record = self
@@ -140,7 +144,7 @@ impl AuthorizeService {
 
 pub(super) fn session_state_for_authorize_response(
     request: &AuthorizationRequestData,
-    protected_session_id: &str,
+    op_browser_state: &str,
 ) -> Result<String, AppError> {
     let redirect_uri = Url::parse(&request.redirect_uri)
         .map_err(authorize::error::StoredRedirectUriInvalid::map_source())?;
@@ -148,10 +152,13 @@ pub(super) fn session_state_for_authorize_response(
     // The relying party recomputes this from its protocol `client_id`.
     let client_oid = Uuid::parse_str(&request.client_id)
         .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
+    let mut salt_bytes = [0u8; 16];
+    rand::rng().fill(&mut salt_bytes);
+    let salt = URL_SAFE_NO_PAD.encode(salt_bytes);
     Ok(calculate_session_state(
         &identity_domain::openid_connect::identifier::client_id(client_oid),
         &origin,
-        protected_session_id,
-        protected_session_id,
+        op_browser_state,
+        &salt,
     ))
 }

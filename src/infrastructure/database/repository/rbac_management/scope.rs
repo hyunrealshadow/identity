@@ -14,6 +14,7 @@ use identity_application::rbac::{
 use identity_domain::{
     audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
     authorization::ManagementScope,
+    openid_connect::API_RESOURCE,
     pagination::{Page, PageItem, SortKey},
     rbac,
     rbac::{LocalizedMetadata, LocalizedText, PermissionCode, ResourceOid},
@@ -222,12 +223,17 @@ impl RbacManagementRepositoryImpl {
                 scope: code.clone(),
             }
         })?;
-        resource::Entity::find_by_id(Uuid::from(command.resource_oid))
+        let resource = resource::Entity::find_by_id(Uuid::from(command.resource_oid))
             .lock_exclusive()
             .one(&txn)
             .await
             .map_err(storage)?
             .ok_or_else(|| not_found(RbacEntityKind::Resource))?;
+        if resource.uri == API_RESOURCE {
+            return Err(RbacManagementRepositoryError::Protected(
+                RbacProtectedKind::ReservedResource,
+            ));
+        }
         let metadata = scope_metadata(command.names, command.descriptions)?;
         let (names, descriptions) = localized::encode_metadata(&metadata);
         let inserted = scope::Entity::insert(scope::ActiveModel {
@@ -359,5 +365,101 @@ impl RbacManagementRepositoryImpl {
         let record = to_record(scope)?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use identity_application::{
+        authorization::ManagementAuthority,
+        rbac::{CreateScopeTransaction, RbacManagementRepositoryError, RbacProtectedKind},
+    };
+    use identity_domain::{
+        authorization::{
+            ActorContext, ManagementScope, RequestId, trusted_built_in_permission_oid,
+        },
+        openid_connect::API_RESOURCE,
+        rbac::ResourceOid,
+    };
+    use jiff::Timestamp;
+    use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
+    use std::collections::{BTreeMap, BTreeSet};
+    use uuid::Uuid;
+
+    use crate::database::{
+        entity::resource, repository::rbac_management::RbacManagementRepositoryImpl,
+    };
+
+    #[tokio::test]
+    async fn scope_create_rejects_reserved_graphql_api_resource() {
+        let now = Timestamp::now();
+        let client_oid = Uuid::new_v4();
+        let resource_oid = Uuid::new_v4();
+        let reserved_resource = resource::Model {
+            oid: resource_oid,
+            uri: API_RESOURCE.to_owned(),
+            name: "GraphQL".to_owned(),
+            enabled: true,
+            version: Uuid::new_v4(),
+            created_at: now.into(),
+            updated_at: None,
+        };
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            // lock_owner_lifecycle
+            .append_exec_results([MockExecResult {
+                last_insert_id: 0,
+                rows_affected: 1,
+            }])
+            // recheck_issuing_client
+            .append_query_results([[BTreeMap::from([("id".to_owned(), Value::BigInt(Some(1)))])]])
+            // recheck_client_ceiling count
+            .append_query_results([[BTreeMap::from([(
+                "num_items".to_owned(),
+                Value::BigInt(Some(1)),
+            )])]])
+            // load_client_scope_authority: enabled_client_id_by_oid
+            .append_query_results([[BTreeMap::from([("id".to_owned(), Value::BigInt(Some(1)))])]])
+            // load_client_scope_authority: scopes (oid, code)
+            .append_query_results([[BTreeMap::from([
+                (
+                    "col_0".to_owned(),
+                    Value::Uuid(Some(trusted_built_in_permission_oid(
+                        ManagementScope::ScopesWrite,
+                    ))),
+                ),
+                (
+                    "col_1".to_owned(),
+                    Value::String(Some(ManagementScope::ScopesWrite.name().to_owned())),
+                ),
+            ])]])
+            // recent_authentication_ttl (setting lookup falls back to default when empty)
+            .append_query_results([Vec::<BTreeMap<String, Value>>::new()])
+            // lock target resource
+            .append_query_results([[reserved_resource]])
+            .into_connection();
+
+        let repo = RbacManagementRepositoryImpl::new(db);
+        let err = repo
+            .scope_create(CreateScopeTransaction {
+                authority: ManagementAuthority::new(
+                    ActorContext::for_client(client_oid, RequestId::new("test-req").unwrap(), None),
+                    BTreeSet::from([ManagementScope::ScopesWrite]),
+                    client_oid,
+                ),
+                scope_oid: identity_application::rbac::ScopeOid(Uuid::new_v4()),
+                resource_oid: ResourceOid(resource_oid),
+                code: "custom.read".to_owned(),
+                name: "Custom".to_owned(),
+                names: Vec::new(),
+                description: String::new(),
+                descriptions: Vec::new(),
+            })
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            err,
+            RbacManagementRepositoryError::Protected(RbacProtectedKind::ReservedResource)
+        ));
     }
 }

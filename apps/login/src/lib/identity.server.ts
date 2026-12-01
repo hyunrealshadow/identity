@@ -160,9 +160,8 @@ function storeSessionIds(sessions: Array<string>) {
  * `Set-Cookie` value that adds the provider session behind an authorization to
  * the login transport, or `undefined` when the browser already presents it.
  *
- * The protected `sid` uses the same form as API `sessions`. Append only an
- * unknown session, preserving existing order; this does not select an account
- * or change the session bound to an existing interaction.
+ * Append only an unknown session, preserving existing order; this does not
+ * select an account or change the session bound to an existing interaction.
  */
 export function providerSessionCookie(
   protectedSessionId: string,

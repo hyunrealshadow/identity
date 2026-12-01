@@ -197,7 +197,7 @@ pub(super) async fn render_authenticated(
     let continue_uri = Some(if is_device {
         format!("/device?login_id={}", encode(login_id))
     } else {
-        protocol_continue_uri(ctx, login_id)?
+        protocol_continue_uri_with_handoff(ctx, login_id, login.oid, session.oid).await?
     });
 
     render_json(

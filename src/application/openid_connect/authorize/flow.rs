@@ -19,7 +19,7 @@ use uuid::Uuid;
 pub struct AuthorizationApproval {
     pub session_oid: SessionOid,
     pub user_oid: Uuid,
-    pub protected_session_id: Option<String>,
+    pub op_browser_state: Option<String>,
     pub auth_time: Option<i64>,
     /// The session was established before this request and the user did not
     /// authenticate during its interaction, so no sign-in was audited.
@@ -151,7 +151,7 @@ impl AuthorizeService {
         let AuthorizationApproval {
             session_oid,
             user_oid,
-            protected_session_id,
+            op_browser_state,
             auth_time,
             existing_session,
         } = approval;
@@ -172,10 +172,9 @@ impl AuthorizeService {
         // the client sees the most preferred class it asked for that is met.
         let acr = reported_acr(acr, request.acr_values.as_deref().unwrap_or_default());
         let request = self.clip_rbac_for_approval(&request, user_oid).await?;
-        let protected_session_id = match protected_session_id {
-            Some(protected_session_id) => protected_session_id,
-            None => self.encrypt_session_id(session_oid).await?,
-        };
+        let oidc_sid = self.encrypt_session_id(session_oid).await?;
+        let op_browser_state = op_browser_state
+            .unwrap_or_else(|| crate::openid_connect::session::op_browser_state_token(&oidc_sid));
 
         let response_type = request.response_type.clone();
         if response_type.is_implicit() || response_type.uses_front_channel_response() {
@@ -186,7 +185,8 @@ impl AuthorizeService {
             self.approve_implicit_flow(
                 &request,
                 session_oid,
-                &protected_session_id,
+                &oidc_sid,
+                &op_browser_state,
                 user_oid,
                 response_type,
                 AuthenticationContext {
@@ -201,7 +201,8 @@ impl AuthorizeService {
                 &request,
                 authorization_request_id,
                 session_oid,
-                &protected_session_id,
+                &oidc_sid,
+                &op_browser_state,
                 user_oid,
                 response_type,
                 AuthenticationContext {
@@ -218,7 +219,8 @@ impl AuthorizeService {
                     authorization_request_id,
                     user_oid,
                     session_oid,
-                    protected_session_id: &protected_session_id,
+                    protected_session_id: &oidc_sid,
+                    op_browser_state: &op_browser_state,
                     authentication: AuthenticationContext {
                         auth_time,
                         acr,

@@ -159,6 +159,7 @@ pub(super) fn validate_request_object_encryption(
 }
 
 pub(super) fn validate_request_object_signing(value: Option<&str>) -> Result<(), AppError> {
+    reject_none_algorithm("request_object_signing_alg", value)?;
     if value.is_some_and(|value| value != "none" && value.parse::<JwaSigningAlgorithm>().is_err()) {
         return Err(registration::error::InvalidClientMetadata.into_error());
     }

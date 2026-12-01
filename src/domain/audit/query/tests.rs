@@ -302,6 +302,21 @@ fn parser_rejects_unsupported_and_invalid_queries() {
         }
     );
 
+    let deep_not = format!("{}a", "!".repeat(MAX_AUDIT_QUERY_DEPTH + 1));
+    assert_eq!(
+        parse_audit_query(&deep_not, ref_now(), utc()).unwrap_err(),
+        AuditQueryError::TooDeeplyNested {
+            max: MAX_AUDIT_QUERY_DEPTH
+        }
+    );
+    let deep_field_not = format!("action:{}login", "!".repeat(MAX_AUDIT_QUERY_DEPTH + 1));
+    assert_eq!(
+        parse_audit_query(&deep_field_not, ref_now(), utc()).unwrap_err(),
+        AuditQueryError::TooDeeplyNested {
+            max: MAX_AUDIT_QUERY_DEPTH
+        }
+    );
+
     assert_eq!(
         parse_audit_query("unknownField:foo", ref_now(), utc()).unwrap_err(),
         AuditQueryError::UnknownField {

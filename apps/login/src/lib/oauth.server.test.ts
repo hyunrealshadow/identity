@@ -96,6 +96,10 @@ describe('OAuth return locations', () => {
   it('rejects absolute and protocol-relative redirects', () => {
     expect(safeReturnTo('https://attacker.example', '/account')).toBe('/account')
     expect(safeReturnTo('//attacker.example/path', '/account')).toBe('/account')
+    expect(safeReturnTo('/\\foo//evil.com', '/account')).toBe('/account')
+    expect(safeReturnTo('/\t/foo//evil.com', '/account')).toBe('/account')
+    expect(safeReturnTo('/%5cfoo//evil.com', '/account')).toBe('/account')
+    expect(safeReturnTo('///evil.com', '/account')).toBe('/account')
   })
 
   it('uses the fallback for missing or invalid values', () => {

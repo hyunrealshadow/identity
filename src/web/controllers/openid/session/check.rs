@@ -1,5 +1,6 @@
 use crate::views::render::render_view;
 use http::{StatusCode, header::HeaderName};
+use identity_application::openid_connect::session::op_browser_state_token;
 use salvo::{Depot, Request, Response, handler, handler::HoopedHandler};
 use serde_json::to_string;
 
@@ -33,7 +34,7 @@ async fn load_browser_state(depot: &mut Depot, req: &mut Request) -> WebResult<(
     let entries = load_op_active_session_entries(&ctx, req.headers()).await?;
     let value = entries
         .iter()
-        .map(|entry| entry.protected_session_id.as_str())
+        .map(|entry| op_browser_state_token(&entry.protected_session_id))
         .collect::<Vec<_>>()
         .join(".");
     depot.insert_typed(BrowserState { nonce, value });

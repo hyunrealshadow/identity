@@ -41,6 +41,9 @@ export function isAccountReauthMessage(
 export function safeAccountReauthReturnTo(value: unknown) {
   if (
     typeof value !== 'string' ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    value.includes('\\') ||
+    /%5c/i.test(value) ||
     !value.startsWith('/') ||
     value.startsWith('//')
   ) {
@@ -48,6 +51,13 @@ export function safeAccountReauthReturnTo(value: unknown) {
   }
   try {
     const url = new URL(value, 'https://identity.invalid')
+    if (
+      url.origin !== 'https://identity.invalid' ||
+      url.pathname.startsWith('//') ||
+      (url.pathname !== '/account' && !url.pathname.startsWith('/account/'))
+    ) {
+      return undefined
+    }
     return `${url.pathname}${url.search}${url.hash}`
   } catch {
     return undefined

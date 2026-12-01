@@ -918,6 +918,7 @@ async fn register_rejects_jwk_with_none_algorithm() {
     assert!(captured.lock().unwrap().is_none());
 }
 
+#[cfg(feature = "allow-none-alg")]
 #[tokio::test]
 async fn register_allows_none_request_object_signing_algorithm() {
     let captured = Arc::new(Mutex::new(None));
@@ -938,6 +939,30 @@ async fn register_allows_none_request_object_signing_algorithm() {
         .unwrap();
 
     assert_eq!(response.request_object_signing_alg.as_deref(), Some("none"));
+}
+
+#[cfg(not(feature = "allow-none-alg"))]
+#[tokio::test]
+async fn register_rejects_none_request_object_signing_algorithm() {
+    let captured = Arc::new(Mutex::new(None));
+    let deleted = Arc::new(Mutex::new(Vec::new()));
+    let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
+    let service = registration_service_with(registration_settings(true), repo);
+
+    let error = service
+        .register(
+            DynamicClientRegistrationRequest {
+                redirect_uris: vec!["https://rp.example.com/callback".to_owned()],
+                request_object_signing_alg: Some("none".to_owned()),
+                ..DynamicClientRegistrationRequest::default()
+            },
+            &issuer(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), 25007);
+    assert!(captured.lock().unwrap().is_none());
 }
 
 #[test]

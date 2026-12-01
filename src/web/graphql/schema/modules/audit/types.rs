@@ -132,7 +132,6 @@ impl AuditEventNode {
         self.event.failure_reason.map(Into::into)
     }
 
-    #[graphql(complexity = 0)]
     async fn actor(&self) -> AuditActorNode<'_> {
         AuditActorNode {
             actor: &self.event.actor,
@@ -183,7 +182,6 @@ impl AuditEventNode {
     }
 
     /// Browser and operating system read from the recorded User-Agent.
-    #[graphql(complexity = 0)]
     async fn device(&self) -> Option<AuditDeviceNode> {
         AuditDeviceNode::parse(self.event.user_agent.as_deref()?)
     }
@@ -218,7 +216,6 @@ impl AuditEventNode {
         self.event.trace_id.as_deref()
     }
 
-    #[graphql(complexity = 0)]
     async fn changes(&self) -> Vec<AuditChangeNode> {
         self.event
             .changes

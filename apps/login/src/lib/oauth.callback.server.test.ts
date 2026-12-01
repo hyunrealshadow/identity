@@ -79,6 +79,9 @@ describe('expired account token', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.unstubAllGlobals()
+    process.env.IDENTITY_WORKLOAD_TOKEN = 'login-test-workload-token-0123456789'
+    process.env.IDENTITY_INTERNAL_API_URL = 'http://identity-internal:5151'
+    process.env.IDENTITY_INTERNAL_API_ALLOW_HTTP = 'true'
     mocks.getRequestHeader.mockReturnValue(undefined)
     mocks.authorization.data = expired()
     mocks.hint.data = { subject: 'user', username: 'alice' }
@@ -86,6 +89,9 @@ describe('expired account token', () => {
     mocks.flow.data.select_account = undefined
   })
   afterEach(() => {
+    delete process.env.IDENTITY_WORKLOAD_TOKEN
+    delete process.env.IDENTITY_INTERNAL_API_URL
+    delete process.env.IDENTITY_INTERNAL_API_ALLOW_HTTP
     vi.unstubAllGlobals()
     mocks.authorization.data = {}
     mocks.hint.data = {}
@@ -155,9 +161,22 @@ describe('expired account token', () => {
     mocks.flow.data.mode = 'renew'
     mocks.flow.data.popup = true
     mocks.flow.data.return_to = '/account/profile'
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
-      access_token: 'renewed-token', id_token: token({ sub: subject, sid: 'protected-session' }), expires_in: 3600,
-    })))
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url
+      if (url.endsWith('/internal/login/session-handle')) {
+        return Response.json({ session_id: 'protected-session' })
+      }
+      return Response.json({
+        access_token: 'renewed-token',
+        id_token: token({ sub: subject, sid: 'oidc-sid-token' }),
+        expires_in: 3600,
+      })
+    }))
     return finishAuthorization(new Request(
       'https://identity.example/callback?code=authorization-code&state=expected-state',
     ))
@@ -575,19 +594,31 @@ describe('login transport sync after a silent authorization', () => {
   const configuredCookie = (sessions: Array<string>) =>
     `identity.sessions=${encodeURIComponent(JSON.stringify(sessions))}`
 
-  const signedIn = (idToken: string) =>
-    vi.fn(async () => new Response(JSON.stringify({
-      access_token: 'access-token',
-      id_token: idToken,
-      expires_in: 3600,
-    }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    }))
+  const signedIn = (idToken: string, sessionHandle = 'protected-session-handle') =>
+    vi.fn(async (input: unknown) => {
+      const url = String(input)
+      if (url.endsWith('/internal/login/session-handle')) {
+        return new Response(JSON.stringify({ session_id: sessionHandle }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({
+        access_token: 'access-token',
+        id_token: idToken,
+        expires_in: 3600,
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
 
   beforeEach(() => {
     vi.clearAllMocks()
     vi.unstubAllGlobals()
+    process.env.IDENTITY_WORKLOAD_TOKEN = 'login-test-workload-token-0123456789'
+    process.env.IDENTITY_INTERNAL_API_URL = 'http://identity-internal:5151'
+    process.env.IDENTITY_INTERNAL_API_ALLOW_HTTP = 'true'
     mocks.getRequestHeader.mockReturnValue(undefined)
     mocks.flow.data.mode = 'signin'
     mocks.flow.data.return_to = '/device?user_code=WDJB-MJHT'
@@ -596,11 +627,14 @@ describe('login transport sync after a silent authorization', () => {
   })
 
   afterEach(() => {
+    delete process.env.IDENTITY_WORKLOAD_TOKEN
+    delete process.env.IDENTITY_INTERNAL_API_URL
+    delete process.env.IDENTITY_INTERNAL_API_ALLOW_HTTP
     vi.unstubAllGlobals()
   })
 
-  it('records the provider session the authorization came from', async () => {
-    vi.stubGlobal('fetch', signedIn(token({ sid: 'protected-session' })))
+  it('exchanges the token sid for a login session handle instead of storing raw sid', async () => {
+    vi.stubGlobal('fetch', signedIn(token({ sid: 'oidc-sid-token' }), 'protected-session'))
 
     const response = await finishAuthorization(
       new Request(
@@ -612,6 +646,7 @@ describe('login transport sync after a silent authorization', () => {
     // would return with tokens but no session the interactions can present.
     const cookie = response.headers.get('set-cookie') ?? ''
     expect(cookie).toContain(configuredCookie(['protected-session']))
+    expect(cookie).not.toContain('oidc-sid-token')
     expect(cookie).toContain('HttpOnly')
     expect(cookie).toContain('Secure')
     expect(cookie).toContain('SameSite=Lax')
@@ -621,7 +656,7 @@ describe('login transport sync after a silent authorization', () => {
     mocks.getRequestHeader.mockImplementation((name: string) =>
       name === 'cookie' ? configuredCookie(['older-session']) : undefined,
     )
-    vi.stubGlobal('fetch', signedIn(token({ sid: 'protected-session' })))
+    vi.stubGlobal('fetch', signedIn(token({ sid: 'oidc-sid-token' }), 'protected-session'))
 
     const response = await finishAuthorization(
       new Request(
@@ -642,7 +677,7 @@ describe('login transport sync after a silent authorization', () => {
         ? configuredCookie(['older-session', 'protected-session'])
         : undefined,
     )
-    vi.stubGlobal('fetch', signedIn(token({ sid: 'protected-session' })))
+    vi.stubGlobal('fetch', signedIn(token({ sid: 'oidc-sid-token' }), 'protected-session'))
 
     const response = await finishAuthorization(
       new Request(

@@ -24,9 +24,15 @@ use crate::config::{
 };
 
 const JWKS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const JWKS_REFRESH_MIN_INTERVAL: Duration = Duration::from_secs(10);
 const KUBERNETES_HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const KUBERNETES_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_KUBERNETES_DOCUMENT_BYTES: usize = 1024 * 1024;
+
+fn is_valid_static_token(token: &str) -> bool {
+    let trimmed = token.trim();
+    trimmed.chars().count() >= 32 && !trimmed.chars().any(char::is_whitespace)
+}
 
 fn token_digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.trim().as_bytes()).to_vec()
@@ -144,11 +150,11 @@ impl StaticTokenWorkloadAuthenticator {
             })?);
         }
         sources.extend(inline_tokens.iter().cloned());
-        if !sources
-            .iter()
-            .all(|token| token.trim().chars().count() >= 32)
-        {
-            return Err("workload static tokens must contain at least 32 characters".to_owned());
+        if !sources.iter().all(|token| is_valid_static_token(token)) {
+            return Err(
+                "workload static tokens must contain at least 32 non-whitespace characters"
+                    .to_owned(),
+            );
         }
         Ok(Self {
             identity,
@@ -164,7 +170,15 @@ impl StaticTokenWorkloadAuthenticator {
         let mut digests = Vec::new();
         for file in &self.files {
             match tokio::fs::read_to_string(file).await {
-                Ok(token) => digests.push(token_digest(token.trim())),
+                Ok(token) if is_valid_static_token(&token) => {
+                    digests.push(token_digest(&token));
+                }
+                Ok(_) => {
+                    tracing::warn!(
+                        path = %file.display(),
+                        "ignoring workload static token file shorter than 32 non-whitespace characters"
+                    );
+                }
                 Err(error) => {
                     tracing::warn!(
                         path = %file.display(),
@@ -182,6 +196,9 @@ impl StaticTokenWorkloadAuthenticator {
 #[async_trait]
 impl WorkloadAuthenticator for StaticTokenWorkloadAuthenticator {
     async fn authenticate(&self, token: &str) -> Option<AuthenticatedWorkload> {
+        if !is_valid_static_token(token) {
+            return None;
+        }
         let presented = token_digest(token);
         let valid = self
             .read_digests()
@@ -266,11 +283,17 @@ impl KubernetesServiceAccountWorkloadAuthenticator {
         serde_json::from_slice(&body).map_err(|error| format!("invalid {label}: {error}"))
     }
 
-    async fn jwks(&self) -> Result<Vec<PublicJwk>, String> {
-        if let Some((fetched_at, keys)) = self.keys.lock().await.as_ref()
-            && fetched_at.elapsed() < JWKS_CACHE_TTL
-        {
-            return Ok(keys.clone());
+    async fn jwks(&self, force_refresh: bool) -> Result<Vec<PublicJwk>, String> {
+        let mut guard = self.keys.lock().await;
+        if let Some((fetched_at, keys)) = guard.as_ref() {
+            let max_age = if force_refresh {
+                JWKS_REFRESH_MIN_INTERVAL
+            } else {
+                JWKS_CACHE_TTL
+            };
+            if fetched_at.elapsed() < max_age {
+                return Ok(keys.clone());
+            }
         }
         let discovery_url = format!(
             "{}/.well-known/openid-configuration",
@@ -303,8 +326,45 @@ impl KubernetesServiceAccountWorkloadAuthenticator {
         if keys.is_empty() {
             return Err("cluster JWKS contained no usable keys".to_owned());
         }
-        *self.keys.lock().await = Some((Instant::now(), keys.clone()));
+        *guard = Some((Instant::now(), keys.clone()));
         Ok(keys)
+    }
+
+    fn verify_with_keys(
+        &self,
+        token: &str,
+        keys: &[PublicJwk],
+        header_alg: &str,
+        header_kid: Option<&str>,
+    ) -> Option<AuthenticatedWorkload> {
+        let has_matching_kid =
+            header_kid.is_some_and(|kid| keys.iter().any(|key| key.key_id() == Some(kid)));
+
+        for key in keys {
+            if let Some(kid) = header_kid {
+                if has_matching_kid && key.key_id() != Some(kid) {
+                    continue;
+                }
+                if !has_matching_kid && key.key_id().is_some() {
+                    continue;
+                }
+            }
+            if let Some(key_alg) = key.algorithm()
+                && key_alg != header_alg
+            {
+                continue;
+            }
+            let Ok(verifier) = asymmetric_verifier_from_public_jwk(header_alg, key) else {
+                continue;
+            };
+            let Ok((payload, _)) = jwt::decode_with_verifier(token, &*verifier) else {
+                continue;
+            };
+            if self.valid_claims(&payload) {
+                return Some(AuthenticatedWorkload(self.identity));
+            }
+        }
+        None
     }
 
     fn valid_claims(&self, payload: &JwtPayload) -> bool {
@@ -346,26 +406,34 @@ impl WorkloadAuthenticator for KubernetesServiceAccountWorkloadAuthenticator {
         if token.split('.').count() != 3 {
             return None;
         }
-        let keys = match self.jwks().await {
+        let header = jwt::decode_header(token).ok()?;
+        let header_alg = header.claim("alg").and_then(Value::as_str)?.to_owned();
+        let header_kid = header
+            .claim("kid")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+
+        let keys = match self.jwks(false).await {
             Ok(keys) => keys,
             Err(error) => {
                 tracing::warn!(error = %error, "failed to load Kubernetes workload JWKS");
                 return None;
             }
         };
-        for key in keys {
-            let alg = key.algorithm().unwrap_or("RS256");
-            let Ok(verifier) = asymmetric_verifier_from_public_jwk(alg, &key) else {
-                continue;
-            };
-            let Ok((payload, _)) = jwt::decode_with_verifier(token, &*verifier) else {
-                continue;
-            };
-            if self.valid_claims(&payload) {
-                return Some(AuthenticatedWorkload(self.identity));
-            }
+        if let Some(workload) =
+            self.verify_with_keys(token, &keys, &header_alg, header_kid.as_deref())
+        {
+            return Some(workload);
         }
-        None
+
+        let refreshed_keys = match self.jwks(true).await {
+            Ok(keys) => keys,
+            Err(error) => {
+                tracing::warn!(error = %error, "failed to refresh Kubernetes workload JWKS");
+                return None;
+            }
+        };
+        self.verify_with_keys(token, &refreshed_keys, &header_alg, header_kid.as_deref())
     }
 }
 
@@ -563,5 +631,143 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn reloaded_short_or_whitespace_static_token_file_is_ignored() {
+        let dir =
+            std::env::temp_dir().join(format!("workload-token-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("token");
+        let valid_token = "valid-workload-token-0123456789abcdef";
+        std::fs::write(&file, valid_token).unwrap();
+
+        let authenticator = StaticTokenWorkloadAuthenticator::new(
+            vec![file.clone()],
+            Vec::new(),
+            BuiltInWorkload::Login,
+        )
+        .unwrap();
+        assert!(authenticator.authenticate(valid_token).await.is_some());
+
+        std::fs::write(&file, "short").unwrap();
+        assert!(authenticator.authenticate("short").await.is_none());
+
+        std::fs::write(&file, "token with spaces 0123456789abcdef").unwrap();
+        assert!(
+            authenticator
+                .authenticate("token with spaces 0123456789abcdef")
+                .await
+                .is_none()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn kubernetes_authenticator_verifies_ec_key_without_alg_and_refreshes_on_rotation() {
+        use identity_domain::key::PublicJwk;
+        use josekit::jwk::{Jwk, alg::ec::EcCurve};
+        use josekit::jws::{ES256, JwsHeader};
+        use josekit::jwt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let old_pair = Jwk::generate_ec_key(EcCurve::P256).unwrap();
+        let new_pair = Jwk::generate_ec_key(EcCurve::P256).unwrap();
+
+        let mut old_pub = old_pair.to_public_key().unwrap();
+        old_pub.set_key_id("old-ec-key");
+        let mut new_pub = new_pair.to_public_key().unwrap();
+        new_pub.set_key_id("rotated-ec-key");
+        // Intentionally omit `alg` on the JWKS entry to verify EC key handling without `alg` fallback.
+        let new_pub_json: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&new_pub).unwrap()).unwrap();
+        assert!(new_pub_json.get("alg").is_none());
+
+        let _old_jwks = serde_json::json!({ "keys": [old_pub] }).to_string();
+        let new_jwks = serde_json::json!({ "keys": [new_pub] }).to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let issuer = format!("http://{addr}");
+        let jwks_calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let jwks_calls_srv = std::sync::Arc::clone(&jwks_calls);
+        let issuer_srv = issuer.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let jwks_calls = std::sync::Arc::clone(&jwks_calls_srv);
+                let new_jwks = new_jwks.clone();
+                let issuer = issuer_srv.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    let body = if path == "/.well-known/openid-configuration" {
+                        serde_json::json!({ "jwks_uri": format!("{issuer}/jwks") }).to_string()
+                    } else if path == "/jwks" {
+                        jwks_calls.fetch_add(1, Ordering::SeqCst);
+                        new_jwks
+                    } else {
+                        "{}".to_owned()
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let config = KubernetesServiceAccountConfig {
+            enabled: true,
+            audience: "identity-internal".to_owned(),
+            service_account: "identity-login".to_owned(),
+            namespace: "identity".to_owned(),
+            issuer: issuer.clone(),
+            ca_file: None,
+            token_file: None,
+        };
+        let authenticator = KubernetesServiceAccountWorkloadAuthenticator::new(
+            &config,
+            Client::new(),
+            BuiltInWorkload::Login,
+        );
+
+        let mut header = JwsHeader::new();
+        header.set_key_id("rotated-ec-key");
+        let mut payload = JwtPayload::new();
+        payload.set_issuer(&issuer);
+        payload.set_subject("system:serviceaccount:identity:identity-login");
+        payload.set_audience(vec!["identity-internal".to_owned()]);
+        payload.set_expires_at(&(SystemTime::now() + Duration::from_secs(60)));
+        let signer = ES256.signer_from_jwk(&new_pair).unwrap();
+        let rotated_jwt = jwt::encode_with_signer(&payload, &header, &signer).unwrap();
+
+        // Seed cache with an expired-refresh-interval snapshot holding only the old key.
+        let old_parsed: PublicJwk =
+            serde_json::from_str(&serde_json::to_string(&old_pub).unwrap()).unwrap();
+        *authenticator.keys.lock().await = Some((
+            std::time::Instant::now() - Duration::from_secs(15),
+            vec![old_parsed],
+        ));
+
+        let result = authenticator.authenticate(&rotated_jwt).await;
+        assert_eq!(result, Some(AuthenticatedWorkload(BuiltInWorkload::Login)));
+        assert_eq!(jwks_calls.load(Ordering::SeqCst), 1);
+
+        server.abort();
     }
 }

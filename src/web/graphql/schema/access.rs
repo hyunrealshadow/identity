@@ -222,6 +222,7 @@ mod tests {
                     "groups",
                     "roles",
                     "effectivePermissions",
+                    "sessions",
                 ][..],
             ),
             (
@@ -259,6 +260,14 @@ mod tests {
                         .any(|d| d.node.name.node == "access"),
                     "{type_name}.{name}"
                 );
+                if type_name == "User" && *name == "sessions" {
+                    let sdl = format!("{:?}", field.node.directives);
+                    assert!(
+                        sdl.contains("management.user.read")
+                            && sdl.contains("management.session.read"),
+                        "User.sessions must require both UsersRead and SessionsRead: {sdl}"
+                    );
+                }
             }
         }
     }

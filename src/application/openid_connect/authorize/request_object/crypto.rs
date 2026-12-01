@@ -24,8 +24,15 @@ impl AuthorizeService {
         client: &OpenIdConnectClient,
         raw: &str,
     ) -> Result<Value, AppError> {
+        let requires_encryption = client
+            .metadata()
+            .request_object_encryption_algs
+            .as_ref()
+            .is_some_and(|algs| !algs.is_empty());
         let raw = if raw.split('.').count() == 5 {
             self.decrypt_request_object(client, raw).await?
+        } else if requires_encryption {
+            return Err(authorize::error::RequestObjectVerifyFailed.into_error());
         } else {
             raw.to_owned()
         };
@@ -35,10 +42,13 @@ impl AuthorizeService {
 
         let algorithm = header
             .claim(JwtClaimNames::ALG)
-            .and_then(|value| value.as_str())
-            .unwrap_or("none")
+            .and_then(Value::as_str)
+            .ok_or_else(|| authorize::error::RequestObjectVerifyFailed.into_error())?
             .parse::<JwsAlgorithm>()
             .map_err(authorize::error::RequestObjectVerifyFailed::map_source())?;
+        if algorithm == JwsAlgorithm::None && !cfg!(feature = "allow-none-alg") {
+            return Err(authorize::error::RequestObjectVerifyFailed.into_error());
+        }
         if let Some(registered_algorithms) = &client.metadata().request_object_signing_algs
             && !registered_algorithms.contains(&algorithm)
         {

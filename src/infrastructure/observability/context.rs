@@ -151,7 +151,7 @@ pub fn parse_traceparent(value: &str) -> Option<TraceParent> {
     Some(TraceParent {
         trace_id: TraceId::from_hex(trace_id).ok()?,
         span_id: SpanId::from_hex(span_id).ok()?,
-        sampled: flags.as_bytes()[1] & 0x01 == 0x01,
+        sampled: u8::from_str_radix(flags, 16).ok()? & 0x01 == 0x01,
     })
 }
 
@@ -422,5 +422,21 @@ mod tests {
         assert!(policy.allows_outbound(&"https://login.internal:8443/callback".parse().unwrap()));
         assert!(!policy.allows_outbound(&"https://evil.example/callback".parse().unwrap()));
         assert!(!policy.allows_outbound(&"https://login.internal/callback".parse().unwrap()));
+    }
+
+    #[test]
+    fn parse_traceparent_decodes_hex_sampled_bit_accurately() {
+        for (flags, expected) in [
+            ("00", false),
+            ("01", true),
+            ("0a", false),
+            ("0b", true),
+            ("0e", false),
+            ("0f", true),
+        ] {
+            let header = format!("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-{flags}");
+            let parsed = parse_traceparent(&header).expect(flags);
+            assert_eq!(parsed.sampled, expected, "flags={flags}");
+        }
     }
 }

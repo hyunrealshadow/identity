@@ -4,7 +4,7 @@ use identity_application::error::{
     codes::{authorize, authorize_http},
 };
 use identity_domain::{
-    auth::{SessionOid, model::ActiveSession},
+    auth::SessionOid,
     client_authorization::{ConsentState, StoredAuthorizationRequest},
     openid_connect::{OpenIdConnectClient, ScopeSet},
 };
@@ -12,18 +12,22 @@ use identity_infrastructure::AppState;
 use salvo::{Depot, Request, handler, handler::HoopedHandler};
 use serde::Deserialize;
 use url::Url;
+use uuid::Uuid;
 
 use super::{
     super::{
         device::{device_consent_api, device_consent_submit, device_login_consent_api},
         pipeline::{Endpoint, Extract, RequireState, take},
     },
-    interaction::{load_active_interaction, load_selected_sessions},
+    interaction::load_active_interaction,
 };
 use crate::{
     controllers::{
         response::{AppResponse, WebError, WebResult, app_state, json_response},
-        shared::{csrf_token, protocol_continue_uri},
+        shared::{
+            ActiveSessionEntry, csrf_token, load_active_session_entries,
+            protocol_continue_uri_with_handoff,
+        },
     },
     views::oauth2::{
         ConsentAccount, ConsentApiResponse, ConsentDecision, ConsentDecisionPayload,
@@ -98,17 +102,18 @@ async fn consent_get(depot: &mut Depot, req: &mut Request) -> WebResult {
         );
     }
 
-    let loaded = load_consent_context(&ctx, &login_id).await?;
+    let loaded = load_consent_context(&ctx, &headers, &login_id).await?;
 
     if loaded.stored.interaction.consent_state != ConsentState::Pending {
         return Err(authorize::error::InteractionUnavailable.into_error().into());
     }
 
-    let session = loaded
+    let session = &loaded
         .active_sessions
         .iter()
-        .find(|session| Some(session.session_oid) == loaded.selected_session_oid)
-        .ok_or_else(|| authorize_http::error::ConsentSessionNotFound.into_error())?;
+        .find(|entry| Some(entry.session.session_oid) == loaded.selected_session_oid)
+        .ok_or_else(|| authorize_http::error::ConsentSessionNotFound.into_error())?
+        .session;
     let previously_granted = ctx
         .services()
         .oidc_authorize()
@@ -182,7 +187,10 @@ async fn consent_post(depot: &mut Depot, req: &mut Request) -> WebResult {
                         .into(),
                 );
             }
-            Ok(handle_consent_decision(ctx, login_id.to_owned(), payload.decision).await?)
+            Ok(
+                handle_consent_decision(ctx, headers, login_id.to_owned(), payload.decision)
+                    .await?,
+            )
         }
         _ => Err(authorize::error::InteractionUnavailable.into_error().into()),
     }
@@ -190,18 +198,19 @@ async fn consent_post(depot: &mut Depot, req: &mut Request) -> WebResult {
 
 pub(super) async fn handle_consent_decision(
     ctx: AppState,
+    headers: HeaderMap,
     login_id: String,
     decision: ConsentDecision,
 ) -> Result<AppResponse, AppError> {
-    let loaded = load_consent_context(&ctx, &login_id).await?;
+    let loaded = load_consent_context(&ctx, &headers, &login_id).await?;
 
     if loaded.stored.interaction.consent_state != ConsentState::Pending {
         return Err(authorize::error::InteractionUnavailable.into());
     }
 
-    if !has_selected_session(loaded.selected_session_oid, &loaded.active_sessions) {
-        return Err(authorize_http::error::ConsentSessionNotFound.into());
-    }
+    let selected_session_oid =
+        selected_active_session_oid(loaded.selected_session_oid, &loaded.active_sessions)
+            .ok_or_else(|| authorize_http::error::ConsentSessionNotFound.into_error())?;
 
     let consent_state = match decision {
         ConsentDecision::Approve => ConsentState::Approved,
@@ -212,6 +221,10 @@ pub(super) async fn handle_consent_decision(
         .record_consent_by_login(&login_id, consent_state)
         .await?;
 
+    let continue_uri =
+        protocol_continue_uri_with_handoff(&ctx, &login_id, loaded.login_oid, selected_session_oid)
+            .await?;
+
     Ok(json_response(
         StatusCode::OK,
         ConsentApiResponse {
@@ -219,7 +232,7 @@ pub(super) async fn handle_consent_decision(
                 ConsentDecision::Approve => "approved",
                 ConsentDecision::Deny => "denied",
             },
-            continue_uri: Some(loaded.continue_uri),
+            continue_uri: Some(continue_uri),
             error: None,
         },
     )
@@ -227,16 +240,17 @@ pub(super) async fn handle_consent_decision(
 }
 
 struct LoadedConsentContext {
+    login_oid: Uuid,
     stored: StoredAuthorizationRequest,
     client: OpenIdConnectClient,
     scope: ScopeSet,
     selected_session_oid: Option<SessionOid>,
-    active_sessions: Vec<ActiveSession>,
-    continue_uri: String,
+    active_sessions: Vec<ActiveSessionEntry>,
 }
 
 async fn load_consent_context(
     ctx: &AppState,
+    headers: &HeaderMap,
     login_id: &str,
 ) -> Result<LoadedConsentContext, AppError> {
     let continue_context = load_active_interaction(ctx, login_id).await?;
@@ -244,10 +258,10 @@ async fn load_consent_context(
     let scope = ScopeSet::parse(&continue_context.stored.request.scope)
         .map_err(authorize::error::ScopeInvalid::map_source())?;
     let selected_session_oid = continue_context.login.session_oid;
-    let active_sessions = load_selected_sessions(ctx, selected_session_oid).await?;
+    let active_sessions = load_active_session_entries(ctx, headers).await?;
 
     Ok(LoadedConsentContext {
-        continue_uri: protocol_continue_uri(ctx, login_id)?,
+        login_oid: continue_context.login.oid,
         stored: continue_context.stored,
         client: continue_context.client,
         scope,
@@ -256,15 +270,13 @@ async fn load_consent_context(
     })
 }
 
-fn has_selected_session(
+fn selected_active_session_oid(
     selected_session_oid: Option<SessionOid>,
-    active_sessions: &[ActiveSession],
-) -> bool {
-    selected_session_oid
-        .and_then(|selected_session_oid| {
-            active_sessions
-                .iter()
-                .find(|session| session.session_oid == selected_session_oid)
-        })
-        .is_some()
+    active_sessions: &[ActiveSessionEntry],
+) -> Option<SessionOid> {
+    selected_session_oid.filter(|selected| {
+        active_sessions
+            .iter()
+            .any(|entry| entry.session.session_oid == *selected)
+    })
 }

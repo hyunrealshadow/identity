@@ -6,6 +6,7 @@ import { cachedInstallationStatus } from '#/lib/installation-status.server'
 import { requestLocale } from '#/lib/i18n.server'
 import { consumeFormFlash } from '#/lib/responses.server'
 import { submitInstallPost } from '#/modules/install/lib/install-route.server'
+import { ensureInstallCsrfToken } from '#/modules/install/lib/install-csrf.server'
 import {
   InstallPageView,
   type InstallSearch,
@@ -35,7 +36,9 @@ const loadInstallPage = createServerFn({ method: 'GET' }).handler(async () => {
   url.protocol = 'https:'
   const development = process.env.NODE_ENV === 'development'
   const status = await cachedInstallationStatus()
+  const csrfToken = ensureInstallCsrfToken()
   return {
+    csrfToken,
     signingAlgorithms: status.signing_algorithms ?? [],
     // Draft defaults only: submitted addresses are validated and persisted by Identity.
     defaults: {

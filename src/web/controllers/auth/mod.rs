@@ -27,7 +27,7 @@ use super::{
     shared::{
         api_csrf_middleware, build_selected_session_state, build_session_context, csrf_token,
         load_active_session_entries, parse_session_header, protocol_continue_uri,
-        unprotect_session_id,
+        protocol_continue_uri_with_handoff, unprotect_session_id,
     },
 };
 use crate::{

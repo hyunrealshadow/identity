@@ -1,4 +1,4 @@
-use crate::error::codes::authorize;
+use crate::{error::codes::authorize, openid_connect::session::OIDC_SID_PROTECTION_PURPOSE};
 use identity_domain::auth::SessionOid;
 
 use super::*;
@@ -23,7 +23,10 @@ impl AuthorizeService {
 
     pub async fn encrypt_session_id(&self, session_oid: SessionOid) -> Result<String, AppError> {
         self.data_protector
-            .protect("session-id", Uuid::from(session_oid).as_bytes())
+            .protect(
+                OIDC_SID_PROTECTION_PURPOSE,
+                Uuid::from(session_oid).as_bytes(),
+            )
             .await
             .map_err(authorize::error::StoredSessionIdInvalid::map_source())
     }

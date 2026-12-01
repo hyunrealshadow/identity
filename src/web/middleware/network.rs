@@ -110,18 +110,33 @@ pub(super) fn resolve_client_ip(req: &Request, trusted_proxies: &[IpNet]) -> Opt
         return Some(peer);
     }
 
-    forwarded_client_ip(req).or(Some(peer))
+    forwarded_client_ip(req, trusted_proxies).or(Some(peer))
 }
 
-pub(super) fn forwarded_client_ip(req: &Request) -> Option<IpAddr> {
-    if let Some(address) = req
+pub(super) fn forwarded_client_ip(req: &Request, trusted_proxies: &[IpNet]) -> Option<IpAddr> {
+    let xff_headers: Vec<&str> = req
         .headers()
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .and_then(parse_forwarded_ip)
-    {
-        return Some(address);
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect();
+    if !xff_headers.is_empty() {
+        let mut fallback = None;
+        for header_value in xff_headers.into_iter().rev() {
+            for candidate in header_value.rsplit(',') {
+                let Some(address) = parse_forwarded_ip(candidate) else {
+                    continue;
+                };
+                if !trusted_proxies
+                    .iter()
+                    .any(|network| network.contains(&address))
+                {
+                    return Some(address);
+                }
+                fallback = Some(address);
+            }
+        }
+        return fallback;
     }
 
     req.headers()
@@ -140,21 +155,26 @@ pub(super) fn parse_forwarded_ip(value: &str) -> Option<IpAddr> {
 }
 
 pub(super) fn forwarded_proto_is_https(req: &Request) -> bool {
-    let x_forwarded_proto = req
+    if let Some(last_proto_header) = req
         .headers()
-        .get("x-forwarded-proto")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .is_some_and(|value| value.trim().eq_ignore_ascii_case("https"));
-    if x_forwarded_proto {
-        return true;
+        .get_all("x-forwarded-proto")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .next_back()
+    {
+        return last_proto_header
+            .rsplit(',')
+            .next()
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("https"));
     }
 
     req.headers()
         .get_all("forwarded")
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(',').next().into_iter())
+        .next_back()
+        .and_then(|value| value.rsplit(',').next())
+        .into_iter()
         .flat_map(|value| value.split(';'))
         .filter_map(|parameter| parameter.trim().split_once('='))
         .any(|(name, value)| {

@@ -8,7 +8,10 @@ use std::{error::Error, sync::OnceLock, time::Duration};
 
 use context::TraceTrustPolicy;
 use identity_application::observability::{install_event_sink, install_outbound_trace};
-use opentelemetry::{global::set_text_map_propagator, trace::TracerProvider};
+use opentelemetry::{
+    global::{set_meter_provider, set_text_map_propagator},
+    trace::TracerProvider,
+};
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use outbound::OutboundTraceImpl;
 use tracing::warn;
@@ -71,6 +74,9 @@ pub fn init(config: &AppConfig, environment: &AppEnvironment) -> ObservabilityRe
         excluded_paths,
     )?;
     let tracer = providers.tracer.tracer("identity");
+    if let Some(metrics) = &providers.metrics {
+        set_meter_provider(metrics.clone());
+    }
 
     pipeline::init_subscriber(
         &config.logger,

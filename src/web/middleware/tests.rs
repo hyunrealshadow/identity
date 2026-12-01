@@ -255,6 +255,66 @@ fn client_ip_accepts_forwarding_headers_from_trusted_peer() {
     );
 }
 
+#[test]
+fn client_ip_walks_x_forwarded_for_right_to_left_to_ignore_spoofed_leftmost_entries() {
+    let trusted = ["10.0.0.0/8".parse::<IpNet>().unwrap()];
+    let mut request = TestClient::get("http://127.0.0.1:5800/login")
+        .add_header("x-forwarded-for", "1.2.3.4, 203.0.113.10, 10.0.0.5", true)
+        .build();
+    *request.remote_addr_mut() = "10.0.0.2:41000".parse::<SocketAddr>().unwrap().into();
+
+    assert_eq!(
+        resolve_client_ip(&request, &trusted),
+        Some("203.0.113.10".parse().unwrap())
+    );
+}
+
+#[tokio::test]
+async fn upstream_tls_uses_rightmost_proto_and_rejects_appended_http() {
+    let guard = RequireUpstreamHttps::new(&["10.0.0.0/8".parse::<IpNet>().unwrap()], &[]);
+    let service = Service::new(
+        Router::new()
+            .hoop(guard)
+            .push(Router::with_path("login").get(ok)),
+    );
+
+    let mut spoofed = TestClient::get("http://127.0.0.1:5800/login")
+        .add_header("x-forwarded-proto", "https, http", true)
+        .add_header("forwarded", "for=192.0.2.4;proto=https", true)
+        .build();
+    *spoofed.remote_addr_mut() = "10.1.2.3:41000".parse::<SocketAddr>().unwrap().into();
+    assert_eq!(
+        service.handle(spoofed).await.status_code,
+        Some(StatusCode::BAD_REQUEST)
+    );
+
+    let mut spoofed_forwarded = TestClient::get("http://127.0.0.1:5800/login")
+        .add_header(
+            "forwarded",
+            "for=1.2.3.4;proto=https, for=192.0.2.4;proto=http",
+            true,
+        )
+        .build();
+    *spoofed_forwarded.remote_addr_mut() = "10.1.2.3:41000".parse::<SocketAddr>().unwrap().into();
+    assert_eq!(
+        service.handle(spoofed_forwarded).await.status_code,
+        Some(StatusCode::BAD_REQUEST)
+    );
+
+    let mut valid_forwarded = TestClient::get("http://127.0.0.1:5800/login")
+        .add_header(
+            "forwarded",
+            "for=1.2.3.4;proto=http, for=192.0.2.4;proto=https",
+            true,
+        )
+        .build();
+    *valid_forwarded.remote_addr_mut() = "10.1.2.3:41000".parse::<SocketAddr>().unwrap().into();
+    assert_eq!(
+        service.handle(valid_forwarded).await.status_code,
+        Some(StatusCode::OK)
+    );
+}
+
 const VALID_TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 
 #[handler]

@@ -36,11 +36,13 @@ pub(super) struct AuthenticationContext<'a> {
 }
 
 impl AuthorizeService {
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn approve_implicit_flow(
         &self,
         request: &AuthorizationRequestData,
         session_oid: SessionOid,
         protected_session_id: &str,
+        op_browser_state: &str,
         user_oid: Uuid,
         response_type: ResponseType,
         authentication: AuthenticationContext<'_>,
@@ -198,7 +200,7 @@ impl AuthorizeService {
         fragment.append_pair("iss", issuer.as_str());
         fragment.append_pair(
             "session_state",
-            &session_state_for_authorize_response(request, protected_session_id)?,
+            &session_state_for_authorize_response(request, op_browser_state)?,
         );
 
         let mut url = redirect_uri;
@@ -214,6 +216,7 @@ impl AuthorizeService {
         authorization_request_id: Uuid,
         session_oid: SessionOid,
         protected_session_id: &str,
+        op_browser_state: &str,
         user_oid: Uuid,
         response_type: ResponseType,
         authentication: AuthenticationContext<'_>,
@@ -243,6 +246,7 @@ impl AuthorizeService {
                     user_oid,
                     session_oid,
                     protected_session_id,
+                    op_browser_state,
                     authentication,
                 },
             )
@@ -388,7 +392,7 @@ impl AuthorizeService {
         fragment.append_pair("iss", issuer.as_str());
         fragment.append_pair(
             "session_state",
-            &session_state_for_authorize_response(request, protected_session_id)?,
+            &session_state_for_authorize_response(request, op_browser_state)?,
         );
 
         let mut url = redirect_uri;

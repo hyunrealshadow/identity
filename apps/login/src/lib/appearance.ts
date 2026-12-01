@@ -25,11 +25,21 @@ export function themePreferenceValue(value: string | undefined) {
 }
 
 export function safeAppearanceReturnTo(requestUrl: string, value: unknown) {
-  if (typeof value !== 'string') return '/login'
+  if (
+    typeof value !== 'string' ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    value.includes('\\') ||
+    /%5c/i.test(value)
+  ) {
+    return '/login'
+  }
 
   try {
+    const expectedOrigin = new URL(requestUrl).origin
     const destination = new URL(value, requestUrl)
-    if (destination.origin !== new URL(requestUrl).origin) return '/login'
+    if (destination.origin !== expectedOrigin || destination.pathname.startsWith('//')) {
+      return '/login'
+    }
     return `${destination.pathname}${destination.search}${destination.hash}`
   } catch {
     return '/login'

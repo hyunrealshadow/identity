@@ -4,6 +4,7 @@ use super::super::AuthorizationRequestParams;
 use super::super::AuthorizeService;
 use crate::error::codes::common;
 use crate::error::{AppError, codes::authorize};
+use crate::openid_connect::jwt_checks::numeric_date;
 use identity_domain::openid_connect::{
     ClaimRequestMap,
     model::{authorization_request::ClaimsRequest, claim::JwtClaimNames},
@@ -221,28 +222,28 @@ impl AuthorizeService {
         }
 
         let now = Timestamp::now().as_second();
-        if let Some(exp) = payload
-            .get(JwtClaimNames::EXP)
-            .and_then(|value| value.as_i64())
-            && exp <= now
-        {
-            return Err(authorize::error::RequestObjectExpired.into_error());
+        if let Some(raw_exp) = payload.get(JwtClaimNames::EXP) {
+            let exp = numeric_date(raw_exp)
+                .ok_or_else(|| authorize::error::RequestObjectPayloadInvalid.into_error())?;
+            if exp <= now {
+                return Err(authorize::error::RequestObjectExpired.into_error());
+            }
         }
 
-        if let Some(nbf) = payload
-            .get(JwtClaimNames::NBF)
-            .and_then(|value| value.as_i64())
-            && nbf > now
-        {
-            return Err(authorize::error::RequestObjectNotYetValid.into_error());
+        if let Some(raw_nbf) = payload.get(JwtClaimNames::NBF) {
+            let nbf = numeric_date(raw_nbf)
+                .ok_or_else(|| authorize::error::RequestObjectPayloadInvalid.into_error())?;
+            if nbf > now {
+                return Err(authorize::error::RequestObjectNotYetValid.into_error());
+            }
         }
 
-        if let Some(iat) = payload
-            .get(JwtClaimNames::IAT)
-            .and_then(|value| value.as_i64())
-            && iat > now
-        {
-            return Err(authorize::error::RequestObjectIatFuture.into_error());
+        if let Some(raw_iat) = payload.get(JwtClaimNames::IAT) {
+            let iat = numeric_date(raw_iat)
+                .ok_or_else(|| authorize::error::RequestObjectPayloadInvalid.into_error())?;
+            if iat > now {
+                return Err(authorize::error::RequestObjectIatFuture.into_error());
+            }
         }
 
         Ok(())

@@ -147,7 +147,9 @@ impl Default for OpenIdProviderCapabilities {
 }
 
 fn supported_request_object_signing_algorithms() -> Vec<JwsAlgorithm> {
-    let mut algorithms = vec![JwsAlgorithm::None];
+    let mut algorithms = Vec::new();
+    #[cfg(feature = "allow-none-alg")]
+    algorithms.push(JwsAlgorithm::None);
     algorithms.extend(supported_asymmetric_jws_algorithms());
     algorithms
 }

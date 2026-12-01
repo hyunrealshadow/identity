@@ -72,7 +72,7 @@ pub(super) fn consent_test_config() -> AppConfig {
     }
 }
 
-pub(super) async fn consent_test_state() -> (AppState, String, Uuid) {
+pub(crate) async fn consent_test_state() -> (AppState, String, Uuid) {
     let (state, login_id, session_oid, _db) = consent_test_state_with_db().await;
     (state, login_id, session_oid)
 }
@@ -117,7 +117,7 @@ async fn consent_test_state_for(
     let login_oid = Uuid::new_v4();
     let session_oid = Uuid::new_v4();
     let user_oid = Uuid::new_v4();
-    let symmetric_key_oid = Uuid::new_v4();
+    let symmetric_key_oid = Uuid::from_u128(0x4242_4242_4242_4242_4242_4242_4242_4242);
 
     let password_setting = setting::Model {
         id: 1,

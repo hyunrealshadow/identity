@@ -294,3 +294,49 @@ fn parse_claims_request_accepts_round_trip_serialization() {
     let err = AuthorizeService::parse_claims_request(r#"{"userinfo":"nope"}"#).unwrap_err();
     assert_eq!(err.code(), 23038); // ClaimsFieldNotObject
 }
+
+#[test]
+fn validate_request_object_claims_enforces_float_numeric_dates() {
+    let params = AuthorizationRequestParams {
+        response_type: "code".to_string(),
+        response_mode: None,
+        client_id: identity_domain::openid_connect::identifier::client_id(Uuid::nil()),
+        redirect_uri: "https://client.example.com/callback".to_string(),
+        scope: "openid profile".to_string(),
+        resources: Vec::new(),
+        state: "state123".to_string(),
+        nonce: None,
+        display: None,
+        prompt: None,
+        max_age: None,
+        ui_locales: None,
+        claims_locales: None,
+        id_token_hint: None,
+        login_hint: None,
+        acr_values: None,
+        claims: None,
+        request: None,
+        request_uri: None,
+        code_challenge: None,
+        code_challenge_method: None,
+    };
+    let issuer = Url::parse("https://identity.example.com/").unwrap();
+
+    let expired =
+        AuthorizeService::validate_request_object_claims(&params, &json!({ "exp": 1.5 }), &issuer);
+    assert!(expired.is_err());
+
+    let future_nbf = AuthorizeService::validate_request_object_claims(
+        &params,
+        &json!({ "nbf": (Timestamp::now().as_second() + 120) as f64 + 0.5 }),
+        &issuer,
+    );
+    assert!(future_nbf.is_err());
+
+    let future_iat = AuthorizeService::validate_request_object_claims(
+        &params,
+        &json!({ "iat": (Timestamp::now().as_second() + 120) as f64 + 0.5 }),
+        &issuer,
+    );
+    assert!(future_iat.is_err());
+}

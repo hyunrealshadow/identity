@@ -20,6 +20,7 @@ export interface InstallSearch {
 }
 
 export interface InstallPageData {
+  csrfToken: string
   signingAlgorithms: Array<SigningAlgorithmOption>
   defaults: {
     domain: string
@@ -63,6 +64,7 @@ export function InstallPageView({
         enhancementErrorMessage={t('installNavigationError')}
         validationErrors={fieldErrors}
       >
+        <input type="hidden" name="csrf_token" value={data.csrfToken} />
         <TextField
           required
           name="domain"

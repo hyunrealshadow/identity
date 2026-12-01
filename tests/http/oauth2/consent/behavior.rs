@@ -4,14 +4,26 @@ use serde_json::from_str;
 
 use super::*;
 
+async fn sessions_header(
+    state: &identity_infrastructure::AppState,
+    session_oid: uuid::Uuid,
+) -> String {
+    let protected_session_id = shared::protect_session_id(state, SessionOid(session_oid))
+        .await
+        .unwrap();
+    serde_json::to_string(&vec![protected_session_id]).unwrap()
+}
+
 #[tokio::test]
 pub(super) async fn consent_get_is_a_json_api_without_content_negotiation() {
-    let (state, protected_login_id, _) = consent_test_state().await;
+    let (state, protected_login_id, session_oid) = consent_test_state().await;
+    let x_sessions = sessions_header(&state, session_oid).await;
     let service = app_router(state, &consent_test_config());
 
     let mut response = TestClient::get(format!(
         "http://127.0.0.1:5800/oauth2/consent?login_id={protected_login_id}"
     ))
+    .add_header("x-sessions", x_sessions, true)
     .send(&service)
     .await;
 
@@ -63,11 +75,14 @@ pub(super) async fn consent_get_rejects_invalid_stored_scope() {
 
 #[tokio::test]
 pub(super) async fn consent_get_displays_registered_custom_scope() {
-    let (state, protected_login_id, _) = consent_test_state_with_scope("openid orders.read").await;
+    let (state, protected_login_id, session_oid) =
+        consent_test_state_with_scope("openid orders.read").await;
+    let x_sessions = sessions_header(&state, session_oid).await;
     let service = app_router(state, &consent_test_config());
     let mut response = TestClient::get(format!(
         "http://127.0.0.1:5800/oauth2/consent?login_id={protected_login_id}"
     ))
+    .add_header("x-sessions", x_sessions, true)
     .send(&service)
     .await;
     assert_eq!(response.status_code, Some(StatusCode::OK));
@@ -78,12 +93,14 @@ pub(super) async fn consent_get_displays_registered_custom_scope() {
 
 #[tokio::test]
 pub(super) async fn consent_post_accepts_json_and_returns_continue_uri() {
-    let (state, protected_login_id, _, db) = consent_test_state_with_db().await;
+    let (state, protected_login_id, session_oid, db) = consent_test_state_with_db().await;
+    let x_sessions = sessions_header(&state, session_oid).await;
     let service = app_router(state, &consent_test_config());
 
     let mut context_response = TestClient::get(format!(
         "http://127.0.0.1:5800/oauth2/consent?login_id={protected_login_id}"
     ))
+    .add_header("x-sessions", &x_sessions, true)
     .send(&service)
     .await;
     assert!(context_response.headers().get(header::SET_COOKIE).is_none());
@@ -92,6 +109,7 @@ pub(super) async fn consent_post_accepts_json_and_returns_continue_uri() {
 
     let mut response = TestClient::post("http://127.0.0.1:5800/oauth2/consent")
         .add_header("x-csrf-token", csrf_token, true)
+        .add_header("x-sessions", &x_sessions, true)
         .raw_json(format!(
             r#"{{"login_id":"{protected_login_id}","decision":"approve"}}"#
         ))
@@ -102,10 +120,10 @@ pub(super) async fn consent_post_accepts_json_and_returns_continue_uri() {
     assert_eq!(response.status_code, Some(StatusCode::OK), "{body}");
     assert!(body.contains("\"status\":\"approved\""), "{body}");
     let payload: Value = from_str(&body).unwrap();
+    let continue_uri = payload["continue_uri"].as_str().unwrap();
     assert!(
-        payload["continue_uri"]
-            .as_str()
-            .is_some_and(|uri| uri.starts_with("https://identity.example.com/oauth2/continue?")),
+        continue_uri.starts_with("https://identity.example.com/oauth2/continue?")
+            && continue_uri.contains("&handoff="),
         "{body}"
     );
     let statements = format!("{:?}", db.into_transaction_log());
@@ -113,6 +131,74 @@ pub(super) async fn consent_post_accepts_json_and_returns_continue_uri() {
         statements.contains("INSERT INTO \\\"user_client_consent\\\""),
         "{statements}"
     );
+}
+
+#[tokio::test]
+pub(super) async fn consent_get_and_post_reject_missing_browser_session() {
+    let (get_state, get_login_id, _) = consent_test_state().await;
+    let get_service = app_router(get_state, &consent_test_config());
+
+    let get_missing = TestClient::get(format!(
+        "http://127.0.0.1:5800/oauth2/consent?login_id={get_login_id}"
+    ))
+    .send(&get_service)
+    .await;
+    assert_eq!(
+        get_missing.status_code,
+        Some(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+
+    let (state, protected_login_id, session_oid, db) = consent_test_state_with_db().await;
+    let x_sessions = sessions_header(&state, session_oid).await;
+    let service = app_router(state, &consent_test_config());
+
+    let mut ok_get = TestClient::get(format!(
+        "http://127.0.0.1:5800/oauth2/consent?login_id={protected_login_id}"
+    ))
+    .add_header("x-sessions", x_sessions, true)
+    .send(&service)
+    .await;
+    assert_eq!(ok_get.status_code, Some(StatusCode::OK));
+    let context: Value = from_str(&ok_get.take_string().await.unwrap()).unwrap();
+    let csrf_token = context["csrf_token"].as_str().unwrap();
+
+    let post_missing = TestClient::post("http://127.0.0.1:5800/oauth2/consent")
+        .add_header("x-csrf-token", csrf_token, true)
+        .raw_json(format!(
+            r#"{{"login_id":"{protected_login_id}","decision":"approve"}}"#
+        ))
+        .send(&service)
+        .await;
+    assert_eq!(
+        post_missing.status_code,
+        Some(StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    let statements = format!("{:?}", db.into_transaction_log());
+    assert!(
+        !statements.contains("INSERT INTO \\\"user_client_consent\\\""),
+        "{statements}"
+    );
+}
+
+#[tokio::test]
+pub(super) async fn consent_post_rejects_forged_offline_bcrypt_csrf_token() {
+    let (state, protected_login_id, session_oid, db) = consent_test_state_with_db().await;
+    let x_sessions = sessions_header(&state, session_oid).await;
+    let service = app_router(state, &consent_test_config());
+
+    let forged_csrf = "forged.$2b$04$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234";
+    let response = TestClient::post("http://127.0.0.1:5800/oauth2/consent")
+        .add_header("x-csrf-token", forged_csrf, true)
+        .add_header("x-sessions", x_sessions, true)
+        .raw_json(format!(
+            r#"{{"login_id":"{protected_login_id}","decision":"approve"}}"#
+        ))
+        .send(&service)
+        .await;
+
+    assert_eq!(response.status_code, Some(StatusCode::FORBIDDEN));
+    let statements = format!("{:?}", db.into_transaction_log());
+    assert!(!statements.contains("user_client_consent"), "{statements}");
 }
 
 #[tokio::test]

@@ -243,7 +243,7 @@ fn approval(user_oid: Uuid) -> AuthorizationApproval {
     AuthorizationApproval {
         session_oid: SessionOid(user_oid),
         user_oid,
-        protected_session_id: None,
+        op_browser_state: None,
         auth_time: None,
         existing_session: false,
     }

@@ -69,7 +69,7 @@ fn static_token_rejects_short_or_missing_sources() {
     )
     .err()
     .expect("short token must be rejected");
-    assert!(error.contains("32 characters"));
+    assert!(error.contains("32 non-whitespace characters"));
 
     let error =
         StaticTokenWorkloadAuthenticator::new(Vec::new(), Vec::new(), BuiltInWorkload::Login)

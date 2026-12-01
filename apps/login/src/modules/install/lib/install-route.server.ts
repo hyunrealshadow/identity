@@ -12,9 +12,13 @@ import {
   formValidationErrorResponse,
   navigationResponse,
 } from '#/lib/responses.server'
+import { verifyInstallCsrf } from '#/modules/install/lib/install-csrf.server'
 
 export async function submitInstallPost(request: Request) {
   const form = await request.formData()
+  if (!verifyInstallCsrf(request, form)) {
+    return new Response('Forbidden', { status: 403 })
+  }
   const username = String(form.get('username') ?? '').trim()
   const email = String(form.get('email') ?? '').trim()
   const domain = String(form.get('domain') ?? '').trim()

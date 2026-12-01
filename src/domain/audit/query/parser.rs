@@ -179,11 +179,17 @@ impl Parser {
         match self.peek() {
             None => Err(syntax("expected query clause")),
             Some(Token::Not) => {
+                let next_depth = depth + 1;
+                if next_depth > MAX_AUDIT_QUERY_DEPTH {
+                    return Err(AuditQueryError::TooDeeplyNested {
+                        max: MAX_AUDIT_QUERY_DEPTH,
+                    });
+                }
                 self.advance();
                 if !self.starts_primary(field.is_some()) {
                     return Err(syntax("missing operand after unary operator"));
                 }
-                let inner = self.parse_primary(field, depth)?;
+                let inner = self.parse_primary(field, next_depth)?;
                 Ok(AuditQueryExpr::Not(Box::new(inner)))
             }
             Some(Token::Open) => self.parse_group(field, depth),
@@ -243,11 +249,17 @@ impl Parser {
     ) -> Result<AuditQueryExpr, AuditQueryError> {
         match self.peek() {
             Some(Token::Not) => {
+                let next_depth = depth + 1;
+                if next_depth > MAX_AUDIT_QUERY_DEPTH {
+                    return Err(AuditQueryError::TooDeeplyNested {
+                        max: MAX_AUDIT_QUERY_DEPTH,
+                    });
+                }
                 self.advance();
                 if !self.starts_field_term() {
                     return Err(syntax("missing operand after unary operator"));
                 }
-                let inner = self.parse_field_term(field, depth)?;
+                let inner = self.parse_field_term(field, next_depth)?;
                 Ok(AuditQueryExpr::Not(Box::new(inner)))
             }
             Some(Token::Open) => self.parse_group(Some(field), depth),

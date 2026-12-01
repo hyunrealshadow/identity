@@ -96,6 +96,7 @@ async fn parse_request_object_payload_preserves_registered_claims() {
     }
 }
 
+#[cfg(feature = "allow-none-alg")]
 #[tokio::test]
 async fn parse_unsecured_request_object_is_accepted() {
     let service = AuthorizeService::new(AuthorizeServiceDependencies {
@@ -142,6 +143,7 @@ async fn parse_unsecured_request_object_is_accepted() {
     assert_eq!(parsed["state"], "request-state");
 }
 
+#[cfg(feature = "allow-none-alg")]
 #[tokio::test]
 async fn parse_unsecured_request_object_rejects_non_empty_signature() {
     let service = authorize_service_with_public_key(signing_keypair().1);
@@ -487,4 +489,74 @@ async fn parse_request_object_uses_registered_signing_algorithm() {
 
     assert!(result.is_err());
     assert_eq!(result.unwrap_err().code(), 23028);
+}
+
+#[cfg(not(feature = "allow-none-alg"))]
+#[tokio::test]
+async fn parse_unsecured_request_object_is_rejected_without_allow_none_alg() {
+    let service = authorize_service_with_public_key(signing_keypair().1);
+    let client = FoundClientRepository
+        .find_by_oid(Uuid::nil())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut header = JwsHeader::new();
+    header.set_token_type("JWT");
+    let mut payload = JwtPayload::new();
+    payload
+        .set_claim("scope", Some(json!("openid email")))
+        .unwrap();
+    let jwt = jwt::encode_unsecured(&payload, &header).unwrap();
+
+    let error = service
+        .parse_request_object_payload(&client, &jwt)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), 23028);
+}
+
+#[tokio::test]
+async fn parse_request_object_rejects_missing_alg_header() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    let service = authorize_service_with_public_key(signing_keypair().1);
+    let client = FoundClientRepository
+        .find_by_oid(Uuid::nil())
+        .await
+        .unwrap()
+        .unwrap();
+    let header = URL_SAFE_NO_PAD.encode(r#"{"typ":"JWT"}"#);
+    let payload = URL_SAFE_NO_PAD.encode(r#"{"scope":"openid"}"#);
+    let token = format!("{header}.{payload}.");
+
+    let error = service
+        .parse_request_object_payload(&client, &token)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), 23028);
+}
+
+#[tokio::test]
+async fn parse_request_object_rejects_unencrypted_jwt_when_encryption_is_registered() {
+    let (private_key, public_key) = signing_keypair();
+    let service = authorize_service_with_public_key(public_key);
+    let mut metadata = test_metadata(None, None);
+    metadata.request_object_encryption_algs = Some(vec!["RSA-OAEP".parse().unwrap()]);
+    let client = OpenIdConnectClient::new(
+        test_client(TEST_CLIENT_ID),
+        metadata,
+        test_platforms(),
+        test_scopes(),
+    )
+    .unwrap();
+
+    let jwt = signed_request_object(
+        &private_key,
+        [("scope", json!("openid")), ("state", json!("s1"))],
+    );
+    let error = service
+        .parse_request_object_payload(&client, &jwt)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), 23028);
 }

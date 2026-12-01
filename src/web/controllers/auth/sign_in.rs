@@ -131,6 +131,13 @@ pub(super) async fn login_status(
     let continue_uri = if login.status == LoginStatus::AUTHENTICATED {
         Some(if is_device {
             format!("/device?login_id={}", encode(&id))
+        } else if let Some(session_oid) = login.session_oid
+            && parse_session_header(&ctx, req.headers())
+                .await
+                .iter()
+                .any(|entry| entry.session_oid == session_oid)
+        {
+            protocol_continue_uri_with_handoff(&ctx, &id, login.oid, session_oid).await?
         } else {
             protocol_continue_uri(&ctx, &id)?
         })
@@ -308,7 +315,8 @@ pub(super) async fn select_account(
         continue_uri: if is_device {
             format!("/device?login_id={}", encode(&body.login_id))
         } else {
-            protocol_continue_uri(&ctx, &body.login_id)?
+            protocol_continue_uri_with_handoff(&ctx, &body.login_id, device_login.oid, session.oid)
+                .await?
         },
     };
 

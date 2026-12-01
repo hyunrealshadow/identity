@@ -90,7 +90,18 @@ pub async fn verify(node: &str, app: Service, workload_token: &str, input: &Valu
         .await
         .unwrap();
     assert!(page.status().is_success());
+    let install_csrf_cookie = page
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|value| value.split(';').next())
+        .find(|pair| pair.starts_with("identity.install.csrf="))
+        .expect("GET /install must set identity.install.csrf cookie")
+        .to_owned();
     let html = page.text().await.unwrap();
+    let csrf_token = extract_hidden_input(&html, "csrf_token")
+        .expect("GET /install must render csrf_token hidden field");
     assert!(
         html.contains("安装 Identity"),
         "production installer did not render"
@@ -98,15 +109,19 @@ pub async fn verify(node: &str, app: Service, workload_token: &str, input: &Valu
     assert!(html.contains(&format!("https://127.0.0.1:{port}")));
     assert!(!html.contains(&format!("https://127.0.0.1:{port}/console/")));
     assert!(html.contains("系统自动使用 /console"));
+    let forwarded_origin = format!("https://127.0.0.1:{port}");
     let post = |value: &Value| {
         let mut form = Serializer::new(String::new());
         for (key, value) in value.as_object().unwrap() {
             form.append_pair(key, value.as_str().unwrap());
         }
         form.append_pair("confirm_password", value["password"].as_str().unwrap());
+        form.append_pair("csrf_token", &csrf_token);
         client
             .post(format!("{origin}/install"))
             .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("Origin", &forwarded_origin)
+            .header("Cookie", &install_csrf_cookie)
             .header("X-Forwarded-Proto", "https")
             .header("X-Enhanced-Form", "1")
             .header("Accept-Language", "zh-CN")
@@ -132,7 +147,7 @@ pub async fn verify(node: &str, app: Service, workload_token: &str, input: &Valu
         .get(format!("{origin}/install"))
         .header("X-Forwarded-Proto", "https")
         .header("Accept-Language", "zh-CN")
-        .header("Cookie", cookie)
+        .header("Cookie", format!("{install_csrf_cookie}; {cookie}"))
         .send()
         .await
         .unwrap()
@@ -165,4 +180,16 @@ pub async fn verify(node: &str, app: Service, workload_token: &str, input: &Valu
         ready.status().is_success(),
         "Login must load persisted runtime addresses after installation"
     );
+}
+
+fn extract_hidden_input(html: &str, name: &str) -> Option<String> {
+    let needle = format!("name=\"{name}\"");
+    let pos = html.find(&needle)?;
+    let start = html[..pos].rfind('<')?;
+    let end = pos + html[pos..].find('>')?;
+    let tag = &html[start..=end];
+    let value_attr = "value=\"";
+    let value_start = tag.find(value_attr)? + value_attr.len();
+    let value_end = value_start + tag[value_start..].find('"')?;
+    Some(tag[value_start..value_end].to_owned())
 }

@@ -6473,6 +6473,14 @@ export const schemaMetadata: SchemaMetadata = {
               "authentication": "AAL2",
               "userOnly": false,
               "runtime": true
+            },
+            {
+              "scopes": [
+                "management.session.read"
+              ],
+              "authentication": "AAL2",
+              "userOnly": false,
+              "runtime": true
             }
           ]
         },

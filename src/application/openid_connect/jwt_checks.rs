@@ -66,7 +66,7 @@ pub fn validate_optional_time_window(
     Ok(())
 }
 
-fn numeric_date(value: &Value) -> Option<i64> {
+pub(crate) fn numeric_date(value: &Value) -> Option<i64> {
     if let Some(value) = value.as_i64() {
         return Some(value);
     }

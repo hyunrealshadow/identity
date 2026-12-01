@@ -1,15 +1,12 @@
 //! Shared helpers for the authentication and OAuth protocol controllers.
 
-use std::convert::Infallible;
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use rand::{RngExt, rng};
 use salvo::{
-    Depot, Request, Response, async_trait,
+    Depot, FlowCtrl, Handler, Request, Response, async_trait,
     csrf::{
-        BcryptCipher, CookieStore, Csrf, CsrfCipher, CsrfDepotExt, CsrfStore, CsrfTokenFinder,
-        FormFinder, HeaderFinder, bcrypt_cookie_csrf,
+        BcryptCipher, CookieStore, Csrf, CsrfDepotExt, FormFinder, HeaderFinder, bcrypt_cookie_csrf,
     },
 };
 use serde_json::{from_str, to_string};
@@ -25,6 +22,7 @@ use crate::{
             AppError,
             codes::{authorize_http, common},
         },
+        openid_connect::session::OIDC_SID_PROTECTION_PURPOSE,
     },
     controllers::response::redirect_to_response,
     domain::auth::model::{ActiveSession, SessionOid},
@@ -37,6 +35,12 @@ pub const SESSION_HEADER_NAME: &str = "x-sessions";
 pub const OP_SESSION_COOKIE_NAME: &str = "sessions";
 pub const MAX_PROTECTED_SESSION_IDS: usize = 16;
 const API_CSRF_TOKEN_KEY: &str = "identity.api.csrf-token";
+const API_CSRF_PURPOSE: &str = "api-csrf";
+const API_CSRF_TTL_SECS: i64 = 2 * 60 * 60;
+const API_CSRF_CLOCK_SKEW_SECS: i64 = 60;
+const CONTINUE_HANDOFF_PURPOSE: &str = "continue-handoff";
+const CONTINUE_HANDOFF_TTL_SECS: i64 = 120;
+const CONTINUE_HANDOFF_CLOCK_SKEW_SECS: i64 = 30;
 const SESSION_ID_PROTECTION_PURPOSE: &str = "session-id";
 
 #[derive(Debug, Clone)]
@@ -126,6 +130,29 @@ pub async fn unprotect_session_id(
         .services()
         .data_protector()
         .unprotect(SESSION_ID_PROTECTION_PURPOSE, protected_id)
+        .await
+        .map_err(common::error::InvalidRequest::map_source())?;
+
+    let uuid = Uuid::from_slice(&bytes).map_err(common::error::InvalidRequest::map_source())?;
+    Ok(SessionOid(uuid))
+}
+
+pub async fn protect_oidc_sid(ctx: &AppState, session_oid: SessionOid) -> Result<String, AppError> {
+    ctx.services()
+        .data_protector()
+        .protect(
+            OIDC_SID_PROTECTION_PURPOSE,
+            Uuid::from(session_oid).as_bytes(),
+        )
+        .await
+        .map_err(common::error::InvalidRequest::map_source())
+}
+
+pub async fn unprotect_oidc_sid(ctx: &AppState, sid: &str) -> Result<SessionOid, AppError> {
+    let bytes = ctx
+        .services()
+        .data_protector()
+        .unprotect(OIDC_SID_PROTECTION_PURPOSE, sid)
         .await
         .map_err(common::error::InvalidRequest::map_source())?;
 
@@ -296,57 +323,156 @@ pub fn protocol_continue_uri(ctx: &AppState, login_id: &str) -> Result<String, A
     ))
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ApiCsrfHeaderStore;
+fn valid_issued_timestamp(issued_at_secs: i64, ttl_secs: i64, clock_skew_secs: i64) -> bool {
+    let now_secs = jiff::Timestamp::now().as_second();
+    issued_at_secs <= now_secs.saturating_add(clock_skew_secs)
+        && now_secs.saturating_sub(issued_at_secs) <= ttl_secs
+}
 
-impl CsrfStore for ApiCsrfHeaderStore {
-    type Error = Infallible;
+pub async fn protect_continue_handoff(
+    ctx: &AppState,
+    login_oid: Uuid,
+    session_oid: SessionOid,
+) -> Result<String, AppError> {
+    let mut payload = [0u8; 40];
+    payload[..16].copy_from_slice(login_oid.as_bytes());
+    payload[16..32].copy_from_slice(Uuid::from(session_oid).as_bytes());
+    payload[32..40].copy_from_slice(&jiff::Timestamp::now().as_second().to_be_bytes());
+    ctx.services()
+        .data_protector()
+        .protect(CONTINUE_HANDOFF_PURPOSE, &payload)
+        .await
+        .map_err(common::error::InvalidRequest::map_source())
+}
 
-    async fn load<C: CsrfCipher>(
-        &self,
-        req: &mut Request,
-        _depot: &mut Depot,
-        cipher: &C,
-    ) -> Option<(String, String)> {
-        let value = req
-            .headers()
-            .get(CSRF_HEADER_NAME)
-            .and_then(|value| value.to_str().ok())?;
-        let (token, proof) = value.split_once('.')?;
-        cipher
-            .verify(token, proof)
-            .then(|| (token.to_owned(), proof.to_owned()))
+pub async fn verify_continue_handoff(
+    ctx: &AppState,
+    token: &str,
+    login_oid: Uuid,
+    session_oid: SessionOid,
+) -> bool {
+    let Ok(bytes) = ctx
+        .services()
+        .data_protector()
+        .unprotect(CONTINUE_HANDOFF_PURPOSE, token)
+        .await
+    else {
+        return false;
+    };
+    if bytes.len() != 40 {
+        return false;
     }
+    let Ok(issued_bytes) = <[u8; 8]>::try_from(&bytes[32..40]) else {
+        return false;
+    };
+    let issued_at_secs = i64::from_be_bytes(issued_bytes);
+    bytes[..16] == *login_oid.as_bytes()
+        && bytes[16..32] == *Uuid::from(session_oid).as_bytes()
+        && valid_issued_timestamp(
+            issued_at_secs,
+            CONTINUE_HANDOFF_TTL_SECS,
+            CONTINUE_HANDOFF_CLOCK_SKEW_SECS,
+        )
+}
 
-    async fn save(
-        &self,
-        _req: &mut Request,
-        depot: &mut Depot,
-        _res: &mut Response,
-        token: &str,
-        proof: &str,
-    ) -> Result<(), Self::Error> {
-        depot.insert(API_CSRF_TOKEN_KEY, format!("{token}.{proof}"));
-        Ok(())
-    }
+pub async fn protocol_continue_uri_with_handoff(
+    ctx: &AppState,
+    login_id: &str,
+    login_oid: Uuid,
+    session_oid: SessionOid,
+) -> Result<String, AppError> {
+    let base = protocol_continue_uri(ctx, login_id)?;
+    let handoff = protect_continue_handoff(ctx, login_oid, session_oid).await?;
+    Ok(format!("{base}&handoff={}", encode(&handoff)))
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ApiCsrfHeaderFinder;
+pub(crate) struct ApiCsrfMiddleware;
 
 #[async_trait]
-impl CsrfTokenFinder for ApiCsrfHeaderFinder {
-    async fn find_token(&self, req: &mut Request) -> Option<String> {
-        req.headers()
-            .get(CSRF_HEADER_NAME)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split_once('.'))
-            .map(|(token, _)| token.to_owned())
+impl Handler for ApiCsrfMiddleware {
+    async fn handle(
+        &self,
+        req: &mut Request,
+        depot: &mut Depot,
+        res: &mut Response,
+        ctrl: &mut FlowCtrl,
+    ) {
+        let Ok(ctx) = crate::controllers::response::app_state(depot) else {
+            res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
+            ctrl.skip_rest();
+            return;
+        };
+
+        if matches!(
+            *req.method(),
+            Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+        ) {
+            let Some(presented) = req
+                .headers()
+                .get(CSRF_HEADER_NAME)
+                .and_then(|value| value.to_str().ok())
+                .filter(|value| !value.is_empty())
+            else {
+                res.status_code(StatusCode::FORBIDDEN);
+                ctrl.skip_rest();
+                return;
+            };
+
+            let Ok(bytes) = ctx
+                .services()
+                .data_protector()
+                .unprotect(API_CSRF_PURPOSE, presented)
+                .await
+            else {
+                res.status_code(StatusCode::FORBIDDEN);
+                ctrl.skip_rest();
+                return;
+            };
+
+            let valid = bytes.len() == 24
+                && <[u8; 8]>::try_from(&bytes[..8])
+                    .ok()
+                    .map(i64::from_be_bytes)
+                    .is_some_and(|issued_at| {
+                        valid_issued_timestamp(
+                            issued_at,
+                            API_CSRF_TTL_SECS,
+                            API_CSRF_CLOCK_SKEW_SECS,
+                        )
+                    });
+            if !valid {
+                res.status_code(StatusCode::FORBIDDEN);
+                ctrl.skip_rest();
+                return;
+            }
+        }
+
+        let now_secs = jiff::Timestamp::now().as_second();
+        let mut payload = [0u8; 24];
+        payload[..8].copy_from_slice(&now_secs.to_be_bytes());
+        rng().fill(&mut payload[8..]);
+
+        match ctx
+            .services()
+            .data_protector()
+            .protect(API_CSRF_PURPOSE, &payload)
+            .await
+        {
+            Ok(token) => {
+                depot.insert(API_CSRF_TOKEN_KEY, token);
+                ctrl.call_next(req, depot, res).await;
+            }
+            Err(_) => {
+                res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
+                ctrl.skip_rest();
+            }
+        }
     }
 }
 
-pub(crate) fn api_csrf_middleware() -> Csrf<BcryptCipher, ApiCsrfHeaderStore> {
-    Csrf::new(BcryptCipher::new(), ApiCsrfHeaderStore, ApiCsrfHeaderFinder)
+pub(crate) fn api_csrf_middleware() -> ApiCsrfMiddleware {
+    ApiCsrfMiddleware
 }
 
 pub fn browser_csrf_middleware() -> Csrf<BcryptCipher, CookieStore> {

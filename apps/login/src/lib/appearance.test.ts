@@ -50,6 +50,10 @@ describe('appearance preferences', () => {
       '/login/password?login_id=123',
     )
     expect(safeAppearanceReturnTo(requestUrl, 'https://evil.example/phish')).toBe('/login')
+    expect(safeAppearanceReturnTo(requestUrl, 'https://identity.example//evil.com')).toBe('/login')
+    expect(safeAppearanceReturnTo(requestUrl, '/\\foo//evil.com')).toBe('/login')
+    expect(safeAppearanceReturnTo(requestUrl, '/\t/foo//evil.com')).toBe('/login')
+    expect(safeAppearanceReturnTo(requestUrl, '/%5cfoo//evil.com')).toBe('/login')
     expect(safeAppearanceReturnTo(requestUrl, null)).toBe('/login')
   })
 

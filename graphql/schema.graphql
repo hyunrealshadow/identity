@@ -3312,7 +3312,7 @@ type User implements Node {
 	"""
 	The user's active sessions, most recently active first.
 	"""
-	sessions(after: String, before: String, first: Int, last: Int): SessionConnection! @access(policy: {scopes: ["management.user.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
+	sessions(after: String, before: String, first: Int, last: Int): SessionConnection! @access(policy: {scopes: ["management.user.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true}) @access(policy: {scopes: ["management.session.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
 }
 
 """

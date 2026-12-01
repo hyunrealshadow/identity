@@ -395,7 +395,9 @@ impl UserNode {
 
     /// The user's active sessions, most recently active first.
     #[graphql(
+        guard = "ManagementGuard::new(ManagementScope::SessionsRead, ManagementTarget::instance())",
         directive = access::apply(ManagementGuard::policy(ManagementScope::UsersRead)),
+        directive = access::apply(ManagementGuard::policy(ManagementScope::SessionsRead)),
         complexity = "crate::graphql::schema::connection::page_complexity(first, last, child_complexity)"
     )]
     async fn sessions(

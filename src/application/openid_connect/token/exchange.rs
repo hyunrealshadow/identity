@@ -1,6 +1,9 @@
 use identity_domain::{auth::SessionOid, openid_connect::ClientAssertionType};
 
-use crate::error::{codes::token, kind::ErrorKind};
+use crate::{
+    error::{codes::token, kind::ErrorKind},
+    openid_connect::session::OIDC_SID_PROTECTION_PURPOSE,
+};
 
 use super::*;
 
@@ -15,7 +18,10 @@ impl TokenService {
         }
 
         self.data_protector
-            .protect("session-id", Uuid::from(session_oid).as_bytes())
+            .protect(
+                OIDC_SID_PROTECTION_PURPOSE,
+                Uuid::from(session_oid).as_bytes(),
+            )
             .await
             .map_err(token::error::DeserializeCodeFailed::map_source())
     }

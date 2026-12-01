@@ -9,6 +9,6 @@ use serde_json::Value;
 
 use identity_web::router::app_router;
 
-mod fixtures;
+pub(crate) mod fixtures;
 
 mod behavior;

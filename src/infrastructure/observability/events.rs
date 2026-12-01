@@ -19,9 +19,8 @@ use identity_application::observability::{
     BusinessEvent, EventCategory, EventSeverity, EventSink, EventValue,
 };
 use opentelemetry::{
-    Context,
     logs::{AnyValue, LogRecord, Logger, LoggerProvider, Severity},
-    trace::{SpanId, TraceContextExt, TraceFlags, TraceId},
+    trace::{SpanId, TraceFlags, TraceId},
 };
 use opentelemetry_sdk::logs::SdkLoggerProvider;
 use tracing::warn;
@@ -237,16 +236,13 @@ fn render(mut event: BusinessEvent) -> RenderedEvent {
 }
 
 fn current_trace_context() -> Option<(TraceId, SpanId, TraceFlags)> {
-    Context::map_current(|context| {
-        let span = context.span();
-        let span_context = span.span_context();
-        span_context.is_valid().then(|| {
-            (
-                span_context.trace_id(),
-                span_context.span_id(),
-                span_context.trace_flags(),
-            )
-        })
+    let span_context = super::context::current_span_context()?;
+    span_context.is_valid().then(|| {
+        (
+            span_context.trace_id(),
+            span_context.span_id(),
+            span_context.trace_flags(),
+        )
     })
 }
 
@@ -454,5 +450,23 @@ mod tests {
             "test.sentinel"
         );
         pipeline.close();
+    }
+
+    #[test]
+    fn render_event_captures_active_tracing_span_context() {
+        use opentelemetry::trace::TracerProvider;
+        use opentelemetry_sdk::trace::SdkTracerProvider;
+        use tracing::subscriber::set_default;
+        use tracing_opentelemetry::layer;
+        use tracing_subscriber::{layer::SubscriberExt, registry};
+
+        let provider = SdkTracerProvider::builder().build();
+        let subscriber = registry().with(layer().with_tracer(provider.tracer("events-test")));
+        let _guard = set_default(subscriber);
+
+        let span = tracing::info_span!("event.trace.correlation");
+        let _entered = span.enter();
+        let rendered = render(BusinessEvent::business("test.correlated"));
+        assert!(rendered.trace.is_some());
     }
 }

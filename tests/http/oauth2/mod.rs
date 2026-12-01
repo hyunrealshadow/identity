@@ -1,5 +1,5 @@
 mod authorize;
-mod consent;
+pub(crate) mod consent;
 mod continuation;
 mod cors;
 mod endpoints;
