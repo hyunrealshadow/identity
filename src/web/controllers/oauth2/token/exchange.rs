@@ -133,7 +133,7 @@ async fn token(depot: &mut Depot) -> Result<AppResponse, TokenWebError> {
 mod tests {
     use http::{HeaderMap, StatusCode, header, header::AUTHORIZATION};
     use identity_application::error::codes::common;
-    use identity_infrastructure::test_app_state_with_mock_settings;
+    use identity_boot::test_app_state_with_mock_settings;
     use salvo::test::{ResponseExt, TestClient};
     use serde_json::{Value, from_str};
 

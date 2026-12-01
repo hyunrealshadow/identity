@@ -1,5 +1,5 @@
 use http::{StatusCode, header};
-use identity_infrastructure::test_app_state_with_mock_settings;
+use identity_boot::test_app_state_with_mock_settings;
 use salvo::{
     Service,
     affix_state::inject,

@@ -321,10 +321,10 @@ mod tests {
 
     use http::{HeaderMap, HeaderValue, StatusCode, header};
     use identity_application::error::codes::authorize;
+    use identity_boot::test_app_state_with_mock_settings;
     use identity_domain::openid_connect::{
         AuthorizationRequest, OAuthErrorCode, ResponseMode, ResponseType, ScopeSet,
     };
-    use identity_infrastructure::test_app_state_with_mock_settings;
     use salvo::test::ResponseExt;
     use url::Url;
     use uuid::Uuid;

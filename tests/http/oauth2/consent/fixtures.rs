@@ -23,7 +23,6 @@ use identity_infrastructure::{
         ServerConfig, SettingsConfig,
     },
     i18n::build_i18n,
-    services::AppServices,
     settings::AppRuntimeSettings,
     templates::build_tera,
 };
@@ -567,7 +566,8 @@ async fn consent_test_state_for(
     let tera = build_tera(i18n.loader()).unwrap();
     let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
     let services = Arc::new(
-        AppServices::from_db(db.clone(), settings.as_ref()).expect("services should build"),
+        identity_boot::composition::services_from_db(db.clone(), settings.as_ref())
+            .expect("services should build"),
     );
 
     let state = AppState::new(

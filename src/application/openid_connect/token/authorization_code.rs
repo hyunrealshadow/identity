@@ -1,23 +1,20 @@
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{AuthenticationContextClass, reported_acr},
-    client_authorization::{AccessTokenPrincipal, ClientAuthenticationMode},
+    client_authorization::{AccessTokenPrincipal, AuthorizationCodeData},
     openid_connect::{API_RESOURCE, CodeChallengeMethod, OAuthProtocolVersion, ScopeSet},
 };
 use tracing::{Span, debug, field::display};
 
 use super::{
-    exchange::{issuance_result, resolve_client_id},
-    signing::{id_token_standard_claims_scope, validate_id_token_auth_time},
+    exchange::issuance_result,
+    grant::{GrantClient, GrantIdToken, PresentedClient},
 };
 use crate::{
     domain::auth::SessionStatus,
     error::codes::token,
     observability::{BusinessEvent, EventValue},
-    openid_connect::{
-        management,
-        signing::{AccessTokenJwtInput, IdTokenJwtInput},
-    },
+    openid_connect::{management, signing::AccessTokenJwtInput},
 };
 
 use super::*;
@@ -56,34 +53,23 @@ impl TokenService {
         params: AuthorizationCodeGrantParams,
         event: &mut BusinessEvent,
     ) -> Result<TokenResponse, AppError> {
-        let client_authentication_mode = ClientAuthenticationMode::from_credentials(
-            params.client_secret.is_some() || params.client_assertion.is_some(),
-        );
-        let client_id = resolve_client_id(
-            params.client_id,
-            params.client_assertion_type,
-            params.client_assertion.as_deref(),
-        )?;
-        let authenticated_client_oid = self
-            .client_authentication
-            .authenticate_client(
-                &client_id,
-                params.client_secret.as_deref(),
-                params.client_secret_basic,
-                params.client_assertion_type,
-                params.client_assertion.as_deref(),
+        let GrantClient {
+            client_id,
+            oid: authenticated_client_oid,
+            client: authenticated_client,
+            mode: client_authentication_mode,
+        } = self
+            .authenticate_grant_client(
+                PresentedClient {
+                    client_id: params.client_id,
+                    secret: params.client_secret.as_deref(),
+                    secret_basic: params.client_secret_basic,
+                    assertion_type: params.client_assertion_type,
+                    assertion: params.client_assertion.as_deref(),
+                },
+                event,
             )
             .await?;
-        event.attributes.push((
-            "client_oid",
-            EventValue::Text(authenticated_client_oid.to_string()),
-        ));
-        let authenticated_client = self
-            .client_repo
-            .find_by_oid(authenticated_client_oid)
-            .await
-            .map_err(token::error::ClientLookupFailed::map_source())?
-            .ok_or_else(|| token::error::ClientNotFound.into_error())?;
 
         let oauth_version = self.provider_service.oauth_version(&authenticated_client);
 
@@ -147,60 +133,14 @@ impl TokenService {
                 .provider_service
                 .has_rbac_resource(&data.resources)
                 .await?;
-        if management {
-            // A management code requires S256 PKCE, the single GraphQL
-            // resource and no refresh grant. Anything else fails closed.
-            if code_scope.contains_offline_access()
-                || !management::is_single_graphql_resource(&data.resources)
-            {
-                return Err(token::error::AuthCodeInvalid.into_error());
-            }
-            if data.code_challenge.as_deref().is_none_or(str::is_empty)
-                || data.code_challenge_method != Some(CodeChallengeMethod::S256)
-            {
-                return Err(token::error::PkceMethodUnsupported::new(
-                    "S256 required for management",
-                )
-                .into_error());
-            }
-        }
-        if business {
-            if data.resources.len() != 1 {
-                return Err(token::error::AuthCodeInvalid.into_error());
-            }
-            if data.code_challenge.as_deref().is_none_or(str::is_empty)
-                || data.code_challenge_method != Some(CodeChallengeMethod::S256)
-            {
-                return Err(token::error::PkceMethodUnsupported::new("S256").into_error());
-            }
-            if code_scope.contains_offline_access()
-                && !authenticated_client.allows_grant(GrantType::RefreshToken)
-            {
-                return Err(token::error::AuthCodeInvalid.into_error());
-            }
-        }
-        let session = self
-            .session_repo
-            .find_by_oid(data.session_oid)
-            .await
-            .map_err(token::error::AuthCodeSessionLookupFailed::map_source())?
-            .ok_or_else(|| token::error::AuthCodeSessionNotFound.into_error())?;
-        if session.revoked_at.is_some() {
-            return Err(token::error::AuthCodeSessionRevoked.into_error());
-        }
-        if session
-            .expires_at
-            .is_some_and(|expires_at| expires_at <= now)
-        {
-            return Err(token::error::AuthCodeSessionExpired.into_error());
-        }
-        if session.status != SessionStatus::ACTIVE {
-            return Err(token::error::AuthCodeSessionInactive.into_error());
-        }
-        if session.user_oid.to_string() != data.user_oid {
-            return Err(token::error::AuthCodeSessionUserMismatch.into_error());
-        }
-        let (session_acr, session_amr) = (session.effective_acr(now), session.amr);
+        validate_code_policy(
+            &data,
+            &code_scope,
+            &authenticated_client,
+            management,
+            business,
+        )?;
+        let (session_acr, session_amr) = self.code_session_authentication(&data, now).await?;
         if management
             && !session_acr
                 .is_some_and(|acr| acr.satisfies(AuthenticationContextClass::MultiFactor))
@@ -213,36 +153,13 @@ impl TokenService {
             .protected_session_id(data.session_oid, data.protected_session_id.as_deref())
             .await?;
 
-        match params.redirect_uri.as_deref() {
-            Some(redirect_uri) if redirect_uri != data.redirect_uri => {
-                return Err(token::error::RedirectUriMismatch.into_error());
-            }
-            None => {
-                let oidc_with_multiple_redirects = code_scope.contains_openid()
-                    && authenticated_client
-                        .platforms()
-                        .iter()
-                        .map(|platform| platform.redirect_uris.len())
-                        .sum::<usize>()
-                        > 1;
-                let may_omit = match oauth_version {
-                    OAuthProtocolVersion::V2_0 => {
-                        !data.redirect_uri_was_supplied
-                            || (code_scope.contains_openid()
-                                && authenticated_client
-                                    .single_redirect_uri()
-                                    .is_some_and(|uri| uri == data.redirect_uri))
-                    }
-                    OAuthProtocolVersion::V2_1 => {
-                        data.code_challenge.is_some() && !oidc_with_multiple_redirects
-                    }
-                };
-                if !may_omit {
-                    return Err(token::error::RedirectUriMismatch.into_error());
-                }
-            }
-            Some(_) => {}
-        }
+        validate_code_redirect_uri(
+            params.redirect_uri.as_deref(),
+            &data,
+            &code_scope,
+            &authenticated_client,
+            oauth_version,
+        )?;
 
         let verifier = params.code_verifier.as_deref();
 
@@ -316,30 +233,17 @@ impl TokenService {
         } else {
             &data.resources
         };
-        let issue_id_token = usable_scope.contains_openid();
-        if issue_id_token {
-            validate_id_token_auth_time(&authenticated_client, data.auth_time)?;
-        }
         let configured_signing_key = self
-            .load_configured_signing_key(
-                authenticated_client
-                    .metadata()
-                    .id_token_signed_response_algs
-                    .as_deref(),
-            )
+            .prepare_id_token_key(&authenticated_client, &usable_scope, data.auth_time)
             .await?;
 
         let user_oid = Uuid::parse_str(&data.user_oid)
             .map_err(token::error::StoredUserOidInvalid::map_source())?;
         let user = self
-            .user_repo
-            .find_by_oid(UserOid(user_oid))
-            .await
-            .map_err(token::error::UserLookupFailed::map_source())?
-            .ok_or_else(|| token::error::AuthCodeUserNotFound.into_error())?;
-        if !user.enabled || user.is_effectively_locked(now) {
-            return Err(token::error::AuthCodeUserNotFound.into_error());
-        }
+            .grant_user(user_oid, now, || {
+                token::error::AuthCodeUserNotFound.into_error()
+            })
+            .await?;
 
         let claimed = self
             .client_authorization_repo
@@ -428,38 +332,22 @@ impl TokenService {
                 amr: &session_amr,
             })
             .await?;
-        let usable_scope_string = usable_scope.to_scope_string();
-        let id_token = if issue_id_token {
-            let (id_key_id, id_key_pem, id_token_alg) = &configured_signing_key;
-            let standard_claims_scope =
-                id_token_standard_claims_scope(&authenticated_client, &usable_scope_string)?;
-            let signed = self
-                .sign_id_token(IdTokenJwtInput {
-                    key_id: id_key_id,
-                    private_key_pem: id_key_pem,
-                    alg: *id_token_alg,
-                    issuer: &issuer,
-                    audience: &audience,
-                    client: &authenticated_client,
-                    user: &user,
-                    nonce: data.nonce.as_deref(),
-                    auth_time: data.auth_time,
-                    acr: session_acr,
-                    amr: &session_amr,
-                    access_token: Some(&access_token),
-                    code: None,
-                    protected_session_id: Some(&protected_session_id),
-                    standard_claims_scope: standard_claims_scope.as_ref(),
-                    claims_request: None,
-                })
-                .await?;
-            let id_token = self
-                .encrypt_token_for_client(&signed, &authenticated_client)
-                .await?;
-            Some(id_token)
-        } else {
-            None
-        };
+        let id_token = self
+            .issue_id_token(GrantIdToken {
+                signing_key: &configured_signing_key,
+                issuer: &issuer,
+                audience: &audience,
+                client: &authenticated_client,
+                user: &user,
+                usable_scope: &usable_scope,
+                nonce: data.nonce.as_deref(),
+                auth_time: data.auth_time,
+                acr: session_acr,
+                amr: &session_amr,
+                access_token: &access_token,
+                protected_session_id: Some(&protected_session_id),
+            })
+            .await?;
         let refresh_scope_string = code_scope.to_scope_string();
         let refresh_token = if !management
             && authenticated_client.allows_grant(GrantType::RefreshToken)
@@ -534,4 +422,118 @@ impl TokenService {
             scope: selection.scope,
         })
     }
+
+    /// How the live session behind a code is authenticated now.
+    async fn code_session_authentication(
+        &self,
+        data: &AuthorizationCodeData,
+        now: DateTime<Utc>,
+    ) -> Result<(Option<AuthenticationContextClass>, Vec<String>), AppError> {
+        let session = self
+            .session_repo
+            .find_by_oid(data.session_oid)
+            .await
+            .map_err(token::error::AuthCodeSessionLookupFailed::map_source())?
+            .ok_or_else(|| token::error::AuthCodeSessionNotFound.into_error())?;
+        if session.revoked_at.is_some() {
+            return Err(token::error::AuthCodeSessionRevoked.into_error());
+        }
+        if session
+            .expires_at
+            .is_some_and(|expires_at| expires_at <= now)
+        {
+            return Err(token::error::AuthCodeSessionExpired.into_error());
+        }
+        if session.status != SessionStatus::ACTIVE {
+            return Err(token::error::AuthCodeSessionInactive.into_error());
+        }
+        if session.user_oid.to_string() != data.user_oid {
+            return Err(token::error::AuthCodeSessionUserMismatch.into_error());
+        }
+        Ok((session.effective_acr(now), session.amr))
+    }
+}
+
+/// What a code for management or business scopes must satisfy beyond an
+/// ordinary one.
+fn validate_code_policy(
+    data: &AuthorizationCodeData,
+    code_scope: &ScopeSet,
+    client: &OpenIdConnectClient,
+    management: bool,
+    business: bool,
+) -> Result<(), AppError> {
+    if management {
+        // A management code requires S256 PKCE, the single GraphQL
+        // resource and no refresh grant. Anything else fails closed.
+        if code_scope.contains_offline_access()
+            || !management::is_single_graphql_resource(&data.resources)
+        {
+            return Err(token::error::AuthCodeInvalid.into_error());
+        }
+        if data.code_challenge.as_deref().is_none_or(str::is_empty)
+            || data.code_challenge_method != Some(CodeChallengeMethod::S256)
+        {
+            return Err(
+                token::error::PkceMethodUnsupported::new("S256 required for management")
+                    .into_error(),
+            );
+        }
+    }
+    if business {
+        if data.resources.len() != 1 {
+            return Err(token::error::AuthCodeInvalid.into_error());
+        }
+        if data.code_challenge.as_deref().is_none_or(str::is_empty)
+            || data.code_challenge_method != Some(CodeChallengeMethod::S256)
+        {
+            return Err(token::error::PkceMethodUnsupported::new("S256").into_error());
+        }
+        if code_scope.contains_offline_access() && !client.allows_grant(GrantType::RefreshToken) {
+            return Err(token::error::AuthCodeInvalid.into_error());
+        }
+    }
+    Ok(())
+}
+
+/// Match the redirect URI of the exchange with the one the code was issued
+/// for; when it may be omitted depends on the OAuth version.
+fn validate_code_redirect_uri(
+    redirect_uri: Option<&str>,
+    data: &AuthorizationCodeData,
+    code_scope: &ScopeSet,
+    client: &OpenIdConnectClient,
+    oauth_version: OAuthProtocolVersion,
+) -> Result<(), AppError> {
+    match redirect_uri {
+        Some(redirect_uri) if redirect_uri != data.redirect_uri => {
+            return Err(token::error::RedirectUriMismatch.into_error());
+        }
+        None => {
+            let oidc_with_multiple_redirects = code_scope.contains_openid()
+                && client
+                    .platforms()
+                    .iter()
+                    .map(|platform| platform.redirect_uris.len())
+                    .sum::<usize>()
+                    > 1;
+            let may_omit = match oauth_version {
+                OAuthProtocolVersion::V2_0 => {
+                    !data.redirect_uri_was_supplied
+                        || (code_scope.contains_openid()
+                            && client
+                                .single_redirect_uri()
+                                .is_some_and(|uri| uri == data.redirect_uri))
+                }
+                OAuthProtocolVersion::V2_1 => {
+                    data.code_challenge.is_some() && !oidc_with_multiple_redirects
+                }
+            };
+            if !may_omit {
+                return Err(token::error::RedirectUriMismatch.into_error());
+            }
+        }
+        Some(_) => {}
+    }
+    Ok(())
 }

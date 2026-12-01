@@ -1,5 +1,5 @@
 use http::{StatusCode, header, header::CONTENT_TYPE};
-use identity_infrastructure::{test_app_state_with_cors_origin, test_app_state_with_mock_settings};
+use identity_boot::{test_app_state_with_cors_origin, test_app_state_with_mock_settings};
 use identity_web::controllers::oauth2::routes;
 use salvo::{
     Service,

@@ -138,8 +138,8 @@ mod tests {
         codes::{authorize, common},
         kind::ErrorKind,
     };
+    use identity_boot::test_app_state_with_mock_settings;
     use identity_domain::openid_connect::OAuthErrorCode;
-    use identity_infrastructure::test_app_state_with_mock_settings;
 
     use super::{authorize_error_status, authorize_oauth_error_code, oauth_error_response};
 

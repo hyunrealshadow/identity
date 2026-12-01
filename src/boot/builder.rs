@@ -24,7 +24,7 @@ use sea_orm::DatabaseConnection;
 use tera::Tera;
 use tracing::info;
 
-use super::{AppResult, install_guard::ensure_install_startup_guard};
+use super::{AppResult, composition::build_services, install_guard::ensure_install_startup_guard};
 
 /// Application builder that orchestrates the startup pipeline.
 ///
@@ -122,7 +122,7 @@ impl AppBuilder {
         let workload_authenticator = build_workload_authenticator(&self.config.internal.workloads)
             .map_err(|error| Error::new(ErrorKind::InvalidInput, error))?;
 
-        self.services = Some(Arc::new(AppServices::build(
+        self.services = Some(Arc::new(build_services(
             db,
             settings.as_ref(),
             workload_authenticator,

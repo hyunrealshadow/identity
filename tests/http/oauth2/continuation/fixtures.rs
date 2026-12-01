@@ -19,7 +19,6 @@ use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
     config::{AppEnvironment, HealthChecksConfig},
     i18n::build_i18n,
-    services::AppServices,
     settings::AppRuntimeSettings,
     templates::build_tera,
 };
@@ -646,7 +645,8 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
     let tera = build_tera(i18n.loader()).unwrap();
     let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
     let services = Arc::new(
-        AppServices::from_db(db.clone(), settings.as_ref()).expect("services should build"),
+        identity_boot::composition::services_from_db(db.clone(), settings.as_ref())
+            .expect("services should build"),
     );
 
     let state = AppState::new(

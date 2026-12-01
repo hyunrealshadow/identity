@@ -1,7 +1,8 @@
 use super::interaction_fixtures::authorize_first_hop_state;
 use http::{StatusCode, header};
+use identity_boot::test_app_state_with_mock_settings;
 use identity_domain::auth::SessionOid;
-use identity_infrastructure::{AppState, test_app_state_with_mock_settings};
+use identity_infrastructure::AppState;
 use identity_web::controllers::{oauth2::routes, shared::build_session_cookie};
 use salvo::{
     Response, Service,

@@ -2583,6 +2583,7 @@ dependencies = [
 name = "identity-boot"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "identity-application",
  "identity-domain",
  "identity-infrastructure",
@@ -2590,9 +2591,11 @@ dependencies = [
  "rustls",
  "salvo",
  "sea-orm",
+ "serde_json",
  "tera",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2681,6 +2684,7 @@ dependencies = [
  "chrono",
  "http",
  "identity-application",
+ "identity-boot",
  "identity-domain",
  "identity-infrastructure",
  "ipnet",

@@ -1,6 +1,6 @@
 //! OpenID Connect UserInfo, logout, and session management routes.
 use http::{StatusCode, header::HeaderName};
-use identity_infrastructure::test_app_state_with_mock_settings;
+use identity_boot::test_app_state_with_mock_settings;
 use identity_web::controllers::openid::routes;
 use salvo::{
     Service,

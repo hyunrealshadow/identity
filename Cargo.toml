@@ -140,6 +140,7 @@ salvo = { workspace = true, features = ["test"] }
 openssl = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true, features = ["io-util"] }
+identity-boot = { workspace = true, features = ["test-support"] }
 identity-infrastructure = { workspace = true, features = ["test-support"] }
 http = { workspace = true }
 base64 = { workspace = true }

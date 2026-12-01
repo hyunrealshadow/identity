@@ -2,19 +2,19 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use crate::composition::services_from_db;
 use chrono::Utc;
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use sea_orm::{DatabaseBackend, MockDatabase, Value};
 use serde_json::to_value;
 use uuid::Uuid;
 
-use crate::{
+use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
     config::{self, AppEnvironment, HealthChecksConfig},
     database::entity::setting,
+    database::entity::{key::Model, key_jwk::Model as KeyJwkModel},
     i18n::build_i18n,
-    infrastructure::database::entity::{key::Model, key_jwk::Model as KeyJwkModel},
-    services::AppServices,
     settings::AppRuntimeSettings,
     templates::build_tera,
 };
@@ -119,9 +119,8 @@ async fn test_app_state_with_environment_and_cors_origin(
     let i18n = build_i18n().unwrap();
     let tera = build_tera(i18n.loader()).unwrap();
     let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
-    let services = Arc::new(
-        AppServices::from_db(db.clone(), settings.as_ref()).expect("services should build"),
-    );
+    let services =
+        Arc::new(services_from_db(db.clone(), settings.as_ref()).expect("services should build"));
 
     AppState::new(
         Arc::new(AppContext::new(environment, HealthChecksConfig::default())),

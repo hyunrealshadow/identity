@@ -327,8 +327,8 @@ mod tests {
     use identity_application::openid_connect::logout::{
         FrontChannelLogoutNotification, LogoutOutcome,
     };
+    use identity_boot::test_app_state_with_mock_settings;
     use identity_domain::auth::SessionOid;
-    use identity_infrastructure::test_app_state_with_mock_settings;
     use salvo::test::ResponseExt;
     use url::Url;
     use uuid::Uuid;

@@ -10,6 +10,9 @@ publish = false
 path = "mod.rs"
 
 [dependencies]
+serde_json = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
 identity-application = { workspace = true }
 identity-domain = { workspace = true }
 identity-infrastructure = { workspace = true }
@@ -22,11 +25,14 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [features]
+test-support = [
+  "dep:chrono",
+  "dep:serde_json",
+  "dep:uuid",
+  "identity-infrastructure/test-support",
+]
 oidc-conformance = [
   "identity-application/oidc-conformance",
   "identity-infrastructure/oidc-conformance",
   "identity-web/oidc-conformance",
 ]
-
-[dev-dependencies]
-identity-infrastructure = { workspace = true, features = ["test-support"] }

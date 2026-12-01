@@ -1345,7 +1345,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
         logins.bind_user(switch_login.oid, switch_user).await.unwrap();
         let switch_now = Utc::now();
         let switch_ctx = DeliveryChallengeContext {
-            user_oid: Some(switch_user.into()),
+            user_oid: Some(switch_user),
             binding: ChallengeBinding::Login(switch_login.oid),
             method: ChallengeMethod::EmailOtp,
             purpose: ChallengePurpose::Authentication,

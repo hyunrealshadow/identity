@@ -27,7 +27,6 @@ use identity_infrastructure::{
         resource::Model as ResourceModel, session::Model as SessionModel, setting, user,
     },
     i18n::build_i18n,
-    services::AppServices,
     settings::AppRuntimeSettings,
     templates::build_tera,
 };
@@ -951,7 +950,9 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
     // mounting the router directly has to do the same for transport messages.
     let tera = build_tera(i18n.loader()).unwrap();
     let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
-    let services = Arc::new(AppServices::from_db(db.clone(), settings.as_ref()).unwrap());
+    let services = Arc::new(
+        identity_boot::composition::services_from_db(db.clone(), settings.as_ref()).unwrap(),
+    );
     let state = AppState::new(
         Arc::new(AppContext::new(
             AppEnvironment::Test,

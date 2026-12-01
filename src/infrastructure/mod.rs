@@ -24,11 +24,3 @@ pub use context::AppContext;
 pub use lifecycle::AppLifecycle;
 pub use resources::AppResources;
 pub use state::AppState;
-
-#[cfg(any(test, feature = "test-support"))]
-mod test_support;
-#[cfg(any(test, feature = "test-support"))]
-pub use test_support::{
-    test_app_state_with_cors_origin, test_app_state_with_environment,
-    test_app_state_with_mock_settings,
-};

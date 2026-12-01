@@ -11,13 +11,13 @@
 use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     client_authorization::{AccessTokenPrincipal, ClientAuthenticationMode, ClientAuthorization},
-    openid_connect::{API_RESOURCE, TokenEndpointAuthMethod},
+    openid_connect::API_RESOURCE,
 };
 use tracing::{Span, field::display};
 
 use super::{
-    exchange::{issuance_result, resolve_client_id},
-    signing::id_token_standard_claims_scope,
+    exchange::issuance_result,
+    grant::{GrantIdToken, PresentedClient},
 };
 use crate::{
     domain::{
@@ -30,7 +30,7 @@ use crate::{
     error::codes::token,
     observability::{BusinessEvent, EventValue},
     openid_connect::resource::ResourceSelection,
-    openid_connect::signing::{AccessTokenJwtInput, IdTokenJwtInput},
+    openid_connect::signing::AccessTokenJwtInput,
 };
 
 use super::*;
@@ -65,34 +65,21 @@ impl TokenService {
         params: DeviceCodeGrantParams,
         event: &mut BusinessEvent,
     ) -> Result<TokenResponse, AppError> {
-        let client_authentication_mode = ClientAuthenticationMode::from_credentials(
-            params.client_secret.is_some() || params.client_assertion.is_some(),
-        );
-        let client_id = resolve_client_id(
-            params.client_id,
-            params.client_assertion_type,
-            params.client_assertion.as_deref(),
-        )?;
-        let authenticated_client_oid = self
-            .client_authentication
-            .authenticate_client(
-                &client_id,
-                params.client_secret.as_deref(),
-                params.client_secret_basic,
-                params.client_assertion_type,
-                params.client_assertion.as_deref(),
+        let grant_client = self
+            .authenticate_grant_client(
+                PresentedClient {
+                    client_id: params.client_id,
+                    secret: params.client_secret.as_deref(),
+                    secret_basic: params.client_secret_basic,
+                    assertion_type: params.client_assertion_type,
+                    assertion: params.client_assertion.as_deref(),
+                },
+                event,
             )
             .await?;
-        event.attributes.push((
-            "client_oid",
-            EventValue::Text(authenticated_client_oid.to_string()),
-        ));
-        let client = self
-            .client_repo
-            .find_by_oid(authenticated_client_oid)
-            .await
-            .map_err(token::error::ClientLookupFailed::map_source())?
-            .ok_or_else(|| token::error::ClientNotFound.into_error())?;
+        let authenticated_client_oid = grant_client.oid;
+        let client = &grant_client.client;
+        let client_id = grant_client.client_id.as_str();
 
         // Re-check the grant at redemption: a client whose registration
         // changed after the user approved must not receive tokens.
@@ -121,16 +108,8 @@ impl TokenService {
             ClientAuthorizationData::DeviceAuthorizationRequest(data) => data.clone(),
             _ => return Err(token::error::DeviceCodeNotFound.into_error()),
         };
-        let issued_mode = data.client_authentication_mode.unwrap_or_else(|| {
-            if client.metadata().effective_token_endpoint_auth_methods()
-                == [TokenEndpointAuthMethod::None]
-            {
-                ClientAuthenticationMode::Public
-            } else {
-                ClientAuthenticationMode::Confidential
-            }
-        });
-        if issued_mode != client_authentication_mode {
+        let issued_mode = grant_client.issued_mode(data.client_authentication_mode);
+        if issued_mode != grant_client.mode {
             return Err(token::error::DeviceCodeClientMismatch.into_error());
         }
         let now = Utc::now();
@@ -193,7 +172,7 @@ impl TokenService {
             &data.resources
         };
         let usable_scope = self
-            .current_user_scope(&client, &approval.user_oid, device_resources, &scope)
+            .current_user_scope(client, &approval.user_oid, device_resources, &scope)
             .await
             .map_err(scope_denial(token::error::DeviceCodeRevoked::map_source()))?;
         if !scope.names().is_empty() && usable_scope.names().is_empty() {
@@ -225,8 +204,8 @@ impl TokenService {
         }
 
         self.issue_device_tokens(
-            &client,
-            &client_id,
+            client,
+            client_id,
             &approval,
             &scope,
             &usable_scope,
@@ -352,35 +331,22 @@ impl TokenService {
             })
             .await?;
 
-        let usable_scope_string = usable_scope.to_scope_string();
-        let id_token = if usable_scope.contains_openid() {
-            let (id_key_id, id_key_pem, id_token_alg) = &configured_signing_key;
-            let standard_claims_scope =
-                id_token_standard_claims_scope(client, &usable_scope_string)?;
-            let signed = self
-                .sign_id_token(IdTokenJwtInput {
-                    key_id: id_key_id,
-                    private_key_pem: id_key_pem,
-                    alg: *id_token_alg,
-                    issuer: &issuer,
-                    audience: client_id,
-                    client,
-                    user,
-                    nonce: None,
-                    auth_time: approval.auth_time,
-                    acr: approval.acr,
-                    amr: &approval.amr,
-                    access_token: Some(&access_token),
-                    code: None,
-                    protected_session_id: None,
-                    standard_claims_scope: standard_claims_scope.as_ref(),
-                    claims_request: None,
-                })
-                .await?;
-            Some(self.encrypt_token_for_client(&signed, client).await?)
-        } else {
-            None
-        };
+        let id_token = self
+            .issue_id_token(GrantIdToken {
+                signing_key: &configured_signing_key,
+                issuer: &issuer,
+                audience: client_id,
+                client,
+                user,
+                usable_scope,
+                nonce: None,
+                auth_time: approval.auth_time,
+                acr: approval.acr,
+                amr: &approval.amr,
+                access_token: &access_token,
+                protected_session_id: None,
+            })
+            .await?;
 
         // Device issued refresh tokens follow the long lived access semantics of
         // this deployment and therefore require the refresh_token grant, which

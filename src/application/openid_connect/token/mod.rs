@@ -45,6 +45,7 @@ mod authorization_code;
 mod client_credentials;
 mod device;
 mod exchange;
+mod grant;
 mod introspection;
 mod refresh_token;
 mod revocation;

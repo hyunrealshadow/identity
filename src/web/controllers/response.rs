@@ -325,7 +325,7 @@ pub async fn not_found_fallback(
 
 #[cfg(test)]
 mod tests {
-    use identity_infrastructure::test_app_state_with_mock_settings;
+    use identity_boot::test_app_state_with_mock_settings;
     use std::io::{Error, ErrorKind};
 
     use http::StatusCode;

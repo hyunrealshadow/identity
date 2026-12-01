@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use http::{HeaderMap, StatusCode, header};
 use identity_application::error::codes::common;
+use identity_boot::test_app_state_with_mock_settings;
 use identity_domain::openid_connect::{
     AuthorizationRequest, OAuthErrorCode, PromptValue, ResponseType, ScopeSet,
 };
-use identity_infrastructure::test_app_state_with_mock_settings;
 use salvo::{
     Depot, Response, Writer,
     test::{ResponseExt, TestClient},

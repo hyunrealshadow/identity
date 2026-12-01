@@ -50,7 +50,7 @@ oidc-conformance = [
 [dev-dependencies]
 salvo = { workspace = true, features = ["test"] }
 chrono = { workspace = true }
-identity-infrastructure = { workspace = true, features = ["test-support"] }
+identity-boot = { workspace = true, features = ["test-support"] }
 opentelemetry_sdk = { workspace = true }
 tokio = { workspace = true }
 tracing-subscriber = "0.3.23"

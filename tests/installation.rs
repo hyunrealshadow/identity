@@ -20,7 +20,6 @@ use identity_infrastructure::{
         seed::{console, console::ConsoleClientSeedConfig},
     },
     i18n::build_i18n,
-    services::AppServices,
     settings::AppRuntimeSettings,
     templates::build_tera,
 };
@@ -55,7 +54,7 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
         .await
         .unwrap();
         let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
-        let services = Arc::new(AppServices::from_db(db.clone(), settings.as_ref()).unwrap());
+        let services = Arc::new(identity_boot::composition::services_from_db(db.clone(), settings.as_ref()).unwrap());
         let i18n = build_i18n().unwrap();
         let state = AppState::new(
             Arc::new(AppContext::new(AppEnvironment::Test, HealthChecksConfig::default())),
@@ -163,7 +162,7 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
             "startup must not create another Console client");
         // Reload from persisted rows, with no process public-address config.
         let reloaded = AppRuntimeSettings::from_db(db.clone()).await.unwrap();
-        let restarted = AppServices::from_db(db.clone(), &reloaded).unwrap();
+        let restarted = identity_boot::composition::services_from_db(db.clone(), &reloaded).unwrap();
         assert_eq!(serde_json::to_value(restarted.console_runtime().runtime_config("test").unwrap().unwrap()).unwrap(), console);
         let response = TestClient::post("http://localhost/internal/installation")
             .add_header("Authorization", format!("Bearer {login_token}"), true)

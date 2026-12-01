@@ -505,7 +505,8 @@ mod tests {
     #[cfg(feature = "oidc-conformance")]
     #[tokio::test]
     async fn conformance_requires_the_standard_login_application() {
-        use identity_infrastructure::{config::AppEnvironment, test_app_state_with_environment};
+        use identity_boot::test_app_state_with_environment;
+        use identity_infrastructure::config::AppEnvironment;
 
         let ctx = test_app_state_with_environment(AppEnvironment::Conformance).await;
         assert!(super::login_redirect(&ctx, "login-123", None).is_err());
