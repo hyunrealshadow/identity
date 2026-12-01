@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: identity
+          POSTGRES_PASSWORD: identity
+          POSTGRES_DB: identity_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U identity -d identity_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CARGO_TERM_COLOR: always
+      IDENTITY_TEST_DATABASE_URL: postgres://identity:identity@127.0.0.1:5432/identity_test
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache build output
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-targets --features oidc-conformance -- -D warnings
+
+      - name: Unit tests
+        run: |
+          cargo test --locked --workspace --lib
+          cargo test --locked --workspace --lib --features oidc-conformance
+
+      - name: Integration tests without a database
+        run: |
+          cargo test --locked -p identity --test http --test network --test filesystem --test observability --test compose_configuration --test termination
+          cargo test --locked -p identity --features oidc-conformance --test http
+
+      - name: Integration tests with a database
+        run: cargo test --locked -p identity --test repository_behavior --test repository_security --test termination --test installation -- --ignored --test-threads=1
+
+      - name: Rendered Helm configuration
+        run: cargo test --locked -p identity --test helm_configuration -- --ignored
+
+  frontend:
+    name: Frontend and generated contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: Cache build output
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: contracts-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: contracts-${{ runner.os }}-
+
+      - name: Generated contracts are current
+        run: |
+          pnpm graphql:check
+          pnpm errors:check
+          pnpm scopes:check
+          pnpm graphql:codegen
+          git diff --exit-code
+
+      - name: Type check
+        run: pnpm -r typecheck
+
+      - name: Test
+        run: pnpm -r test
+
+      - name: Build
+        run: |
+          pnpm build:login
+          pnpm build:console

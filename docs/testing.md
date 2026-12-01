@@ -38,6 +38,10 @@ authorization semantics, or persistence behaviour.
 | Console UI and its operation types | `pnpm test:console`, `pnpm typecheck:console` |
 | Generated contracts | `pnpm graphql:check`, `pnpm errors:check`, `pnpm scopes:check` |
 
+The `CI` workflow runs formatting, lints, unit and integration suites, generated
+contract checks and the frontend suites on every push to `main` and every pull
+request.
+
 ## Unit tests in `src/`
 
 Unit tests live beside the code they exercise. They may use an in-memory
