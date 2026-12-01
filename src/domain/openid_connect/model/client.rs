@@ -146,6 +146,23 @@ pub struct OpenIdConnectClientSettings {
     pub include_scoped_claims_in_access_token: bool,
 }
 
+/// Schemes a browser handles itself. No application can claim them, so they
+/// never return a response to the client that registered them.
+const RESERVED_REDIRECT_SCHEMES: [&str; 12] = [
+    "about",
+    "blob",
+    "chrome",
+    "data",
+    "file",
+    "filesystem",
+    "ftp",
+    "javascript",
+    "vbscript",
+    "view-source",
+    "ws",
+    "wss",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq, Display, AsRefStr, EnumIter)]
 #[strum(serialize_all = "snake_case")]
 pub enum OpenIdConnectClientPlatformType {
@@ -167,7 +184,7 @@ impl OpenIdConnectClientPlatformType {
                                 | Some(Host::Ipv6(Ipv6Addr::LOCALHOST))
                         ))
             }
-            _ => *self == Self::Native,
+            scheme => *self == Self::Native && !RESERVED_REDIRECT_SCHEMES.contains(&scheme),
         }
     }
 }

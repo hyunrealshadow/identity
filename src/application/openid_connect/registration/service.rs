@@ -28,6 +28,7 @@ use crate::{
         error::{AppError, codes::registration},
         setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
     },
+    client::{MAX_REDIRECT_URIS, MAX_URI_LENGTH},
     domain::{
         client::model::{Client, ClientProtocol},
         key::JwsAlgorithm,
@@ -253,10 +254,16 @@ impl DynamicClientRegistrationService {
         if request.redirect_uris.is_empty() && uses_redirect_flow {
             return Err(registration::error::RedirectUrisRequired.into_error());
         }
+        if request.redirect_uris.len() > MAX_REDIRECT_URIS {
+            return Err(registration::error::InvalidRedirectUri.into_error());
+        }
         let parsed_redirect_uris = request
             .redirect_uris
             .iter()
             .map(|raw| {
+                if raw.len() > MAX_URI_LENGTH {
+                    return Err(registration::error::InvalidRedirectUri.into_error());
+                }
                 Url::parse(raw).map_err(registration::error::InvalidRedirectUri::map_source())
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -273,6 +280,20 @@ impl DynamicClientRegistrationService {
             .any(|uri| !platform.allows_redirect_uri_scheme(uri))
         {
             return Err(registration::error::InvalidRedirectUri.into_error());
+        }
+        if request
+            .post_logout_redirect_uris
+            .as_deref()
+            .is_some_and(|uris| {
+                uris.len() > MAX_REDIRECT_URIS
+                    || uris.iter().any(|uri| {
+                        uri.as_str().len() > MAX_URI_LENGTH
+                            || uri.fragment().is_some()
+                            || !platform.allows_redirect_uri_scheme(uri)
+                    })
+            })
+        {
+            return Err(registration::error::InvalidClientMetadata.into_error());
         }
         let subject_type = request
             .subject_type

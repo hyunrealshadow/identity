@@ -318,6 +318,11 @@ async fn registration_only_allows_http_for_localhost_or_native_loopback() {
         ("native", "http://127.0.0.1:3000/callback", true),
         ("native", "http://localhost:53000/callback", true),
         ("native", "http://app.localhost:3000/callback", false),
+        ("native", "com.example.app:/callback", true),
+        ("native", "javascript:alert(1)", false),
+        ("native", "data:text/html,callback", false),
+        ("native", "blob:https://rp.example.com/callback", false),
+        ("native", "file:///callback", false),
     ] {
         let captured = Arc::new(Mutex::new(None));
         let deleted = Arc::new(Mutex::new(Vec::new()));
@@ -490,17 +495,17 @@ async fn register_defaults_to_openid_scope_when_scope_is_omitted() {
     if cfg!(feature = "oidc-conformance") {
         assert_eq!(
             response.scope.as_deref(),
-            Some("openid profile email address phone offline_access")
+            Some("address email offline_access openid phone profile")
         );
         assert_eq!(
             captured_val.assigned_scopes,
             vec![
-                "openid",
-                "profile",
-                "email",
                 "address",
+                "email",
+                "offline_access",
+                "openid",
                 "phone",
-                "offline_access"
+                "profile"
             ]
         );
     } else {
@@ -1631,5 +1636,41 @@ async fn registration_rejects_unsafe_or_non_https_backchannel_logout_uri() {
         .unwrap();
         let error = service.register(request, &issuer()).await.unwrap_err();
         assert_eq!(error.code(), 25009, "{uri} should be rejected");
+    }
+}
+
+#[tokio::test]
+async fn registration_bounds_redirect_uris_and_restricts_post_logout_targets() {
+    let callback = "https://rp.example.com/callback".to_owned();
+    let long = format!("https://rp.example.com/{}", "a".repeat(2_048));
+    for (redirect_uris, post_logout) in [
+        (vec![long.clone()], None),
+        (vec![callback.clone(); 21], None),
+        (vec![callback.clone()], Some(vec![long.as_str()])),
+        (vec![callback.clone()], Some(vec!["javascript:alert(1)"])),
+        (vec![callback.clone()], Some(vec!["http://rp.example.com/"])),
+    ] {
+        let captured = Arc::new(Mutex::new(None));
+        let repo = Arc::new(capturing_registration_repo(
+            captured.clone(),
+            Arc::new(Mutex::new(Vec::new())),
+        ));
+        let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+        let result = service
+            .register(
+                DynamicClientRegistrationRequest {
+                    redirect_uris,
+                    post_logout_redirect_uris: post_logout.map(|uris| {
+                        uris.into_iter()
+                            .map(|uri| Url::parse(uri).unwrap())
+                            .collect()
+                    }),
+                    ..DynamicClientRegistrationRequest::default()
+                },
+                &issuer(),
+            )
+            .await;
+        assert!(result.is_err());
+        assert!(captured.lock().unwrap().is_none());
     }
 }

@@ -77,7 +77,10 @@ device grant must be configured for those grants.
 
 Web redirect URIs require HTTPS, with an explicit `http://localhost`
 development exception. Native loopback IP redirects may use HTTP. The Web
-localhost exception is a deliberate deviation from RFC 9700 §2.6.
+localhost exception is a deliberate deviation from RFC 9700 §2.6. Native
+clients may also register application schemes such as `com.example.app:/callback`,
+but not schemes a browser handles itself, such as `javascript`, `data`, `blob`
+or `file`.
 OIDC clients with multiple registered redirect URIs must supply
 `redirect_uri`.
 
@@ -102,6 +105,10 @@ issued registration access token.
 Client management uses `/oauth2/clients/{client_id}`. Registration responses
 return this address in `registration_client_uri`; clients should use that URI
 for subsequent read, replacement update, and delete requests.
+
+A registration holds at most 20 redirect URIs and 20 post-logout redirect URIs
+of up to 2,048 characters each; post-logout targets follow the same scheme rules
+as redirect URIs.
 
 Client updates replace metadata rather than merge it. They require a matching
 `client_id`; an optional `client_secret` must match the current secret.
