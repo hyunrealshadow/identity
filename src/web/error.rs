@@ -271,6 +271,7 @@ mod tests {
             .with_max_level(Level::TRACE)
             .with_writer(move || writer.clone())
             .finish();
+        crate::disable_tracing_single_dispatch_fast_path();
         with_default(subscriber, || {
             let error = common::error::InternalError.with_source(ErrorContext::new(
                 "client_authorization.lock_refresh_family",

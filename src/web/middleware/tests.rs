@@ -330,6 +330,7 @@ async fn correlation_echo(depot: &mut salvo::Depot, res: &mut Response) {
 #[tokio::test]
 async fn request_id_is_available_without_tracing_and_only_explicit_gateways_can_supply_it() {
     use tracing::instrument::WithSubscriber;
+    crate::disable_tracing_single_dispatch_fast_path();
     for (trust_id, incoming, accepted) in [
         (false, "external-id", false),
         (true, "gateway.valid_1", true),
@@ -415,6 +416,7 @@ async fn send_with_trace_middleware(
         .with_simple_exporter(exporter)
         .build();
     let subscriber = registry().with(layer().with_tracer(provider.tracer("middleware-test")));
+    crate::disable_tracing_single_dispatch_fast_path();
     let _guard = set_default(subscriber);
 
     let service = Service::new(
