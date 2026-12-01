@@ -16,7 +16,6 @@ mod authorization_expiration;
 mod email;
 mod periodic;
 mod queue_cleanup;
-mod queue_schema;
 mod rotation;
 pub(crate) mod tables;
 
@@ -104,7 +103,6 @@ fn spawn_settings_refresher(state: &AppState, config: &AppConfig, workers: &mut 
 
 /// Create or upgrade the job queue's tables in the `apalis` schema.
 pub async fn prepare_queue(pool: &sqlx::PgPool) -> Result<(), Error> {
-    queue_schema::adopt_legacy_migration_history(pool).await?;
     PostgresStorage::<()>::setup(pool).await
 }
 
