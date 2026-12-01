@@ -59,12 +59,6 @@ pub enum DeviceVerificationDecision {
     Deny,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct DeviceVerificationOutcome {
-    pub user_code: String,
-    pub status: DeviceVerificationStatus,
-}
-
 impl DeviceAuthorizationService {
     /// Resolves what the verification UI must show for a user code.
     ///
@@ -72,7 +66,7 @@ impl DeviceAuthorizationService {
     /// change authorization state, otherwise a link opened on behalf of the
     /// user could approve a request without a CSRF protected action. Trusted
     /// (`skip_consent`) clients still skip the consent *decision* — the UI
-    /// approves them through [`Self::decide_verification`] without asking the
+    /// approves them through [`Self::decide_login`] without asking the
     /// user, and that write goes through the CSRF protected POST. Every client
     /// is approved per request, even when the user consented to it before
     /// (RFC 8628 §3.3).
@@ -87,27 +81,6 @@ impl DeviceAuthorizationService {
         let status = verification_status(&record, Utc::now());
 
         Ok(description(&client, &data, status))
-    }
-
-    /// Records the user's decision on a device request.
-    #[tracing::instrument(skip_all, name = "device_authorization.decide")]
-    pub async fn decide_verification(
-        &self,
-        user_code: &str,
-        user: &DeviceVerificationUser,
-        decision: DeviceVerificationDecision,
-    ) -> Result<DeviceVerificationOutcome, AppError> {
-        let record = self.resolve_verification(user_code).await?;
-        let data = request_data(&record)?;
-        self.record_decision(&record, &data, user, decision).await?;
-
-        Ok(DeviceVerificationOutcome {
-            user_code: data.user_code_display.clone(),
-            status: match decision {
-                DeviceVerificationDecision::Approve => DeviceVerificationStatus::Approved,
-                DeviceVerificationDecision::Deny => DeviceVerificationStatus::Denied,
-            },
-        })
     }
 
     /// Resolves the active request behind a user code.

@@ -5,22 +5,23 @@ use identity_domain::{authorization::catalog::ManagementScope, openid_connect::A
 
 #[tokio::test]
 async fn validation_uses_catalog_and_discovery_does_not_list_scopes() {
-    let provider = OpenIdProviderService::new(OpenIdProviderSettings {
-        app: Setting::fixed(AppSettings {
-            console_domain: None,
-            domain: Some("https://identity.example.com".to_owned()),
+    let provider =
+        crate::openid_connect::tests::fixtures::provider::test_provider(OpenIdProviderSettings {
+            app: Setting::fixed(AppSettings {
+                console_domain: None,
+                domain: Some("https://identity.example.com".to_owned()),
+                ..Default::default()
+            }),
+            installation: Setting::fixed(InstallationSettings {
+                initialized: true,
+                initialized_at: None,
+            }),
             ..Default::default()
-        }),
-        installation: Setting::fixed(InstallationSettings {
-            initialized: true,
-            initialized_at: None,
-        }),
-        ..Default::default()
-    })
-    .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
-        "openid".into(),
-        "orders.read".into(),
-    ])));
+        })
+        .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+            "openid".into(),
+            "orders.read".into(),
+        ])));
     // The scope catalog grows with every API resource; discovery never lists it.
     let discovery = serde_json::to_value(provider.discovery_metadata().await.unwrap()).unwrap();
     assert!(discovery.get("scopes_supported").is_none());
@@ -42,16 +43,18 @@ async fn validation_uses_catalog_and_discovery_does_not_list_scopes() {
 
 #[tokio::test]
 async fn wildcard_requests_expand_known_names_at_any_depth_without_crossing_boundaries() {
-    let provider = OpenIdProviderService::new(OpenIdProviderSettings::default())
-        .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
-            "openid".into(),
-            "user.read".into(),
-            "user.write".into(),
-            "orders.read".into(),
-            "orders.item.read".into(),
-            "orders2.read".into(),
-            "management.unknown".into(),
-        ])));
+    let provider = crate::openid_connect::tests::fixtures::provider::test_provider(
+        OpenIdProviderSettings::default(),
+    )
+    .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+        "openid".into(),
+        "user.read".into(),
+        "user.write".into(),
+        "orders.read".into(),
+        "orders.item.read".into(),
+        "orders2.read".into(),
+        "management.unknown".into(),
+    ])));
     let scopes = provider
         .resolve_scope("openid user.* orders.*")
         .await

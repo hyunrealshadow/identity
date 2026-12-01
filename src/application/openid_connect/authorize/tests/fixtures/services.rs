@@ -1,3 +1,8 @@
+use crate::openid_connect::tests::fixtures::{
+    rbac::{TestManagementAuthorityRepository, TestRbacRepository},
+    scope_catalog::TestScopeCatalog,
+    sessions::own_sessions,
+};
 use base64::engine::general_purpose::STANDARD;
 use chrono::{Duration, Utc};
 use identity_domain::data_protection::{DataProtectionError, KeyRing};
@@ -22,22 +27,24 @@ use crate::{
 use super::*;
 
 pub(in crate::openid_connect) fn provider_service() -> Arc<OpenIdProviderService> {
-    Arc::new(OpenIdProviderService::new(
-        crate::openid_connect::provider::OpenIdProviderSettings {
-            app: Setting::fixed(AppSettings {
-                console_domain: None,
-                domain: Some("https://identity.example.com".to_string()),
-                login_domain: None,
-                login_client_id: None,
-                console_client_id: None,
-            }),
-            installation: Setting::fixed(InstallationSettings {
-                initialized: true,
-                initialized_at: Some(Utc::now()),
-            }),
-            ..Default::default()
-        },
-    ))
+    Arc::new(
+        crate::openid_connect::tests::fixtures::provider::test_provider(
+            crate::openid_connect::provider::OpenIdProviderSettings {
+                app: Setting::fixed(AppSettings {
+                    console_domain: None,
+                    domain: Some("https://identity.example.com".to_string()),
+                    login_domain: None,
+                    login_client_id: None,
+                    console_client_id: None,
+                }),
+                installation: Setting::fixed(InstallationSettings {
+                    initialized: true,
+                    initialized_at: Some(Utc::now()),
+                }),
+                ..Default::default()
+            },
+        ),
+    )
 }
 
 struct TestCipher;
@@ -127,6 +134,10 @@ pub(in crate::openid_connect) fn build_test_service(
     let state = Arc::new(ClientAuthorizationState::default());
     let auth_repo = Arc::new(mock_client_auth_repo_with_state(state));
     AuthorizeService::new(AuthorizeServiceDependencies {
+        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        session_repo: own_sessions(),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo,
         credential_repo,
         client_authorization_repo: auth_repo,

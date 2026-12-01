@@ -6,12 +6,9 @@ use crate::{
     error::{AppError, codes::authorize},
     observability::{BusinessEvent, EventValue, error_outcome},
 };
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use identity_domain::{
-    auth::{
-        AMR_MFA, AMR_OTP, AMR_PASSWORD, AuthenticationContextClass, LoginStatus, SessionOid,
-        SessionStatus, reported_acr,
-    },
+    auth::{AuthenticationContextClass, SessionOid, SessionStatus, reported_acr},
     openid_connect::AuthorizationRequestData,
     user::UserOid,
 };
@@ -19,18 +16,11 @@ use url::Url;
 use uuid::Uuid;
 
 #[derive(Debug)]
-pub struct TerminalReservation {
-    pub completed_at: DateTime<Utc>,
-}
-
-#[derive(Debug)]
 pub struct AuthorizationApproval {
     pub session_oid: SessionOid,
     pub user_oid: Uuid,
     pub protected_session_id: Option<String>,
     pub auth_time: Option<i64>,
-    pub acr: Option<AuthenticationContextClass>,
-    pub amr: Vec<String>,
     /// The session was established before this request and the user did not
     /// authenticate during its interaction, so no sign-in was audited.
     pub existing_session: bool,
@@ -58,50 +48,8 @@ impl AuthorizeService {
         Ok(())
     }
 
-    pub async fn reserve_authorization_request_terminal(
-        &self,
-        authorization_request_id: Uuid,
-    ) -> Result<TerminalReservation, AppError> {
-        let completed_at = Utc::now();
-        let updated = self
-            .client_authorization_repo
-            .mark_authorization_request_completed(authorization_request_id, completed_at)
-            .await
-            .map_err(authorize::error::StoreRequestFailed::map_source())?;
-
-        if !updated {
-            return Err(Self::interaction_conflict());
-        }
-
-        Ok(TerminalReservation { completed_at })
-    }
-
-    pub async fn approve_authorization_request(
-        &self,
-        authorization_request_id: Uuid,
-        session_oid: SessionOid,
-        user_oid: Uuid,
-        auth_time: Option<i64>,
-        acr: Option<AuthenticationContextClass>,
-    ) -> Result<Url, AppError> {
-        let amr = default_amr_for_acr(acr);
-        self.approve_authorization_request_with_protected_session_id(
-            authorization_request_id,
-            AuthorizationApproval {
-                session_oid,
-                user_oid,
-                protected_session_id: None,
-                auth_time,
-                acr,
-                amr,
-                existing_session: false,
-            },
-        )
-        .await
-    }
-
     #[tracing::instrument(skip_all, name = "authorization.approve")]
-    pub async fn approve_authorization_request_with_protected_session_id(
+    pub async fn approve_authorization_request(
         &self,
         authorization_request_id: Uuid,
         approval: AuthorizationApproval,
@@ -158,23 +106,15 @@ impl AuthorizeService {
         result
     }
 
-    /// Approval must use a live, matching session. When the optional port is
-    /// absent (old unit factories) the caller-provided context is retained;
-    /// production always supplies the repository. A live session's effective
-    /// ACR is used so an expired AAL2 window cannot be promoted again from
-    /// historical AMR.
+    /// Approval must use a live, matching session. Its effective ACR is used so
+    /// an expired AAL2 window cannot be promoted again from historical AMR.
     async fn validated_approval_authentication(
         &self,
         session_oid: SessionOid,
         user_oid: Uuid,
-        auth_time: Option<i64>,
-        acr: Option<AuthenticationContextClass>,
-        amr: Vec<String>,
-    ) -> Result<(Option<i64>, Option<AuthenticationContextClass>, Vec<String>), AppError> {
-        let Some(session_repo) = &self.session_repo else {
-            return Ok((auth_time, acr, amr));
-        };
-        let session = session_repo
+    ) -> Result<(Option<AuthenticationContextClass>, Vec<String>), AppError> {
+        let session = self
+            .session_repo
             .find_by_oid(session_oid)
             .await
             .map_err(authorize::error::LoadRequestFailed::map_source())?
@@ -187,7 +127,7 @@ impl AuthorizeService {
         if !active {
             return Err(authorize::error::AuthzInteractionConflict.into_error());
         }
-        Ok((auth_time, session.effective_acr(now), session.amr))
+        Ok((session.effective_acr(now), session.amr))
     }
 
     async fn ensure_front_channel_user_enabled(&self, user_oid: Uuid) -> Result<(), AppError> {
@@ -213,8 +153,6 @@ impl AuthorizeService {
             user_oid,
             protected_session_id,
             auth_time,
-            acr,
-            amr,
             existing_session,
         } = approval;
         let stored = self
@@ -224,8 +162,8 @@ impl AuthorizeService {
         let client_oid = Uuid::parse_str(&request.client_id)
             .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
 
-        let (auth_time, acr, amr) = self
-            .validated_approval_authentication(session_oid, user_oid, auth_time, acr, amr)
+        let (acr, amr) = self
+            .validated_approval_authentication(session_oid, user_oid)
             .await?;
         let request = self
             .clip_management_for_approval(&request, user_oid, ApprovalAuthentication { acr })
@@ -340,47 +278,4 @@ impl AuthorizeService {
 
         Ok(request)
     }
-
-    pub async fn approve_authorization_request_by_login(
-        &self,
-        protected_login_oid: &str,
-        session_oid: SessionOid,
-        user_oid: Uuid,
-        protected_session_id: Option<String>,
-        auth_time: Option<i64>,
-    ) -> Result<Url, AppError> {
-        let login = self.load_login_by_protected_id(protected_login_oid).await?;
-        let amr = default_amr_for_acr(login.acr);
-        self.approve_authorization_request_with_protected_session_id(
-            login.client_authorization_oid,
-            AuthorizationApproval {
-                session_oid,
-                user_oid,
-                protected_session_id,
-                auth_time,
-                acr: login.acr,
-                amr,
-                existing_session: login.status != LoginStatus::AUTHENTICATED,
-            },
-        )
-        .await
-    }
-
-    pub async fn deny_authorization_request_by_login(
-        &self,
-        protected_login_oid: &str,
-    ) -> Result<AuthorizationRequestData, AppError> {
-        let login = self.load_login_by_protected_id(protected_login_oid).await?;
-        self.deny_authorization_request(login.client_authorization_oid)
-            .await
-    }
-}
-
-fn default_amr_for_acr(acr: Option<AuthenticationContextClass>) -> Vec<String> {
-    let mut methods = vec![AMR_PASSWORD.to_owned()];
-    if acr.is_some_and(AuthenticationContextClass::is_multi_factor) {
-        methods.push(AMR_OTP.to_owned());
-        methods.push(AMR_MFA.to_owned());
-    }
-    methods
 }

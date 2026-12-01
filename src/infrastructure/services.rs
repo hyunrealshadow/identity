@@ -31,10 +31,10 @@ use identity_application::{
         login_runtime::LoginRuntimeService,
         logout::{LogoutService, LogoutServiceDependencies},
         par::PushedAuthorizationService,
-        provider::{OpenIdProviderService, OpenIdProviderSettings},
+        provider::{OpenIdProviderPorts, OpenIdProviderService, OpenIdProviderSettings},
         registration::DynamicClientRegistrationService,
         token::{TokenService, TokenServiceDependencies},
-        user_info::UserInfoService,
+        user_info::{UserInfoService, UserInfoServiceDependencies},
     },
     rbac::{GroupManagementService, RbacManagementService},
     setting::{
@@ -232,15 +232,19 @@ impl AppServices {
         let client_authorization_repo =
             Arc::new(ClientAuthorizationRepositoryImpl::new(db.clone()));
         let oidc_provider = Arc::new(
-            OpenIdProviderService::new(OpenIdProviderSettings {
-                app: settings.setting(),
-                installation: settings.setting(),
-                oidc: settings.setting(),
-                session: settings.setting(),
-            })
-            .with_scope_catalog(scope_catalog.clone())
-            .with_resource_repo(oauth_resource_repo.clone())
-            .with_rbac_authorization_repository(rbac_authorization_repo.clone())
+            OpenIdProviderService::new(
+                OpenIdProviderSettings {
+                    app: settings.setting(),
+                    installation: settings.setting(),
+                    oidc: settings.setting(),
+                    session: settings.setting(),
+                },
+                OpenIdProviderPorts {
+                    resource_repo: oauth_resource_repo.clone(),
+                    rbac_authorization_repo: rbac_authorization_repo.clone(),
+                    scope_catalog: scope_catalog.clone(),
+                },
+            )
             .with_key_repo(key_repo.clone())
             .with_key_jwk_repo(key_jwk_repo.clone())
             .with_signing_algorithm_detector(signing_algorithm_detector.clone()),
@@ -257,12 +261,12 @@ impl AppServices {
             signing_algorithm_detector: signing_algorithm_detector.clone(),
             data_protector: data_protector.clone(),
             remote_fetcher: Arc::clone(&remote_fetcher),
+            scope_catalog: scope_catalog.clone(),
+            session_repo: session_repo.clone(),
+            management_authority_repo: authorization.clone(),
+            rbac_authorization_repo: rbac_authorization_repo.clone(),
         })
-        .with_scope_catalog(scope_catalog.clone())
         .with_runtime_key_ring(settings.key_ring())
-        .with_session_repo(session_repo.clone())
-        .with_management_authority_repository(authorization.clone())
-        .with_rbac_authorization_repository(rbac_authorization_repo.clone())
         .with_events(Arc::clone(&events));
         let client_authenticator = Arc::new(
             ClientAuthenticator::new(ClientAuthenticatorDependencies {
@@ -445,12 +449,12 @@ impl AppServices {
                 provider_service: Arc::clone(&oidc_provider),
                 signing_algorithm_detector: signing_algorithm_detector.clone(),
                 data_protector: data_protector.clone(),
+                session_repo: session_repo.clone(),
+                management_authority_repo: authorization.clone(),
+                rbac_authorization_repo: rbac_authorization_repo.clone(),
             })
             .with_remote_fetcher(Arc::clone(&remote_fetcher))
             .with_runtime_key_ring(settings.key_ring())
-            .with_session_repo(session_repo.clone())
-            .with_management_authority_repository(authorization.clone())
-            .with_rbac_authorization_repository(rbac_authorization_repo.clone())
             .with_events(Arc::clone(&events)),
             oidc_logout: LogoutService::new(LogoutServiceDependencies {
                 client_repo: oidc_client_repo.clone(),
@@ -459,30 +463,30 @@ impl AppServices {
                 key_jwk_repo: key_jwk_repo.clone(),
                 signing_algorithm_detector: signing_algorithm_detector.clone(),
                 backchannel_sender,
+                session_repo: session_repo.clone(),
             })
             .with_runtime_key_ring(settings.key_ring())
-            .with_session_repo(session_repo.clone())
             .with_events(Arc::clone(&events)),
-            user_info: UserInfoService::new(
-                user_repo.clone(),
-                oidc_client_repo.clone(),
-                oidc_credential_repo.clone(),
-                client_authorization_repo.clone(),
+            user_info: UserInfoService::new(UserInfoServiceDependencies {
+                user_repo: user_repo.clone(),
+                client_repo: oidc_client_repo.clone(),
+                credential_repo: oidc_credential_repo.clone(),
+                client_authorization_repo: client_authorization_repo.clone(),
                 key_service,
-                Arc::clone(&oidc_provider),
-            )
-            .with_device_repository(device_repo.clone())
-            .with_session_repo(session_repo.clone())
-            .with_management_authority_repository(authorization.clone())
-            .with_rbac_authorization_repository(rbac_authorization_repo.clone()),
+                provider_service: Arc::clone(&oidc_provider),
+                device_repo: device_repo.clone(),
+                session_repo: session_repo.clone(),
+                management_authority_repo: authorization.clone(),
+                rbac_authorization_repo: rbac_authorization_repo.clone(),
+            }),
             dynamic_client_registration: DynamicClientRegistrationService::new(
                 settings.setting::<OpenIdConnectSettings>(),
                 oidc_client_registration_repo.clone(),
+                oidc_credential_repo.clone(),
+                scope_catalog.clone(),
             )
             .with_remote_fetcher(Arc::clone(&remote_fetcher))
             .with_default_skip_consent(conformance_mode_active())
-            .with_credential_repository(oidc_credential_repo.clone())
-            .with_scope_catalog(scope_catalog.clone())
             .with_cors_origins_refresher(settings.cors_origins())
             .with_events(Arc::clone(&events)),
             device_authorization: DeviceAuthorizationService::new(

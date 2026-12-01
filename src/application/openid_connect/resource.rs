@@ -4,7 +4,7 @@ use identity_domain::{
     client_authorization::AccessTokenPrincipal,
     openid_connect::{
         API_RESOURCE, OpenIdConnectClient, ResourceScopeCoverage, ScopeSet,
-        resource::{OAuthResource, valid_resource_uri},
+        resource::valid_resource_uri,
     },
     rbac::{ACCOUNT_SELF_SERVICE_SCOPES, RbacAuthorizationError, STANDARD_OIDC_SCOPES},
 };
@@ -82,24 +82,13 @@ impl OpenIdProviderService {
         let mut allowed = Vec::new();
         let mut rbac_resources = Vec::new();
         for uri in &resources {
-            let definition = if let Some(repo) = &self.resource_repo {
-                repo.find_by_uri(uri)
-                    .await
-                    .map_err(common::error::ResourceLookupFailed::map_source())?
-            } else {
-                // Standalone providers retain the built-in resource; production injects the DB store.
-                if uri == API_RESOURCE {
-                    Some(OAuthResource {
-                        uri: uri.clone(),
-                        scopes: self.built_in_resource_scopes().await?,
-                        enabled: true,
-                    })
-                } else {
-                    None
-                }
-            }
-            .filter(|resource| resource.enabled)
-            .ok_or_else(|| common::error::InvalidTarget.into_error())?;
+            let definition = self
+                .resource_repo
+                .find_by_uri(uri)
+                .await
+                .map_err(common::error::ResourceLookupFailed::map_source())?
+                .filter(|resource| resource.enabled)
+                .ok_or_else(|| common::error::InvalidTarget.into_error())?;
             if uri != API_RESOURCE {
                 rbac_resources.push(uri.clone());
             }
@@ -122,11 +111,8 @@ impl OpenIdProviderService {
             {
                 return Err(common::error::InvalidTarget.into_error());
             }
-            let repository = self
+            let state = self
                 .rbac_authorization_repo
-                .as_ref()
-                .ok_or_else(|| authorization::error::RbacPolicyUnavailable.into_error())?;
-            let state = repository
                 .resource_state(&rbac_resources[0])
                 .await
                 .map_err(rbac_scope_error)?;

@@ -159,11 +159,15 @@ fn generate_ed25519_pem() -> String {
 
 impl OpenIdProviderService {
     pub(super) async fn for_test(state: SettingsSnapshot) -> Self {
-        Self::new(static_settings(state, false))
+        crate::openid_connect::tests::fixtures::provider::test_provider(static_settings(
+            state, false,
+        ))
     }
 
     pub(super) async fn for_test_with_registration(state: SettingsSnapshot) -> Self {
-        Self::new(static_settings(state, true))
+        crate::openid_connect::tests::fixtures::provider::test_provider(static_settings(
+            state, true,
+        ))
     }
 }
 

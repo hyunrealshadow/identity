@@ -34,8 +34,8 @@ use uuid::Uuid;
 mod login;
 mod verification;
 pub use verification::{
-    DeviceVerificationDecision, DeviceVerificationDescription, DeviceVerificationOutcome,
-    DeviceVerificationStatus, DeviceVerificationUser,
+    DeviceVerificationDecision, DeviceVerificationDescription, DeviceVerificationStatus,
+    DeviceVerificationUser,
 };
 
 struct DeviceRequestInput<'a> {

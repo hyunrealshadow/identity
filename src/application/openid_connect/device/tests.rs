@@ -23,6 +23,7 @@ use crate::{
         kind::ErrorKind,
     },
     domain::{
+        auth::{LoginStatus, SessionOid, model::Login},
         client::model::ClientOid,
         client_authorization::{
             ClientAuthorization, ClientAuthorizationData, ClientAuthorizationRepositoryError,
@@ -59,20 +60,22 @@ use crate::{
 const CLIENT_ID: Uuid = Uuid::nil();
 
 fn provider_service() -> Arc<OpenIdProviderService> {
-    Arc::new(OpenIdProviderService::new(OpenIdProviderSettings {
-        app: Setting::fixed(AppSettings {
-            console_domain: None,
-            domain: Some("https://identity.example.com".to_owned()),
-            login_domain: None,
-            login_client_id: None,
-            console_client_id: None,
+    Arc::new(
+        crate::openid_connect::tests::fixtures::provider::test_provider(OpenIdProviderSettings {
+            app: Setting::fixed(AppSettings {
+                console_domain: None,
+                domain: Some("https://identity.example.com".to_owned()),
+                login_domain: None,
+                login_client_id: None,
+                console_client_id: None,
+            }),
+            installation: Setting::fixed(InstallationSettings {
+                initialized: true,
+                initialized_at: Some(Utc::now()),
+            }),
+            ..Default::default()
         }),
-        installation: Setting::fixed(InstallationSettings {
-            initialized: true,
-            initialized_at: Some(Utc::now()),
-        }),
-        ..Default::default()
-    }))
+    )
 }
 
 struct DeviceClientRepository {
@@ -618,19 +621,20 @@ async fn management_scopes_are_rejected_at_device_request_issuance() {
 
 #[tokio::test]
 async fn management_scopes_are_rejected_at_device_approval() {
-    let record = pending_record(
+    let mut record = pending_record(
         "WDJBMJHT",
         "openid management.user.read",
         Utc::now() + Duration::minutes(5),
     );
+    let login = bound_login(&mut record);
     let service = build_service(
         device_client(device_grant(), false),
         device_repo_with(record),
     );
 
     let error = service
-        .decide_verification(
-            "WDJBMJHT",
+        .decide_login(
+            &login,
             &verification_user(),
             DeviceVerificationDecision::Approve,
         )
@@ -733,8 +737,35 @@ fn pending_record(user_code: &str, scope: &str, expires_at: DateTime<Utc>) -> Cl
     )
 }
 
+/// The authenticated login of [`verification_user`] that `record` is bound to.
+fn bound_login(record: &mut ClientAuthorization) -> Login {
+    let login = Login {
+        oid: Uuid::new_v4(),
+        client_oid: CLIENT_ID,
+        client_authorization_oid: record.oid,
+        session_oid: Some(SessionOid(Uuid::new_v4())),
+        user_oid: Some(verification_user().user_oid),
+        submitted_identifier: None,
+        status: LoginStatus::AUTHENTICATED,
+        failed_attempts: 0,
+        created_at: Utc::now(),
+        expires_at: Utc::now() + Duration::minutes(10),
+        acr: Some(AuthenticationContextClass::SingleFactor),
+        requested_acr_values: Vec::new(),
+        amr: vec!["pwd".to_owned()],
+    };
+    let ClientAuthorizationData::DeviceAuthorizationRequest(data) = &mut record.data else {
+        panic!("a device request");
+    };
+    data.claimed_login_oid = Some(login.oid);
+    login
+}
+
 fn device_repo_with(record: ClientAuthorization) -> Arc<MockDeviceAuthorizationRepository> {
     let mut repo = MockDeviceAuthorizationRepository::new();
+    let bound = record.clone();
+    repo.expect_find_device_request_by_oid()
+        .returning(move |_| Ok(Some(bound.clone())));
     repo.expect_find_active_device_request_by_user_code()
         .returning(move |_| Ok(Some(record.clone())));
 
@@ -800,11 +831,12 @@ async fn describe_never_changes_authorization_state() {
 
 #[tokio::test]
 async fn trusted_clients_still_approve_through_the_decision_path() {
-    let record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let login = bound_login(&mut record);
     let mut device_repo = MockDeviceAuthorizationRepository::new();
     let record_for_lookup = record.clone();
     device_repo
-        .expect_find_active_device_request_by_user_code()
+        .expect_find_device_request_by_oid()
         .returning(move |_| Ok(Some(record_for_lookup.clone())));
     let (sender, mut approvals) = unbounded_channel();
     device_repo
@@ -816,16 +848,15 @@ async fn trusted_clients_still_approve_through_the_decision_path() {
 
     let service = build_service(skip_consent_device_client(), Arc::new(device_repo));
 
-    let outcome = service
-        .decide_verification(
-            "WDJBMJHT",
+    service
+        .decide_login(
+            &login,
             &verification_user(),
             DeviceVerificationDecision::Approve,
         )
         .await
         .unwrap();
 
-    assert_eq!(outcome.status, DeviceVerificationStatus::Approved);
     let approval = approvals.try_recv().unwrap();
     assert_eq!(approval.user_oid, verification_user().user_oid.to_string());
     assert_eq!(approval.approved_scope, "openid");
@@ -833,20 +864,17 @@ async fn trusted_clients_still_approve_through_the_decision_path() {
 
 #[tokio::test]
 async fn decide_approves_with_the_session_authentication_context() {
-    let record = pending_record(
+    let mut record = pending_record(
         "WDJBMJHT",
         "openid profile",
         Utc::now() + Duration::minutes(10),
     );
+    let login = bound_login(&mut record);
     let mut device_repo = MockDeviceAuthorizationRepository::new();
     let record_for_lookup = record.clone();
     device_repo
-        .expect_find_active_device_request_by_user_code()
-        .returning(move |code| {
-            assert_eq!(code, "WDJBMJHT", "lookup uses the normalized code");
-
-            Ok(Some(record_for_lookup.clone()))
-        });
+        .expect_find_device_request_by_oid()
+        .returning(move |_| Ok(Some(record_for_lookup.clone())));
     let (sender, mut approvals) = unbounded_channel();
     device_repo
         .expect_approve_device_request()
@@ -857,16 +885,15 @@ async fn decide_approves_with_the_session_authentication_context() {
 
     let service = build_service(device_client(device_grant(), false), Arc::new(device_repo));
 
-    let outcome = service
-        .decide_verification(
-            "WDJB-MJHT",
+    service
+        .decide_login(
+            &login,
             &verification_user(),
             DeviceVerificationDecision::Approve,
         )
         .await
         .unwrap();
 
-    assert_eq!(outcome.status, DeviceVerificationStatus::Approved);
     let approval = approvals.try_recv().unwrap();
     assert_eq!(approval.user_oid, verification_user().user_oid.to_string());
     assert_eq!(approval.auth_time, Some(1_700_000_000));
@@ -877,10 +904,11 @@ async fn decide_approves_with_the_session_authentication_context() {
 
 #[tokio::test]
 async fn decide_denies_the_request() {
-    let record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let login = bound_login(&mut record);
     let mut device_repo = MockDeviceAuthorizationRepository::new();
     device_repo
-        .expect_find_active_device_request_by_user_code()
+        .expect_find_device_request_by_oid()
         .returning(move |_| Ok(Some(record.clone())));
     let (sender, mut denials) = unbounded_channel();
     device_repo
@@ -892,25 +920,56 @@ async fn decide_denies_the_request() {
 
     let service = build_service(device_client(device_grant(), false), Arc::new(device_repo));
 
-    let outcome = service
-        .decide_verification(
-            "WDJBMJHT",
+    service
+        .decide_login(
+            &login,
             &verification_user(),
             DeviceVerificationDecision::Deny,
         )
         .await
         .unwrap();
 
-    assert_eq!(outcome.status, DeviceVerificationStatus::Denied);
     assert_eq!(denials.try_recv().unwrap(), verification_user().user_oid);
 }
 
 #[tokio::test]
+async fn only_the_login_bound_to_the_request_can_decide_it() {
+    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let login = bound_login(&mut record);
+    let service = build_service(
+        device_client(device_grant(), false),
+        device_repo_with(record),
+    );
+
+    let mut other_login = login.clone();
+    other_login.oid = Uuid::new_v4();
+    let mut unauthenticated = login.clone();
+    unauthenticated.status = LoginStatus::IDENTIFIER_VERIFIED;
+    let mut other_user = login;
+    other_user.user_oid = Some(Uuid::new_v4());
+    for login in [other_login, unauthenticated, other_user] {
+        let error = service
+            .decide_login(
+                &login,
+                &verification_user(),
+                DeviceVerificationDecision::Approve,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.code(),
+            DeviceAuthorizationErrorCode::VerificationLoginRequired.code()
+        );
+    }
+}
+
+#[tokio::test]
 async fn decide_is_rejected_when_another_decision_won_the_race() {
-    let record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let login = bound_login(&mut record);
     let mut device_repo = MockDeviceAuthorizationRepository::new();
     device_repo
-        .expect_find_active_device_request_by_user_code()
+        .expect_find_device_request_by_oid()
         .returning(move |_| Ok(Some(record.clone())));
     device_repo
         .expect_approve_device_request()
@@ -919,8 +978,8 @@ async fn decide_is_rejected_when_another_decision_won_the_race() {
     let service = build_service(device_client(device_grant(), false), Arc::new(device_repo));
 
     let error = service
-        .decide_verification(
-            "WDJBMJHT",
+        .decide_login(
+            &login,
             &verification_user(),
             DeviceVerificationDecision::Approve,
         )
@@ -935,15 +994,17 @@ async fn decide_is_rejected_when_another_decision_won_the_race() {
 
 #[tokio::test]
 async fn expired_requests_cannot_be_decided() {
-    let record = pending_record("WDJBMJHT", "openid", Utc::now() - Duration::seconds(1));
+    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() - Duration::seconds(1));
+    let login = bound_login(&mut record);
+    let unclaimed = pending_record("WDJBMJHT", "openid", Utc::now() - Duration::seconds(1));
     let service = build_service(
         device_client(device_grant(), false),
         device_repo_with(record),
     );
 
     let error = service
-        .decide_verification(
-            "WDJBMJHT",
+        .decide_login(
+            &login,
             &verification_user(),
             DeviceVerificationDecision::Approve,
         )
@@ -955,6 +1016,10 @@ async fn expired_requests_cannot_be_decided() {
         DeviceAuthorizationErrorCode::RequestExpired.code()
     );
 
+    let service = build_service(
+        device_client(device_grant(), false),
+        device_repo_with(unclaimed),
+    );
     let description = service.describe_verification("WDJBMJHT").await.unwrap();
     assert_eq!(description.status, DeviceVerificationStatus::Expired);
 }

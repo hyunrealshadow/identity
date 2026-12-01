@@ -320,6 +320,9 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
         Uuid::new_v4(),
     );
     let service = TokenService::new(TokenServiceDependencies {
+        session_repo: sessions_of(user_oid),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys(vec![signing_key])),
@@ -469,6 +472,9 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
         Uuid::new_v4(),
     );
     let service = TokenService::new(TokenServiceDependencies {
+        session_repo: sessions_of(user_oid),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys(vec![signing_key])),
@@ -823,7 +829,7 @@ async fn stored_refresh_token(repo: &MockClientAuthorizationRepository, user_oid
                 scope: "openid offline_access".to_owned(),
                 resources: Vec::new(),
                 user_oid: user_oid.to_string(),
-                session_oid: None,
+                session_oid: Some(identity_domain::auth::SessionOid(Uuid::new_v4())),
                 protected_session_id: None,
                 auth_time: None,
                 acr: None,

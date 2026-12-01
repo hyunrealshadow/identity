@@ -158,10 +158,10 @@ impl TokenService {
             LiveTokenPorts {
                 client_repo: &*self.client_repo,
                 user_repo: &*self.user_repo,
-                session_repo: self.session_repo.as_ref(),
-                device_repo: Some(&self.device_repo),
-                management_authority_repo: self.management_authority_repo.as_ref(),
-                rbac_authorization_repo: self.rbac_authorization_repo.as_ref(),
+                session_repo: &self.session_repo,
+                device_repo: &self.device_repo,
+                management_authority_repo: &self.management_authority_repo,
+                rbac_authorization_repo: &self.rbac_authorization_repo,
                 provider_service: &self.provider_service,
             },
             LiveAccessTokenCheck {

@@ -103,7 +103,7 @@ pub struct LogoutService {
     provider_service: Arc<OpenIdProviderService>,
     crypto: OidcTokenCrypto,
     pub(super) backchannel_sender: Arc<dyn BackChannelLogoutSender>,
-    session_repo: Option<Arc<dyn SessionRepository>>,
+    session_repo: Arc<dyn SessionRepository>,
     pub(super) events: Arc<dyn EventSink>,
 }
 
@@ -114,6 +114,7 @@ pub struct LogoutServiceDependencies {
     pub key_jwk_repo: Arc<dyn KeyJwkRepository>,
     pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub backchannel_sender: Arc<dyn BackChannelLogoutSender>,
+    pub session_repo: Arc<dyn SessionRepository>,
 }
 
 async fn deliver_backchannel_logout(
@@ -151,7 +152,7 @@ impl LogoutService {
                 deps.signing_algorithm_detector,
             ),
             backchannel_sender: deps.backchannel_sender,
-            session_repo: None,
+            session_repo: deps.session_repo,
             events: Arc::new(NoopEventSink),
         }
     }
@@ -169,9 +170,10 @@ impl LogoutService {
         self
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn with_session_repo(mut self, session_repo: Arc<dyn SessionRepository>) -> Self {
-        self.session_repo = Some(session_repo);
+        self.session_repo = session_repo;
         self
     }
 
@@ -297,8 +299,9 @@ impl LogoutService {
             )
             .await?;
 
-        if let (Some(session_oid), Some(session_repo)) = (request.session_oid, &self.session_repo)
-            && let Some(session) = session_repo
+        if let Some(session_oid) = request.session_oid
+            && let Some(session) = self
+                .session_repo
                 .revoke_by_oid(session_oid, chrono::Utc::now(), client_oid)
                 .await
                 .map_err(AppError::from)?
@@ -393,10 +396,7 @@ impl LogoutService {
         };
 
         let user_oid = if protected_session_id.is_none() {
-            let Some(session_repo) = &self.session_repo else {
-                return Ok(Vec::new());
-            };
-            session_repo
+            self.session_repo
                 .find_by_oid(session_oid)
                 .await
                 .map_err(AppError::internal)?

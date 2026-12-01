@@ -22,29 +22,11 @@ fn session(
     revoked_at: Option<DateTime<Utc>>,
 ) -> Session {
     Session {
-        oid: session_oid,
-        user_oid,
         status,
-        device_name: None,
-        device_type: None,
-        os_name: None,
-        os_version: None,
-        browser_name: None,
-        browser_version: None,
-        user_agent: None,
-        ip_address: None,
-        last_active_at: None,
         expires_at,
         revoked_at,
-        created_at: Utc::now(),
-        acr: None,
-        acr_expires_at: None,
-        amr: Vec::new(),
+        ..active_session(session_oid, user_oid)
     }
-}
-
-fn active_session(session_oid: SessionOid, user_oid: Uuid) -> Session {
-    session(session_oid, user_oid, SessionStatus::Active, None, None)
 }
 
 async fn authorization_code_for(
@@ -294,7 +276,8 @@ async fn refresh_rejects_disabled_or_locked_users_without_consuming_the_token() 
     for (enabled, locked) in [(false, false), (true, true)] {
         let repo = Arc::new(mock_client_auth_repo());
         let user_oid = Uuid::new_v4();
-        let refresh_oid = refresh_record_for(&repo, user_oid, None, None).await;
+        let refresh_oid =
+            refresh_record_for(&repo, user_oid, Some(SessionOid(Uuid::new_v4())), None).await;
 
         let mut user = test_user(user_oid);
         user.enabled = enabled;

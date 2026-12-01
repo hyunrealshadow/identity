@@ -22,6 +22,7 @@ use super::{
     BackChannelLogoutDelivery, BackChannelLogoutNotification, BackChannelLogoutSender,
     LogoutOutcome, LogoutService, LogoutServiceDependencies, RpInitiatedLogoutRequest,
 };
+use crate::openid_connect::tests::fixtures::sessions::no_sessions;
 use crate::{
     domain::{
         client::model::{Client, ClientProtocol},
@@ -37,7 +38,7 @@ use crate::{
     },
     observability::{BusinessEvent, EventSink},
     openid_connect::{
-        provider::{OpenIdProviderService, OpenIdProviderSettings, SigningAlgorithmDetector},
+        provider::{OpenIdProviderSettings, SigningAlgorithmDetector},
         tests::fixtures::mocks::{
             MockKeyJwkRepository, MockKeyRepository, session::MockSessionRepository,
         },
@@ -319,23 +320,28 @@ fn service_with_clients_and_signing(
         });
 
     let service = LogoutService::new(LogoutServiceDependencies {
+        session_repo: no_sessions(),
         client_repo: Arc::new(FakeClientRepository {
             clients: client_map,
         }),
-        provider_service: Arc::new(OpenIdProviderService::new(OpenIdProviderSettings {
-            app: Setting::fixed(AppSettings {
-                console_domain: None,
-                domain: Some("https://identity.example.com".to_owned()),
-                login_domain: None,
-                login_client_id: None,
-                console_client_id: None,
-            }),
-            installation: Setting::fixed(InstallationSettings {
-                initialized: true,
-                initialized_at: None,
-            }),
-            ..Default::default()
-        })),
+        provider_service: Arc::new(
+            crate::openid_connect::tests::fixtures::provider::test_provider(
+                OpenIdProviderSettings {
+                    app: Setting::fixed(AppSettings {
+                        console_domain: None,
+                        domain: Some("https://identity.example.com".to_owned()),
+                        login_domain: None,
+                        login_client_id: None,
+                        console_client_id: None,
+                    }),
+                    installation: Setting::fixed(InstallationSettings {
+                        initialized: true,
+                        initialized_at: None,
+                    }),
+                    ..Default::default()
+                },
+            ),
+        ),
         key_repo: Arc::new(key_repo),
         key_jwk_repo: Arc::new(jwk_repo),
         signing_algorithm_detector: Arc::new(TestSigningAlgorithmDetector),

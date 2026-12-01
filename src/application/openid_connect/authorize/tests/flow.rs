@@ -1,3 +1,9 @@
+use crate::openid_connect::authorize::AuthorizationApproval;
+use crate::openid_connect::tests::fixtures::{
+    rbac::{TestManagementAuthorityRepository, TestRbacRepository},
+    scope_catalog::TestScopeCatalog,
+    sessions::own_sessions,
+};
 use std::{collections::HashMap, str};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -164,6 +170,10 @@ fn default_authorize_service_with_request_repo() -> AuthorizeServiceWithRequestR
     let state = Arc::new(ClientAuthorizationState::default());
     let mock_repo = Arc::new(mock_client_auth_repo_with_state(state.clone()));
     let service = AuthorizeService::new(AuthorizeServiceDependencies {
+        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        session_repo: own_sessions(),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(empty_cred_repo()),
         client_authorization_repo: mock_repo,
@@ -226,6 +236,17 @@ fn hybrid_key_repos(
         });
 
     (key_repo, jwk_repo)
+}
+
+/// Approval by the session that [`own_sessions`] knows for `user_oid`.
+fn approval(user_oid: Uuid) -> AuthorizationApproval {
+    AuthorizationApproval {
+        session_oid: SessionOid(user_oid),
+        user_oid,
+        protected_session_id: None,
+        auth_time: None,
+        existing_session: false,
+    }
 }
 
 #[tokio::test]
@@ -757,33 +778,6 @@ async fn mark_authorization_request_completed_allows_only_the_first_transition()
 }
 
 #[tokio::test]
-async fn reserve_authorization_request_terminal_allows_only_the_first_transition() {
-    let (service, _) = default_authorize_service_with_request_repo();
-
-    let (request, _) = service
-        .validate_request(params("openid profile"))
-        .await
-        .unwrap();
-    let authorization_oid = service
-        .create_authorization_request(&request)
-        .await
-        .unwrap();
-
-    let reservation = service
-        .reserve_authorization_request_terminal(authorization_oid)
-        .await
-        .unwrap();
-    assert!(reservation.completed_at <= Utc::now());
-
-    let error = service
-        .reserve_authorization_request_terminal(authorization_oid)
-        .await
-        .unwrap_err();
-
-    assert_eq!(error.code(), 23062);
-}
-
-#[tokio::test]
 async fn deny_authorization_request_is_single_use_after_completion() {
     let (service, _) = default_authorize_service_with_request_repo();
 
@@ -855,13 +849,7 @@ async fn approve_authorization_request_is_single_use_after_completion() {
         .unwrap();
 
     let error = service
-        .approve_authorization_request(
-            authorization_oid,
-            SessionOid(Uuid::new_v4()),
-            Uuid::new_v4(),
-            None,
-            None,
-        )
+        .approve_authorization_request(authorization_oid, approval(Uuid::new_v4()))
         .await
         .unwrap_err();
 
@@ -881,7 +869,7 @@ async fn approve_authorization_request_returns_redirect_with_code_and_state() {
         .await
         .unwrap();
     let redirect = service
-        .approve_authorization_request(oid, SessionOid(Uuid::new_v4()), Uuid::new_v4(), None, None)
+        .approve_authorization_request(oid, approval(Uuid::new_v4()))
         .await
         .unwrap();
 
@@ -907,7 +895,7 @@ async fn approve_authorization_request_failure_does_not_burn_interaction() {
     set_stored_request_redirect_uri_for_test(&request_repo, oid, "not a uri");
 
     let error = service
-        .approve_authorization_request(oid, SessionOid(Uuid::new_v4()), Uuid::new_v4(), None, None)
+        .approve_authorization_request(oid, approval(Uuid::new_v4()))
         .await
         .unwrap_err();
     assert_eq!(error.code(), 23052);
@@ -920,7 +908,7 @@ async fn approve_authorization_request_failure_does_not_burn_interaction() {
     );
 
     let redirect = service
-        .approve_authorization_request(oid, SessionOid(Uuid::new_v4()), Uuid::new_v4(), None, None)
+        .approve_authorization_request(oid, approval(Uuid::new_v4()))
         .await
         .unwrap();
 
@@ -942,6 +930,10 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
     let service = {
         let (key_repo, jwk_repo) = hybrid_key_repos(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
+            scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+            session_repo: own_sessions(),
+            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(FoundClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
             client_authorization_repo: request_repo,
@@ -965,7 +957,7 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
         .await
         .unwrap();
     let redirect = service
-        .approve_authorization_request(oid, SessionOid(Uuid::new_v4()), user_oid, None, None)
+        .approve_authorization_request(oid, approval(user_oid))
         .await
         .unwrap();
 
@@ -1011,6 +1003,10 @@ async fn approve_implicit_flow_returns_session_state() {
         let binding_oid = Uuid::new_v4();
         let (key_repo, jwk_repo) = hybrid_key_repos(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
+            scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+            session_repo: own_sessions(),
+            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(FoundClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
             client_authorization_repo: request_repo,
@@ -1034,7 +1030,7 @@ async fn approve_implicit_flow_returns_session_state() {
         .await
         .unwrap();
     let redirect = service
-        .approve_authorization_request(oid, SessionOid(Uuid::new_v4()), user_oid, None, None)
+        .approve_authorization_request(oid, approval(user_oid))
         .await
         .unwrap();
 
@@ -1060,6 +1056,10 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
         let binding_oid = Uuid::new_v4();
         let (key_repo, jwk_repo) = hybrid_key_repos(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
+            scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+            session_repo: own_sessions(),
+            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(LegacyClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
             client_authorization_repo: request_repo,
@@ -1084,7 +1084,7 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
         .await
         .unwrap();
     let redirect = service
-        .approve_authorization_request(oid, SessionOid(Uuid::new_v4()), user_oid, None, None)
+        .approve_authorization_request(oid, approval(user_oid))
         .await
         .unwrap();
 
@@ -1132,6 +1132,10 @@ async fn approve_code_token_hybrid_returns_code_and_access_token_without_nonce()
         let binding_oid = Uuid::new_v4();
         let (key_repo, jwk_repo) = hybrid_key_repos(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
+            scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+            session_repo: own_sessions(),
+            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(LegacyClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
             client_authorization_repo: request_repo,
@@ -1154,7 +1158,7 @@ async fn approve_code_token_hybrid_returns_code_and_access_token_without_nonce()
         .await
         .unwrap();
     let redirect = service
-        .approve_authorization_request(oid, SessionOid(Uuid::new_v4()), user_oid, None, None)
+        .approve_authorization_request(oid, approval(user_oid))
         .await
         .unwrap();
 
@@ -1309,7 +1313,13 @@ mod session_validation_tests {
             .unwrap();
 
         let error = service
-            .approve_authorization_request(oid, session_oid, user_oid, None, None)
+            .approve_authorization_request(
+                oid,
+                AuthorizationApproval {
+                    session_oid,
+                    ..approval(user_oid)
+                },
+            )
             .await
             .unwrap_err();
         assert_eq!(error.code(), 23062);

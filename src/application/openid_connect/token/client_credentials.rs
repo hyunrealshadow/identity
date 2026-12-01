@@ -124,11 +124,8 @@ impl TokenService {
             if selection.resources.len() != 1 {
                 return Err(token::error::ClientCredentialsScopeNotAllowed.into_error());
             }
-            let repository = self
+            let resource = self
                 .rbac_authorization_repo
-                .as_ref()
-                .ok_or_else(|| token::error::ClientCredentialsScopeNotAllowed.into_error())?;
-            let resource = repository
                 .resource_state(&selection.resources[0])
                 .await
                 .map_err(token::error::ClientCredentialsScopeNotAllowed::map_source())?;

@@ -1,3 +1,8 @@
+use crate::openid_connect::tests::fixtures::{
+    rbac::{TestManagementAuthorityRepository, TestRbacRepository},
+    scope_catalog::TestScopeCatalog,
+    sessions::own_sessions,
+};
 use chrono::{Duration, Utc};
 use identity_domain::{
     auth::{
@@ -237,6 +242,10 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
     let state = Arc::new(ClientAuthorizationState::default());
     let login_repo = Arc::new(mock_login_repo());
     let service = AuthorizeService::new(AuthorizeServiceDependencies {
+        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        session_repo: own_sessions(),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(empty_cred_repo()),
         client_authorization_repo: Arc::new(mock_client_auth_repo_with_state(Arc::clone(&state))),

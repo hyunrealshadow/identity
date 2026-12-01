@@ -128,11 +128,8 @@ impl AuthorizeService {
             }
         }
 
-        let repository = self
+        let state = self
             .rbac_authorization_repo
-            .as_ref()
-            .ok_or_else(|| authorization::error::RbacPolicyUnavailable.into_error())?;
-        let state = repository
             .authorization_state(UserOid(user_oid), resource_uri)
             .await
             .map_err(rbac_authorization_error)?;

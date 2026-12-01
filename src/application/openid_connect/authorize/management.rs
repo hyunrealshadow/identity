@@ -96,11 +96,8 @@ impl AuthorizeService {
             .await
             .map_err(|_| authorize::error::ClientGrantNotAllowed.into_error())?;
 
-        let binding_repo = self
+        let authority = self
             .management_authority_repo
-            .as_ref()
-            .ok_or_else(|| authorize::error::ClientGrantNotAllowed.into_error())?;
-        let authority = binding_repo
             .find_user_permission_authority(UserOid(user_oid))
             .await
             .map_err(authorize::error::LoadRequestFailed::map_source())?;

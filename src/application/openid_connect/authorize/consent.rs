@@ -3,7 +3,6 @@ use crate::error::{AppError, codes::authorize};
 use crate::observability::{BusinessEvent, EventValue};
 use chrono::Utc;
 use identity_domain::{
-    auth::model::Login,
     client::model::ClientOid,
     client_authorization::ConsentState,
     openid_connect::{AuthorizationRequestData, OpenIdConnectClient, ScopeSet},
@@ -28,17 +27,6 @@ impl AuthorizeService {
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;
 
         Ok((request, client))
-    }
-
-    pub async fn load_consent_context_by_login(
-        &self,
-        protected_login_oid: &str,
-    ) -> Result<(Login, AuthorizationRequestData, OpenIdConnectClient), AppError> {
-        let login = self.load_login_by_protected_id(protected_login_oid).await?;
-        let (request, client) = self
-            .load_consent_context(login.client_authorization_oid)
-            .await?;
-        Ok((login, request, client))
     }
 
     pub async fn record_consent_by_login(

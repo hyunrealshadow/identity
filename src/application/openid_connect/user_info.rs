@@ -47,17 +47,28 @@ pub struct UserInfoService {
     key_service: Arc<AsymmetricKeyService>,
     provider_service: Arc<OpenIdProviderService>,
     /// Device authorizations, so online validation follows the relation a
-    /// device issued token belongs to. Optional for services that never see
-    /// device tokens.
-    device_repo: Option<Arc<dyn DeviceAuthorizationRepository>>,
-    /// Live browser sessions for human bearer validation. Optional only for
-    /// old unit factories; production must supply it so a token cannot outlive
-    /// a revoked, expired or mismatched session.
-    session_repo: Option<Arc<dyn SessionRepository>>,
-    /// Live business RBAC state. A business token fails closed when absent.
-    rbac_authorization_repo: Option<Arc<dyn RbacAuthorizationRepository>>,
-    /// Live management permissions for user principals. A management token fails closed when absent.
-    management_authority_repo: Option<Arc<dyn ManagementAuthorityRepository>>,
+    /// device issued token belongs to.
+    device_repo: Arc<dyn DeviceAuthorizationRepository>,
+    /// Live browser sessions, so a token cannot outlive a revoked, expired or
+    /// mismatched session.
+    session_repo: Arc<dyn SessionRepository>,
+    /// Live business RBAC state.
+    rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
+    /// Live management permissions for user principals.
+    management_authority_repo: Arc<dyn ManagementAuthorityRepository>,
+}
+
+pub struct UserInfoServiceDependencies {
+    pub user_repo: Arc<dyn UserRepository>,
+    pub client_repo: Arc<dyn OpenIdConnectClientRepository>,
+    pub credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    pub client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
+    pub key_service: Arc<AsymmetricKeyService>,
+    pub provider_service: Arc<OpenIdProviderService>,
+    pub device_repo: Arc<dyn DeviceAuthorizationRepository>,
+    pub session_repo: Arc<dyn SessionRepository>,
+    pub rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
+    pub management_authority_repo: Arc<dyn ManagementAuthorityRepository>,
 }
 
 /// Explicit principal returned to protocol consumers such as GraphQL. A
@@ -91,60 +102,26 @@ pub struct TokenClaims {
 }
 
 impl UserInfoService {
-    pub fn new(
-        user_repo: Arc<dyn UserRepository>,
-        client_repo: Arc<dyn OpenIdConnectClientRepository>,
-        credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
-        client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
-        key_service: Arc<AsymmetricKeyService>,
-        provider_service: Arc<OpenIdProviderService>,
-    ) -> Self {
+    #[must_use]
+    pub fn new(deps: UserInfoServiceDependencies) -> Self {
         Self {
-            user_repo,
-            client_repo,
-            credential_repo,
-            client_authorization_repo,
-            key_service,
-            provider_service,
-            device_repo: None,
-            session_repo: None,
-            rbac_authorization_repo: None,
-            management_authority_repo: None,
+            user_repo: deps.user_repo,
+            client_repo: deps.client_repo,
+            credential_repo: deps.credential_repo,
+            client_authorization_repo: deps.client_authorization_repo,
+            key_service: deps.key_service,
+            provider_service: deps.provider_service,
+            device_repo: deps.device_repo,
+            session_repo: deps.session_repo,
+            rbac_authorization_repo: deps.rbac_authorization_repo,
+            management_authority_repo: deps.management_authority_repo,
         }
     }
 
-    /// Attach the device authorization repository, so device issued access
-    /// tokens are validated against their relation.
-    #[must_use]
-    pub fn with_device_repository(
-        mut self,
-        device_repo: Arc<dyn DeviceAuthorizationRepository>,
-    ) -> Self {
-        self.device_repo = Some(device_repo);
-        self
-    }
-
+    #[cfg(test)]
     #[must_use]
     pub fn with_session_repo(mut self, session_repo: Arc<dyn SessionRepository>) -> Self {
-        self.session_repo = Some(session_repo);
-        self
-    }
-
-    #[must_use]
-    pub fn with_rbac_authorization_repository(
-        mut self,
-        repository: Arc<dyn RbacAuthorizationRepository>,
-    ) -> Self {
-        self.rbac_authorization_repo = Some(repository);
-        self
-    }
-
-    #[must_use]
-    pub fn with_management_authority_repository(
-        mut self,
-        repository: Arc<dyn ManagementAuthorityRepository>,
-    ) -> Self {
-        self.management_authority_repo = Some(repository);
+        self.session_repo = session_repo;
         self
     }
 
@@ -382,10 +359,10 @@ impl UserInfoService {
             super::token_validation::LiveTokenPorts {
                 client_repo: &*self.client_repo,
                 user_repo: &*self.user_repo,
-                session_repo: self.session_repo.as_ref(),
-                device_repo: self.device_repo.as_ref(),
-                management_authority_repo: self.management_authority_repo.as_ref(),
-                rbac_authorization_repo: self.rbac_authorization_repo.as_ref(),
+                session_repo: &self.session_repo,
+                device_repo: &self.device_repo,
+                management_authority_repo: &self.management_authority_repo,
+                rbac_authorization_repo: &self.rbac_authorization_repo,
                 provider_service: &self.provider_service,
             },
             super::token_validation::LiveAccessTokenCheck::from_access_token(

@@ -63,8 +63,8 @@ pub(crate) fn clip_scope(requested: &ScopeSet, business_scopes: &BTreeSet<String
 }
 
 pub(crate) struct LiveScopePorts<'a> {
-    pub management: Option<&'a Arc<dyn ManagementAuthorityRepository>>,
-    pub rbac: Option<&'a Arc<dyn RbacAuthorizationRepository>>,
+    pub management: &'a Arc<dyn ManagementAuthorityRepository>,
+    pub rbac: &'a Arc<dyn RbacAuthorizationRepository>,
     pub provider: &'a Arc<OpenIdProviderService>,
 }
 
@@ -104,7 +104,6 @@ pub(crate) async fn current_scope(
     resources: &[String],
     granted: &ScopeSet,
 ) -> Result<ScopeSet, AppError> {
-    let invalid = || openid_connect::error::InvalidToken.into_error();
     if resources.is_empty() {
         if granted.has_api_scopes() || granted.has_management_scopes() {
             return Box::pin(current_scope(
@@ -143,7 +142,6 @@ pub(crate) async fn current_scope(
         {
             let state = ports
                 .rbac
-                .ok_or_else(invalid)?
                 .authorization_state(user, resource)
                 .await
                 .map_err(|error| match error {
@@ -173,8 +171,10 @@ pub(crate) async fn current_scope(
     if let ScopeSubject::User(user) = subject
         && scope.has_management_scopes()
     {
-        let management = ports.management.ok_or_else(invalid)?;
-        let authority = management.find_user_permission_authority(user).await?;
+        let authority = ports
+            .management
+            .find_user_permission_authority(user)
+            .await?;
         let held = scope
             .management_scopes()
             .into_iter()

@@ -20,7 +20,7 @@ use crate::{
             client::ConfiguredClientRepository, mocks::MockDeviceAuthorizationRepository,
         },
         token::TokenType,
-        user_info::UserInfoService,
+        user_info::{UserInfoService, UserInfoServiceDependencies},
     },
     setting::{AppSettings, InstallationSettings, OpenIdConnectSettings, Setting},
 };
@@ -208,6 +208,7 @@ async fn exchange_authorization_code_revokes_code_after_success() {
     let repo = Arc::new(mock_client_auth_repo());
     let user_oid = Uuid::new_v4();
     let (service, public_key) = rs256_token_service_with_public_key(repo.clone(), user_oid);
+    let service = service.with_session_repo(sessions_with(user_oid, None, &["pwd"]));
 
     let session_oid = Uuid::new_v4();
     let record = repo
@@ -615,6 +616,9 @@ async fn exchange_authorization_code_rejects_reused_code() {
     let jwk_repo = Arc::new(jwk_repo_with_bindings(vec![binding]));
     let user = test_user(user_oid);
     let service = TokenService::new(TokenServiceDependencies {
+        session_repo: sessions_of(user_oid),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo.clone(),
         key_repo: key_repo.clone(),
@@ -714,19 +718,23 @@ async fn exchange_authorization_code_rejects_reused_code() {
         .revoked_at
         .is_some()
     );
-    let user_info_service = UserInfoService::new(
-        Arc::new(InMemoryUserRepository { user }),
-        Arc::new(InMemoryClientRepository),
-        Arc::new(cred_repo_with(vec![])),
-        repo.clone(),
-        Arc::new(AsymmetricKeyService::new(
+    let user_info_service = UserInfoService::new(UserInfoServiceDependencies {
+        user_repo: Arc::new(InMemoryUserRepository { user }),
+        client_repo: Arc::new(InMemoryClientRepository),
+        credential_repo: Arc::new(cred_repo_with(vec![])),
+        client_authorization_repo: repo.clone(),
+        key_service: Arc::new(AsymmetricKeyService::new(
             key_repo,
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
             Some(jwk_repo),
         )),
-        provider_service(),
-    );
+        provider_service: provider_service(),
+        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
+        session_repo: sessions_of(user_oid),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+    });
     assert!(
         user_info_service
             .validate_access_token(&first_response.access_token)
@@ -969,6 +977,9 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
     };
 
     let service = TokenService::new(TokenServiceDependencies {
+        session_repo: sessions_of(user_oid),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys(vec![key.clone()])),
@@ -1578,24 +1589,26 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
                 methods: vec![TokenEndpointAuthMethod::ClientSecretBasic],
             }),
         );
-        service.provider_service = Arc::new(OpenIdProviderService::new(
-            crate::openid_connect::provider::OpenIdProviderSettings {
-                app: Setting::fixed(AppSettings {
-                    console_domain: None,
-                    domain: Some("https://identity.example.com".to_owned()),
+        service.provider_service = Arc::new(
+            crate::openid_connect::tests::fixtures::provider::test_provider(
+                crate::openid_connect::provider::OpenIdProviderSettings {
+                    app: Setting::fixed(AppSettings {
+                        console_domain: None,
+                        domain: Some("https://identity.example.com".to_owned()),
+                        ..Default::default()
+                    }),
+                    installation: Setting::fixed(InstallationSettings {
+                        initialized: true,
+                        ..Default::default()
+                    }),
+                    oidc: Setting::fixed(OpenIdConnectSettings {
+                        oauth_version: global,
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                installation: Setting::fixed(InstallationSettings {
-                    initialized: true,
-                    ..Default::default()
-                }),
-                oidc: Setting::fixed(OpenIdConnectSettings {
-                    oauth_version: global,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        ));
+                },
+            ),
+        );
         let result = service
             .exchange_authorization_code(AuthorizationCodeGrantParams {
                 resources: Vec::new(),

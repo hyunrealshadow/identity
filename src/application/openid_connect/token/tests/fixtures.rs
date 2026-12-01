@@ -22,17 +22,19 @@ pub(super) use crate::openid_connect::tests::fixtures::mocks::{
 };
 
 mod clients;
-mod rbac;
 
+pub(super) use crate::openid_connect::tests::fixtures::{
+    rbac::{
+        TestManagementAuthorityRepository, TestOAuthResources, TestRbacRepository,
+        business_resource, delegated_user_state, oauth_resource,
+    },
+    sessions::{active_session, sessions_of, sessions_with},
+};
 pub(super) use clients::{
     AccessClaimsClientRepository, AssignedScopesClientRepository, AuthMethodClientRepository,
     IdTokenAlgorithmClientRepository, InMemoryClientRepository, MachineAlgorithmClientRepository,
     MachineClientRepository, MixedClientRepository, RegisteredPublicClientRepository,
     RestrictedGrantClientRepository, ScopedClaimsClientRepository,
-};
-pub(super) use rbac::{
-    TestManagementAuthorityRepository, TestOAuthResources, TestRbacRepository, business_resource,
-    delegated_user_state, oauth_resource,
 };
 
 pub(super) const CLIENT_SECRET_JWT_SECRET: &str =
@@ -164,22 +166,24 @@ impl DataProtector for InMemoryDataProtector {
 }
 
 pub(super) fn provider_service() -> Arc<OpenIdProviderService> {
-    Arc::new(OpenIdProviderService::new(
-        crate::openid_connect::provider::OpenIdProviderSettings {
-            app: Setting::fixed(AppSettings {
-                console_domain: None,
-                domain: Some("https://identity.example.com".to_string()),
-                login_domain: None,
-                login_client_id: None,
-                console_client_id: None,
-            }),
-            installation: Setting::fixed(InstallationSettings {
-                initialized: true,
-                initialized_at: Some(Utc::now()),
-            }),
-            ..Default::default()
-        },
-    ))
+    Arc::new(
+        crate::openid_connect::tests::fixtures::provider::test_provider(
+            crate::openid_connect::provider::OpenIdProviderSettings {
+                app: Setting::fixed(AppSettings {
+                    console_domain: None,
+                    domain: Some("https://identity.example.com".to_string()),
+                    login_domain: None,
+                    login_client_id: None,
+                    console_client_id: None,
+                }),
+                installation: Setting::fixed(InstallationSettings {
+                    initialized: true,
+                    initialized_at: Some(Utc::now()),
+                }),
+                ..Default::default()
+            },
+        ),
+    )
 }
 
 pub(super) fn key_repo_with_keys(keys: Vec<Key>) -> MockKeyRepository {
@@ -365,6 +369,9 @@ pub(super) fn build_token_service_with_device_repo(
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
 
     TokenService::new(TokenServiceDependencies {
+        session_repo: sessions_of(user_oid),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo,
         client_authorization_repo: repo,
         key_repo: Arc::new(key_repo_with_keys(vec![key.clone()])),

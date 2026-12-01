@@ -40,66 +40,54 @@ pub struct OpenIdProviderSettings {
     pub session: Setting<SessionSettings>,
 }
 
+/// Live scope and resource state the provider decides on.
+pub struct OpenIdProviderPorts {
+    pub resource_repo: Arc<dyn OAuthResourceRepository>,
+    pub rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
+    pub scope_catalog: Arc<dyn ScopeCatalogRepository>,
+}
+
 #[derive(Clone)]
 pub struct OpenIdProviderService {
     settings: OpenIdProviderSettings,
     pub(super) capabilities: OpenIdProviderCapabilities,
-    pub(super) resource_repo: Option<Arc<dyn OAuthResourceRepository>>,
-    pub(super) rbac_authorization_repo: Option<Arc<dyn RbacAuthorizationRepository>>,
-    scope_catalog: Option<Arc<dyn ScopeCatalogRepository>>,
+    pub(super) resource_repo: Arc<dyn OAuthResourceRepository>,
+    pub(super) rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
+    scope_catalog: Arc<dyn ScopeCatalogRepository>,
     key_repo: Option<Arc<dyn KeyRepository>>,
     key_jwk_repo: Option<Arc<dyn KeyJwkRepository>>,
     signing_algorithm_detector: Option<Arc<dyn SigningAlgorithmDetector>>,
 }
 
 impl OpenIdProviderService {
-    pub fn new(settings: OpenIdProviderSettings) -> Self {
+    pub fn new(settings: OpenIdProviderSettings, ports: OpenIdProviderPorts) -> Self {
         Self {
             settings,
             capabilities: OpenIdProviderCapabilities::default(),
-            resource_repo: None,
-            rbac_authorization_repo: None,
-            scope_catalog: None,
+            resource_repo: ports.resource_repo,
+            rbac_authorization_repo: ports.rbac_authorization_repo,
+            scope_catalog: ports.scope_catalog,
             key_repo: None,
             key_jwk_repo: None,
             signing_algorithm_detector: None,
         }
     }
 
-    pub fn with_capabilities(
-        settings: OpenIdProviderSettings,
-        capabilities: OpenIdProviderCapabilities,
-    ) -> Self {
-        Self {
-            settings,
-            capabilities,
-            resource_repo: None,
-            rbac_authorization_repo: None,
-            scope_catalog: None,
-            key_repo: None,
-            key_jwk_repo: None,
-            signing_algorithm_detector: None,
-        }
-    }
-
+    #[cfg(test)]
+    #[must_use]
     pub fn with_resource_repo(mut self, repo: Arc<dyn OAuthResourceRepository>) -> Self {
-        self.resource_repo = Some(repo);
+        self.resource_repo = repo;
         self
     }
 
-    /// Attach live business RBAC policy reads. RBAC resources fail closed when
-    /// this port is absent; legacy resources keep their previous behavior.
+    #[cfg(test)]
+    #[must_use]
     pub fn with_rbac_authorization_repository(
         mut self,
         repo: Arc<dyn RbacAuthorizationRepository>,
     ) -> Self {
-        self.rbac_authorization_repo = Some(repo);
+        self.rbac_authorization_repo = repo;
         self
-    }
-
-    #[must_use]
-    pub fn rbac_authorization_repo(&self) -> Option<&Arc<dyn RbacAuthorizationRepository>> {
-        self.rbac_authorization_repo.as_ref()
     }
 
     /// Whether any target is a business API resource rather than the built-in
@@ -110,19 +98,15 @@ impl OpenIdProviderService {
             if resource == API_RESOURCE {
                 continue;
             }
-            match &self.resource_repo {
-                Some(repo) => {
-                    let found = repo
-                        .find_by_uri(resource)
-                        .await
-                        .map_err(common::error::ResourceLookupFailed::map_source())?;
-                    if found.is_none() {
-                        return Err(common::error::InvalidTarget.into_error());
-                    }
-                    return Ok(true);
-                }
-                None => return Err(common::error::InvalidTarget.into_error()),
-            }
+            let found = self
+                .resource_repo
+                .find_by_uri(resource)
+                .await
+                .map_err(common::error::ResourceLookupFailed::map_source())?;
+            return match found {
+                Some(_) => Ok(true),
+                None => Err(common::error::InvalidTarget.into_error()),
+            };
         }
         Ok(false)
     }
@@ -140,11 +124,11 @@ impl OpenIdProviderService {
         resource_uri: &str,
         principal: AccessTokenPrincipal,
     ) -> Result<BTreeSet<String>, AppError> {
-        if let Some(repo) = &self.resource_repo
-            && let Some(codes) = repo
-                .client_scope_codes(client.client().oid, resource_uri, principal)
-                .await
-                .map_err(common::error::ResourceLookupFailed::map_source())?
+        if let Some(codes) = self
+            .resource_repo
+            .client_scope_codes(client.client().oid, resource_uri, principal)
+            .await
+            .map_err(common::error::ResourceLookupFailed::map_source())?
         {
             return Ok(codes.into_iter().collect());
         }
@@ -152,33 +136,28 @@ impl OpenIdProviderService {
     }
 
     /// Exact live protocol-scope ceiling for a client when no API resource is
-    /// targeted. Falls back to the loaded assignment only in unit fixtures that
-    /// omit the resource repository.
+    /// targeted. Falls back to the loaded assignment when the repository keeps no
+    /// client rows of its own, as in-memory adapters do.
     pub async fn client_protocol_scopes(
         &self,
         client: &OpenIdConnectClient,
     ) -> Result<BTreeSet<String>, AppError> {
-        if let Some(repo) = &self.resource_repo
-            && let Some(codes) = repo
-                .client_protocol_scope_codes(client.client().oid)
-                .await
-                .map_err(common::error::ResourceLookupFailed::map_source())?
+        if let Some(codes) = self
+            .resource_repo
+            .client_protocol_scope_codes(client.client().oid)
+            .await
+            .map_err(common::error::ResourceLookupFailed::map_source())?
         {
             return Ok(codes.into_iter().collect());
         }
         Ok(client.assigned_scopes().iter().cloned().collect())
     }
 
+    #[cfg(test)]
+    #[must_use]
     pub fn with_scope_catalog(mut self, repo: Arc<dyn ScopeCatalogRepository>) -> Self {
-        self.scope_catalog = Some(repo);
+        self.scope_catalog = repo;
         self
-    }
-
-    pub async fn supported_scopes(&self) -> Result<Vec<String>, AppError> {
-        match &self.scope_catalog {
-            Some(repo) => repo.list_names().await.map_err(AppError::internal),
-            None => Ok(self.capabilities.scopes_supported.clone()),
-        }
     }
 
     pub async fn validate_scope_names(&self, scope: &str) -> Result<(), AppError> {
@@ -189,13 +168,10 @@ impl OpenIdProviderService {
         &self,
         resources: &[String],
     ) -> Result<Vec<String>, AppError> {
-        match &self.scope_catalog {
-            Some(repo) => repo
-                .list_names_for_resources(resources)
-                .await
-                .map_err(AppError::internal),
-            None => Ok(self.capabilities.scopes_supported.clone()),
-        }
+        self.scope_catalog
+            .list_names_for_resources(resources)
+            .await
+            .map_err(AppError::internal)
     }
 
     /// Expand selectors only against scopes available to the target resources.
@@ -241,19 +217,6 @@ impl OpenIdProviderService {
     /// the target audience should use [`Self::resolve_scope_for_resources`].
     pub async fn resolve_scope(&self, scope: &str) -> Result<ScopeSet, AppError> {
         self.resolve_scope_for_resources(&[], scope).await
-    }
-
-    /// Scopes covered by the built-in GraphQL resource when no resource
-    /// repository is configured. The trusted management catalog is always
-    /// included so management issuance does not depend on a mutable scope row.
-    pub(crate) async fn built_in_resource_scopes(&self) -> Result<Vec<String>, AppError> {
-        let mut scopes = self.supported_scopes().await?;
-        for scope in ManagementScope::ALL {
-            if !scopes.iter().any(|name| name == scope.name()) {
-                scopes.push(scope.name().to_owned());
-            }
-        }
-        Ok(scopes)
     }
 
     pub fn openid_connect_settings(&self) -> OpenIdConnectSettings {

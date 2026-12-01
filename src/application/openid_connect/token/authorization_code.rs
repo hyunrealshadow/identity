@@ -179,34 +179,28 @@ impl TokenService {
                 return Err(token::error::AuthCodeInvalid.into_error());
             }
         }
-        if management && self.session_repo.is_none() {
-            return Err(token::error::AuthCodeInvalid.into_error());
+        let session = self
+            .session_repo
+            .find_by_oid(data.session_oid)
+            .await
+            .map_err(token::error::AuthCodeSessionLookupFailed::map_source())?
+            .ok_or_else(|| token::error::AuthCodeSessionNotFound.into_error())?;
+        if session.revoked_at.is_some() {
+            return Err(token::error::AuthCodeSessionRevoked.into_error());
         }
-        let (session_acr, session_amr) = if let Some(session_repo) = &self.session_repo {
-            let session = session_repo
-                .find_by_oid(data.session_oid)
-                .await
-                .map_err(token::error::AuthCodeSessionLookupFailed::map_source())?
-                .ok_or_else(|| token::error::AuthCodeSessionNotFound.into_error())?;
-            if session.revoked_at.is_some() {
-                return Err(token::error::AuthCodeSessionRevoked.into_error());
-            }
-            if session
-                .expires_at
-                .is_some_and(|expires_at| expires_at <= now)
-            {
-                return Err(token::error::AuthCodeSessionExpired.into_error());
-            }
-            if session.status != SessionStatus::ACTIVE {
-                return Err(token::error::AuthCodeSessionInactive.into_error());
-            }
-            if session.user_oid.to_string() != data.user_oid {
-                return Err(token::error::AuthCodeSessionUserMismatch.into_error());
-            }
-            (session.effective_acr(now), session.amr)
-        } else {
-            (data.acr, data.amr.clone())
-        };
+        if session
+            .expires_at
+            .is_some_and(|expires_at| expires_at <= now)
+        {
+            return Err(token::error::AuthCodeSessionExpired.into_error());
+        }
+        if session.status != SessionStatus::ACTIVE {
+            return Err(token::error::AuthCodeSessionInactive.into_error());
+        }
+        if session.user_oid.to_string() != data.user_oid {
+            return Err(token::error::AuthCodeSessionUserMismatch.into_error());
+        }
+        let (session_acr, session_amr) = (session.effective_acr(now), session.amr);
         if management
             && !session_acr
                 .is_some_and(|acr| acr.satisfies(AuthenticationContextClass::MultiFactor))

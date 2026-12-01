@@ -5,15 +5,13 @@ use identity_domain::{
     auth::AuthenticationContextClass,
     key::{JwaEncryptionAlgorithm, JwaSigningAlgorithm, JweContentEncryption, JwsAlgorithm},
     openid_connect::{
-        ApiScope, ClaimType, Display, GrantType, ResponseMode, ResponseType, SubjectType,
-        TokenEndpointAuthMethod,
-        model::claim::{JwtClaimNames, StandardScopes},
+        ClaimType, Display, GrantType, ResponseMode, ResponseType, SubjectType,
+        TokenEndpointAuthMethod, model::claim::JwtClaimNames,
     },
 };
 
 #[derive(Debug, Clone)]
 pub struct OpenIdProviderCapabilities {
-    pub scopes_supported: Vec<String>,
     pub response_types_supported: Vec<ResponseType>,
     pub response_modes_supported: Vec<ResponseMode>,
     pub grant_types_supported: Vec<GrantType>,
@@ -44,19 +42,6 @@ pub struct OpenIdProviderCapabilities {
 impl Default for OpenIdProviderCapabilities {
     fn default() -> Self {
         Self {
-            scopes_supported: vec![
-                StandardScopes::OPENID.to_owned(),
-                StandardScopes::PROFILE.to_owned(),
-                StandardScopes::EMAIL.to_owned(),
-                StandardScopes::ADDRESS.to_owned(),
-                StandardScopes::PHONE.to_owned(),
-                StandardScopes::OFFLINE_ACCESS.to_owned(),
-                ApiScope::USER_WRITE.to_owned(),
-                ApiScope::USER_READ.to_owned(),
-                ApiScope::SESSION_REVOKE.to_owned(),
-                ApiScope::SESSION_READ.to_owned(),
-                ApiScope::PASSWORD_CHANGE.to_owned(),
-            ],
             response_types_supported: vec![
                 ResponseType::Code,
                 ResponseType::IdToken,

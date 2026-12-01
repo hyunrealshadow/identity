@@ -107,20 +107,17 @@ pub(super) async fn handle_continue(
             session_oid,
             user_oid,
             auth_time,
-            acr,
-            amr,
+            ..
         } => ctx
             .services()
             .oidc_authorize()
-            .approve_authorization_request_with_protected_session_id(
+            .approve_authorization_request(
                 authorization_request_id,
                 AuthorizationApproval {
                     session_oid,
                     user_oid,
                     protected_session_id: selected_protected_session_id,
                     auth_time,
-                    acr,
-                    amr,
                     existing_session: login.status != LoginStatus::AUTHENTICATED,
                 },
             )

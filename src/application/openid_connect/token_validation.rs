@@ -77,11 +77,11 @@ pub(super) fn verify_jwt_with_key_and_expected_issuer(
 pub(super) struct LiveTokenPorts<'a> {
     pub client_repo: &'a dyn OpenIdConnectClientRepository,
     pub user_repo: &'a dyn UserRepository,
-    pub session_repo: Option<&'a Arc<dyn SessionRepository>>,
-    pub device_repo: Option<&'a Arc<dyn DeviceAuthorizationRepository>>,
+    pub session_repo: &'a Arc<dyn SessionRepository>,
+    pub device_repo: &'a Arc<dyn DeviceAuthorizationRepository>,
     /// See [`LiveScopePorts::management`].
-    pub management_authority_repo: Option<&'a Arc<dyn ManagementAuthorityRepository>>,
-    pub rbac_authorization_repo: Option<&'a Arc<dyn RbacAuthorizationRepository>>,
+    pub management_authority_repo: &'a Arc<dyn ManagementAuthorityRepository>,
+    pub rbac_authorization_repo: &'a Arc<dyn RbacAuthorizationRepository>,
     pub provider_service: &'a Arc<OpenIdProviderService>,
 }
 
@@ -203,25 +203,24 @@ pub(super) async fn verify_live_token_authorization(
 
         match check.session_oid {
             Some(session_oid) => {
-                if let Some(session_repo) = ports.session_repo {
-                    let session = session_repo
-                        .find_by_oid(session_oid)
-                        .await
-                        .map_err(|_| LiveTokenError::SessionLookup)?
-                        .ok_or(LiveTokenError::Inactive)?;
-                    let active = session.revoked_at.is_none()
-                        && session.status == SessionStatus::ACTIVE
-                        && session.expires_at.is_none_or(|expiry| expiry > check.now)
-                        && session.user_oid == Uuid::from(user_oid);
-                    if !active {
-                        return Err(LiveTokenError::Inactive);
-                    }
-                    session_is_multi_factor = Some(
-                        session
-                            .effective_acr(check.now)
-                            .is_some_and(AuthenticationContextClass::is_multi_factor),
-                    );
+                let session = ports
+                    .session_repo
+                    .find_by_oid(session_oid)
+                    .await
+                    .map_err(|_| LiveTokenError::SessionLookup)?
+                    .ok_or(LiveTokenError::Inactive)?;
+                let active = session.revoked_at.is_none()
+                    && session.status == SessionStatus::ACTIVE
+                    && session.expires_at.is_none_or(|expiry| expiry > check.now)
+                    && session.user_oid == Uuid::from(user_oid);
+                if !active {
+                    return Err(LiveTokenError::Inactive);
                 }
+                session_is_multi_factor = Some(
+                    session
+                        .effective_acr(check.now)
+                        .is_some_and(AuthenticationContextClass::is_multi_factor),
+                );
             }
             None if !device_linked => {
                 return Err(LiveTokenError::Inactive);
@@ -231,10 +230,8 @@ pub(super) async fn verify_live_token_authorization(
     }
 
     if let Some(device_oid) = device_oid {
-        let Some(device_repo) = ports.device_repo else {
-            return Err(LiveTokenError::Inactive);
-        };
-        let active = device_repo
+        let active = ports
+            .device_repo
             .find_device_authorization_by_oid(device_oid)
             .await
             .map_err(LiveTokenError::DeviceLookup)?

@@ -27,23 +27,4 @@ impl AuthorizeService {
             .await
             .map_err(authorize::error::StoredSessionIdInvalid::map_source())
     }
-
-    pub async fn decrypt_session_id(
-        &self,
-        protected_session_id: &str,
-    ) -> Result<SessionOid, AppError> {
-        if let Ok(session_oid) = Uuid::parse_str(protected_session_id) {
-            return Ok(SessionOid(session_oid));
-        }
-
-        let bytes = self
-            .data_protector
-            .unprotect("session-id", protected_session_id)
-            .await
-            .map_err(authorize::error::StoredSessionIdInvalid::map_source())?;
-
-        Uuid::from_slice(&bytes)
-            .map(SessionOid)
-            .map_err(authorize::error::StoredSessionIdInvalid::map_source())
-    }
 }

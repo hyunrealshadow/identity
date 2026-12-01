@@ -107,8 +107,8 @@ pub(super) fn choose_effective_jwks(
 pub struct DynamicClientRegistrationService {
     oidc: Setting<OpenIdConnectSettings>,
     repo: Arc<dyn OpenIdConnectClientRegistrationRepository>,
-    credential_repo: Option<Arc<dyn OpenIdConnectCredentialRepository>>,
-    scope_catalog: Option<Arc<dyn ScopeCatalogRepository>>,
+    credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    scope_catalog: Arc<dyn ScopeCatalogRepository>,
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
     default_skip_consent: bool,
     cors_origins: Option<Arc<dyn RefreshableSetting>>,
@@ -120,12 +120,14 @@ impl DynamicClientRegistrationService {
     pub fn new(
         oidc: Setting<OpenIdConnectSettings>,
         repo: Arc<dyn OpenIdConnectClientRegistrationRepository>,
+        credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+        scope_catalog: Arc<dyn ScopeCatalogRepository>,
     ) -> Self {
         Self {
             oidc,
             repo,
-            credential_repo: None,
-            scope_catalog: None,
+            credential_repo,
+            scope_catalog,
             remote_fetcher: Arc::new(UnconfiguredRemoteDocumentFetcher),
             default_skip_consent: false,
             cors_origins: None,
@@ -145,14 +147,13 @@ impl DynamicClientRegistrationService {
         self
     }
 
-    /// Attach the credential reader used to preserve active secret material
-    /// across metadata-only registration updates and to report its real expiry.
+    #[cfg(test)]
     #[must_use]
     pub fn with_credential_repository(
         mut self,
         repo: Arc<dyn OpenIdConnectCredentialRepository>,
     ) -> Self {
-        self.credential_repo = Some(repo);
+        self.credential_repo = repo;
         self
     }
 
@@ -163,8 +164,10 @@ impl DynamicClientRegistrationService {
         self
     }
 
+    #[cfg(test)]
+    #[must_use]
     pub fn with_scope_catalog(mut self, repo: Arc<dyn ScopeCatalogRepository>) -> Self {
-        self.scope_catalog = Some(repo);
+        self.scope_catalog = repo;
         self
     }
 
@@ -468,19 +471,11 @@ impl DynamicClientRegistrationService {
         {
             return Err(registration::error::InvalidClientMetadata.into_error());
         }
-        let available = if let Some(catalog) = &self.scope_catalog {
-            catalog
-                .list_names_for_resources(&[API_RESOURCE.to_owned()])
-                .await
-                .map_err(AppError::internal)?
-        } else {
-            STANDARD_OIDC_SCOPES
-                .iter()
-                .chain(ACCOUNT_SELF_SERVICE_SCOPES.iter())
-                .filter(|code| !scope::is_scope_pattern(code))
-                .map(|code| (*code).to_owned())
-                .collect()
-        };
+        let available = self
+            .scope_catalog
+            .list_names_for_resources(&[API_RESOURCE.to_owned()])
+            .await
+            .map_err(AppError::internal)?;
         let mut concrete = BTreeSet::new();
         for requested in &assigned_scopes {
             let mut found = false;
@@ -867,10 +862,8 @@ impl DynamicClientRegistrationService {
         &self,
         client_oid: Uuid,
     ) -> Result<Option<OpenIdConnectCredentialData>, AppError> {
-        let Some(repo) = &self.credential_repo else {
-            return Ok(None);
-        };
-        let credentials = repo
+        let credentials = self
+            .credential_repo
             .find_active_by_client_oid_and_type(
                 client_oid,
                 OpenIdConnectCredentialType::ClientJsonWebKeySet,
@@ -889,10 +882,8 @@ impl DynamicClientRegistrationService {
         &self,
         client_oid: Uuid,
     ) -> Result<Option<(String, i64)>, AppError> {
-        let Some(repo) = &self.credential_repo else {
-            return Ok(None);
-        };
-        let credentials = repo
+        let credentials = self
+            .credential_repo
             .find_active_by_client_oid_and_type(
                 client_oid,
                 OpenIdConnectCredentialType::ClientSecret,

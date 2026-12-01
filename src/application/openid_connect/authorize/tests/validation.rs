@@ -561,24 +561,26 @@ async fn global_oauth_version_applies_unless_client_explicitly_overrides_it() {
             Arc::new(empty_cred_repo()),
             Arc::new(mock_login_repo()),
         );
-        service.provider_service = Arc::new(OpenIdProviderService::new(
-            crate::openid_connect::provider::OpenIdProviderSettings {
-                app: Setting::fixed(AppSettings {
-                    console_domain: None,
-                    domain: Some("https://identity.example.com".to_owned()),
+        service.provider_service = Arc::new(
+            crate::openid_connect::tests::fixtures::provider::test_provider(
+                crate::openid_connect::provider::OpenIdProviderSettings {
+                    app: Setting::fixed(AppSettings {
+                        console_domain: None,
+                        domain: Some("https://identity.example.com".to_owned()),
+                        ..Default::default()
+                    }),
+                    installation: Setting::fixed(InstallationSettings {
+                        initialized: true,
+                        ..Default::default()
+                    }),
+                    oidc: Setting::fixed(OpenIdConnectSettings {
+                        oauth_version: global,
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                installation: Setting::fixed(InstallationSettings {
-                    initialized: true,
-                    ..Default::default()
-                }),
-                oidc: Setting::fixed(OpenIdConnectSettings {
-                    oauth_version: global,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        ));
+                },
+            ),
+        );
         let mut request = params("openid profile");
         request.code_challenge = None;
         request.code_challenge_method = None;

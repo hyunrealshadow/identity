@@ -159,25 +159,22 @@ impl TokenService {
         let device_linked = refresh_data.device_authorization_oid.is_some();
         let (session_acr, session_amr) = match refresh_data.session_oid {
             Some(refresh_session_oid) => {
-                if let Some(session_repo) = &self.session_repo {
-                    let session = session_repo
-                        .find_by_oid(refresh_session_oid)
-                        .await
-                        .map_err(token::error::RefreshTokenInvalid::map_source())?
-                        .ok_or_else(|| token::error::RefreshTokenInvalid.into_error())?;
-                    let session_is_active = session.status == SessionStatus::ACTIVE
-                        && session.revoked_at.is_none()
-                        && session.expires_at.is_none_or(|expires_at| expires_at > now)
-                        && session.user_oid.to_string() == refresh_data.user_oid;
-                    if !session_is_active {
-                        return Err(token::error::RefreshTokenInvalid.into_error());
-                    }
-                    (session.effective_acr(now), session.amr)
-                } else {
-                    (refresh_data.acr, refresh_data.amr.clone())
+                let session = self
+                    .session_repo
+                    .find_by_oid(refresh_session_oid)
+                    .await
+                    .map_err(token::error::RefreshTokenInvalid::map_source())?
+                    .ok_or_else(|| token::error::RefreshTokenInvalid.into_error())?;
+                let session_is_active = session.status == SessionStatus::ACTIVE
+                    && session.revoked_at.is_none()
+                    && session.expires_at.is_none_or(|expires_at| expires_at > now)
+                    && session.user_oid.to_string() == refresh_data.user_oid;
+                if !session_is_active {
+                    return Err(token::error::RefreshTokenInvalid.into_error());
                 }
+                (session.effective_acr(now), session.amr)
             }
-            None if self.session_repo.is_some() && !device_linked => {
+            None if !device_linked => {
                 return Err(token::error::RefreshTokenInvalid.into_error());
             }
             None => (refresh_data.acr, refresh_data.amr.clone()),

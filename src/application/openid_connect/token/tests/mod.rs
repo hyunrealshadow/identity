@@ -71,7 +71,7 @@ use crate::{
             client::{test_client, test_metadata, test_platforms, test_scopes},
             mocks::{MockDeviceAuthorizationRepository, MockKeyJwkRepository, MockKeyRepository},
         },
-        user_info::UserInfoService,
+        user_info::{UserInfoService, UserInfoServiceDependencies},
     },
     setting::{AppSettings, InstallationSettings},
 };

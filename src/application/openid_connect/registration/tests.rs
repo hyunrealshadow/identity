@@ -10,9 +10,11 @@ use identity_domain::{
     openid_connect::{
         GrantType, OpenIdConnectClient, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
         OpenIdConnectClientPlatformType, OpenIdConnectClientRegistration,
-        OpenIdConnectClientRepositoryError, OpenIdConnectCredential, OpenIdConnectCredentialData,
-        OpenIdConnectCredentialType, ResponseType, TokenEndpointAuthMethod,
+        OpenIdConnectClientRegistrationRepository, OpenIdConnectClientRepositoryError,
+        OpenIdConnectCredential, OpenIdConnectCredentialData, OpenIdConnectCredentialType,
+        ResponseType, TokenEndpointAuthMethod, model::scope,
     },
+    rbac::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
 };
 use serde_json::{Value, from_value, json, to_value};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -48,6 +50,29 @@ fn registration_settings(enabled: bool) -> Setting<OpenIdConnectSettings> {
     })
 }
 
+/// A service with the registerable scopes and no stored credentials.
+fn registration_service_with(
+    oidc: crate::setting::Setting<crate::setting::OpenIdConnectSettings>,
+    repo: Arc<dyn OpenIdConnectClientRegistrationRepository>,
+) -> DynamicClientRegistrationService {
+    let mut credentials = MockOpenIdConnectCredentialRepository::new();
+    credentials
+        .expect_find_active_by_client_oid_and_type()
+        .returning(|_, _| Ok(Vec::new()));
+    let scopes = STANDARD_OIDC_SCOPES
+        .iter()
+        .chain(ACCOUNT_SELF_SERVICE_SCOPES.iter())
+        .filter(|code| !scope::is_scope_pattern(code))
+        .map(|code| (*code).to_owned())
+        .collect();
+    DynamicClientRegistrationService::new(
+        oidc,
+        repo,
+        Arc::new(credentials),
+        Arc::new(TestScopeCatalog(scopes)),
+    )
+}
+
 #[tokio::test]
 async fn public_registration_never_self_declares_api_scopes() {
     let captured = Arc::new(Mutex::new(None));
@@ -55,13 +80,14 @@ async fn public_registration_never_self_declares_api_scopes() {
         captured.clone(),
         Arc::new(Mutex::new(Vec::new())),
     ));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo)
-        .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+    let service = registration_service_with(registration_settings(true), repo).with_scope_catalog(
+        Arc::new(TestScopeCatalog(vec![
             "openid".into(),
             "profile".into(),
             "user.read".into(),
             "orders.read".into(),
-        ])));
+        ])),
+    );
     for scope in [
         "openid missing",
         "openid orders\tread",
@@ -257,7 +283,7 @@ async fn register_rejects_requests_when_dynamic_registration_is_disabled() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(false), repo.clone());
+    let service = registration_service_with(registration_settings(false), repo.clone());
 
     let error = service
         .register(
@@ -280,7 +306,7 @@ async fn dynamic_registration_does_not_expose_internal_oauth_version() {
         let captured = Arc::new(Mutex::new(None));
         let deleted = Arc::new(Mutex::new(Vec::new()));
         let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-        let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+        let service = registration_service_with(registration_settings(true), repo);
 
         let mut registration_json = json!({
             "redirect_uris": ["https://rp.example.com/callback"],
@@ -327,7 +353,7 @@ async fn registration_only_allows_http_for_localhost_or_native_loopback() {
         let captured = Arc::new(Mutex::new(None));
         let deleted = Arc::new(Mutex::new(Vec::new()));
         let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-        let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+        let service = registration_service_with(registration_settings(true), repo);
         let result = service
             .register(
                 DynamicClientRegistrationRequest {
@@ -360,7 +386,7 @@ async fn register_maps_supported_client_metadata_and_generates_secret() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo.clone());
+    let service = registration_service_with(registration_settings(true), repo.clone());
 
     let response = service
         .register(
@@ -478,7 +504,7 @@ async fn register_defaults_to_openid_scope_when_scope_is_omitted() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo.clone());
+    let service = registration_service_with(registration_settings(true), repo.clone());
 
     let response = service
         .register(
@@ -519,7 +545,7 @@ async fn register_rejects_non_https_initiate_login_uri() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo.clone());
+    let service = registration_service_with(registration_settings(true), repo.clone());
 
     let error = service
         .register(
@@ -542,7 +568,7 @@ async fn register_accepts_supported_request_object_encryption_metadata() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+    let service = registration_service_with(registration_settings(true), repo);
 
     service
         .register(
@@ -601,7 +627,7 @@ async fn register_rejects_invalid_request_object_encryption_metadata() {
         let captured = Arc::new(Mutex::new(None));
         let deleted = Arc::new(Mutex::new(Vec::new()));
         let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-        let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+        let service = registration_service_with(registration_settings(true), repo);
 
         let error = service.register(request, &issuer()).await.unwrap_err();
 
@@ -615,7 +641,7 @@ async fn register_rejects_invalid_request_object_signing_algorithm() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+    let service = registration_service_with(registration_settings(true), repo);
 
     let error = service
         .register(
@@ -638,7 +664,7 @@ async fn register_rejects_unsafe_sector_identifier_uri_before_fetch() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo.clone());
+    let service = registration_service_with(registration_settings(true), repo.clone());
 
     let error = service
         .register(
@@ -661,7 +687,7 @@ async fn register_rejects_unsafe_jwks_uri_before_fetch() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo.clone());
+    let service = registration_service_with(registration_settings(true), repo.clone());
 
     let error = service
         .register(
@@ -698,7 +724,7 @@ async fn delete_removes_client_found_by_registration_access_token() {
             Ok(())
         });
     let repo = Arc::new(repo);
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo.clone());
+    let service = registration_service_with(registration_settings(true), repo.clone());
 
     service
         .delete(
@@ -719,8 +745,7 @@ async fn delete_rejects_built_in_client() {
     repo.expect_find_by_registration_access_token()
         .return_once(move |_client_oid: ClientOid, _token: &str| Ok(Some(found_client)));
     repo.expect_delete_by_oid().never();
-    let service =
-        DynamicClientRegistrationService::new(registration_settings(true), Arc::new(repo));
+    let service = registration_service_with(registration_settings(true), Arc::new(repo));
 
     let error = service
         .delete(
@@ -738,7 +763,7 @@ async fn register_allows_public_client_none_auth() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo.clone());
+    let service = registration_service_with(registration_settings(true), repo.clone());
 
     let response = service
         .register(
@@ -784,7 +809,7 @@ async fn register_allows_none_id_token_algorithm_with_feature() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+    let service = registration_service_with(registration_settings(true), repo);
 
     let response = service
         .register(
@@ -810,7 +835,7 @@ async fn register_rejects_none_id_token_signing_alg() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo.clone());
+    let service = registration_service_with(registration_settings(true), repo.clone());
 
     let error = service
         .register(
@@ -851,7 +876,7 @@ async fn register_rejects_none_in_other_client_algorithm_metadata() {
         let captured = Arc::new(Mutex::new(None));
         let deleted = Arc::new(Mutex::new(Vec::new()));
         let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-        let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+        let service = registration_service_with(registration_settings(true), repo);
 
         let error = service.register(request, &issuer()).await.unwrap_err();
 
@@ -866,7 +891,7 @@ async fn register_rejects_jwk_with_none_algorithm() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+    let service = registration_service_with(registration_settings(true), repo);
     let jwk = from_value(json!({
         "kty": "RSA",
         "use": "sig",
@@ -898,7 +923,7 @@ async fn register_allows_none_request_object_signing_algorithm() {
     let captured = Arc::new(Mutex::new(None));
     let deleted = Arc::new(Mutex::new(Vec::new()));
     let repo = Arc::new(capturing_registration_repo(captured.clone(), deleted));
-    let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+    let service = registration_service_with(registration_settings(true), repo);
 
     let response = service
         .register(
@@ -939,7 +964,7 @@ fn registration_service() -> (
         });
 
     (
-        DynamicClientRegistrationService::new(registration_settings(true), Arc::new(repo)),
+        registration_service_with(registration_settings(true), Arc::new(repo)),
         receiver,
     )
 }
@@ -1134,8 +1159,7 @@ async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields(
             );
             Ok(())
         });
-    let service =
-        DynamicClientRegistrationService::new(registration_settings(true), Arc::new(repo));
+    let service = registration_service_with(registration_settings(true), Arc::new(repo));
     let request = from_value::<DynamicClientUpdateRequest>(json!({
         "client_id": identity_domain::openid_connect::identifier::client_id(client_oid), "client_secret": "old-secret",
         "client_name": "Updated Client", "redirect_uris": ["https://rp.example.com/new"],
@@ -1250,9 +1274,8 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
                 Utc::now() + Duration::days(30),
             )])
         });
-    let service =
-        DynamicClientRegistrationService::new(registration_settings(true), Arc::new(repo))
-            .with_credential_repository(Arc::new(credential_repo));
+    let service = registration_service_with(registration_settings(true), Arc::new(repo))
+        .with_credential_repository(Arc::new(credential_repo));
     let request = from_value::<DynamicClientUpdateRequest>(json!({
         "client_id": identity_domain::openid_connect::identifier::client_id(client_oid),
         "client_name": "Renamed Delegated Client",
@@ -1350,9 +1373,8 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
                 expires_at.to_owned(),
             )])
         });
-    let service =
-        DynamicClientRegistrationService::new(registration_settings(true), Arc::new(repo))
-            .with_credential_repository(Arc::new(credential_repo));
+    let service = registration_service_with(registration_settings(true), Arc::new(repo))
+        .with_credential_repository(Arc::new(credential_repo));
 
     let response = service
         .update(
@@ -1408,9 +1430,8 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
                 expires_at.to_owned(),
             )])
         });
-    let service =
-        DynamicClientRegistrationService::new(registration_settings(true), Arc::new(repo))
-            .with_credential_repository(Arc::new(credential_repo));
+    let service = registration_service_with(registration_settings(true), Arc::new(repo))
+        .with_credential_repository(Arc::new(credential_repo));
 
     let response = service
         .update(
@@ -1470,11 +1491,9 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
                 wrong_expires_at.to_owned(),
             )])
         });
-    let rejecting_service = DynamicClientRegistrationService::new(
-        registration_settings(true),
-        Arc::new(rejecting_repo),
-    )
-    .with_credential_repository(Arc::new(rejecting_credential_repo));
+    let rejecting_service =
+        registration_service_with(registration_settings(true), Arc::new(rejecting_repo))
+            .with_credential_repository(Arc::new(rejecting_credential_repo));
     let error = rejecting_service
         .update(
             &identity_domain::openid_connect::identifier::client_id(client_oid),
@@ -1594,8 +1613,7 @@ async fn update_fails_closed_when_existing_secret_material_cannot_be_identified(
             )))
         });
     repo.expect_update().never();
-    let service =
-        DynamicClientRegistrationService::new(registration_settings(true), Arc::new(repo));
+    let service = registration_service_with(registration_settings(true), Arc::new(repo));
 
     let error = service
         .update(
@@ -1627,8 +1645,7 @@ async fn registration_rejects_unsafe_or_non_https_backchannel_logout_uri() {
     ] {
         let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
         repo.expect_create().never();
-        let service =
-            DynamicClientRegistrationService::new(registration_settings(true), Arc::new(repo));
+        let service = registration_service_with(registration_settings(true), Arc::new(repo));
         let request = from_value(json!({
             "redirect_uris": ["https://rp.example.com/callback"],
             "backchannel_logout_uri": uri
@@ -1655,7 +1672,7 @@ async fn registration_bounds_redirect_uris_and_restricts_post_logout_targets() {
             captured.clone(),
             Arc::new(Mutex::new(Vec::new())),
         ));
-        let service = DynamicClientRegistrationService::new(registration_settings(true), repo);
+        let service = registration_service_with(registration_settings(true), repo);
         let result = service
             .register(
                 DynamicClientRegistrationRequest {

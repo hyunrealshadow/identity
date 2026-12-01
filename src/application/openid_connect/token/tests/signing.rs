@@ -3,7 +3,8 @@ use serde_json::{from_value, json, to_value};
 use super::*;
 use crate::error::code::AppErrorCode;
 use crate::openid_connect::token::tests::fixtures::{
-    AssignedScopesClientRepository, TestManagementAuthorityRepository, mock_client_auth_repo,
+    AssignedScopesClientRepository, TestManagementAuthorityRepository, TestRbacRepository,
+    mock_client_auth_repo, sessions_of, sessions_with,
 };
 
 pub(super) fn expected_at_hash(access_token: &str) -> String {
@@ -213,6 +214,9 @@ pub(super) fn build_token_service_with_key(
 ) -> TokenService {
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
     TokenService::new(TokenServiceDependencies {
+        session_repo: sessions_of(user_oid),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo,
         key_repo: Arc::new(key_repo_with_keys(vec![key.clone()])),
@@ -253,6 +257,9 @@ pub(super) fn build_token_service_with_scoped_claims(
     let user = test_user(user_oid);
     (
         TokenService::new(TokenServiceDependencies {
+            session_repo: sessions_of(user_oid),
+            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
             client_authorization_repo: repo,
             key_repo: Arc::new(key_repo_with_keys(vec![key.clone()])),
@@ -314,6 +321,9 @@ pub(super) async fn signing_key_provider_avoids_hot_path_repository_queries() {
     });
 
     let service = TokenService::new(TokenServiceDependencies {
+        session_repo: sessions_of(Uuid::new_v4()),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: Arc::new(MockClientAuthorizationRepository::new()),
         key_repo: Arc::new(MockKeyRepository::new()),
@@ -438,21 +448,25 @@ pub(super) fn user_info_service_with_provider(
     provider: Arc<OpenIdProviderService>,
 ) -> UserInfoService {
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
-    UserInfoService::new(
-        Arc::new(InMemoryUserRepository {
+    UserInfoService::new(UserInfoServiceDependencies {
+        user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
         }),
-        Arc::new(InMemoryClientRepository),
-        Arc::new(cred_repo_with(vec![])),
-        repo,
-        Arc::new(AsymmetricKeyService::new(
+        client_repo: Arc::new(InMemoryClientRepository),
+        credential_repo: Arc::new(cred_repo_with(vec![])),
+        client_authorization_repo: repo,
+        key_service: Arc::new(AsymmetricKeyService::new(
             Arc::new(key_repo_with_keys(vec![key])),
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
             Some(Arc::new(jwk_repo_with_bindings(vec![binding]))),
         )),
-        provider,
-    )
+        provider_service: provider,
+        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
+        session_repo: sessions_of(user_oid),
+        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+    })
 }
 
 pub(super) fn user_info_service_with_key(
@@ -594,29 +608,38 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
     let key = key_for_algorithm("RS256");
     let token_service = build_token_service_with_key(repo.clone(), key.clone(), user_oid);
 
-    let custom_provider = Arc::new(OpenIdProviderService::new(
-        crate::openid_connect::provider::OpenIdProviderSettings {
-            app: crate::setting::Setting::fixed(crate::setting::AppSettings {
-                domain: Some("https://identity.example.com".to_string()),
+    let custom_provider = Arc::new(
+        crate::openid_connect::tests::fixtures::provider::test_provider(
+            crate::openid_connect::provider::OpenIdProviderSettings {
+                app: crate::setting::Setting::fixed(crate::setting::AppSettings {
+                    domain: Some("https://identity.example.com".to_string()),
+                    ..Default::default()
+                }),
+                installation: crate::setting::Setting::fixed(
+                    crate::setting::InstallationSettings {
+                        initialized: true,
+                        initialized_at: Some(Utc::now()),
+                    },
+                ),
+                session: crate::setting::Setting::fixed(crate::setting::SessionSettings {
+                    elevated_authentication_lifetime_minutes: 5,
+                    ..Default::default()
+                }),
                 ..Default::default()
-            }),
-            installation: crate::setting::Setting::fixed(crate::setting::InstallationSettings {
-                initialized: true,
-                initialized_at: Some(Utc::now()),
-            }),
-            session: crate::setting::Setting::fixed(crate::setting::SessionSettings {
-                elevated_authentication_lifetime_minutes: 5,
-                ..Default::default()
-            }),
-            ..Default::default()
-        },
-    ));
+            },
+        ),
+    );
     let user_info = user_info_service_with_provider(
         repo.clone(),
         key.clone(),
         user_oid,
         custom_provider.clone(),
-    );
+    )
+    .with_session_repo(sessions_with(
+        user_oid,
+        Some(identity_domain::auth::AuthenticationContextClass::MultiFactor),
+        &["pwd", "otp"],
+    ));
 
     let private_key_pem = match &key.data {
         KeyData::Asymmetric(data) => data.private_key.clone(),
@@ -728,24 +751,27 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
         scopes: vec!["management.user.read".to_owned()],
     });
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
-    let user_info = UserInfoService::new(
-        Arc::new(InMemoryUserRepository {
+    let user_info = UserInfoService::new(UserInfoServiceDependencies {
+        user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
         }),
-        Arc::new(AssignedScopesClientRepository {
+        client_repo: Arc::new(AssignedScopesClientRepository {
             scopes: vec!["management.user.read".to_owned()],
         }),
-        Arc::new(cred_repo_with(vec![])),
-        repo.clone(),
-        Arc::new(AsymmetricKeyService::new(
+        credential_repo: Arc::new(cred_repo_with(vec![])),
+        client_authorization_repo: repo.clone(),
+        key_service: Arc::new(AsymmetricKeyService::new(
             Arc::new(key_repo_with_keys(vec![key.clone()])),
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
             Some(Arc::new(jwk_repo_with_bindings(vec![binding]))),
         )),
-        provider_service(),
-    )
-    .with_management_authority_repository(management.clone());
+        provider_service: provider_service(),
+        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
+        session_repo: sessions_of(user_oid),
+        management_authority_repo: management.clone(),
+        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+    });
 
     let client = AssignedScopesClientRepository {
         scopes: vec!["management.user.read".to_owned()],
@@ -818,8 +844,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
     let err = user_info
         .validate_principal_access_token(&token)
         .await
-        .err()
-        .expect("token with zero usable scopes must be rejected");
+        .expect_err("token with zero usable scopes must be rejected");
     assert_eq!(
         err.code(),
         crate::error::codes::openid_connect::OpenIdConnectErrorCode::InvalidToken.code()

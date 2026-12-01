@@ -29,11 +29,13 @@ use identity_domain::{
     user::UserOid,
 };
 
+/// `(client, resource, scopes, granted to the client itself)`.
+type ClientCeiling = (ClientOid, String, Vec<String>, bool);
+
 /// Resource catalog plus exact per-resource client ceilings.
 pub(in crate::openid_connect) struct TestOAuthResources {
     resources: Mutex<Vec<OAuthResource>>,
-    /// `(client, resource, scopes, granted to the client itself)`.
-    client_scopes: Mutex<Vec<(ClientOid, String, Vec<String>, bool)>>,
+    client_scopes: Mutex<Vec<ClientCeiling>>,
 }
 
 impl TestOAuthResources {
