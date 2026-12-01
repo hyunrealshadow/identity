@@ -318,29 +318,24 @@ impl GroupManagementRepositoryImpl {
                 command.expected_version,
             )
             .await?;
-        // Members are withdrawn while their memberships are still live.
-        // Soft delete keeps the parent identity and every relation tombstone.
-        // The stable OID and all relation OIDs remain reserved: a later group
-        // is a separate definition, never revival.
-        revoke_relations!(
-            group_membership,
-            live_membership().add(group_membership::Column::GroupId.eq(group.id))
-        )
-        .exec(&txn)
-        .await
-        .map_err(storage)?;
-        revoke_relations!(
-            group_role,
-            live_group_role().add(group_role::Column::GroupId.eq(group.id))
-        )
-        .exec(&txn)
-        .await
-        .map_err(storage)?;
+        // Delete the group's membership and role bindings, then hard-delete the
+        // group row itself. The deletion fact and label are preserved in the
+        // audit journal.
+        group_membership::Entity::delete_many()
+            .filter(group_membership::Column::GroupId.eq(group.id))
+            .exec(&txn)
+            .await
+            .map_err(storage)?;
+        group_role::Entity::delete_many()
+            .filter(group_role::Column::GroupId.eq(group.id))
+            .exec(&txn)
+            .await
+            .map_err(storage)?;
         let name = group.name.clone();
-        let mut active = renewed(group);
-        active.enabled = Set(false);
-        active.deleted_at = Set(Some(Utc::now().into()));
-        active.update(&txn).await.map_err(storage)?;
+        user_group::Entity::delete_by_id(group.id)
+            .exec(&txn)
+            .await
+            .map_err(storage)?;
         append_guarded_audit(
             &txn,
             &command.authority,

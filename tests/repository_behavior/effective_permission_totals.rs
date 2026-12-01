@@ -186,7 +186,6 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
         let g2 = Uuid::new_v4();
         let g3 = Uuid::new_v4();
         let g_disabled = Uuid::new_v4();
-        let g_deleted = Uuid::new_v4();
         let g_revoked = Uuid::new_v4();
         let g_disabled_membership = Uuid::new_v4();
         let g_other = Uuid::new_v4();
@@ -194,21 +193,19 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
             &db,
             &format!(
                 r#"
-                INSERT INTO user_group(id, oid, name, built_in, enabled, deleted_at) VALUES
-                    (1, '{g1}', 'Alpha', false, true, NULL),
-                    (2, '{g2}', 'Beta', true, true, NULL),
-                    (3, '{g3}', 'Gamma', false, true, NULL),
-                    (4, '{g_disabled}', 'Disabled', false, false, NULL),
-                    (5, '{g_deleted}', 'Deleted', false, true, now()),
-                    (6, '{g_revoked}', 'RevokedMembership', false, true, NULL),
-                    (7, '{g_disabled_membership}', 'DisabledMembership', false, true, NULL),
-                    (8, '{g_other}', 'Other', false, true, NULL);
+                INSERT INTO user_group(id, oid, name, built_in, enabled) VALUES
+                    (1, '{g1}', 'Alpha', false, true),
+                    (2, '{g2}', 'Beta', true, true),
+                    (3, '{g3}', 'Gamma', false, true),
+                    (4, '{g_disabled}', 'Disabled', false, false),
+                    (6, '{g_revoked}', 'RevokedMembership', false, true),
+                    (7, '{g_disabled_membership}', 'DisabledMembership', false, true),
+                    (8, '{g_other}', 'Other', false, true);
                 INSERT INTO group_membership(oid, group_id, user_id, reason, enabled, revoked_at, created_at) VALUES
                     (gen_random_uuid(), 1, {subject}, '', true, NULL, now() - interval '4 hours'),
                     (gen_random_uuid(), 2, {subject}, '', true, NULL, now() - interval '3 hours'),
                     (gen_random_uuid(), 3, {subject}, '', true, NULL, now() - interval '2 hours'),
                     (gen_random_uuid(), 4, {subject}, '', true, NULL, now() - interval '1 hour'),
-                    (gen_random_uuid(), 5, {subject}, '', true, NULL, now() - interval '1 hour'),
                     (gen_random_uuid(), 6, {subject}, '', false, now(), now() - interval '1 hour'),
                     (gen_random_uuid(), 7, {subject}, '', false, NULL, now() - interval '1 hour'),
                     (gen_random_uuid(), 8, {other}, '', true, NULL, now() - interval '1 hour');
@@ -223,7 +220,6 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
             .find_groups(vec![
                 GroupOid(g1),
                 GroupOid(g2),
-                GroupOid(g_deleted),
                 GroupOid(Uuid::new_v4()),
             ])
             .await
@@ -370,7 +366,6 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
         let r_inactive_group = Uuid::new_v4();
         let g_active = Uuid::new_v4();
         let g_disabled = Uuid::new_v4();
-        let g_deleted = Uuid::new_v4();
         let g_revoked_member = Uuid::new_v4();
 
         sql(
@@ -414,21 +409,18 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
                     (gen_random_uuid(), {subject}, 1, '', true, NULL, now() - interval '5 hours'),
                     (gen_random_uuid(), {subject}, 3, '', true, NULL, now() - interval '4 hours'),
                     (gen_random_uuid(), {subject}, 4, '', false, now(), now() - interval '4 hours');
-                INSERT INTO user_group(id, oid, name, enabled, deleted_at) VALUES
-                    (1, '{g_active}', 'ActiveGroup', true, NULL),
-                    (2, '{g_disabled}', 'DisabledGroup', false, NULL),
-                    (3, '{g_deleted}', 'DeletedGroup', true, now()),
-                    (4, '{g_revoked_member}', 'RevokedMemberGroup', true, NULL);
+                INSERT INTO user_group(id, oid, name, enabled) VALUES
+                    (1, '{g_active}', 'ActiveGroup', true),
+                    (2, '{g_disabled}', 'DisabledGroup', false),
+                    (4, '{g_revoked_member}', 'RevokedMemberGroup', true);
                 INSERT INTO group_membership(oid, group_id, user_id, reason, enabled, revoked_at, created_at) VALUES
                     (gen_random_uuid(), 1, {subject}, '', true, NULL, now() - interval '4 hours'),
                     (gen_random_uuid(), 2, {subject}, '', true, NULL, now() - interval '4 hours'),
-                    (gen_random_uuid(), 3, {subject}, '', true, NULL, now() - interval '4 hours'),
                     (gen_random_uuid(), 4, {subject}, '', false, now(), now() - interval '4 hours');
                 INSERT INTO group_role(oid, group_id, role_id, reason, enabled, revoked_at, created_at) VALUES
                     (gen_random_uuid(), 1, 2, '', true, NULL, now() - interval '3 hours'),
                     (gen_random_uuid(), 1, 3, '', true, NULL, now() - interval '3 hours'),
                     (gen_random_uuid(), 2, 5, '', true, NULL, now() - interval '3 hours'),
-                    (gen_random_uuid(), 3, 5, '', true, NULL, now() - interval '3 hours'),
                     (gen_random_uuid(), 4, 5, '', true, NULL, now() - interval '3 hours');
                 "#
             ),

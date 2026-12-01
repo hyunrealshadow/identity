@@ -26,7 +26,6 @@ pub enum UserGroup {
     Version,
     CreatedAt,
     UpdatedAt,
-    DeletedAt,
 }
 
 fn empty_json_object() -> Expr {
@@ -84,7 +83,6 @@ impl MigrationTrait for Migration {
                             .default(Expr::current_timestamp()),
                     )
                     .col(ColumnDef::new(UserGroup::UpdatedAt).timestamp_with_time_zone())
-                    .col(ColumnDef::new(UserGroup::DeletedAt).timestamp_with_time_zone())
                     .to_owned(),
             )
             .await?;

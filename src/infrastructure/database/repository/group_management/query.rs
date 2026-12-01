@@ -84,7 +84,6 @@ impl RelationRow {
                 group_membership::Relation::GrantedBy.def(),
                 GRANTER,
             )
-            .filter(user_group::Column::DeletedAt.is_null())
     }
 
     fn roles() -> sea_orm::Select<group_role::Entity> {
@@ -103,7 +102,6 @@ impl RelationRow {
                 group_role::Relation::GrantedBy.def(),
                 GRANTER,
             )
-            .filter(user_group::Column::DeletedAt.is_null())
     }
 
     fn into_membership(self) -> GroupMembershipRecord {
@@ -138,9 +136,7 @@ impl RelationRow {
 }
 
 fn find_by_oid(oid: GroupOid) -> sea_orm::Select<user_group::Entity> {
-    user_group::Entity::find()
-        .filter(user_group::Column::Oid.eq(Uuid::from(oid)))
-        .filter(user_group::Column::DeletedAt.is_null())
+    user_group::Entity::find().filter(user_group::Column::Oid.eq(Uuid::from(oid)))
 }
 
 pub(crate) async fn load_membership_by_oid<C: ConnectionTrait>(
@@ -171,7 +167,7 @@ pub(crate) async fn lock_group(
 }
 
 fn filtered(filter: &GroupFilter) -> sea_orm::Select<user_group::Entity> {
-    let mut select = user_group::Entity::find().filter(user_group::Column::DeletedAt.is_null());
+    let mut select = user_group::Entity::find();
     if let Some(term) = &filter.query {
         let column = |column| Expr::col((user_group::Entity, column));
         select = select.filter(
@@ -264,7 +260,6 @@ impl GroupManagementRepositoryImpl {
         }
         user_group::Entity::find()
             .filter(user_group::Column::Oid.is_in(oids.into_iter().map(Uuid::from)))
-            .filter(user_group::Column::DeletedAt.is_null())
             .all(&self.db)
             .await
             .map_err(storage)?

@@ -261,8 +261,9 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
         assert!(!holds_users_read(&db, member).await);
         assert!(!withdrawn(&db, credential).await);
         assert!(groups.find_group(group.oid).await.unwrap().is_none());
-        assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM group_membership
-            WHERE enabled OR revoked_at IS NULL").await, 0);
+        assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM user_group WHERE NOT built_in").await, 0);
+        assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM group_membership").await, 0);
+        assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM group_role").await, 0);
     }).await;
 }
 

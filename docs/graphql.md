@@ -140,8 +140,8 @@ or date-only values such as birthdays.
 management scopes or management-guarded admin fields such as `User.version`,
 audit metadata, or revoked grant history). `account` returns the authenticated
 user's own `User` fields, including standard profile, phone, and postal address
-fields. `accountGroups` lists the user's active memberships in enabled,
-non-deleted groups ordered by join time. `accountRoles` lists active enabled
+fields. `accountGroups` lists the user's active memberships in enabled
+groups ordered by join time. `accountRoles` lists active enabled
 roles held directly or inherited through active groups, with optional `source`
 (`DIRECT` / `GROUP`) filtering. `accountPermissions` lists active effective
 permissions across enabled API resources or filtered to an optional `resourceId`

@@ -440,14 +440,13 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
         }
 
         let group = Uuid::new_v4();
-        sql(&db, &format!("INSERT INTO user_group(id,oid,name,names,descriptions,enabled,deleted_at) VALUES
-          (1,'{group}','Totals one','{{\"en-US\":\"Totals one\"}}','{{}}',true,NULL),
-          (2,'{}','Totals two','{{\"en-US\":\"Totals two\"}}','{{}}',true,NULL),
-          (3,'{}','Totals removed','{{\"en-US\":\"Totals removed\"}}','{{}}',true,now());
+        sql(&db, &format!("INSERT INTO user_group(id,oid,name,names,descriptions,enabled) VALUES
+          (1,'{group}','Totals one','{{\"en-US\":\"Totals one\"}}','{{}}',true),
+          (2,'{}','Totals two','{{\"en-US\":\"Totals two\"}}','{{}}',true);
           INSERT INTO group_membership(oid,group_id,user_id,enabled,revoked_at,reason) VALUES
           ('{}',1,{first_user},true,NULL,''),('{}',1,{second_user},true,NULL,''),('{}',2,{first_user},false,now(),'');
           INSERT INTO group_role(oid,group_id,role_id,enabled,reason) VALUES('{}',1,1,true,''),('{}',1,2,true,''),('{}',2,1,false,'');",
-          Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4())).await;
+          Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4())).await;
         let groups = GroupManagementRepositoryImpl::new(db.clone());
         assert_eq!(groups.count_groups(GroupFilter { query:Some("Totals".into()),..Default::default() }).await.unwrap(), 2);
         assert_eq!(groups.count_groups(GroupFilter { user_oid:Some(user_oid.into()),role_oid:Some(role.into()),..Default::default() }).await.unwrap(), 1);

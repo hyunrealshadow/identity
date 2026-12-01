@@ -46,11 +46,9 @@ pub(crate) fn live_group_role() -> Condition {
         .add(group_role::Column::RevokedAt.is_null())
 }
 
-/// Enabled groups that have not been deleted.
+/// Enabled groups.
 pub(crate) fn live_group() -> Condition {
-    Condition::all()
-        .add(user_group::Column::Enabled.eq(true))
-        .add(user_group::Column::DeletedAt.is_null())
+    Condition::all().add(user_group::Column::Enabled.eq(true))
 }
 
 /// Enabled roles reached by a user through live direct bindings.
