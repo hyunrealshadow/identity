@@ -31,7 +31,7 @@ const config = defineConfig(({ command, isPreview, mode }) => {
             // it cannot do for a `require` left by a CommonJS dependency: that
             // would load a second React at runtime and break server rendering.
             plugins: [
-              esmExternalRequirePlugin({ external: ['react', 'react-dom'] }),
+              esmExternalRequirePlugin({ external: [/^react(\/.*)?$/, /^react-dom(\/.*)?$/] }),
             ],
           },
         },

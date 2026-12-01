@@ -1,4 +1,4 @@
-import { Compartment, EditorState, Prec, type Extension } from '@identity/codemirror/state';
+import { Annotation, Compartment, EditorState, Prec, type Extension } from '@identity/codemirror/state';
 import { EditorView, keymap, placeholder } from '@identity/codemirror/view';
 import { getLuceneCompletions } from './completion';
 import {
@@ -23,6 +23,9 @@ import { FieldCompletionController } from '../field-completion';
 import { preventNewlineKeymap, sanitizeSingleLineValue, singleLineTransactions } from '../single-line';
 import { luceneSyntaxHighlighting } from '../syntax-highlighting';
 import type { ComponentDiagnostic, LuceneField, LuceneInputMessages, LuceneSyntaxFeature } from '../types';
+
+/** Marks changes pushed from the host's `value` prop rather than the user. */
+const externalValue = Annotation.define<boolean>();
 
 export type LuceneEditorConfig = {
   parent: HTMLElement;
@@ -315,9 +318,12 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
         if (!browsingHistory) {
           historyIndex = -1;
         }
-        const nextValue = sanitizeSingleLineValue(update.state.doc.toString());
-        unacknowledged.push(nextValue);
-        config.onChange?.(nextValue);
+        const isExternal = update.transactions.some((tr) => tr.annotation(externalValue));
+        if (!isExternal) {
+          const nextValue = sanitizeSingleLineValue(update.state.doc.toString());
+          unacknowledged.push(nextValue);
+          config.onChange?.(nextValue);
+        }
         notifyDiagnostics(update.view);
       }
 
@@ -402,6 +408,8 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
         return;
       }
 
+      unacknowledged = [];
+
       const currentAnchor = view.state.selection.main.anchor;
       const nextAnchor =
         current.length === 0 || currentAnchor >= current.length
@@ -411,7 +419,7 @@ export function createLuceneEditor(config: LuceneEditorConfig): LuceneEditorHand
       view.dispatch({
         changes: { from: 0, to: current.length, insert: sanitized },
         selection: { anchor: nextAnchor },
-        annotations: ownUndoStep
+        annotations: [ownUndoStep, externalValue.of(true)]
       });
       notifyDiagnostics(view);
     },

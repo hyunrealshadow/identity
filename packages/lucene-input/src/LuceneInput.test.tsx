@@ -343,6 +343,29 @@ describe('LuceneInput (React)', () => {
       await editor.undo()
       expect(editor.text()).toBe(QUERY)
     })
+
+    it('applies repeated host value switches without treating them as user edits', () => {
+      const onChange = vi.fn()
+      const props = { onChange, fields, ariaLabel: 'Query' }
+      const host = render(<LuceneInput value="" {...props} />)
+      const view = EditorView.findFromDOM(screen.getByRole('combobox', { name: 'Query' }))!
+
+      host.rerender(<LuceneInput value="occurredAt:[now-15m TO now]" {...props} />)
+      expect(view.state.doc.toString()).toBe('occurredAt:[now-15m TO now]')
+
+      host.rerender(<LuceneInput value="occurredAt:[now-24h TO now]" {...props} />)
+      expect(view.state.doc.toString()).toBe('occurredAt:[now-24h TO now]')
+
+      host.rerender(<LuceneInput value="occurredAt:[now-15m TO now]" {...props} />)
+      expect(view.state.doc.toString()).toBe('occurredAt:[now-15m TO now]')
+
+      host.rerender(<LuceneInput value="" {...props} />)
+      expect(view.state.doc.toString()).toBe('')
+
+      host.rerender(<LuceneInput value="occurredAt:[now-15m TO now]" {...props} />)
+      expect(view.state.doc.toString()).toBe('occurredAt:[now-15m TO now]')
+      expect(onChange).not.toHaveBeenCalled()
+    })
   })
 
   describe('problems in the popover', () => {
