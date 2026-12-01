@@ -285,6 +285,9 @@ impl TokenService {
             )
             .await
             .map_err(token::error::AuthCodeInvalid::map_source())?;
+        if !code_scope.names().is_empty() && usable_scope.names().is_empty() {
+            return Err(token::error::AuthCodeInvalid.into_error());
+        }
         let selection = self
             .provider_service
             .select_resources(
@@ -318,7 +321,7 @@ impl TokenService {
         } else {
             &data.resources
         };
-        let issue_id_token = code_scope.contains_openid();
+        let issue_id_token = usable_scope.contains_openid();
         if issue_id_token {
             validate_id_token_auth_time(&authenticated_client, data.auth_time)?;
         }
@@ -430,10 +433,11 @@ impl TokenService {
                 amr: &session_amr,
             })
             .await?;
+        let usable_scope_string = usable_scope.to_scope_string();
         let id_token = if issue_id_token {
             let (id_key_id, id_key_pem, id_token_alg) = &configured_signing_key;
             let standard_claims_scope =
-                id_token_standard_claims_scope(&authenticated_client, &data.scope)?;
+                id_token_standard_claims_scope(&authenticated_client, &usable_scope_string)?;
             let signed = self
                 .sign_id_token(IdTokenJwtInput {
                     key_id: id_key_id,
@@ -464,7 +468,7 @@ impl TokenService {
         let refresh_scope_string = code_scope.to_scope_string();
         let refresh_token = if !management
             && authenticated_client.allows_grant(GrantType::RefreshToken)
-            && code_scope.contains_offline_access()
+            && usable_scope.contains_offline_access()
         {
             Some(
                 self.store_refresh_token(

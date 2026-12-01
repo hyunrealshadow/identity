@@ -40,8 +40,8 @@ const noErrors: ClientEditorErrors = { settings: {}, advanced: {}, text: {} }
 
 /**
  * Advanced fields that bound what the client may obtain. They mirror the
- * server's client boundary fingerprint, so a change withdraws issued tokens;
- * links, response signing and encryption preferences do not.
+ * server's client boundary, so a change withdraws issued tokens; links,
+ * response signing and encryption preferences do not.
  */
 const BOUNDARY_FIELDS: ReadonlySet<ClientAdvancedField> = new Set([
   'frontchannelLogoutUri',

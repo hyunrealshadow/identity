@@ -109,7 +109,6 @@ impl UserCredentialRepositoryImpl {
             .map_err(fail)?;
         // A semantic password replacement receives a new stable credential OID
         // in the same transaction. Credential usage-only paths keep their OID.
-        // The authority fingerprint hashes this OID, never password material.
         let replacement_oid = UuidUuid::new_v4();
         let new_data = to_value(password).map_err(UserCredentialRepositoryError::Serialization)?;
         let expected_data =

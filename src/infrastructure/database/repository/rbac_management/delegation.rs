@@ -20,8 +20,9 @@ use super::support::storage;
 use crate::database::{
     entity::{resource, scope},
     repository::{
-        authorization, authorization_graph::undelegable_permission,
-        management_authority::recent_authentication_ttl,
+        authorization,
+        authorization_graph::undelegable_permission,
+        management_authority::{client_holds_management_scope, recent_authentication_ttl},
     },
 };
 
@@ -42,6 +43,9 @@ pub(crate) async fn ensure_delegable_permissions(
         .token_scopes
         .contains(&ManagementScope::PermissionDelegate)
         && let Some((user_oid, authentication)) = authority.actor.principal.as_user()
+        && client_holds_management_scope(txn, authority, ManagementScope::PermissionDelegate)
+            .await
+            .map_err(storage)?
     {
         let current = authorization::load_user_permission_authority(txn, user_oid)
             .await

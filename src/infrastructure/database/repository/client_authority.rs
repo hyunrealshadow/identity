@@ -19,7 +19,8 @@ pub(crate) async fn load_client_scope_authority<C: ConnectionTrait>(
     db: &C,
     client_oid: ClientOid,
 ) -> Result<Option<ClientScopeAuthority>, DbErr> {
-    let Some(client_id) = client_authorization_boundary::client_id_by_oid(db, client_oid).await?
+    let Some(client_id) =
+        client_authorization_boundary::enabled_client_id_by_oid(db, client_oid).await?
     else {
         return Ok(None);
     };
@@ -52,21 +53,24 @@ pub(crate) async fn load_client_scope_authority<C: ConnectionTrait>(
     }))
 }
 
-/// Share-lock the client and its protocol registration for issuance; `false`
-/// when the client has no registration.
+/// Share-lock an enabled client and its protocol registration for issuance;
+/// `false` when the client is disabled or has no registration.
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "lock_live_client"))]
 pub(crate) async fn lock_live_client<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
 ) -> Result<bool, DbErr> {
-    client::Entity::find_by_id(client_id)
+    let Some(_) = client::Entity::find_by_id(client_id)
         .select_only()
         .column(client::Column::Id)
+        .filter(client::Column::Enabled.eq(true))
         .lock_shared()
         .into_tuple::<i64>()
         .one(db)
         .await?
-        .ok_or_else(|| DbErr::RecordNotFound("client is missing".to_owned()))?;
+    else {
+        return Ok(false);
+    };
     let configured = client_openid_connect::Entity::find()
         .select_only()
         .column(client_openid_connect::Column::ClientId)

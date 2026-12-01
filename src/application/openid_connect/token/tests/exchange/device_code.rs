@@ -1007,3 +1007,49 @@ async fn a_live_relation_allows_refreshing_a_device_token() {
         "refreshed device tokens carry no browser session either"
     );
 }
+
+#[tokio::test]
+async fn device_redemption_rejects_empty_usable_scope_and_drops_removed_protocol_scopes() {
+    use crate::openid_connect::tests::fixtures::scope_catalog::TestScopeCatalog;
+
+    let (device_repo, _records) = device_repo(
+        request_record_with_scope(
+            DeviceRequestStatus::Approved,
+            Utc::now() + Duration::minutes(10),
+            "openid profile offline_access",
+        ),
+        Some(relation_record_with_scope(
+            false,
+            "openid profile offline_access",
+        )),
+        DeviceRepoOptions::default(),
+    );
+    let resources = TestOAuthResources::shared(Vec::new());
+    resources.replace_client_ceiling(Uuid::nil(), "urn:identity:graphql", &[]);
+    let mut service = build_service(
+        device_client(vec![GrantType::DeviceCode, GrantType::RefreshToken]),
+        device_repo,
+    );
+    let provider = Arc::try_unwrap(provider_service())
+        .ok()
+        .unwrap()
+        .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+            "openid".into(),
+            "profile".into(),
+            "offline_access".into(),
+        ])))
+        .with_resource_repo(resources.clone());
+    service.provider_service = Arc::new(provider);
+
+    // No protocol scopes left on the client -> redemption is rejected rather
+    // than minting an active `scope: ""` access token.
+    assert!(service.exchange_device_code(params()).await.is_err());
+
+    // Only `profile` remains on the client -> `id_token` and `refresh_token`
+    // are both omitted.
+    resources.replace_client_ceiling(Uuid::nil(), "urn:identity:graphql", &["profile"]);
+    let response = service.exchange_device_code(params()).await.unwrap();
+    assert_eq!(response.scope, "profile");
+    assert!(response.id_token.is_none());
+    assert!(response.refresh_token.is_none());
+}

@@ -92,6 +92,7 @@ impl OAuthResourceRepository for OAuthResourceRepositoryImpl {
             .inner_join(client_scope::Entity)
             .join(JoinType::InnerJoin, client_scope::Relation::Client.def())
             .filter(client::Column::Oid.eq(client))
+            .filter(client::Column::Enabled.eq(true))
             .filter(scope::Column::ResourceId.is_null())
             .filter(scope::Column::Enabled.eq(true))
             .order_by_asc(scope::Column::Code)

@@ -19,7 +19,7 @@ export function fieldAffordance(
     ? schemaMetadata.types[name]?.fields[field]?.policies
     : undefined
   if (!policies?.length) return false
-  // Historical token scopes cannot restore a capability withdrawn by the live bootstrap snapshot.
+  // Historical token scopes cannot restore a capability omitted from the live bootstrap permissions.
   const eligible = new Set([
     ...permissions.effectiveScopes,
     ...permissions.requestableScopes,

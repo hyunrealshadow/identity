@@ -240,6 +240,17 @@ impl TokenService {
             )
             .await
             .map_err(token::error::RefreshTokenInvalid::map_source())?;
+        if !requested_scope.names().is_empty() && usable_scope.names().is_empty() {
+            return Err(token::error::RefreshTokenInvalid.into_error());
+        }
+        if !self
+            .provider_service
+            .client_protocol_scopes(&authenticated_client)
+            .await?
+            .contains("offline_access")
+        {
+            return Err(token::error::RefreshTokenInvalid.into_error());
+        }
         let selection = self
             .provider_service
             .select_resources(
@@ -257,7 +268,7 @@ impl TokenService {
             &refresh_data.resources
         };
         let scope = selection.scope.clone();
-        let issue_id_token = requested_scope.contains_openid();
+        let issue_id_token = usable_scope.contains_openid();
         if issue_id_token {
             validate_id_token_auth_time(&authenticated_client, refresh_data.auth_time)?;
         }
@@ -321,10 +332,11 @@ impl TokenService {
             .await?;
         // A refresh never turns a plain OAuth grant into an OIDC one: the
         // original authorization decides, exactly like the first exchange.
+        let usable_scope_string = usable_scope.to_scope_string();
         let id_token = if issue_id_token {
             let (id_key_id, id_key_pem, id_token_alg) = &configured_signing_key;
             let standard_claims_scope =
-                id_token_standard_claims_scope(&authenticated_client, &grant_scope)?;
+                id_token_standard_claims_scope(&authenticated_client, &usable_scope_string)?;
             let signed = self
                 .sign_id_token(IdTokenJwtInput {
                     key_id: id_key_id,

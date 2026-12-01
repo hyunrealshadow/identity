@@ -122,7 +122,7 @@ fn list(values: &[String]) -> Option<Value> {
     (!values.is_empty()).then(|| Value::Array(values.iter().cloned().map(Value::String).collect()))
 }
 
-/// What a write changed that the stored boundary fingerprint cannot see.
+/// Additional changes recorded during an advanced settings write.
 pub(super) struct AdvancedChange {
     /// The pairwise sector moved, so every user's `sub` for this client moves.
     pub(super) subject_identity: bool,

@@ -59,8 +59,6 @@ pub(crate) fn clip_scope(requested: &ScopeSet, business_scopes: &BTreeSet<String
 }
 
 pub(crate) struct LiveScopePorts<'a> {
-    /// Absent where every management operation re-checks the user's current
-    /// permissions itself, so the token's management scopes stay as issued.
     pub management: Option<&'a Arc<dyn ManagementAuthorityRepository>>,
     pub rbac: Option<&'a Arc<dyn RbacAuthorizationRepository>>,
     pub provider: &'a Arc<OpenIdProviderService>,
@@ -78,8 +76,9 @@ pub(crate) enum ScopeSubject {
 /// current permissions. Removed permissions drop out and restored ones return;
 /// nothing outside the granted scope is ever added.
 ///
-/// Without a target resource only protocol scopes are in play and the grant is
-/// returned unchanged.
+/// Without a target resource, protocol-only grants are checked against the
+/// client's current protocol scopes, and first-party API/management grants
+/// target [`API_RESOURCE`].
 pub(crate) async fn current_scope(
     ports: &LiveScopePorts<'_>,
     client: &OpenIdConnectClient,
@@ -87,10 +86,27 @@ pub(crate) async fn current_scope(
     resources: &[String],
     granted: &ScopeSet,
 ) -> Result<ScopeSet, AppError> {
-    if resources.is_empty() {
-        return Ok(granted.clone());
-    }
     let invalid = || openid_connect::error::InvalidToken.into_error();
+    if resources.is_empty() {
+        if granted.has_api_scopes() || granted.has_management_scopes() {
+            return Box::pin(current_scope(
+                ports,
+                client,
+                subject,
+                &[API_RESOURCE.to_owned()],
+                granted,
+            ))
+            .await;
+        }
+        let ceiling = ports.provider.client_protocol_scopes(client).await?;
+        let kept = granted
+            .names()
+            .into_iter()
+            .filter(|name| STANDARD_OIDC_SCOPES.contains(name) && ceiling.contains(*name))
+            .collect::<Vec<_>>()
+            .join(" ");
+        return ScopeSet::parse(&kept).map_err(openid_connect::error::InvalidToken::map_source());
+    }
     let principal = match subject {
         ScopeSubject::User(_) => AccessTokenPrincipal::User,
         ScopeSubject::Client => AccessTokenPrincipal::Client,
@@ -131,9 +147,9 @@ pub(crate) async fn current_scope(
     let mut scope =
         ScopeSet::parse(&kept).map_err(openid_connect::error::InvalidToken::map_source())?;
     if let ScopeSubject::User(user) = subject
-        && let Some(management) = ports.management
         && scope.has_management_scopes()
     {
+        let management = ports.management.ok_or_else(invalid)?;
         let authority = management.find_user_permission_authority(user).await?;
         let held = scope
             .management_scopes()

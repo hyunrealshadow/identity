@@ -12,6 +12,10 @@ use std::{
 
 use chrono::Utc;
 use identity_domain::{
+    authorization::{
+        ClientScopeAuthority, ManagementAuthorityRepository, ManagementRepositoryError,
+        ManagementScope, UserPermissionAuthority,
+    },
     client::model::ClientOid,
     client_authorization::AccessTokenPrincipal,
     openid_connect::resource::{
@@ -27,17 +31,45 @@ use identity_domain::{
 
 /// Resource catalog plus exact per-resource client ceilings.
 pub(in crate::openid_connect) struct TestOAuthResources {
-    resources: Vec<OAuthResource>,
+    resources: Mutex<Vec<OAuthResource>>,
     /// `(client, resource, scopes, granted to the client itself)`.
-    client_scopes: Vec<(ClientOid, String, Vec<String>, bool)>,
+    client_scopes: Mutex<Vec<(ClientOid, String, Vec<String>, bool)>>,
 }
 
 impl TestOAuthResources {
     pub(in crate::openid_connect) fn new(resources: Vec<OAuthResource>) -> Self {
         Self {
-            resources,
-            client_scopes: Vec::new(),
+            resources: Mutex::new(resources),
+            client_scopes: Mutex::new(Vec::new()),
         }
+    }
+
+    pub(in crate::openid_connect) fn shared(resources: Vec<OAuthResource>) -> Arc<Self> {
+        Arc::new(Self::new(resources))
+    }
+
+    pub(in crate::openid_connect) fn set_resource_enabled(&self, uri: &str, enabled: bool) {
+        for resource in self.resources.lock().unwrap().iter_mut() {
+            if resource.uri == uri {
+                resource.enabled = enabled;
+            }
+        }
+    }
+
+    pub(in crate::openid_connect) fn replace_client_ceiling(
+        &self,
+        client: ClientOid,
+        resource_uri: &str,
+        scopes: &[&str],
+    ) {
+        let mut all = self.client_scopes.lock().unwrap();
+        all.retain(|(candidate, uri, _, _)| !(*candidate == client && uri == resource_uri));
+        all.push((
+            client,
+            resource_uri.to_owned(),
+            scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+            true,
+        ));
     }
 
     pub(in crate::openid_connect) fn with_client_ceiling(
@@ -61,13 +93,13 @@ impl TestOAuthResources {
     }
 
     fn push_ceiling(
-        mut self,
+        self,
         client: ClientOid,
         resource_uri: &str,
         scopes: &[&str],
         client_granted: bool,
     ) -> Self {
-        self.client_scopes.push((
+        self.client_scopes.lock().unwrap().push((
             client,
             resource_uri.to_owned(),
             scopes.iter().map(|scope| (*scope).to_owned()).collect(),
@@ -85,6 +117,8 @@ impl OAuthResourceRepository for TestOAuthResources {
     ) -> Result<Option<OAuthResource>, OAuthResourceRepositoryError> {
         Ok(self
             .resources
+            .lock()
+            .unwrap()
             .iter()
             .find(|resource| resource.uri == uri)
             .cloned())
@@ -96,8 +130,17 @@ impl OAuthResourceRepository for TestOAuthResources {
         resource_uri: &str,
         principal: AccessTokenPrincipal,
     ) -> Result<Option<Vec<String>>, OAuthResourceRepositoryError> {
-        let mut rows = self
-            .client_scopes
+        if self
+            .resources
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|resource| resource.uri == resource_uri && !resource.enabled)
+        {
+            return Ok(Some(Vec::new()));
+        }
+        let client_scopes = self.client_scopes.lock().unwrap();
+        let mut rows = client_scopes
             .iter()
             .filter(|(candidate, uri, _, _)| *candidate == client && uri.as_str() == resource_uri)
             .peekable();
@@ -115,8 +158,15 @@ impl OAuthResourceRepository for TestOAuthResources {
         &self,
         client: ClientOid,
     ) -> Result<Option<Vec<String>>, OAuthResourceRepositoryError> {
+        let client_scopes = self.client_scopes.lock().unwrap();
+        if !client_scopes
+            .iter()
+            .any(|(candidate, _, _, _)| *candidate == client)
+        {
+            return Ok(None);
+        }
         let mut protocol = BTreeSet::new();
-        for (candidate, _, scopes, _) in &self.client_scopes {
+        for (candidate, _, scopes, _) in client_scopes.iter() {
             if *candidate == client {
                 protocol.extend(
                     scopes
@@ -127,6 +177,45 @@ impl OAuthResourceRepository for TestOAuthResources {
             }
         }
         Ok(Some(protocol.into_iter().collect()))
+    }
+}
+
+pub(in crate::openid_connect) struct TestManagementAuthorityRepository {
+    permissions: Mutex<BTreeSet<ManagementScope>>,
+}
+
+impl TestManagementAuthorityRepository {
+    pub(in crate::openid_connect) fn shared(scopes: &[ManagementScope]) -> Arc<Self> {
+        Arc::new(Self {
+            permissions: Mutex::new(scopes.iter().copied().collect()),
+        })
+    }
+
+    pub(in crate::openid_connect) fn set_permissions(&self, scopes: &[ManagementScope]) {
+        *self.permissions.lock().unwrap() = scopes.iter().copied().collect();
+    }
+}
+
+#[async_trait::async_trait]
+impl ManagementAuthorityRepository for TestManagementAuthorityRepository {
+    async fn find_user_permission_authority(
+        &self,
+        user_oid: UserOid,
+    ) -> Result<Option<UserPermissionAuthority>, ManagementRepositoryError> {
+        Ok(Some(UserPermissionAuthority {
+            user_oid,
+            permissions: self.permissions.lock().unwrap().clone(),
+        }))
+    }
+
+    async fn find_client_scope_authority(
+        &self,
+        client_oid: ClientOid,
+    ) -> Result<Option<ClientScopeAuthority>, ManagementRepositoryError> {
+        Ok(Some(ClientScopeAuthority {
+            client_oid,
+            permissions: self.permissions.lock().unwrap().clone(),
+        }))
     }
 }
 

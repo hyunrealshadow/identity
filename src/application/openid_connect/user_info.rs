@@ -24,6 +24,7 @@ use crate::{
     },
     domain::{
         auth::{SessionOid, repository::SessionRepository},
+        authorization::ManagementAuthorityRepository,
         client_authorization::{
             AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationRepository,
             ClientAuthorizationType, DeviceAuthorizationRepository,
@@ -55,6 +56,8 @@ pub struct UserInfoService {
     session_repo: Option<Arc<dyn SessionRepository>>,
     /// Live business RBAC state. A business token fails closed when absent.
     rbac_authorization_repo: Option<Arc<dyn RbacAuthorizationRepository>>,
+    /// Live management permissions for user principals. A management token fails closed when absent.
+    management_authority_repo: Option<Arc<dyn ManagementAuthorityRepository>>,
 }
 
 /// Explicit principal returned to protocol consumers such as GraphQL. A
@@ -106,6 +109,7 @@ impl UserInfoService {
             device_repo: None,
             session_repo: None,
             rbac_authorization_repo: None,
+            management_authority_repo: None,
         }
     }
 
@@ -132,6 +136,15 @@ impl UserInfoService {
         repository: Arc<dyn RbacAuthorizationRepository>,
     ) -> Self {
         self.rbac_authorization_repo = Some(repository);
+        self
+    }
+
+    #[must_use]
+    pub fn with_management_authority_repository(
+        mut self,
+        repository: Arc<dyn ManagementAuthorityRepository>,
+    ) -> Self {
+        self.management_authority_repo = Some(repository);
         self
     }
 
@@ -371,8 +384,7 @@ impl UserInfoService {
                 user_repo: &*self.user_repo,
                 session_repo: self.session_repo.as_ref(),
                 device_repo: self.device_repo.as_ref(),
-                // Every management field and write re-checks live permissions.
-                management_authority_repo: None,
+                management_authority_repo: self.management_authority_repo.as_ref(),
                 rbac_authorization_repo: self.rbac_authorization_repo.as_ref(),
                 provider_service: &self.provider_service,
             },

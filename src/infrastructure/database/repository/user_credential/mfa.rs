@@ -130,9 +130,9 @@ pub(super) async fn disable_totp(
         > 0;
     if deleted {
         clear_recovery_codes_without_mfa(&txn, user_id).await?;
-        // Removing the OTP credential changes the semantic credential
-        // fingerprint. Permanently withdraw authority so a later re-enable
-        // cannot resurrect artifacts issued under the previous credential set.
+        // Permanently withdraw authority when removing the OTP credential so a
+        // later re-enable cannot resurrect artifacts issued under the previous
+        // credential set.
         withdraw_user_authority_in_txn(&txn, user_id)
             .await
             .map_err(failure)?;

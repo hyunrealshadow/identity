@@ -69,12 +69,11 @@ struct GraphqlFixture {
 enum FixtureTail {
     /// Ordinary self-service field that stops after the handler account lookup.
     SelfService,
-    /// `node(id:)` for a foreign user: current authority, target owner check and
-    /// the semantic policy fingerprint.
+    /// `node(id:)` for a foreign user: current authority and target owner check.
     NodeRead,
     /// `effectivePermissions`: authority and the live GraphQL resource scopes.
     EffectivePermissions,
-    /// RBAC field guard for an ordinary user: live authority and fingerprint.
+    /// RBAC field guard for an ordinary user: live authority check.
     ManagementDenial,
 }
 

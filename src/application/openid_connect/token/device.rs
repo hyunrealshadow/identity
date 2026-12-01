@@ -195,6 +195,9 @@ impl TokenService {
             .current_user_scope(&client, &approval.user_oid, device_resources, &scope)
             .await
             .map_err(token::error::DeviceRequestStateInvalid::map_source())?;
+        if !scope.names().is_empty() && usable_scope.names().is_empty() {
+            return Err(token::error::DeviceRequestStateInvalid.into_error());
+        }
         let selection = self
             .provider_service
             .select_resources(
@@ -225,6 +228,7 @@ impl TokenService {
             &client_id,
             &approval,
             &scope,
+            &usable_scope,
             &selection,
             refresh_resources,
             &user,
@@ -298,7 +302,8 @@ impl TokenService {
         client: &OpenIdConnectClient,
         client_id: &str,
         approval: &DeviceAuthorizationApproval,
-        scope: &ScopeSet,
+        grant_scope: &ScopeSet,
+        usable_scope: &ScopeSet,
         selection: &ResourceSelection,
         refresh_resources: &[String],
         user: &User,
@@ -315,7 +320,7 @@ impl TokenService {
         let (signing_key_id, signing_key_pem, signing_alg) = self
             .load_access_token_signing_key(&configured_signing_key)
             .await?;
-        let access_token_audience = if scope.has_api_scopes() {
+        let access_token_audience = if usable_scope.has_api_scopes() {
             API_RESOURCE
         } else {
             client_id
@@ -346,10 +351,11 @@ impl TokenService {
             })
             .await?;
 
-        let id_token = if scope.contains_openid() {
+        let usable_scope_string = usable_scope.to_scope_string();
+        let id_token = if usable_scope.contains_openid() {
             let (id_key_id, id_key_pem, id_token_alg) = &configured_signing_key;
-            let raw_scope = scope.to_scope_string();
-            let standard_claims_scope = id_token_standard_claims_scope(client, &raw_scope)?;
+            let standard_claims_scope =
+                id_token_standard_claims_scope(client, &usable_scope_string)?;
             let signed = self
                 .sign_id_token(IdTokenJwtInput {
                     key_id: id_key_id,
@@ -379,17 +385,18 @@ impl TokenService {
         // this deployment and therefore require the refresh_token grant, which
         // is a local policy on top of RFC 8628.
         let refresh_token_oid = Uuid::new_v4();
-        let refresh_token =
-            if scope.contains_offline_access() && client.allows_grant(GrantType::RefreshToken) {
-                Some(
-                    self.data_protector
-                        .protect("refresh-token", refresh_token_oid.as_bytes())
-                        .await
-                        .map_err(token::error::SignRefreshTokenFailed::map_source())?,
-                )
-            } else {
-                None
-            };
+        let refresh_token = if usable_scope.contains_offline_access()
+            && client.allows_grant(GrantType::RefreshToken)
+        {
+            Some(
+                self.data_protector
+                    .protect("refresh-token", refresh_token_oid.as_bytes())
+                    .await
+                    .map_err(token::error::SignRefreshTokenFailed::map_source())?,
+            )
+        } else {
+            None
+        };
 
         let mut records = vec![PreparedAuthorizationRecord {
             oid: access_token_oid,
@@ -413,7 +420,7 @@ impl TokenService {
             records.push(PreparedAuthorizationRecord {
                 oid: refresh_token_oid,
                 data: ClientAuthorizationData::RefreshToken(RefreshTokenData {
-                    scope: scope.to_scope_string(),
+                    scope: grant_scope.to_scope_string(),
                     resources: refresh_resources.to_vec(),
                     user_oid: approval.user_oid.clone(),
                     session_oid: None,

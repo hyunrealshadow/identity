@@ -12,6 +12,7 @@ use identity_domain::{
         challenge::{AuthenticationChallenge, ChallengePurpose},
         model::Login,
     },
+    data_protection::DataProtectionError,
     user::User,
 };
 use rand::RngExt;
@@ -243,7 +244,7 @@ impl LoginService {
             None => None,
         };
         let verified = match &challenge {
-            Some(challenge) => matches(&dependencies, challenge, credential.trim()).await,
+            Some(challenge) => matches(&dependencies, challenge, credential.trim()).await?,
             None => false,
         };
         let (Some(user), Some(challenge), true) = (user, challenge, verified) else {
@@ -318,9 +319,9 @@ async fn matches(
     dependencies: &LoginEmailDependencies,
     challenge: &AuthenticationChallenge,
     credential: &str,
-) -> bool {
+) -> Result<bool, AppError> {
     let Some(verifier) = live_verifier::<EmailChallengeVerifier>(challenge) else {
-        return false;
+        return Ok(false);
     };
     let is_code =
         credential.len() == EMAIL_CODE_DIGITS && credential.bytes().all(|b| b.is_ascii_digit());
@@ -330,12 +331,16 @@ async fn matches(
             .unprotect(EMAIL_CODE_PURPOSE, &verifier.code)
             .await
         {
-            Ok(code) => bool::from(code.as_slice().ct_eq(credential.as_bytes())),
+            Ok(code) => Ok(bool::from(code.as_slice().ct_eq(credential.as_bytes()))),
+            Err(DataProtectionError::InvalidProtectedPayload) => {
+                warn!("stored sign-in code could not be decoded");
+                Ok(false)
+            }
             Err(error) => {
                 warn!(error = %error, "stored sign-in code could not be read");
-                false
+                Err(error.into())
             }
         };
     }
-    link_matches(credential, &verifier.link)
+    Ok(link_matches(credential, &verifier.link))
 }

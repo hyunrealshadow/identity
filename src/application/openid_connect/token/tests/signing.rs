@@ -1,6 +1,10 @@
 use serde_json::{from_value, json, to_value};
 
 use super::*;
+use crate::error::code::AppErrorCode;
+use crate::openid_connect::token::tests::fixtures::{
+    AssignedScopesClientRepository, TestManagementAuthorityRepository, mock_client_auth_repo,
+};
 
 pub(super) fn expected_at_hash(access_token: &str) -> String {
     expected_at_hash_for_alg(access_token, "RS256")
@@ -708,5 +712,116 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
     assert_eq!(
         fresh_claims.acr,
         Some(identity_domain::auth::AuthenticationContextClass::MultiFactor)
+    );
+}
+
+#[tokio::test]
+async fn validate_principal_access_token_rejects_revoked_management_role() {
+    use identity_domain::authorization::ManagementScope;
+
+    let repo = Arc::new(mock_client_auth_repo());
+    let key = key_for_algorithm("RS256");
+    let user_oid = Uuid::new_v4();
+    let management = TestManagementAuthorityRepository::shared(&[ManagementScope::UsersRead]);
+    let mut token_service = build_token_service_with_key(repo.clone(), key.clone(), user_oid);
+    token_service.client_repo = Arc::new(AssignedScopesClientRepository {
+        scopes: vec!["management.user.read".to_owned()],
+    });
+    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
+    let user_info = UserInfoService::new(
+        Arc::new(InMemoryUserRepository {
+            user: test_user(user_oid),
+        }),
+        Arc::new(AssignedScopesClientRepository {
+            scopes: vec!["management.user.read".to_owned()],
+        }),
+        Arc::new(cred_repo_with(vec![])),
+        repo.clone(),
+        Arc::new(AsymmetricKeyService::new(
+            Arc::new(key_repo_with_keys(vec![key.clone()])),
+            Arc::new(TestAsymmetricKeyGenerator),
+            test_key_jwk_generator(),
+            Some(Arc::new(jwk_repo_with_bindings(vec![binding]))),
+        )),
+        provider_service(),
+    )
+    .with_management_authority_repository(management.clone());
+
+    let client = AssignedScopesClientRepository {
+        scopes: vec!["management.user.read".to_owned()],
+    }
+    .find_by_oid(Uuid::nil())
+    .await
+    .unwrap()
+    .unwrap();
+    let user = test_user(user_oid);
+    let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
+    let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+    let issuer = provider_service().issuer().unwrap();
+    let private_key_pem = match &key.data {
+        KeyData::Asymmetric(data) => data.private_key.clone(),
+        KeyData::Symmetric(_) => unreachable!(),
+    };
+    let record = repo
+        .create(
+            Uuid::nil(),
+            ClientAuthorizationData::AccessToken(
+                identity_domain::client_authorization::AccessTokenData {
+                    resources: vec![identity_domain::openid_connect::API_RESOURCE.to_owned()],
+                    scope: "management.user.read".to_owned(),
+                    user_oid: Some(user_oid.to_string()),
+                    principal: identity_domain::client_authorization::AccessTokenPrincipal::User,
+                    session_oid: Some(identity_domain::auth::SessionOid::from(Uuid::new_v4())),
+                    protected_session_id: None,
+                    authorization_code_oid: None,
+                    refresh_token_oid: None,
+                    device_authorization_oid: None,
+                    client_authentication_mode: None,
+                    claims: None,
+                },
+            ),
+            Utc::now() + Duration::minutes(30),
+        )
+        .await
+        .unwrap();
+    let token = token_service
+        .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
+            resources: &[identity_domain::openid_connect::API_RESOURCE.to_owned()],
+            token_oid: record.oid,
+            key_id: &Uuid::from(key.oid).to_string(),
+            private_key_pem: &private_key_pem,
+            alg: JwaSigningAlgorithm::Rs256,
+            issuer: &issuer,
+            audience: identity_domain::openid_connect::API_RESOURCE,
+            client_id: &client_id,
+            subject: &subject,
+            principal: identity_domain::client_authorization::AccessTokenPrincipal::User,
+            client: &client,
+            user: Some(&user),
+            protected_session_id: None,
+            scope: "management.user.read",
+            auth_time: None,
+            acr: None,
+            amr: &[],
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        user_info
+            .validate_principal_access_token(&token)
+            .await
+            .is_ok()
+    );
+
+    management.set_permissions(&[]);
+    let err = user_info
+        .validate_principal_access_token(&token)
+        .await
+        .err()
+        .expect("token with zero usable scopes must be rejected");
+    assert_eq!(
+        err.code(),
+        crate::error::codes::openid_connect::OpenIdConnectErrorCode::InvalidToken.code()
     );
 }

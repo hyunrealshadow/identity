@@ -1,11 +1,9 @@
 //! Transactional persistence for P2 instance user management.
 //!
-//! Every write re-locks the issuing client and policy, derives its current
-//! authority fingerprint, and re-loads the actor's authoritative binding/grant
-//! with a row lock, the current authorization policy version and the target's
-//! owner state inside the same transaction. The write also rotates the core
-//! `user.version` UUID, writes the semantic audit fact and commits all of it
-//! together.
+//! Every write re-locks the issuing client and reloads the actor's
+//! authoritative binding/grant with a row lock and the target's owner state
+//! inside the same transaction. The write also rotates the core `user.version`
+//! UUID, writes the semantic audit fact and commits all of it together.
 
 use async_trait::async_trait;
 use chrono::Utc;

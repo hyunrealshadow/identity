@@ -151,6 +151,24 @@ impl OpenIdProviderService {
         Ok(client.assigned_scopes().iter().cloned().collect())
     }
 
+    /// Exact live protocol-scope ceiling for a client when no API resource is
+    /// targeted. Falls back to the loaded assignment only in unit fixtures that
+    /// omit the resource repository.
+    pub async fn client_protocol_scopes(
+        &self,
+        client: &OpenIdConnectClient,
+    ) -> Result<BTreeSet<String>, AppError> {
+        if let Some(repo) = &self.resource_repo
+            && let Some(codes) = repo
+                .client_protocol_scope_codes(client.client().oid)
+                .await
+                .map_err(common::error::ResourceLookupFailed::map_source())?
+        {
+            return Ok(codes.into_iter().collect());
+        }
+        Ok(client.assigned_scopes().iter().cloned().collect())
+    }
+
     pub fn with_scope_catalog(mut self, repo: Arc<dyn ScopeCatalogRepository>) -> Self {
         self.scope_catalog = Some(repo);
         self

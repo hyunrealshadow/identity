@@ -25,7 +25,7 @@ use crate::database::{
     entity::{resource, scope},
     repository::{
         authorization_graph::{self, enabled_scope_ids, granted_scope_ids, undelegable_permission},
-        management_authority::recheck_authority,
+        management_authority::{client_holds_management_scope, recheck_authority},
     },
 };
 
@@ -43,10 +43,16 @@ pub(crate) async fn recheck_group_authority(
             ManagementAuthorizationError::HumanOnlyCapability { scope: required },
         ));
     };
-    Ok(effective_delegation_permissions(
-        &current.permissions,
-        &authority.token_scopes,
-    ))
+    let mut permissions =
+        effective_delegation_permissions(&current.permissions, &authority.token_scopes);
+    if permissions.contains(&ManagementScope::PermissionDelegate)
+        && !client_holds_management_scope(txn, authority, ManagementScope::PermissionDelegate)
+            .await
+            .map_err(storage)?
+    {
+        permissions.remove(&ManagementScope::PermissionDelegate);
+    }
+    Ok(permissions)
 }
 
 /// Explicit delegation is a two-key capability.

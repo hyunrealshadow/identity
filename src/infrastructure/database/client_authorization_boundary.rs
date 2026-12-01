@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use identity_domain::client::model::ClientOid;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
-    QuerySelect, RelationTrait,
+    QuerySelect, QueryTrait, RelationTrait,
     sea_query::{Expr, Func},
 };
 use serde_json::json;
@@ -115,25 +115,32 @@ pub(crate) async fn client_boundary<C: ConnectionTrait>(
         .filter(client_openid_connect::Column::ClientId.eq(client_id))
         .one(db)
         .await?
-        .map(|model| client_openid_connect::Model {
+        .map(|model| {
             // Presentation and response formats, which no credential relies on.
-            // The sector identifier is compared by the subjects it moves.
-            contacts: None,
-            logo_uri: None,
-            client_uri: None,
-            policy_uri: None,
-            tos_uri: None,
-            sector_identifier_uri: None,
-            initiate_login_uri: None,
-            id_token_signed_response_algs: None,
-            id_token_encrypted_response_algs: None,
-            id_token_encrypted_response_encs: None,
-            userinfo_signed_response_algs: None,
-            userinfo_encrypted_response_algs: None,
-            userinfo_encrypted_response_encs: None,
-            created_at: Default::default(),
-            updated_at: None,
-            ..model
+            // A pairwise sector identifier changes every user's `sub`.
+            let sector_identifier_uri = if model.subject_type.as_deref() == Some("pairwise") {
+                model.sector_identifier_uri
+            } else {
+                None
+            };
+            client_openid_connect::Model {
+                contacts: None,
+                logo_uri: None,
+                client_uri: None,
+                policy_uri: None,
+                tos_uri: None,
+                sector_identifier_uri,
+                initiate_login_uri: None,
+                id_token_signed_response_algs: None,
+                id_token_encrypted_response_algs: None,
+                id_token_encrypted_response_encs: None,
+                userinfo_signed_response_algs: None,
+                userinfo_encrypted_response_algs: None,
+                userinfo_encrypted_response_encs: None,
+                created_at: Default::default(),
+                updated_at: None,
+                ..model
+            }
         });
     let platforms = client_openid_connect_platform::Entity::find()
         .filter(client_openid_connect_platform::Column::ClientId.eq(client_id))
@@ -172,6 +179,12 @@ pub(crate) async fn client_scope_codes<C: ConnectionTrait>(
     resource_uri: &str,
     client_granted_only: bool,
 ) -> Result<Vec<String>, DbErr> {
+    let target_live = resource::Entity::find()
+        .select_only()
+        .expr(Expr::val(1))
+        .filter(resource::Column::Uri.eq(resource_uri))
+        .filter(resource::Column::Enabled.eq(true))
+        .into_query();
     let mut scopes = client_scope::Entity::find()
         .select_only()
         .column(scope::Column::Code)
@@ -179,7 +192,9 @@ pub(crate) async fn client_scope_codes<C: ConnectionTrait>(
         .inner_join(scope::Entity)
         .join(JoinType::LeftJoin, scope::Relation::Resource.def())
         .filter(client::Column::Oid.eq(client_oid))
+        .filter(client::Column::Enabled.eq(true))
         .filter(scope::Column::Enabled.eq(true))
+        .filter(Expr::exists(target_live))
         .filter(
             Condition::any()
                 .add(scope::Column::ResourceId.is_null())
@@ -196,8 +211,8 @@ pub(crate) async fn client_scope_codes<C: ConnectionTrait>(
     scopes.into_tuple::<String>().all(db).await
 }
 
-/// Resolve a client OID to its internal id.
-pub(crate) async fn client_id_by_oid<C: ConnectionTrait>(
+/// Resolve an enabled client OID to its internal id.
+pub(crate) async fn enabled_client_id_by_oid<C: ConnectionTrait>(
     db: &C,
     client_oid: ClientOid,
 ) -> Result<Option<i64>, DbErr> {
@@ -205,7 +220,78 @@ pub(crate) async fn client_id_by_oid<C: ConnectionTrait>(
         .select_only()
         .column(client::Column::Id)
         .filter(client::Column::Oid.eq(client_oid))
+        .filter(client::Column::Enabled.eq(true))
         .into_tuple::<i64>()
         .one(db)
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use sea_orm::{DatabaseBackend, MockDatabase};
+    use serde_json::json;
+
+    use super::*;
+
+    fn oidc_model(subject_type: &str, sector_identifier_uri: &str) -> client_openid_connect::Model {
+        let now = Utc::now().into();
+        client_openid_connect::Model {
+            id: 1,
+            client_id: 10,
+            post_logout_redirect_uris: None,
+            frontchannel_logout_uri: None,
+            frontchannel_logout_session_required: None,
+            backchannel_logout_uri: None,
+            backchannel_logout_session_required: None,
+            response_types: None,
+            grant_types: None,
+            contacts: None,
+            logo_uri: None,
+            client_uri: None,
+            policy_uri: None,
+            tos_uri: None,
+            sector_identifier_uri: Some(sector_identifier_uri.to_owned()),
+            subject_type: Some(subject_type.to_owned()),
+            id_token_signed_response_algs: None,
+            id_token_encrypted_response_algs: None,
+            id_token_encrypted_response_encs: None,
+            userinfo_signed_response_algs: None,
+            userinfo_encrypted_response_algs: None,
+            userinfo_encrypted_response_encs: None,
+            request_object_signing_algs: None,
+            request_object_encryption_algs: None,
+            request_object_encryption_encs: None,
+            token_endpoint_auth_methods: None,
+            token_endpoint_auth_signing_algs: None,
+            default_max_age: None,
+            require_auth_time: None,
+            default_acr_values: None,
+            initiate_login_uri: None,
+            request_uris: None,
+            settings: json!({}),
+            created_at: now,
+            updated_at: None,
+        }
+    }
+
+    async fn boundary_for(subject_type: &str, sector_identifier_uri: &str) -> ClientBoundary {
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[oidc_model(subject_type, sector_identifier_uri)]])
+            .append_query_results([Vec::<client_openid_connect_platform::Model>::new()])
+            .append_query_results([Vec::<BTreeMap<String, sea_orm::Value>>::new()])
+            .into_connection();
+        client_boundary(&db, 10).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn client_boundary_preserves_pairwise_sector_identifier_only() {
+        let pairwise_a = boundary_for("pairwise", "https://sector-a.example.com/list.json").await;
+        let pairwise_b = boundary_for("pairwise", "https://sector-b.example.com/list.json").await;
+        assert!(pairwise_a.withdrawn_by(&pairwise_b));
+
+        let public_a = boundary_for("public", "https://sector-a.example.com/list.json").await;
+        let public_b = boundary_for("public", "https://sector-b.example.com/list.json").await;
+        assert!(!public_a.withdrawn_by(&public_b));
+    }
 }

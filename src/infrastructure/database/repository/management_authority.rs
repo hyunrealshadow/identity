@@ -134,13 +134,13 @@ async fn recheck_issuing_client(
     Ok(())
 }
 
-/// Require the operation's scope to still be within the issuing client's
-/// current ceiling. The caller holds the client row.
-async fn recheck_client_ceiling(
+/// Whether `required` is currently within the issuing client's ceiling.
+/// The caller holds the client row.
+pub(crate) async fn client_holds_management_scope(
     txn: &DatabaseTransaction,
     authority: &ManagementAuthority,
     required: ManagementScope,
-) -> Result<(), ManagementAuthorityError> {
+) -> Result<bool, DbErr> {
     let assigned = client_scope::Entity::find()
         .inner_join(client::Entity)
         .inner_join(scope::Entity)
@@ -151,9 +151,21 @@ async fn recheck_client_ceiling(
         .filter(resource::Column::Uri.eq(API_RESOURCE))
         .filter(resource::Column::Enabled.eq(true))
         .count(txn)
+        .await?;
+    Ok(assigned > 0)
+}
+
+/// Require the operation's scope to still be within the issuing client's
+/// current ceiling. The caller holds the client row.
+async fn recheck_client_ceiling(
+    txn: &DatabaseTransaction,
+    authority: &ManagementAuthority,
+    required: ManagementScope,
+) -> Result<(), ManagementAuthorityError> {
+    if !client_holds_management_scope(txn, authority, required)
         .await
-        .map_err(ManagementAuthorityError::Storage)?;
-    if assigned == 0 {
+        .map_err(ManagementAuthorityError::Storage)?
+    {
         return Err(ManagementAuthorityError::Authorization(
             ManagementAuthorizationError::PermissionNotAuthorized {
                 permission: required,

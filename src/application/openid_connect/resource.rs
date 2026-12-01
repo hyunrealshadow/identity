@@ -214,19 +214,7 @@ impl OpenIdProviderService {
             );
         }
         if resources.is_empty() {
-            let protocol = if let Some(repo) = &self.resource_repo {
-                repo.client_protocol_scope_codes(client.client().oid)
-                    .await
-                    .map_err(common::error::ResourceLookupFailed::map_source())?
-            } else {
-                None
-            };
-            ceilings.push(
-                protocol
-                    .unwrap_or_else(|| client.assigned_scopes().to_vec())
-                    .into_iter()
-                    .collect(),
-            );
+            ceilings.push(self.client_protocol_scopes(client).await?);
         }
         for name in scope.names() {
             if STANDARD_OIDC_SCOPES.contains(&name) {

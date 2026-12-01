@@ -29,7 +29,7 @@ use identity_domain::{
     user::UserOid,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter,
     QuerySelect, QueryTrait, Set,
     sea_query::{Expr, ExprTrait, Func},
 };
@@ -54,9 +54,6 @@ pub(super) async fn lock_subject(
         .map_err(query_error("client_authorization.create"))?;
     // Resource target rows follow the shared lifecycle lock, in URI order and
     // before the credential/user/session/client/parent sequence below.
-    // Semantic resource writers take a conflicting row UPDATE before
-    // permanently withdrawing artifacts, so a withdrawal cannot slip
-    // between target validation and this INSERT.
     lock_resource_rows(transaction, target_resources)
         .await
         .map_err(query_error("client_authorization.create"))?;
@@ -138,12 +135,13 @@ pub(super) async fn insert(
     if let Some(parent_oid) = family_refresh_oid {
         lock_refresh_family(transaction, parent_oid, client_oid, true).await?;
     }
-    // Hold the client share lock through INSERT so registration changes
-    // or deletion cannot interleave between validation and persistence.
+    // Hold the client share lock through INSERT so disablement, registration
+    // changes, or deletion cannot interleave between validation and persistence.
     let client_id = ClientEntity::find()
         .select_only()
         .column(client::Column::Id)
         .filter(client::Column::Oid.eq(client_oid))
+        .filter(client::Column::Enabled.eq(true))
         .lock_shared()
         .into_tuple::<i64>()
         .one(transaction)
@@ -152,7 +150,7 @@ pub(super) async fn insert(
         .ok_or_else(|| {
             query_failed(
                 "client_authorization.create",
-                DbErr::RecordNotFound(format!("client {client_oid} not found")),
+                LiveAuthorizationState::ClientInactive,
             )
         })?;
     // Both the client and its protocol registration must still exist.

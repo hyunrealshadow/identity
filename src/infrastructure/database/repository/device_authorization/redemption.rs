@@ -65,8 +65,7 @@ pub(super) async fn consume_device_request_with_tokens(
         .map_err(query_failed)?;
     // Prepared records already carry the exact target selection used for the
     // JWT audience/scope. Lock those resource rows before the user and request
-    // locks so a semantic withdrawal either sees the tokens this transaction
-    // commits or blocks it before they are inserted.
+    // locks so issuance observes the live target rows.
     let mut target_resources = Vec::new();
     for record in &records {
         match &record.data {
