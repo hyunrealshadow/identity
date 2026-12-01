@@ -1,7 +1,10 @@
-use chrono::{DateTime, Duration, Utc};
+use chrono::{Duration, Utc};
 use identity_domain::{
     auth::reported_acr,
-    client_authorization::{AccessTokenPrincipal, ClientAuthenticationMode},
+    client_authorization::{
+        AccessTokenPrincipal, ClientAuthenticationMode, PreparedAuthorizationRecord,
+        RefreshRotation, SpentRefreshToken,
+    },
     openid_connect::{API_RESOURCE, ScopeSet, TokenEndpointAuthMethod},
 };
 
@@ -99,9 +102,16 @@ impl TokenService {
             return Err(token::error::RefreshTokenClientMismatch.into_error());
         }
         if refresh_record.revoked_at.is_some() {
-            self.revoke_replayed_refresh_token(refresh_record.oid, authenticated_client_oid, now)
-                .await?;
-            return Err(token::error::RefreshTokenInvalid.into_error());
+            let spent = self
+                .client_authorization_repo
+                .reject_spent_refresh_token(refresh_record.oid, authenticated_client_oid, now)
+                .await
+                .map_err(token::error::RevokeRefreshFailed::map_source())?;
+            return Err(self.spent_refresh_token(
+                spent,
+                refresh_record.oid,
+                authenticated_client_oid,
+            ));
         }
         if refresh_record.expires_at <= now {
             return Err(token::error::RefreshTokenInvalid.into_error());
@@ -272,21 +282,6 @@ impl TokenService {
             return Err(token::error::RefreshTokenUserNotFound.into_error());
         }
 
-        let claimed = self
-            .client_authorization_repo
-            .revoke_if_active(
-                refresh_record.oid,
-                ClientAuthorizationType::RefreshToken,
-                now,
-            )
-            .await
-            .map_err(token::error::RevokeRefreshFailed::map_source())?;
-        if !claimed {
-            self.revoke_replayed_refresh_token(refresh_record.oid, authenticated_client_oid, now)
-                .await?;
-            return Err(token::error::RefreshTokenInvalid.into_error());
-        }
-
         let issuer = self.provider_service.issuer()?;
         let (signing_key_id, signing_key_pem, signing_alg) = self
             .load_access_token_signing_key(&configured_signing_key)
@@ -299,45 +294,14 @@ impl TokenService {
         } else {
             client_id.as_str()
         };
-        let access_token_record = self
-            .client_authorization_repo
-            .create(
-                authenticated_client_oid,
-                ClientAuthorizationData::AccessToken(AccessTokenData {
-                    scope: scope.clone(),
-                    resources: selection.resources.clone(),
-                    user_oid: Some(refresh_data.user_oid.clone()),
-                    principal: AccessTokenPrincipal::User,
-                    session_oid: refresh_data.session_oid,
-                    protected_session_id: protected_session_id.clone(),
-                    authorization_code_oid: refresh_data
-                        .authorization_code_oid
-                        .as_deref()
-                        .and_then(|oid| oid.parse::<Uuid>().ok())
-                        .map(|oid| oid.to_string()),
-                    device_authorization_oid: refresh_data
-                        .device_authorization_oid
-                        .as_deref()
-                        .and_then(|oid| oid.parse::<Uuid>().ok())
-                        .map(|oid| oid.to_string()),
-                    refresh_token_oid: Some(refresh_record.oid.to_string()),
-                    client_authentication_mode: Some(issued_mode),
-                    claims: None,
-                }),
-                Utc::now()
-                    + Duration::seconds(self.token_lifetimes().access_token_lifetime_seconds),
-            )
-            .await
-            .map_err(token::error::SignAccessTokenFailed::map_source())?;
-        event.attributes.push((
-            "access_token_oid",
-            EventValue::Text(access_token_record.oid.to_string()),
-        ));
+        // Every token is prepared before the presented one is spent, so a
+        // failure here leaves the grant usable.
+        let access_token_oid = Uuid::new_v4();
         let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
         let access_token = self
             .sign_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,
-                token_oid: access_token_record.oid,
+                token_oid: access_token_oid,
                 key_id: &signing_key_id,
                 private_key_pem: &signing_key_pem,
                 alg: signing_alg,
@@ -389,11 +353,46 @@ impl TokenService {
         } else {
             None
         };
-        let rotated_from = refresh_record.oid.to_string();
-        let (rotated_refresh_oid, refresh_token) = self
-            .store_refresh_token(
-                authenticated_client_oid,
-                RefreshTokenData {
+        let rotated_refresh_oid = Uuid::new_v4();
+        let refresh_token = self
+            .data_protector
+            .protect("refresh-token", rotated_refresh_oid.as_bytes())
+            .await
+            .map_err(token::error::SignRefreshTokenFailed::map_source())?;
+
+        let authorization_code_oid = refresh_data
+            .authorization_code_oid
+            .as_deref()
+            .and_then(|oid| oid.parse::<Uuid>().ok())
+            .map(|oid| oid.to_string());
+        let device_authorization_oid = refresh_data
+            .device_authorization_oid
+            .as_deref()
+            .and_then(|oid| oid.parse::<Uuid>().ok())
+            .map(|oid| oid.to_string());
+        let lifetimes = self.token_lifetimes();
+        let issued_at = Utc::now();
+        let issued = vec![
+            PreparedAuthorizationRecord {
+                oid: access_token_oid,
+                data: ClientAuthorizationData::AccessToken(AccessTokenData {
+                    scope: scope.clone(),
+                    resources: selection.resources.clone(),
+                    user_oid: Some(refresh_data.user_oid.clone()),
+                    principal: AccessTokenPrincipal::User,
+                    session_oid: refresh_data.session_oid,
+                    protected_session_id: protected_session_id.clone(),
+                    authorization_code_oid: authorization_code_oid.clone(),
+                    device_authorization_oid: device_authorization_oid.clone(),
+                    refresh_token_oid: Some(refresh_record.oid.to_string()),
+                    client_authentication_mode: Some(issued_mode),
+                    claims: None,
+                }),
+                expires_at: issued_at + Duration::seconds(lifetimes.access_token_lifetime_seconds),
+            },
+            PreparedAuthorizationRecord {
+                oid: rotated_refresh_oid,
+                data: ClientAuthorizationData::RefreshToken(RefreshTokenData {
                     scope: grant_scope,
                     resources: refresh_resources.to_vec(),
                     user_oid: refresh_data.user_oid.clone(),
@@ -403,22 +402,31 @@ impl TokenService {
                     acr: session_acr,
                     amr: session_amr,
                     acr_values: refresh_data.acr_values.clone(),
-                    rotated_from: Some(rotated_from),
-                    authorization_code_oid: refresh_data
-                        .authorization_code_oid
-                        .as_deref()
-                        .and_then(|oid| oid.parse::<Uuid>().ok())
-                        .map(|oid| oid.to_string()),
-                    device_authorization_oid: refresh_data
-                        .device_authorization_oid
-                        .as_deref()
-                        .and_then(|oid| oid.parse::<Uuid>().ok())
-                        .map(|oid| oid.to_string()),
+                    rotated_from: Some(refresh_record.oid.to_string()),
+                    authorization_code_oid,
+                    device_authorization_oid,
                     client_authentication_mode: Some(issued_mode),
-                },
-                event,
+                }),
+                expires_at: issued_at + Duration::days(lifetimes.refresh_token_lifetime_days),
+            },
+        ];
+        let rotation = self
+            .client_authorization_repo
+            .rotate_refresh_token(
+                refresh_record.oid,
+                authenticated_client_oid,
+                issued,
+                issued_at,
             )
-            .await?;
+            .await
+            .map_err(token::error::StoreRefreshFailed::map_source())?;
+        if let RefreshRotation::Rejected(spent) = rotation {
+            return Err(self.spent_refresh_token(
+                spent,
+                refresh_record.oid,
+                authenticated_client_oid,
+            ));
+        }
 
         self.events.emit(
             BusinessEvent::business("token.refresh.result")
@@ -433,7 +441,7 @@ impl TokenService {
                 )
                 .attribute(
                     "access_token_oid",
-                    EventValue::Text(access_token_record.oid.to_string()),
+                    EventValue::Text(access_token_oid.to_string()),
                 )
                 .attribute(
                     "client_oid",
@@ -484,27 +492,28 @@ impl TokenService {
         })
     }
 
-    async fn revoke_replayed_refresh_token(
+    /// The protocol error for a refresh token that is no longer active,
+    /// reporting it when presenting it was a replay.
+    fn spent_refresh_token(
         &self,
+        spent: SpentRefreshToken,
         refresh_oid: Uuid,
         client_oid: Uuid,
-        now: DateTime<Utc>,
-    ) -> Result<(), AppError> {
-        self.client_authorization_repo
-            .revoke_refresh_token_family(refresh_oid, client_oid, now)
-            .await
-            .map_err(token::error::RevokeRefreshFailed::map_source())?;
-        self.events.emit(
-            BusinessEvent::audit("refresh_token.reuse_detected")
-                .outcome("detected")
-                .attribute(
-                    "refresh_token_oid",
-                    EventValue::Text(refresh_oid.to_string()),
-                )
-                .attribute("client_oid", EventValue::Text(client_oid.to_string())),
-        );
-        Ok(())
+    ) -> AppError {
+        if spent == SpentRefreshToken::Replayed {
+            self.events.emit(
+                BusinessEvent::audit("refresh_token.reuse_detected")
+                    .outcome("detected")
+                    .attribute(
+                        "refresh_token_oid",
+                        EventValue::Text(refresh_oid.to_string()),
+                    )
+                    .attribute("client_oid", EventValue::Text(client_oid.to_string())),
+            );
+        }
+        token::error::RefreshTokenInvalid.into_error()
     }
+
     pub(super) async fn store_refresh_token(
         &self,
         client_oid: Uuid,
@@ -515,7 +524,6 @@ impl TokenService {
         if ScopeSet::parse(&data.scope).is_ok_and(|scope| scope.has_management_scopes()) {
             return Err(token::error::RefreshScopeNotAllowed.into_error());
         }
-        let is_rotation = data.rotated_from.is_some();
         let record = self
             .client_authorization_repo
             .create(
@@ -528,11 +536,7 @@ impl TokenService {
 
         // Keep the persisted record identifiable even if protecting its token fails.
         event.attributes.push((
-            if is_rotation {
-                "rotated_refresh_token_oid"
-            } else {
-                "refresh_token_oid"
-            },
+            "refresh_token_oid",
             EventValue::Text(record.oid.to_string()),
         ));
         let token = self

@@ -17,5 +17,5 @@ pub use model::{
 pub use repository::{
     ClientAuthorizationRepository, ClientAuthorizationRepositoryError,
     DeviceAuthorizationRepository, DeviceAuthorizationRepositoryError, DeviceConsumeOutcome,
-    PreparedAuthorizationRecord,
+    PreparedAuthorizationRecord, RefreshRotation, SpentRefreshToken,
 };

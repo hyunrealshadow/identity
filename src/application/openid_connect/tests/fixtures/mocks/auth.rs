@@ -9,7 +9,8 @@ use identity_domain::{
     client::model::ClientOid,
     client_authorization::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationType, ConsentState,
-        PushedAuthorizationRequestData, SelectionSource,
+        PreparedAuthorizationRecord, PushedAuthorizationRequestData, RefreshRotation,
+        SelectionSource, SpentRefreshToken,
     },
     openid_connect::ScopeSet,
 };
@@ -93,12 +94,19 @@ mock! {
             type_: ClientAuthorizationType,
             now: DateTime<Utc>,
         ) -> Result<bool, ClientAuthorizationRepositoryError>;
-        async fn revoke_refresh_token_family(
+        async fn rotate_refresh_token(
+            &self,
+            refresh_oid: Uuid,
+            client_oid: ClientOid,
+            issued: Vec<PreparedAuthorizationRecord>,
+            now: DateTime<Utc>,
+        ) -> Result<RefreshRotation, ClientAuthorizationRepositoryError>;
+        async fn reject_spent_refresh_token(
             &self,
             refresh_oid: Uuid,
             client_oid: ClientOid,
             now: DateTime<Utc>,
-        ) -> Result<(), ClientAuthorizationRepositoryError>;
+        ) -> Result<SpentRefreshToken, ClientAuthorizationRepositoryError>;
         async fn revoke_access_token_for_client(
             &self,
             access_oid: Uuid,
@@ -191,85 +199,146 @@ pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
         });
 
     let r = records.clone();
-    mock.expect_revoke_refresh_token_family()
-        .returning(move |refresh_oid, client_oid, now| {
+    mock.expect_rotate_refresh_token()
+        .returning(move |refresh_oid, client_oid, issued, now| {
             let mut records = r.lock().unwrap();
-            let Some(start) = records.get(&refresh_oid) else {
-                return Ok(());
-            };
-            if start.client_oid != client_oid
-                || start.type_ != ClientAuthorizationType::RefreshToken
-            {
-                return Ok(());
-            }
-            let mut root_oid = refresh_oid;
-            while let Some(ClientAuthorizationData::RefreshToken(data)) =
-                records.get(&root_oid).map(|record| &record.data)
-            {
-                let Some(parent) = data
-                    .rotated_from
-                    .as_deref()
-                    .and_then(|oid| oid.parse().ok())
-                else {
-                    break;
-                };
-                root_oid = parent;
-            }
-            let (code_oid, device_oid) = match &records[&root_oid].data {
-                ClientAuthorizationData::RefreshToken(data) => (
-                    data.authorization_code_oid.clone(),
-                    data.device_authorization_oid.clone(),
-                ),
-                _ => return Ok(()),
-            };
-            let mut family = HashSet::from([root_oid]);
-            loop {
-                let old_len = family.len();
-                for (oid, record) in records.iter() {
-                    if let ClientAuthorizationData::RefreshToken(data) = &record.data
-                        && data
-                            .rotated_from
-                            .as_deref()
-                            .and_then(|parent| parent.parse().ok())
-                            .is_some_and(|parent| family.contains(&parent))
-                    {
-                        family.insert(*oid);
-                    }
-                }
-                if family.len() == old_len {
-                    break;
-                }
-            }
-            for (oid, record) in records.iter_mut() {
-                if record.client_oid != client_oid {
-                    continue;
-                }
-                let revoke = family.contains(oid)
-                    || match &record.data {
-                        ClientAuthorizationData::AccessToken(data) => {
-                            data.refresh_token_oid
-                                .as_deref()
-                                .and_then(|value| value.parse().ok())
-                                .is_some_and(|parent| family.contains(&parent))
-                                || code_oid.as_ref().is_some_and(|code| {
-                                    data.authorization_code_oid.as_ref() == Some(code)
-                                })
-                                || device_oid.as_ref().is_some_and(|device| {
-                                    data.device_authorization_oid.as_ref() == Some(device)
-                                })
-                        }
-                        ClientAuthorizationData::DeviceAuthorization(_) => device_oid
-                            .as_ref()
-                            .is_some_and(|device| device == &oid.to_string()),
-                        _ => false,
-                    };
-                if revoke {
+            let active = records.get_mut(&refresh_oid).is_some_and(|record| {
+                let active = record.revoked_at.is_none() && record.expires_at > now;
+                if active {
                     record.revoked_at = Some(now);
                     record.updated_at = Some(now);
                 }
+                active
+            });
+            if !active {
+                return Ok(RefreshRotation::Rejected(reject_spent(
+                    &mut records,
+                    refresh_oid,
+                    client_oid,
+                    now,
+                )));
             }
-            Ok(())
+            for prepared in issued {
+                records.insert(
+                    prepared.oid,
+                    ClientAuthorization {
+                        oid: prepared.oid,
+                        client_oid,
+                        type_: prepared.data.authorization_type(),
+                        data: prepared.data,
+                        expires_at: prepared.expires_at,
+                        completed_at: None,
+                        revoked_at: None,
+                        created_at: now,
+                        updated_at: None,
+                    },
+                );
+            }
+            Ok(RefreshRotation::Rotated)
+        });
+
+    let r = records;
+    mock.expect_reject_spent_refresh_token()
+        .returning(move |refresh_oid, client_oid, now| {
+            Ok(reject_spent(
+                &mut r.lock().unwrap(),
+                refresh_oid,
+                client_oid,
+                now,
+            ))
         });
 
     mock
+}
+
+fn has_successor(records: &HashMap<Uuid, ClientAuthorization>, refresh_oid: Uuid) -> bool {
+    let parent = refresh_oid.to_string();
+    records.values().any(|record| {
+        matches!(&record.data, ClientAuthorizationData::RefreshToken(data)
+            if data.rotated_from.as_deref() == Some(parent.as_str()))
+    })
+}
+
+fn reject_spent(
+    records: &mut HashMap<Uuid, ClientAuthorization>,
+    refresh_oid: Uuid,
+    client_oid: ClientOid,
+    now: DateTime<Utc>,
+) -> SpentRefreshToken {
+    let Some(start) = records.get(&refresh_oid) else {
+        return SpentRefreshToken::Ended;
+    };
+    if start.client_oid != client_oid || start.type_ != ClientAuthorizationType::RefreshToken {
+        return SpentRefreshToken::Ended;
+    }
+    if !has_successor(records, refresh_oid) {
+        return SpentRefreshToken::Ended;
+    }
+    let mut root_oid = refresh_oid;
+    while let Some(ClientAuthorizationData::RefreshToken(data)) =
+        records.get(&root_oid).map(|record| &record.data)
+    {
+        let Some(parent) = data
+            .rotated_from
+            .as_deref()
+            .and_then(|oid| oid.parse().ok())
+        else {
+            break;
+        };
+        root_oid = parent;
+    }
+    let (code_oid, device_oid) = match &records[&root_oid].data {
+        ClientAuthorizationData::RefreshToken(data) => (
+            data.authorization_code_oid.clone(),
+            data.device_authorization_oid.clone(),
+        ),
+        _ => return SpentRefreshToken::Ended,
+    };
+    let mut family = HashSet::from([root_oid]);
+    loop {
+        let old_len = family.len();
+        for (oid, record) in records.iter() {
+            if let ClientAuthorizationData::RefreshToken(data) = &record.data
+                && data
+                    .rotated_from
+                    .as_deref()
+                    .and_then(|parent| parent.parse().ok())
+                    .is_some_and(|parent| family.contains(&parent))
+            {
+                family.insert(*oid);
+            }
+        }
+        if family.len() == old_len {
+            break;
+        }
+    }
+    for (oid, record) in records.iter_mut() {
+        if record.client_oid != client_oid {
+            continue;
+        }
+        let revoke = family.contains(oid)
+            || match &record.data {
+                ClientAuthorizationData::AccessToken(data) => {
+                    data.refresh_token_oid
+                        .as_deref()
+                        .and_then(|value| value.parse().ok())
+                        .is_some_and(|parent| family.contains(&parent))
+                        || code_oid
+                            .as_ref()
+                            .is_some_and(|code| data.authorization_code_oid.as_ref() == Some(code))
+                        || device_oid.as_ref().is_some_and(|device| {
+                            data.device_authorization_oid.as_ref() == Some(device)
+                        })
+                }
+                ClientAuthorizationData::DeviceAuthorization(_) => device_oid
+                    .as_ref()
+                    .is_some_and(|device| device == &oid.to_string()),
+                _ => false,
+            };
+        if revoke {
+            record.revoked_at = Some(now);
+            record.updated_at = Some(now);
+        }
+    }
+    SpentRefreshToken::Replayed
 }

@@ -83,6 +83,9 @@ pub trait ClientAuthorizationRepository: Send + Sync {
         client_oid: ClientOid,
     ) -> Result<bool, ClientAuthorizationRepositoryError>;
 
+    /// Handles a code that is no longer active. A redeemed code is a replay:
+    /// it and every token issued from it are withdrawn and audited, once per
+    /// code. A code that was already withdrawn is left as it is.
     async fn revoke_access_tokens_for_authorization_code(
         &self,
         authorization_code_oid: Uuid,
@@ -95,15 +98,28 @@ pub trait ClientAuthorizationRepository: Send + Sync {
         now: DateTime<Utc>,
     ) -> Result<bool, ClientAuthorizationRepositoryError>;
 
-    /// Terminates the grant behind a replayed refresh token and every token
-    /// issued by its rotation chain. Implementations serialize this with
-    /// concurrent writes into the same chain.
-    async fn revoke_refresh_token_family(
+    /// Spends an active refresh token and stores the tokens issued from it in
+    /// one transaction, so a token is never spent without a successor. Exactly
+    /// one of several concurrent rotations succeeds; the others are rejected
+    /// as by [`Self::reject_spent_refresh_token`].
+    async fn rotate_refresh_token(
+        &self,
+        refresh_oid: Uuid,
+        client_oid: ClientOid,
+        issued: Vec<PreparedAuthorizationRecord>,
+        now: DateTime<Utc>,
+    ) -> Result<RefreshRotation, ClientAuthorizationRepositoryError>;
+
+    /// Handles a refresh token that is no longer active. One that was already
+    /// rotated is a replay: its whole grant is terminated and audited, once per
+    /// grant. One that was revoked, or whose grant already ended, is not.
+    /// Implementations serialize this with writes into the same chain.
+    async fn reject_spent_refresh_token(
         &self,
         refresh_oid: Uuid,
         client_oid: ClientOid,
         now: DateTime<Utc>,
-    ) -> Result<(), ClientAuthorizationRepositoryError>;
+    ) -> Result<SpentRefreshToken, ClientAuthorizationRepositoryError>;
 
     /// Voluntary RFC 7009 revocation of one access token.
     async fn revoke_access_token_for_client(
@@ -128,12 +144,29 @@ pub enum ClientAuthorizationRepositoryError {
     QueryFailed(#[source] Box<dyn Error + Send + Sync>),
 }
 
-/// A fully prepared authorization row, committed together with the device
-/// request it belongs to.
+/// Outcome of rotating a refresh token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshRotation {
+    /// The token was spent and its successors were stored.
+    Rotated,
+    /// The token was no longer active; nothing was issued.
+    Rejected(SpentRefreshToken),
+}
+
+/// Why a refresh token that is no longer active was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpentRefreshToken {
+    /// It had already been rotated; its grant was terminated by this call.
+    Replayed,
+    /// It was revoked or expired, or its grant had already ended.
+    Ended,
+}
+
+/// A fully prepared authorization row, committed together with the single-use
+/// artifact it is issued from.
 ///
-/// Device tokens carry no browser session, so the preparing code owns the row
-/// identifier (it is part of the signed token handle) and only the transaction
-/// writes it.
+/// The preparing code owns the row identifier (it is part of the signed token
+/// handle) and only the transaction writes it.
 #[derive(Debug, Clone)]
 pub struct PreparedAuthorizationRecord {
     pub oid: Uuid,

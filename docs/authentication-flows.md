@@ -456,10 +456,16 @@ cannot be redeemed twice.
 
 ## Refreshing tokens
 
-- Refresh tokens rotate. A successfully redeemed refresh token is replaced, and
-  the response carries the new one.
+- Refresh tokens rotate and are single use, with no reuse grace period. Spending
+  the presented token and storing its successors is one transaction, so a failed
+  refresh leaves the token usable and concurrent requests rotate it once.
 - Reuse detection matters: presenting an already-replaced refresh token revokes
-  the whole token family and writes a failed `token_replay` audit record.
+  the whole token family and writes a failed `token_replay` audit record. The
+  record is written once per family, however often and on however many nodes its
+  tokens are presented again. Authorization codes follow the same rule.
+- A token that expired, was revoked, or was withdrawn by a security event is
+  rejected with `invalid_grant` but is not a replay; the event that ended it has
+  its own audit record.
 - Management scopes are never persisted as a refreshable grant; such a request is
   rejected rather than silently downgraded.
 - A machine token is withdrawn through the client credential that issued it.
