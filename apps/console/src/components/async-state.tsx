@@ -1,6 +1,5 @@
 import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
 import { Button } from '@identity/ui/components/button'
-import { Skeleton } from '@identity/ui/components/skeleton'
 import { Spinner } from '@identity/ui/components/spinner'
 import { CircleAlert, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -134,15 +133,5 @@ export function AsyncState({
         </div>
       ) : null}
     </Alert>
-  )
-}
-
-export function LoadingBlock({ rows = 3 }: { rows?: number }) {
-  return (
-    <div className="space-y-3" role="status" aria-live="polite">
-      {Array.from({ length: rows }, (_, index) => (
-        <Skeleton key={index} className="h-16 w-full rounded-lg" />
-      ))}
-    </div>
   )
 }

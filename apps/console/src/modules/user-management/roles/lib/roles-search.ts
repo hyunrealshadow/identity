@@ -95,10 +95,6 @@ export function rolesAppliedFilters(search: RolesSearch): RolesFilters {
   return { q: search.q?.trim() || undefined, status: search.status }
 }
 
-export function hasRoleFilters(search: RolesSearch): boolean {
-  return Boolean(search.q || search.status)
-}
-
 export function rolesQueryVariables(search: RolesSearch): {
   filter: { query?: string; enabled?: boolean }
   orderBy: RoleOrderValue

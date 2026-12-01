@@ -138,12 +138,6 @@ export function permissionsAppliedFilters(
   }
 }
 
-export function hasPermissionFilters(search: PermissionsSearch): boolean {
-  return Boolean(
-    search.q || search.resourceId || search.builtIn || search.enabled,
-  )
-}
-
 export interface PermissionFilterVariables {
   apiOnly: boolean
   query?: string
@@ -180,20 +174,6 @@ export function permissionsQueryVariables(
     ...cursorPage(search.size ?? PERMISSION_PAGE_SIZE, search.after, search.before),
     includeResource: options.includeResource,
   }
-}
-
-export function nextPermissionsPage(
-  search: PermissionsSearch,
-  endCursor: string,
-): PermissionsSearch {
-  return { ...search, after: endCursor, before: undefined }
-}
-
-export function previousPermissionsPage(
-  search: PermissionsSearch,
-  startCursor: string,
-): PermissionsSearch {
-  return { ...search, before: startCursor, after: undefined }
 }
 
 export function permissionsSearchKey(search: PermissionsSearch): string {

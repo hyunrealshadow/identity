@@ -142,12 +142,10 @@ const messages = {
   clientsCreateOn: 'On',
   clientsCreateOff: 'Off',
   clientsCreateAction: 'Create client',
-  clientsCreatePending: 'Creating client',
   clientsCreatedToast: 'Client created',
   clientsCreatedCommitted: 'The client is ready to use.',
   clientsCreatedNeedsSecret: 'Issue a client secret before the application can authenticate.',
   clientsSave: 'Save changes',
-  clientsSavePending: 'Saving',
   clientsSavedToast: 'Client saved',
   clientsSavedCommitted: 'The changes were saved.',
   clientsSavedWithdrawn:
@@ -155,7 +153,6 @@ const messages = {
   clientsSettingsWithdrawNote:
     'Saving protocol changes withdraws tokens this client has already issued.',
   clientsLifecycleTitle: 'Danger zone',
-  clientsLifecycleDescription: 'Disabling or deleting takes effect immediately for every protocol endpoint.',
   clientsEnable: 'Enable',
   clientsDisable: 'Disable',
   clientsEnableTitle: 'Enable this client?',
@@ -171,7 +168,6 @@ const messages = {
   clientsDeleteDescription:
     'Delete {name} with its settings, credentials, scope assignments, consents, and issued tokens. This cannot be undone.',
   clientsDeletedToast: 'Client deleted',
-  clientsCredentialsTitle: 'Credentials',
   clientsCredentialsNoReadTitle: 'Credentials cannot be read',
   clientsCredentialsNoReadDescription:
     'This account does not have management.client_credential.read.',
@@ -209,7 +205,6 @@ const messages = {
   clientsScopesExplainTitle: 'Requesting for users and acting as itself',
   clientsScopesExplainDescription:
     'Every assigned scope can be requested on behalf of a signed-in user, who still needs the permission. Turn on "Granted to client" only for scopes the client should hold itself through client credentials.',
-  clientsScopesTooMany: 'This client has more than {count} scopes, so they are shown read-only.',
   clientsScopesEmpty: 'No API scopes assigned',
   clientsScopesPickerHint:
     'Built-in permissions can be assigned to clients. Management permissions reserved for people cannot be granted to the client itself.',

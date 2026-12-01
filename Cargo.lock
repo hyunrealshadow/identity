@@ -2583,7 +2583,6 @@ dependencies = [
 name = "identity-boot"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "identity-application",
  "identity-domain",
  "identity-infrastructure",
@@ -2591,11 +2590,9 @@ dependencies = [
  "rustls",
  "salvo",
  "sea-orm",
- "serde_json",
  "tera",
  "tokio",
  "tracing",
- "url",
 ]
 
 [[package]]
@@ -2641,7 +2638,6 @@ dependencies = [
  "icu_provider",
  "identity-application",
  "identity-domain",
- "idna",
  "ipnet",
  "josekit",
  "lettre",
@@ -2653,7 +2649,6 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "rand 0.10.3",
- "regex",
  "reqwest",
  "sea-orm",
  "serde",
@@ -2689,7 +2684,6 @@ dependencies = [
  "identity-domain",
  "identity-infrastructure",
  "ipnet",
- "josekit",
  "opentelemetry",
  "opentelemetry_sdk",
  "rand 0.10.3",

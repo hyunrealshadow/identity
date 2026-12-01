@@ -12,8 +12,6 @@ const CONFIG_KEYS = [
   'environment',
 ] as const
 
-export type RuntimeConfigKey = (typeof CONFIG_KEYS)[number]
-
 export interface RuntimeConfig {
   issuer: string
   graphqlUrl: string

@@ -10,7 +10,6 @@ publish = false
 path = "mod.rs"
 
 [dependencies]
-chrono = { workspace = true }
 identity-application = { workspace = true }
 identity-domain = { workspace = true }
 identity-infrastructure = { workspace = true }
@@ -21,8 +20,6 @@ sea-orm = { workspace = true }
 tera = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-url = { workspace = true }
-serde_json = { workspace = true }
 
 [features]
 oidc-conformance = [

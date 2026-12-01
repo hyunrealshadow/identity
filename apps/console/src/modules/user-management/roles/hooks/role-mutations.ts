@@ -39,17 +39,7 @@ import {
   type SetRolePermissionsInput,
   type UpdateRoleInput,
 } from '#/generated/graphql'
-import type { GraphQLResult } from '#/lib/graphql/transport'
 import { useGraphQLMutation } from '#/lib/graphql/use-graphql-mutation'
-
-export type RoleWriteResult =
-  | GraphQLResult<ConsoleCreateRoleMutation>
-  | GraphQLResult<ConsoleUpdateRoleMutation>
-  | GraphQLResult<ConsoleEnableRoleMutation>
-  | GraphQLResult<ConsoleDisableRoleMutation>
-  | GraphQLResult<ConsoleSetRolePermissionsMutation>
-  | GraphQLResult<ConsoleAssignUserRolesMutation>
-  | GraphQLResult<ConsoleRevokeUserRolesMutation>
 
 export function useRoleMutations() {
   const request = useGraphQLMutation()

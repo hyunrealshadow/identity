@@ -315,32 +315,6 @@ export async function identityInternalJson<T>(
   return payload as T
 }
 
-export async function identityResponse(path: string) {
-  const response = await upstreamFetch(
-    new URL(path, backchannelIdentityApiUrl()),
-    {
-      headers: requestHeaders(),
-      redirect: 'manual',
-    },
-  )
-  const headers = new Headers()
-  const omitted = new Set([
-    'connection',
-    'content-encoding',
-    'content-length',
-    'transfer-encoding',
-  ])
-
-  response.headers.forEach((value, name) => {
-    if (!omitted.has(name.toLowerCase())) headers.append(name, value)
-  })
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  })
-}
-
 /**
  * Convert an error into a message that is safe to render.
  *

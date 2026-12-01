@@ -25,10 +25,10 @@ macro_rules! define_error_codes {
             )*
         }
 
-        impl crate::error::code::AppErrorCode for $EnumName {
-            fn kind(self) -> crate::error::kind::ErrorKind {
+        impl $crate::error::code::AppErrorCode for $EnumName {
+            fn kind(self) -> $crate::error::kind::ErrorKind {
                 match self {
-                    $(Self::$Variant => crate::error::kind::ErrorKind::$kind,)*
+                    $(Self::$Variant => $crate::error::kind::ErrorKind::$kind,)*
                 }
             }
 
@@ -102,10 +102,10 @@ macro_rules! define_error_codes {
             }
 
             #[must_use]
-            pub fn into_error(self) -> crate::error::AppError {
-                crate::error::AppError::from_parts(
+            pub fn into_error(self) -> $crate::error::AppError {
+                $crate::error::AppError::from_parts(
                     Self::CODE,
-                    crate::error::params::ErrorParams::new(),
+                    $crate::error::params::ErrorParams::new(),
                 )
             }
 
@@ -113,12 +113,12 @@ macro_rules! define_error_codes {
             pub fn with_source(
                 self,
                 source: impl std::error::Error + Send + Sync + 'static,
-            ) -> crate::error::AppError {
+            ) -> $crate::error::AppError {
                 self.into_error().with_source(source)
             }
 
             #[must_use]
-            pub fn with_field(self, field: impl Into<String>) -> crate::error::AppError {
+            pub fn with_field(self, field: impl Into<String>) -> $crate::error::AppError {
                 self.into_error().with_field(field)
             }
 
@@ -126,18 +126,18 @@ macro_rules! define_error_codes {
             pub fn with_field_error(
                 self,
                 field: impl Into<String>,
-                error: impl Into<crate::error::AppError>,
-            ) -> crate::error::AppError {
+                error: impl Into<$crate::error::AppError>,
+            ) -> $crate::error::AppError {
                 self.into_error().with_field_error(field, error)
             }
 
             pub fn map_source<E: std::error::Error + Send + Sync + 'static>()
-            -> impl FnOnce(E) -> crate::error::AppError {
+            -> impl FnOnce(E) -> $crate::error::AppError {
                 move |source| Self.with_source(source)
             }
         }
 
-        impl From<$Variant> for crate::error::AppError {
+        impl From<$Variant> for $crate::error::AppError {
             fn from(value: $Variant) -> Self {
                 value.into_error()
             }
@@ -148,7 +148,7 @@ macro_rules! define_error_codes {
         $(#[$variant_meta])*
         #[derive(Debug, Clone, Default)]
         pub struct $Variant {
-            params: crate::error::params::ErrorParams,
+            params: $crate::error::params::ErrorParams,
         }
 
         impl $Variant {
@@ -168,20 +168,20 @@ macro_rules! define_error_codes {
             )+
 
             #[must_use]
-            pub fn into_error(self) -> crate::error::AppError {
-                crate::error::AppError::from_parts(Self::CODE, self.params)
+            pub fn into_error(self) -> $crate::error::AppError {
+                $crate::error::AppError::from_parts(Self::CODE, self.params)
             }
 
             #[must_use]
             pub fn with_source(
                 self,
                 source: impl std::error::Error + Send + Sync + 'static,
-            ) -> crate::error::AppError {
+            ) -> $crate::error::AppError {
                 self.into_error().with_source(source)
             }
 
             #[must_use]
-            pub fn with_field(self, field: impl Into<String>) -> crate::error::AppError {
+            pub fn with_field(self, field: impl Into<String>) -> $crate::error::AppError {
                 self.into_error().with_field(field)
             }
 
@@ -189,18 +189,18 @@ macro_rules! define_error_codes {
             pub fn with_field_error(
                 self,
                 field: impl Into<String>,
-                error: impl Into<crate::error::AppError>,
-            ) -> crate::error::AppError {
+                error: impl Into<$crate::error::AppError>,
+            ) -> $crate::error::AppError {
                 self.into_error().with_field_error(field, error)
             }
 
             pub fn map_source<E: std::error::Error + Send + Sync + 'static>()
-            -> impl FnOnce(E) -> crate::error::AppError {
+            -> impl FnOnce(E) -> $crate::error::AppError {
                 move |source| Self::new().with_source(source)
             }
         }
 
-        impl From<$Variant> for crate::error::AppError {
+        impl From<$Variant> for $crate::error::AppError {
             fn from(value: $Variant) -> Self {
                 value.into_error()
             }
@@ -211,7 +211,7 @@ macro_rules! define_error_codes {
         $(#[$variant_meta])*
         #[derive(Debug, Clone)]
         pub struct $Variant {
-            params: crate::error::params::ErrorParams,
+            params: $crate::error::params::ErrorParams,
         }
 
         impl $Variant {
@@ -220,7 +220,7 @@ macro_rules! define_error_codes {
             #[must_use]
             #[allow(unused_mut)]
             pub fn new($($req: impl std::fmt::Display),+) -> Self {
-                let mut params = crate::error::params::ErrorParams::new();
+                let mut params = $crate::error::params::ErrorParams::new();
                 $(
                     params = params.insert(stringify!($req), $req.to_string());
                 )+
@@ -236,20 +236,20 @@ macro_rules! define_error_codes {
             )*
 
             #[must_use]
-            pub fn into_error(self) -> crate::error::AppError {
-                crate::error::AppError::from_parts(Self::CODE, self.params)
+            pub fn into_error(self) -> $crate::error::AppError {
+                $crate::error::AppError::from_parts(Self::CODE, self.params)
             }
 
             #[must_use]
             pub fn with_source(
                 self,
                 source: impl std::error::Error + Send + Sync + 'static,
-            ) -> crate::error::AppError {
+            ) -> $crate::error::AppError {
                 self.into_error().with_source(source)
             }
 
             #[must_use]
-            pub fn with_field(self, field: impl Into<String>) -> crate::error::AppError {
+            pub fn with_field(self, field: impl Into<String>) -> $crate::error::AppError {
                 self.into_error().with_field(field)
             }
 
@@ -257,13 +257,13 @@ macro_rules! define_error_codes {
             pub fn with_field_error(
                 self,
                 field: impl Into<String>,
-                error: impl Into<crate::error::AppError>,
-            ) -> crate::error::AppError {
+                error: impl Into<$crate::error::AppError>,
+            ) -> $crate::error::AppError {
                 self.into_error().with_field_error(field, error)
             }
         }
 
-        impl From<$Variant> for crate::error::AppError {
+        impl From<$Variant> for $crate::error::AppError {
             fn from(value: $Variant) -> Self {
                 value.into_error()
             }
@@ -291,8 +291,8 @@ macro_rules! define_error_code_registry {
             }
         )*
 
-        impl crate::error::code::AppErrorCode for ErrorCode {
-            fn kind(self) -> crate::error::kind::ErrorKind {
+        impl $crate::error::code::AppErrorCode for ErrorCode {
+            fn kind(self) -> $crate::error::kind::ErrorKind {
                 match self {
                     $(Self::$Variant(code) => code.kind(),)*
                 }

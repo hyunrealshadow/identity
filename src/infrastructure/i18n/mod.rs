@@ -117,16 +117,6 @@ impl I18n {
     }
 
     #[must_use]
-    pub fn t_with_params(
-        &self,
-        locale: &LanguageIdentifier,
-        key: &str,
-        params: &ErrorParams,
-    ) -> String {
-        self._t_with_params(locale, key, params)
-    }
-
-    #[must_use]
     pub fn t_code_with_params(
         &self,
         locale: &LanguageIdentifier,

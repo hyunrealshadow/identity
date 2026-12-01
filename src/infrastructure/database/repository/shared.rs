@@ -48,13 +48,6 @@ pub(crate) async fn lock_available_user<C: ConnectionTrait>(
         .is_some())
 }
 
-/// Convert a requested page size into a `LIMIT` bind (`limit + 1`) for keyset
-/// has-more detection without integer overflow or lossy `as` casts.
-pub fn page_fetch_limit_i64(limit: usize) -> Result<i64, DbErr> {
-    i64::try_from(limit.saturating_add(1))
-        .map_err(|_| DbErr::Custom("page limit exceeds i64::MAX".to_owned()))
-}
-
 /// Convert a requested page size into a `u64` SeaORM `.limit(...)` value (`limit + 1`).
 pub fn page_fetch_limit_u64(limit: usize) -> Result<u64, DbErr> {
     u64::try_from(limit.saturating_add(1))
@@ -66,18 +59,6 @@ pub fn page_fetch_limit_u64(limit: usize) -> Result<u64, DbErr> {
 pub fn non_expiring_timestamp() -> DateTime<FixedOffset> {
     DateTime::parse_from_rfc3339("9999-12-31T23:59:59+00:00")
         .expect("non-expiring timestamp literal should be valid")
-}
-
-/// Convert a nullable database timestamp to `Option<DateTime<Utc>>`.
-/// Used for columns that are actually nullable in the database schema.
-pub fn decode_nullable_expiry(value: Option<DateTime<FixedOffset>>) -> Option<DateTime<Utc>> {
-    value.map(|v| v.with_timezone(&Utc))
-}
-
-/// Convert `Option<DateTime<Utc>>` to a nullable database timestamp.
-/// Used for columns that are actually nullable in the database schema.
-pub fn encode_nullable_expiry(value: Option<DateTime<Utc>>) -> Option<DateTime<FixedOffset>> {
-    value.map(Into::into)
 }
 
 /// Convert a non-nullable database timestamp to `Option<DateTime<Utc>>`,

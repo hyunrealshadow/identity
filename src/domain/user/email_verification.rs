@@ -19,8 +19,6 @@ use super::UserOid;
 use crate::auth::challenge::DeliveryPolicy;
 use crate::email::OutboundEmail;
 
-/// How long an emailed verification link stays valid.
-pub const EMAIL_VERIFICATION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Minimum time between two verification emails of one account.
 pub const EMAIL_VERIFICATION_RESEND_INTERVAL: Duration = Duration::from_secs(60);
 /// Verification emails one account may request within

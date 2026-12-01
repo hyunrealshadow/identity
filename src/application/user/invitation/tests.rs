@@ -7,8 +7,8 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::{
-    InvitationAcceptance, InvitationDelivery, InvitationService, Invitee, USER_INVITATION_TTL,
-    UserInvitationRepository, UserInvitationStatus,
+    InvitationAcceptance, InvitationDelivery, InvitationService, Invitee, UserInvitationRepository,
+    UserInvitationStatus,
 };
 use crate::{
     authentication::{
@@ -216,7 +216,7 @@ fn a_new_link_is_emailed_to_its_account_and_only_its_digest_is_kept() {
     assert_eq!(issue.recipient_normalized, "invited@example.com");
     assert_eq!(
         (issue.expires_at - now).to_std().unwrap(),
-        USER_INVITATION_TTL
+        std::time::Duration::from_secs(7 * 24 * 60 * 60)
     );
     assert_eq!(issue.email.expires_at, issue.expires_at);
 }

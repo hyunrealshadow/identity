@@ -15,7 +15,6 @@ const enUS = {
   rbacEntityName: 'Name',
   rbacEntityDescription: 'Description',
   rbacAllApis: 'All APIs',
-  rbacEntityStatus: 'Status',
 
   usersTitle: 'Users',
   usersDescription: 'Browse, create, and manage users in this instance.',
@@ -36,8 +35,6 @@ const enUS = {
   usersDisabled: 'Disabled',
   usersLocked: 'Locked',
   usersPaginationLabel: 'User list pagination',
-  usersPageSummary:
-    '{count, plural, one {# user on this page} other {# users on this page}}',
   usersPartialTitle: 'Some user data could not be loaded',
   usersPartialDescription:
     'The list is usable, but the server returned one or more errors.',
@@ -70,21 +67,17 @@ const enUS = {
   usersUserIdLabel: 'User ID',
   usersVersionLabel: 'Version',
   usersFiltersTitle: 'Filters',
-  usersFiltersDescription:
-    'Search, filter, and order users. Changing a filter or the order starts a new page.',
   usersAdvancedFilters: 'Advanced filters',
   usersAdvancedFiltersActive:
     '{count, plural, one {# filter selected} other {# filters selected}}',
   usersFilterSearchLabel: 'Search',
   usersFilterSearchPlaceholder: 'Username or email',
-  usersFilterSearchDescription: 'Searches usernames and email addresses.',
   usersFilterUsernameLabel: 'Username',
   usersFilterEmailLabel: 'Email',
   usersFilterEnabledLabel: 'Account status',
   usersFilterLockedLabel: 'Lock status',
   usersFilterCreatedFromLabel: 'Creation date (start)',
   usersFilterCreatedToLabel: 'Creation date (end)',
-  usersFilterOrderLabel: 'Order',
   usersFilterAny: 'Any',
   usersFilterEnabledOnly: 'Enabled only',
   usersFilterDisabledOnly: 'Disabled only',
@@ -101,10 +94,6 @@ const enUS = {
     'The filter values are invalid, so no user query was sent.',
   usersApplyFilters: 'Apply filters',
   usersResetFilters: 'Reset filters',
-  usersOrderCreatedDesc: 'Newest first',
-  usersOrderCreatedAsc: 'Oldest first',
-  usersOrderUsernameAsc: 'Username A-Z',
-  usersOrderUsernameDesc: 'Username Z-A',
   usersSectionAccount: 'Account identifiers',
   usersFieldUsername: 'Username',
   usersFieldEmail: 'Email',
@@ -113,12 +102,8 @@ const enUS = {
     'The initial password will not be shown again after the user is created.',
   usersCreateDraftPasswordHint:
     'Your saved draft was restored. Re-enter the initial password to continue.',
-  usersEmailVerificationNote:
-    'New users start with an unverified email address. You can mark it verified when editing the user.',
   usersSectionProfile: 'Optional profile',
   usersAdditionalProfile: 'Additional profile fields',
-  usersSectionProfileDescription:
-    'Optional profile values. Empty fields are omitted.',
   usersFieldGivenName: 'Given name',
   usersFieldFamilyName: 'Family name',
   usersFieldMiddleName: 'Middle name',
@@ -133,7 +118,6 @@ const enUS = {
   usersEmailRequired: 'Enter an email address.',
   usersCreatePasswordRequired: 'Enter an initial password.',
   usersCreateAction: 'Create user',
-  usersCreatePending: 'Creating user…',
   usersCreateSuccessToast: 'User created',
   usersCreateCommitted: 'User created.',
   usersSectionFirstSignIn: 'First sign-in',
@@ -166,7 +150,6 @@ const enUS = {
   usersInvitationFailureUnreadable: 'the queued message could not be read',
   usersPartialMutationNote:
     'The write returned a committed result with one or more warnings. Review the details before continuing.',
-  usersMutationFailedTitle: 'The action was not confirmed',
   usersMutationFailedDescription:
     'Review the error details before trying again. The action was not replayed automatically.',
   usersConflictTitle: 'The user changed while you were working',
@@ -175,37 +158,20 @@ const enUS = {
   usersConflictCurrentVersion: 'Reload the user before making changes.',
   usersConflictUnknownVersion: 'Reload the user before making changes.',
   usersReloadUser: 'Reload user',
-  usersReloading: 'Reloading user…',
   usersColumnActions: 'Actions',
-  usersViewDetailsFor: 'View details for {username}',
-  usersEditFor: 'Edit {username}',
 
   usersDetailTitle: 'User details',
   usersDetailLoading: 'Loading user details…',
-  usersDetailDescription: 'Review this user’s account, profile, and status.',
   usersDetailAvatarLabel: 'Avatar for {username}',
   usersMoreActions: 'More actions',
-  usersDetailMoreProfile: 'More profile details',
   usersAccountTitle: 'Account',
   usersProfileEmpty: 'No profile information',
-  usersAccountDescription: 'Identifiers and timestamps for this user.',
   usersEmailVerified: 'Verified',
   usersEmailUnverified: 'Not verified',
   usersCreatedAtLabel: 'Created',
   usersUpdatedAtLabel: 'Updated',
   usersProfileTitle: 'Profile',
-  usersDetailProfileDescription: 'Personal details for this user.',
-  usersManagementTitle: 'Security status',
-  usersManagementDescription:
-    'Account lock, failed sign-in attempts, and current version.',
   usersLockedUntilLabel: 'Locked until',
-  usersFailedAttemptsLabel: 'Failed attempts',
-  usersStateTitle: 'Account state',
-  usersStateDescription: 'Enable, disable, or unlock this account.',
-  usersNoUpdatePermission:
-    'This account can view this user but cannot edit the profile.',
-  usersNoStatePermission:
-    'This account can view this user but cannot change account state.',
   usersStateNoAction: 'No state change is currently available.',
   usersStateVersionUnavailable: 'Reload the user before making changes.',
   usersStateTarget: 'Target user',
@@ -224,7 +190,6 @@ const enUS = {
   usersStateConfirmEnable: 'Enable user',
   usersStateConfirmDisable: 'Disable user',
   usersStateConfirmUnlock: 'Unlock user',
-  usersStatePending: 'Applying change…',
   usersStateEnabledToast: 'User enabled',
   usersStateDisabledToast: 'User disabled',
   usersStateUnlockedToast: 'User unlocked',
@@ -242,14 +207,6 @@ const enUS = {
     'The disablement was committed. This console session may no longer be able to read user data.',
 
   usersEditTitle: 'Edit user',
-  usersEditDescription:
-    'Change this user’s account identifiers and basic profile details.',
-  usersEditAccountDescription:
-    'Update the username and email address used to identify this user.',
-  usersEditProfileDescription:
-    'Set the optional given name, family name, or nickname.',
-  usersEditSparseHint:
-    'Only changed fields are included in the update request.',
   usersEditNoChanges: 'Make at least one change before saving.',
   usersEditEmailVerifiedReset:
     'Changing the email address marks it as unverified unless you choose otherwise below.',
@@ -258,7 +215,6 @@ const enUS = {
     'Turn on only if you know the user receives email at this address. A verified address can be used for email sign-in.',
   usersEditAction: 'Edit user',
   usersEditSaveAction: 'Save changes',
-  usersEditPending: 'Saving changes…',
   usersEditSuccessToast: 'User updated',
   usersEditCommitted: 'Changes saved.',
   usersEditNoPermissionTitle: 'You cannot edit this user',
@@ -266,7 +222,6 @@ const enUS = {
     'This account does not have the management.user.write permission.',
   usersBackToDetail: 'Back to user details',
 
-  rbacStepUpTitle: 'Stronger authentication is required',
   rbacStepUpDescription:
     'Complete two-step verification to continue with this action.',
   rbacStepUpNote:
@@ -277,7 +232,6 @@ const enUS = {
   rbacConflictCurrentVersion: 'Current version: {version}',
   rbacConflictUnknownVersion: 'The server did not include the current version.',
   rbacReload: 'Reload data',
-  rbacReloading: 'Reloading data…',
   rbacMutationFieldDescription:
     'Review the highlighted fields before trying again. The action was not replayed.',
   rbacPartialMutationNote:
@@ -323,7 +277,6 @@ const enUS = {
   usersSecurityChangeNotRequiredToast: 'Password change no longer required',
   usersSessionsTitle: 'Sessions',
   usersSessionsDescription: 'The user’s active sign-in sessions.',
-  usersSessionsDescriptionMore: 'Showing the {count} most recently active sessions. Revoking all covers every session.',
   usersSessionsEmpty: 'No active sessions',
   usersSessionsUnknownDevice: 'Unknown device',
   usersSessionsColumnDevice: 'Device',
@@ -357,12 +310,9 @@ const enUS = {
   rolesColumnCreated: 'Created',
   rolesColumnUpdated: 'Updated',
   rolesColumnActions: 'Actions',
-  rolesViewFor: 'View details for {name}',
   rolesEnabled: 'Enabled',
   rolesDisabled: 'Disabled',
   rolesPaginationLabel: 'Role list pagination',
-  rolesPageSummary:
-    '{count, plural, one {# item on this page} other {# items on this page}}',
   rolesPartialTitle: 'Some role data could not be loaded',
   rolesPartialDescription:
     'The page remains usable, but the server returned one or more errors.',
@@ -378,11 +328,6 @@ const enUS = {
   rolesFilterAny: 'Any',
   rolesFilterEnabled: 'Enabled only',
   rolesFilterDisabled: 'Disabled only',
-  rolesFilterOrderLabel: 'Order',
-  rolesOrderNameAsc: 'Name A-Z',
-  rolesOrderNameDesc: 'Name Z-A',
-  rolesOrderCreatedDesc: 'Newest first',
-  rolesOrderCreatedAsc: 'Oldest first',
   rolesApplyFilters: 'Apply filters',
   rolesResetFilters: 'Reset filters',
   rolesNoReadTitle: 'Role records cannot be read',
@@ -397,40 +342,22 @@ const enUS = {
   rolesCreateAnother: 'Create another role',
   rolesCreateSuccessToast: 'Role created',
   rolesCreateCommitted: 'Role created.',
-  rolesCreatePending: 'Creating role…',
   rolesCreateAction: 'Create role',
   rolesFieldName: 'Name',
-  rolesFieldDescription: 'Description',
-  rolesNameRequired: 'Enter a role name.',
   rolesNoReadAfterCreateTitle: 'Write-only role access',
   rolesNoReadAfterCreateDescription:
     'This account can create a role but cannot read role records. Only the new role ID and version will be shown after creation.',
-  rolesFormStepUpNote:
-    'Your form values are preserved. After authenticating, return here and submit again; the mutation is not replayed automatically.',
   rolesIdLabel: 'Role ID',
   rolesVersionLabel: 'Version',
-  rolesCreatedAtLabel: 'Created',
-  rolesUpdatedAtLabel: 'Updated',
   rolesBuiltInBadge: 'Built-in',
-  rolesBuiltInReadonlyTitle: 'Built-in role definition',
-  rolesBuiltInReadonlyDescription:
-    'This role’s definition, enabled state, and permission relationships are fixed by the system. You can review them here, but they cannot be edited.',
-  rolesBuiltInStateReadonly:
-    'The enabled state of a built-in role is fixed by the system.',
-  rolesBuiltInPermissionsReadonly:
-    'Built-in role permissions are fixed by the system. The assigned permissions are shown for review and cannot be edited.',
   rolesMetadataSectionTitle: 'Localized display text',
   rolesMetadataSectionDescription:
     'Provide a default name. Translations and descriptions are optional.',
   rolesMetadataNameRequired: 'Enter a default name.',
 
   roleDetailTitle: 'Role settings',
-  roleDetailDescription:
-    'Update role details, permissions, and user assignments.',
   roleSettingsTitle: 'Details',
   permissionSettingsTitle: 'Basic information',
-  roleSettingsDescription: 'Update the role name and description.',
-  roleSettingsSparseHint: 'Unchanged details will be kept.',
   roleSettingsSaveAction: 'Save changes',
   roleSettingsSavedToast: 'Role updated',
   roleSettingsSavedTitle: 'Role settings saved',
@@ -439,10 +366,6 @@ const enUS = {
     'The change was saved but the role could not be reloaded',
   roleRefreshFailedDescription:
     'Reload the role before making another change. Do not repeat the same write.',
-  rolesEditDiscard: 'Discard changes',
-  rolesVersionUnavailable:
-    'The current version is unavailable. Reload the role before changing it.',
-  roleStatusTitle: 'Role status',
   rolesEnableAction: 'Enable role',
   rolesDisableAction: 'Disable role',
   rolesEnableTitle: 'Enable this role?',
@@ -455,20 +378,11 @@ const enUS = {
   rolesDisableConfirm: 'Disable role',
   rolesEnabledToast: 'Role enabled',
   rolesDisabledToast: 'Role disabled',
-  rolesStateStepUpHint:
-    'Stronger authentication is required before changing role state.',
-  rolesNoStatePermission:
-    'This account can view this role but cannot change its state.',
 
   rolePermissionsTitle: 'Role permissions',
-  rolePermissionsDescription:
-    'Choose the API permissions available to this role.',
   rolePermissionsNoCatalogTitle: 'Permission catalog cannot be read',
   rolePermissionsNoCatalogDescription:
     'Your account does not have access to the permission catalog.',
-  rolePermissionsCurrentTitle: 'Assigned permissions',
-  rolePermissionsCurrentDescription:
-    'Review all assigned permissions. Disabled permissions can still be removed.',
   roleMembershipLoading: 'Loading role permissions…',
   roleMembershipLoadFailedTitle: 'Role permissions could not be loaded',
   roleMembershipLoadFailedDescription:
@@ -476,13 +390,8 @@ const enUS = {
   rolePermissionsNoneTitle: 'This role has no permissions',
   rolePermissionsNoneDescription:
     'Use Add permissions to assign permissions to this role.',
-  rolePermissionsCatalogTitle: 'Permission catalog',
-  rolePermissionsCatalogDescription:
-    'Search the catalog and select explicit permissions. Results are grouped by API resource.',
   rolePermissionsCatalogSearchLabel: 'Search permissions',
   rolePermissionsCatalogSearchPlaceholder: 'Permission code',
-  rolePermissionsCatalogStatusLabel: 'Permission status',
-  rolePermissionsCatalogApply: 'Search catalog',
   rolePermissionsCatalogLoading: 'Loading permission catalog…',
   rolePermissionsCatalogEmptyTitle: 'No permissions match the catalog search',
   rolePermissionsCatalogEmptyDescription:
@@ -490,7 +399,6 @@ const enUS = {
   rolePermissionsCatalogPagination: 'Permission catalog pagination',
   rolePermissionsCatalogLoadFailed:
     'The permission catalog could not be loaded.',
-  rolePermissionsToggleLabel: 'Toggle permission {code}',
   rolePermissionsPermissionDisabled: 'Disabled',
   rolePermissionsReplaceTitle: 'Save permission changes',
   rolePermissionsReplaceDescription:
@@ -555,24 +463,16 @@ const enUS = {
   rolePermissionsStatusAssignedDisabled: 'Assigned · disabled',
   rolePermissionsStatusAdded: 'Pending addition',
   rolePermissionsStatusRemoved: 'Pending removal',
-  rolePermissionsRemoveFor: 'Remove {code} from this role',
   rolePermissionsUndoRemoval: 'Undo removal',
-  rolePermissionsUndoFor: 'Undo removal of {code}',
   rolePermissionsResourceUnavailable: 'Not available',
   permissionBuiltInBadge: 'Built-in',
   rolePermissionsProtectedHint:
     'Built-in permissions can be assigned to custom roles. Their definitions are read-only.',
-  rolesPermissionsStepUpNote:
-    'Your selection is local until you authenticate again. Nothing is submitted automatically.',
 
   roleUsersTitle: 'Role users',
-  roleUsersDescription:
-    'Manage users assigned to this role and review assignment history.',
   roleUsersNoReadTitle: 'Role assignments cannot be read',
   roleUsersNoReadDescription:
     'This account does not have management.role_assignment.read, so user-role assignments were not requested.',
-  rolesUsersStepUpNote:
-    'Stronger authentication is required before assigning or revoking a user role.',
   roleUsersListTitle: 'User assignments',
   roleUsersListDescription:
     'Review current assignments and previously revoked assignments.',
@@ -588,7 +488,6 @@ const enUS = {
   roleUsersColumnCreated: 'Granted',
   roleUsersColumnActions: 'Actions',
   roleUsersPagination: 'Role user pagination',
-  roleUsersNoWritePermission: 'No assignment write permission',
   roleUsersAssignAction: 'Assign user',
   roleUsersAssignTitle: 'Assign this role to a user',
   roleUsersAssignDescription: 'Choose a user to assign the role “{role}”.',
@@ -605,7 +504,6 @@ const enUS = {
     '{count, plural, one {# new assignment created} other {# new assignments created}}.',
   roleUserAlreadyAssigned:
     'The user already had an active assignment, so none was added.',
-  roleUsersRevokeFor: 'Revoke this role from {user}',
   roleUsersRevokeTitle: 'Revoke this user-role assignment?',
   roleUsersRevokeDescription:
     'Revoke this role from {user}. The assignment remains as revocation history, and assigning the role again creates a new one.',
@@ -635,8 +533,6 @@ const enUS = {
   userRolesNoReadTitle: 'User roles cannot be read',
   userRolesNoReadDescription:
     'This account does not have management.role_assignment.read, so role assignments were not requested.',
-  userRolesStepUpNote:
-    'Stronger authentication is required before assigning or revoking roles for this user.',
   userRolesListTitle: 'Roles',
   userRolesListDescription: 'Roles assigned directly or inherited through groups',
   userRolesLoading: 'Loading user roles…',
@@ -646,16 +542,13 @@ const enUS = {
   userRolesColumnRole: 'Role',
   userRolesColumnStatus: 'Status',
   userRolesColumnSource: 'Source',
-  userRolesInheritedNotRevocable: 'Remove in the group',
   userRolesColumnCreated: 'Granted',
   userRolesColumnActions: 'Actions',
   userRolesPagination: 'User role pagination',
-  userRolesNoWritePermission: 'No assignment write permission',
   userRolesAssignAction: 'Assign roles',
   userRolesAssignTitle: 'Assign roles to this user',
   userRolesAssignDescription: 'Choose one or more roles to assign to {user}.',
   userRolesSearchRoles: 'Search roles',
-  userRolesSearchAction: 'Search',
   userRolesNoCandidates: 'No roles match this search.',
   userRolesSelectRoleRequired: 'Choose at least one role.',
   userRolesAssignConfirm: 'Assign roles',
@@ -665,7 +558,6 @@ const enUS = {
   userRolesAssignedToast: 'Roles assigned',
   userRolesAssignedCommitted:
     '{count, plural, one {# new assignment created} other {# new assignments created}}.',
-  userRolesRevokeFor: 'Revoke {role} from this user',
   userRolesRevokeTitle: 'Revoke this role assignment?',
   userRolesRevokeDescription:
     'Revoke {role} from this user. The assignment remains in history, and assigning the role again creates a new one.',
@@ -678,75 +570,25 @@ const enUS = {
     '{count, plural, one {# assignment revoked} other {# assignments revoked}}.',
 
   userPermissionsTitle: 'Permissions',
-  userPermissionsDescription:
-    'Inspect this user’s effective permission sources for one API resource.',
   userPermissionsNoReadTitle: 'Effective permissions cannot be read',
   userPermissionsNoReadDescription:
     'This account does not have management.role_assignment.read, so effective permissions were not requested.',
-  userPermissionsScopeBoundary: 'Client and token scope limits also apply',
-  userPermissionsResourceTitle: 'API resource',
-  userPermissionsResourceDescription:
-    'Choose the resource whose effective permissions you want to inspect.',
-  userPermissionsResourceSearch: 'Search resources',
-  userPermissionsResourceSearchAction: 'Search',
   userPermissionsResourceLoadFailed:
     'The resource list could not be loaded. Enter a resource ID instead.',
-  userPermissionsResourceLabel: 'Resource',
-  userPermissionsResourceIdLabel: 'Resource ID',
-  userPermissionsResourceIdDescription:
-    'Resource names require management.resource.read. You can still inspect a resource by ID.',
-  userPermissionsResourceUse: 'Use resource',
-  userPermissionsResourceFallback: 'Resource {id}',
-  userPermissionsSelectResourceTitle: 'Select an API resource',
-  userPermissionsSelectResourceDescription:
-    'Effective permissions are calculated for one API resource at a time.',
-  userPermissionsEffectiveDescription:
-    'Explicit permissions and every direct role assignment or group role source that contributes them.',
   userPermissionsPagination: 'Effective permission pagination',
-  userPermissionsBoundaryTitle: 'Effective permission boundary',
-  userPermissionsBoundaryDescription:
-    'API access requires the matching effective permission and token scope, the correct resource, and the required authentication level.',
-  userPermissionsSourceDetails: 'Relationship identifiers',
-  userPermissionsLoading: 'Loading effective permissions…',
   userPermissionsEmptyTitle: 'No effective permissions',
   userPermissionsEmptyFilteredTitle: 'No permissions from this source',
-  userPermissionsEmptyDescription:
-    'No active direct or group role assignment currently grants a permission on this resource.',
-  userPermissionsPartialTitle:
-    'Some effective permission data could not be loaded',
-  userPermissionsPartialDescription:
-    'The permission rows remain usable, but the server returned one or more errors.',
   userPermissionsTableLabel: 'Effective permissions',
   userPermissionsColumnPermission: 'Permission',
-  userPermissionsColumnScope: 'Scope',
   userPermissionsColumnSources: 'Permission sources',
-  userPermissionsSourcesDirect: 'Direct role assignments',
-  userPermissionsSourcesGroups: 'Group-derived sources',
-  userPermissionsGroupLabel: 'Group',
-  userPermissionsGroupRoleLabel: 'Role',
-  userPermissionsGroupIdLabel: 'Group ID',
-  userPermissionsGroupRoleIdLabel: 'Role ID',
-  userPermissionsGroupMembershipIdLabel: 'Membership ID',
-  userPermissionsGroupHidden:
-    'Group display names require management.group.read.',
 
   userGroupsTitle: 'User groups',
-  userGroupsDescription:
-    'Review the groups this user belongs to and manage their memberships.',
   userGroupsNoGroupsReadTitle: 'Group records cannot be read',
   userGroupsNoGroupsReadDescription:
     'You do not have permission to view groups.',
   userGroupsNoMembershipsReadTitle: 'Group memberships cannot be read',
   userGroupsNoMembershipsReadDescription:
     'You do not have permission to view this user’s group memberships.',
-  userGroupsNoWritePermission:
-    'You can view group memberships but cannot change them',
-  userGroupsNoWriteDescription:
-    'You can view memberships but cannot change them.',
-  userGroupsWriteStepUpNote:
-    'Your selected group is kept. After verifying, return and submit again; the change is never replayed automatically.',
-  userGroupsWriteStepUpHint:
-    'Complete stronger authentication to change group memberships.',
   userGroupsListTitle: 'Groups',
   userGroupsListDescription: 'Groups this user belongs to',
   userGroupsSearchLabel: 'Search groups',
@@ -757,11 +599,8 @@ const enUS = {
   userGroupsColumnGroup: 'Group',
   userGroupsColumnKind: 'Kind',
   userGroupsColumnStatus: 'Status',
-  userGroupsColumnVersion: 'Version',
   userGroupsColumnActions: 'Actions',
   userGroupsPagination: 'User group membership pagination',
-  userGroupsPageSummary:
-    '{count, plural, one {# group on this page} other {# groups on this page}}',
   userGroupsEmptyTitle: 'No group memberships',
   userGroupsEmptyDescription:
     'This user does not currently belong to any group.',
@@ -786,7 +625,6 @@ const enUS = {
   userGroupsRemoveTitle: 'Remove this group membership?',
   userGroupsRemoveDescription:
     'Remove {user} from “{group}”? The membership is revoked and authorization granted through this group stops immediately.',
-  userGroupsRemoveFor: 'Remove {user} from {group}',
   userGroupsRemoveConfirm: 'Remove membership',
   userGroupsRemovedTitle: 'Group membership removed',
   userGroupsRemovedToast: 'Group membership removed',
@@ -811,14 +649,11 @@ const enUS = {
   groupsColumnCreated: 'Created',
   groupsColumnUpdated: 'Updated',
   groupsColumnActions: 'Actions',
-  groupsViewFor: 'View details for {name}',
   groupsEnabled: 'Enabled',
   groupsDisabled: 'Disabled',
   groupsBuiltIn: 'Built in',
   groupsCustom: 'Custom',
   groupsPaginationLabel: 'Group list pagination',
-  groupsPageSummary:
-    '{count, plural, one {# group on this page} other {# groups on this page}}',
   groupsPartialTitle: 'Some group data could not be loaded',
   groupsPartialDescription:
     'The page remains usable, but the server returned one or more errors.',
@@ -835,16 +670,10 @@ const enUS = {
   groupsFilterAny: 'Any',
   groupsFilterEnabledOnly: 'Enabled only',
   groupsFilterDisabledOnly: 'Disabled only',
-  groupsFilterOrderLabel: 'Order',
-  groupsOrderCreatedDesc: 'Newest first',
-  groupsOrderCreatedAsc: 'Oldest first',
   groupsApplyFilters: 'Apply filters',
   groupsResetFilters: 'Reset filters',
   groupsNoReadTitle: 'Group records cannot be read',
   groupsNoReadDescription: 'You do not have permission to view groups.',
-  groupsNoWritePermission: 'You can view this group but cannot change it',
-  groupsNoStatePermission:
-    'This account can view this group but cannot change its state.',
   groupsCreateNoPermissionTitle: 'You cannot create groups',
   groupsCreateNoPermissionDescription:
     'You do not have permission to create groups.',
@@ -854,46 +683,24 @@ const enUS = {
   groupsCreateAnother: 'Create another group',
   groupsCreateSuccessToast: 'Group created',
   groupsCreateCommitted: 'Group created.',
-  groupsCreatePending: 'Creating group…',
   groupsCreateAction: 'Create group',
-  groupsSectionNames: 'Display names',
-  groupsSectionNamesDescription:
-    'Provide a default name and optional translations for each viewing language.',
-  groupsSectionDescriptions: 'Descriptions',
-  groupsSectionDescriptionsDescription:
-    'Optional localized descriptions shown alongside the group name.',
   groupsNameRequired: 'Enter a default name.',
   groupsNoReadAfterCreateTitle: 'Write-only group access',
   groupsNoReadAfterCreateDescription:
     'This account can create a group but cannot read group records. Only the new group ID and version will be shown after creation.',
-  groupsFormStepUpNote:
-    'Your form values are preserved. After authenticating, return here and submit again; the mutation is not replayed automatically.',
   groupsIdLabel: 'Group ID',
-  groupsVersionLabel: 'Version',
-  groupsCreatedAtLabel: 'Created',
-  groupsUpdatedAtLabel: 'Updated',
   groupsVersionUnavailable:
     'The current version is unavailable. Reload the group before changing it.',
-  groupsEditDiscard: 'Discard changes',
 
   groupDetailTitle: 'Group overview',
-  groupDetailDescription: 'Review and update this group’s localized metadata.',
   groupMembersTitle: 'Group members',
-  groupMembersDescription: 'Manage the users that belong to this group.',
   groupRolesTitle: 'Group roles',
-  groupRolesDescription:
-    'Manage the roles that this group grants to its members.',
   groupDetailTabsLabel: 'Group detail sections',
   groupTabOverview: 'Details',
   groupTabMembers: 'Members',
   groupTabRoles: 'Roles',
   groupBuiltInReadonlyTitle: 'Built-in group',
-  groupBuiltInReadonlyDescription:
-    'This group is defined by the system version. Its metadata, state, and role links cannot be changed here.',
   groupSettingsTitle: 'Details',
-  groupSettingsDescription: 'Update the localized names and descriptions.',
-  groupSettingsSparseHint:
-    'Only changed fields are included in the update request.',
   groupSettingsSaveAction: 'Save changes',
   groupSettingsSavedToast: 'Group updated',
   groupSettingsSavedTitle: 'Group settings saved',
@@ -902,7 +709,6 @@ const enUS = {
     'The change was saved but the group could not be reloaded',
   groupRefreshFailedDescription:
     'Reload the group before making another change. Do not repeat the same write.',
-  groupStatusTitle: 'Group status',
   groupsEnableAction: 'Enable group',
   groupsDisableAction: 'Disable group',
   groupsEnableTitle: 'Enable this group?',
@@ -915,8 +721,6 @@ const enUS = {
   groupsDisableConfirm: 'Disable group',
   groupsEnabledToast: 'Group enabled',
   groupsDisabledToast: 'Group disabled',
-  groupsStateStepUpHint:
-    'Stronger authentication is required before changing group state or membership.',
   groupsDeleteAction: 'Delete group',
   groupsDeleteTitle: 'Delete this group?',
   groupsDeleteDescription:
@@ -924,7 +728,6 @@ const enUS = {
   groupsDeleteConfirm: 'Delete group',
   groupsDeletedToast: 'Group deleted',
 
-  groupMembersGroupContext: '{group}',
   groupMembersListTitle: 'Group members',
   groupMembersListDescription: 'View and manage group members.',
   groupMembersStatusFilterLabel: 'Membership status',
@@ -932,14 +735,10 @@ const enUS = {
   groupMembersFilterActive: 'Active only',
   groupMembersFilterRemoved: 'Removed only',
   groupMembersTableLabel: 'Group members',
-  groupMembersLoading: 'Loading group members…',
   groupMembersColumnMember: 'Member',
   groupMembersColumnStatus: 'Status',
   groupMembersColumnCreated: 'Created',
   groupMembersColumnActions: 'Actions',
-  groupMembersPagination: 'Group member pagination',
-  groupMembersPageSummary:
-    '{count, plural, one {# membership on this page} other {# memberships on this page}}',
   groupMembersEmptyTitle: 'No group members',
   groupMembersEmptyDescription:
     'This group does not have any membership records yet.',
@@ -949,11 +748,6 @@ const enUS = {
   groupMembersNoReadTitle: 'Group memberships cannot be read',
   groupMembersNoReadDescription:
     'You do not have permission to view group members.',
-  groupMembersNoWritePermission: 'You can view members but cannot change them',
-  groupMembersNoWriteDescription:
-    'You can view members but cannot change them.',
-  groupMembersWriteStepUpNote:
-    'Your selected member is kept. After verifying, return and submit again; the change is never replayed automatically.',
   groupMembersBuiltInNote:
     'This built-in group’s metadata and role links are fixed, but its memberships can still be adjusted with the membership write permission.',
   groupMembersNoUsersReadTitle: 'User profiles are not available',
@@ -962,7 +756,6 @@ const enUS = {
   groupMembersGrantedByLabel: 'Granted by',
   groupMembersStatusActive: 'Active',
   groupMembersStatusRemoved: 'Removed',
-  groupMembersRevokedAt: 'Removed {date}',
   groupMembersAddAction: 'Add member',
   groupMembersAddTitle: 'Add a group member',
   groupMembersAddDescription: 'Search for a user to add to “{group}”.',
@@ -977,12 +770,10 @@ const enUS = {
   groupMembersRemoveTitle: 'Remove this group member?',
   groupMembersRemoveDescription:
     'Remove {user} from this group? The membership is revoked and its existing authorization through this group stops immediately.',
-  groupMembersRemoveFor: 'Remove {user} from the group',
   groupMembersRemoveConfirm: 'Remove member',
   groupMembersRemovedToast: 'Member removed',
   groupMembersRemovedCommitted: 'Member removed.',
 
-  groupRolesGroupContext: '{group}',
   groupRolesListTitle: 'Group role links',
   groupRolesListDescription: 'Roles granted to members of this group.',
   groupRolesSearchLabel: 'Search this page',
@@ -997,9 +788,6 @@ const enUS = {
   groupRolesTableLabel: 'Group role links',
   groupRolesColumnRole: 'Role',
   groupRolesColumnRelation: 'Relation',
-  groupRolesPagination: 'Group role pagination',
-  groupRolesPageSummary:
-    '{count, plural, one {# role relation on this page} other {# role relations on this page}}',
   groupRolesEmptyTitle: 'No role links',
   groupRolesEmptyDescription:
     'This group does not grant any roles to its members yet.',
@@ -1012,11 +800,6 @@ const enUS = {
   groupRolesBuiltInTitle: 'Built-in group role links are fixed',
   groupRolesBuiltInDescription:
     'This built-in group’s role links are defined by the system version. They are shown for reference and cannot be edited here.',
-  groupRolesNoWritePermission: 'You can view role links but cannot change them',
-  groupRolesNoWriteDescription:
-    'You can view role links but cannot change them.',
-  groupRolesWriteStepUpNote:
-    'Your pending role selection is kept. After verifying, return and submit again; the change is never replayed automatically.',
   groupRolesEditAction: 'Edit role links',
   groupRolesEditTitle: 'Replace the group role set',
   groupRolesEditDescription:
@@ -1026,7 +809,6 @@ const enUS = {
   groupRolesCurrentLoading: 'Loading the complete current role set…',
   groupRolesCurrentReload: 'Reload the role set',
   groupRolesCatalogSearchLabel: 'Search roles',
-  groupRolesCatalogSearchPlaceholder: 'Role name',
   groupRolesCatalogLabel: 'Role selection results',
   groupRolesCatalogLoading: 'Loading roles…',
   groupRolesCatalogEmpty: 'No roles match this search',

@@ -399,14 +399,6 @@ impl ScopeSet {
     }
 
     #[must_use]
-    pub fn management_scope_names(&self) -> Vec<&'static str> {
-        self.management_scopes()
-            .into_iter()
-            .map(|scope| scope.name())
-            .collect()
-    }
-
-    #[must_use]
     pub fn has_management_scopes(&self) -> bool {
         !self.management.is_empty()
             || self
@@ -421,18 +413,6 @@ impl ScopeSet {
             || self.patterns.iter().any(|pattern| {
                 is_management_scope_pattern(pattern) && scope_pattern_matches(pattern, scope.name())
             })
-    }
-
-    /// Removes exact management scopes and management patterns; standard, API,
-    /// custom names and unrelated patterns are retained unchanged.
-    #[must_use]
-    pub fn without_management_scopes(&self) -> Self {
-        let mut result = self.clone();
-        result.management.clear();
-        result
-            .patterns
-            .retain(|pattern| !is_management_scope_pattern(pattern));
-        result
     }
 
     /// Replaces the management subset without touching other scope categories.
@@ -783,10 +763,6 @@ mod tests {
             scope.to_scope_string(),
             "openid management.user.read management.session.read"
         );
-        assert_eq!(
-            scope.without_management_scopes().to_scope_string(),
-            "openid"
-        );
     }
 
     #[test]
@@ -794,10 +770,6 @@ mod tests {
         let scope = ScopeSet::parse("openid management.* orders.*").unwrap();
         assert!(scope.has_management_scopes());
         assert_eq!(scope.management_scopes().len(), ManagementScope::ALL.len());
-        assert_eq!(
-            scope.management_scope_names().len(),
-            ManagementScope::ALL.len()
-        );
         assert!(scope.has_management_scope(ManagementScope::UsersRead));
         assert!(scope.has_management_scope(ManagementScope::PermissionDelegate));
         assert!(!scope.matches("management.unknown"));
@@ -816,7 +788,8 @@ mod tests {
         let scope =
             ScopeSet::parse("openid management.* management.session.read orders.*").unwrap();
 
-        let without = scope.without_management_scopes();
+        let mut without = scope.clone();
+        without.replace_management_scopes([]);
         assert!(!without.has_management_scopes());
         assert_eq!(without.patterns(), vec!["orders.*"]);
         assert!(!without.matches("management.user.read"));

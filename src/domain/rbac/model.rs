@@ -134,38 +134,6 @@ impl ResourcePermission {
         })
     }
 
-    /// Build the permission projection of a persisted scope row.
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_scope(
-        oid: ResourcePermissionOid,
-        resource_oid: ResourceOid,
-        code: impl Into<String>,
-        name: String,
-        metadata: LocalizedMetadata,
-        description: Option<String>,
-        built_in: bool,
-        enabled: bool,
-        version: AuthorizationVersion,
-        created_at: DateTime<Utc>,
-        updated_at: Option<DateTime<Utc>>,
-    ) -> Result<Self, RbacValidationError> {
-        let code = PermissionCode::parse(code)?;
-        Ok(Self {
-            oid,
-            resource_oid,
-            name,
-            scope: code.as_str().to_owned(),
-            code,
-            description,
-            built_in,
-            metadata,
-            enabled,
-            version,
-            created_at,
-            updated_at,
-        })
-    }
-
     #[must_use]
     pub fn identity(&self) -> (ResourceOid, &str) {
         (self.resource_oid, self.code.as_str())

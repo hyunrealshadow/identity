@@ -1268,8 +1268,7 @@ mod tests {
                 .as_ref(),
             &page("<p>broken_existing</p>"),
         )
-        .err()
-        .expect("secondary branch should fail validation");
+        .expect_err("secondary branch should fail validation");
         assert_eq!(broken_other_branch.part, "html");
     }
 }

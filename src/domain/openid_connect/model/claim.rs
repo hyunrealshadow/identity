@@ -13,7 +13,6 @@ impl JwtClaimNames {
     pub const EXP: &'static str = "exp";
     pub const NBF: &'static str = "nbf";
     pub const IAT: &'static str = "iat";
-    pub const JTI: &'static str = "jti";
 
     // OpenID Connect Core 1.0 Claims
     pub const NONCE: &'static str = "nonce";
@@ -49,13 +48,6 @@ impl JwtClaimNames {
     // RFC 8693 Token Exchange Claims
     pub const SCOPE: &'static str = "scope";
     pub const CLIENT_ID: &'static str = "client_id";
-    pub const ACT: &'static str = "act";
-    pub const MAY_ACT: &'static str = "may_act";
-
-    // RFC 9068 / RFC 7643 Authorization Claims
-    pub const ROLES: &'static str = "roles";
-    pub const GROUPS: &'static str = "groups";
-    pub const ENTITLEMENTS: &'static str = "entitlements";
 
     // JWS/JWK Header Parameters
     pub const ALG: &'static str = "alg";
@@ -85,11 +77,7 @@ pub struct TokenTypeIdentifiers;
 
 impl TokenTypeIdentifiers {
     pub const ACCESS_TOKEN: &'static str = "urn:ietf:params:oauth:token-type:access_token";
-    pub const REFRESH_TOKEN: &'static str = "urn:ietf:params:oauth:token-type:refresh_token";
-    pub const ID_TOKEN: &'static str = "urn:ietf:params:oauth:token-type:id_token";
     pub const JWT: &'static str = "urn:ietf:params:oauth:token-type:jwt";
-    pub const SAML1: &'static str = "urn:ietf:params:oauth:token-type:saml1";
-    pub const SAML2: &'static str = "urn:ietf:params:oauth:token-type:saml2";
 }
 
 pub struct StandardScopes;

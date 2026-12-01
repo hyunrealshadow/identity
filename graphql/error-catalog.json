@@ -296,16 +296,6 @@
     "module": "auth"
   },
   {
-    "code": 11018,
-    "group": "AuthErrorCode",
-    "name": "DeviceAuthorizationRevocationFailed",
-    "kind": "internal",
-    "fluentKey": "E11018",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "auth"
-  },
-  {
     "code": 11019,
     "group": "AuthErrorCode",
     "name": "PasskeyLimitReached",
@@ -926,16 +916,6 @@
     "module": "user.management"
   },
   {
-    "code": 16009,
-    "group": "UserManagementErrorCode",
-    "name": "InvalidVersion",
-    "kind": "validation",
-    "fluentKey": "E16009",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "user.management"
-  },
-  {
     "code": 16011,
     "group": "UserManagementErrorCode",
     "name": "ReasonTooLong",
@@ -1033,16 +1013,6 @@
     "name": "StorageFailed",
     "kind": "internal",
     "fluentKey": "E16019",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "user.management"
-  },
-  {
-    "code": 16020,
-    "group": "UserManagementErrorCode",
-    "name": "AccessInvalidationFailed",
-    "kind": "internal",
-    "fluentKey": "E16020",
     "requiredParams": [],
     "optionalParams": [],
     "module": "user.management"
@@ -1182,16 +1152,6 @@
     "module": "rbac.scope"
   },
   {
-    "code": 17003,
-    "group": "RbacErrorCode",
-    "name": "PermissionNotFound",
-    "kind": "not_found",
-    "fluentKey": "E17003",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "rbac.permission"
-  },
-  {
     "code": 17004,
     "group": "RbacErrorCode",
     "name": "RoleNotFound",
@@ -1292,30 +1252,6 @@
     "module": "rbac.scope"
   },
   {
-    "code": 17013,
-    "group": "RbacErrorCode",
-    "name": "DuplicatePermissionCode",
-    "kind": "conflict",
-    "fluentKey": "E17013",
-    "requiredParams": [],
-    "optionalParams": [
-      "code"
-    ],
-    "module": "rbac.permission"
-  },
-  {
-    "code": 17014,
-    "group": "RbacErrorCode",
-    "name": "DuplicatePermissionScope",
-    "kind": "conflict",
-    "fluentKey": "E17014",
-    "requiredParams": [],
-    "optionalParams": [
-      "scope"
-    ],
-    "module": "rbac.permission"
-  },
-  {
     "code": 17016,
     "group": "RbacErrorCode",
     "name": "ReservedResourceProtected",
@@ -1340,56 +1276,6 @@
     "module": "rbac.scope"
   },
   {
-    "code": 17018,
-    "group": "RbacErrorCode",
-    "name": "ScopeNotAcceptedByResource",
-    "kind": "validation",
-    "fluentKey": "E17018",
-    "requiredParams": [
-      "scope"
-    ],
-    "optionalParams": [
-      "resource"
-    ],
-    "module": "rbac.permission"
-  },
-  {
-    "code": 17019,
-    "group": "RbacErrorCode",
-    "name": "ScopeReferencedByPermission",
-    "kind": "conflict",
-    "fluentKey": "E17019",
-    "requiredParams": [
-      "scope"
-    ],
-    "optionalParams": [],
-    "module": "rbac.resource"
-  },
-  {
-    "code": 17020,
-    "group": "RbacErrorCode",
-    "name": "PolicyDowngradeBlocked",
-    "kind": "conflict",
-    "fluentKey": "E17020",
-    "requiredParams": [],
-    "optionalParams": [
-      "resource"
-    ],
-    "module": "rbac.resource"
-  },
-  {
-    "code": 17021,
-    "group": "RbacErrorCode",
-    "name": "IncompleteScopeMapping",
-    "kind": "conflict",
-    "fluentKey": "E17021",
-    "requiredParams": [
-      "missing_count"
-    ],
-    "optionalParams": [],
-    "module": "rbac.resource"
-  },
-  {
     "code": 17022,
     "group": "RbacErrorCode",
     "name": "ClientProtected",
@@ -1399,18 +1285,6 @@
     "optionalParams": [
       "client"
     ],
-    "module": "rbac.client"
-  },
-  {
-    "code": 17023,
-    "group": "RbacErrorCode",
-    "name": "ClientScopeNotBusiness",
-    "kind": "validation",
-    "fluentKey": "E17023",
-    "requiredParams": [
-      "scope"
-    ],
-    "optionalParams": [],
     "module": "rbac.client"
   },
   {
@@ -1508,18 +1382,6 @@
     "module": "rbac.scope"
   },
   {
-    "code": 17032,
-    "group": "RbacErrorCode",
-    "name": "InvalidPermissionDescription",
-    "kind": "validation",
-    "fluentKey": "E17032",
-    "requiredParams": [],
-    "optionalParams": [
-      "max"
-    ],
-    "module": "rbac.permission"
-  },
-  {
     "code": 17033,
     "group": "RbacErrorCode",
     "name": "InvalidRoleName",
@@ -1542,16 +1404,6 @@
       "min",
       "max"
     ],
-    "module": "rbac"
-  },
-  {
-    "code": 17036,
-    "group": "RbacErrorCode",
-    "name": "InvalidVersion",
-    "kind": "validation",
-    "fluentKey": "E17036",
-    "requiredParams": [],
-    "optionalParams": [],
     "module": "rbac"
   },
   {
@@ -2346,16 +2198,6 @@
     "module": "rbac.group"
   },
   {
-    "code": 19013,
-    "group": "GroupErrorCode",
-    "name": "InvalidVersion",
-    "kind": "validation",
-    "fluentKey": "E19013",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "rbac.group"
-  },
-  {
     "code": 19014,
     "group": "GroupErrorCode",
     "name": "InvalidClientMutationId",
@@ -2750,16 +2592,6 @@
     "requiredParams": [
       "fields"
     ],
-    "optionalParams": [],
-    "module": "openid_connect.authorize_http"
-  },
-  {
-    "code": 22003,
-    "group": "AuthorizeHttpErrorCode",
-    "name": "InternalClientLoginRequired",
-    "kind": "validation",
-    "fluentKey": "E22003",
-    "requiredParams": [],
     "optionalParams": [],
     "module": "openid_connect.authorize_http"
   },
@@ -4616,18 +4448,6 @@
     "module": "openid_connect.device"
   },
   {
-    "code": 27000,
-    "group": "AuthorizationErrorCode",
-    "name": "InvalidPrincipal",
-    "kind": "unauthorized",
-    "fluentKey": "E27000",
-    "requiredParams": [],
-    "optionalParams": [
-      "principal_kind"
-    ],
-    "module": "authorization.policy"
-  },
-  {
     "code": 27001,
     "group": "AuthorizationErrorCode",
     "name": "MissingPrincipal",
@@ -4694,18 +4514,6 @@
     "requiredParams": [],
     "optionalParams": [],
     "module": "authorization.owner"
-  },
-  {
-    "code": 27014,
-    "group": "AuthorizationErrorCode",
-    "name": "DuplicatePermissionCode",
-    "kind": "conflict",
-    "fluentKey": "E27014",
-    "requiredParams": [],
-    "optionalParams": [
-      "permission"
-    ],
-    "module": "rbac.repository"
   },
   {
     "code": 27015,
@@ -4800,40 +4608,6 @@
     ],
     "optionalParams": [],
     "module": "authorization.policy"
-  },
-  {
-    "code": 27023,
-    "group": "AuthorizationErrorCode",
-    "name": "MachineAssuranceNotAllowed",
-    "kind": "forbidden",
-    "fluentKey": "E27023",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "authorization.policy"
-  },
-  {
-    "code": 27026,
-    "group": "AuthorizationErrorCode",
-    "name": "InvalidPermissionDefinition",
-    "kind": "validation",
-    "fluentKey": "E27026",
-    "requiredParams": [],
-    "optionalParams": [
-      "field"
-    ],
-    "module": "rbac.model"
-  },
-  {
-    "code": 27027,
-    "group": "AuthorizationErrorCode",
-    "name": "InvalidRoleDefinition",
-    "kind": "validation",
-    "fluentKey": "E27027",
-    "requiredParams": [],
-    "optionalParams": [
-      "field"
-    ],
-    "module": "rbac.model"
   },
   {
     "code": 27028,
@@ -5007,16 +4781,6 @@
     "name": "SerializationFailed",
     "kind": "internal",
     "fluentKey": "E28018",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "graphql"
-  },
-  {
-    "code": 28019,
-    "group": "GraphqlErrorCode",
-    "name": "AccountUnavailable",
-    "kind": "not_found",
-    "fluentKey": "E28019",
     "requiredParams": [],
     "optionalParams": [],
     "module": "graphql"

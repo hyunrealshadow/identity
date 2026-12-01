@@ -19,8 +19,6 @@ define_error_codes! {
         TotpAlreadyEnabled = 11015 { kind: Conflict },
         TotpNotEnabled = 11016 { kind: Conflict },
         InvalidTotpEnrollment = 11017 { kind: Validation },
-        /// Withdrawing device authorizations during an account level action failed.
-        DeviceAuthorizationRevocationFailed = 11018 { kind: Internal },
         PasskeyLimitReached = 11019 { kind: Conflict, required: [limit] },
         InvalidMfaEnrollment = 11020 { kind: Validation },
         MfaNotEnabled = 11021 { kind: Conflict },

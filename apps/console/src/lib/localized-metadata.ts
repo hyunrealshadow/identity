@@ -5,7 +5,6 @@ export interface LocalizedValue {
 
 export type LocalizedEntry = LocalizedValue
 
-const FALLBACK_LOCALE = 'en-US'
 
 function sameLocale(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase()
@@ -43,11 +42,3 @@ export function resolveLocalizedValue(
 }
 
 export const resolveLocalizedText = resolveLocalizedValue
-
-export function canonicalResourceLocale(value: string | null | undefined): string {
-  try {
-    return value?.trim() ? Intl.getCanonicalLocales(value.trim())[0] : FALLBACK_LOCALE
-  } catch {
-    return FALLBACK_LOCALE
-  }
-}

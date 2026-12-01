@@ -16,7 +16,6 @@ const enUS = {
   dashboardStepUpDescription: 'Complete two-step verification to view the instance overview.',
   dashboardStepUpNote: 'After authenticating, return to this overview to load the dashboard.',
   dashboardLoading: 'Loading instance overview…',
-  dashboardRefreshing: 'Refreshing instance overview…',
   dashboardRefreshLabel: 'Refresh instance overview',
   dashboardLastUpdated: 'Last updated',
   dashboardNewUsersTitle: 'New users, past 7 days',
@@ -31,10 +30,6 @@ const enUS = {
   dashboardChartDay: '{date}: {count, plural, one {# new user} other {# new users}}',
   dashboardPartialTitle: 'Some overview data could not be loaded',
   dashboardPartialDescription: 'Available sections are shown below. Retry to load the rest.',
-  instanceIssuer: 'Issuer',
-  instanceVersion: 'Version',
-  instanceUnavailableTitle: 'Instance details are unavailable',
-  instanceUnavailableDescription: 'The instance details could not be loaded for this session.',
 } as const
 
 export default enUS

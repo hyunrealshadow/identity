@@ -123,20 +123,6 @@ export function groupsQueryVariables(search: GroupsSearch): {
   }
 }
 
-export function nextGroupsPage(
-  search: GroupsSearch,
-  endCursor: string,
-): GroupsSearch {
-  return { ...search, after: endCursor, before: undefined }
-}
-
-export function previousGroupsPage(
-  search: GroupsSearch,
-  startCursor: string,
-): GroupsSearch {
-  return { ...search, before: startCursor, after: undefined }
-}
-
 export function groupsSearchKey(search: GroupsSearch): string {
   return JSON.stringify(normalizeGroupsSearch({ ...search }))
 }

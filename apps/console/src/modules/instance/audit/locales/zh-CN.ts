@@ -60,7 +60,6 @@ const auditMessages = {
   auditChangeOff: '关闭',
   auditChangeEmpty: '空',
   auditTargetUnknown: '未知对象',
-  auditActorNone: '无',
   auditFieldCategoryDesc: '审计类别',
   auditFieldActionDesc: '动作，例如 user_create 或 role_*',
   auditFieldOutcomeDesc: '结果：success 或 failure',

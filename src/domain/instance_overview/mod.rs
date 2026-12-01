@@ -33,6 +33,7 @@ pub struct NewUserWindow {
 }
 
 impl NewUserWindow {
+    #[cfg(test)]
     /// UTC window retained for existing callers and tests.
     #[must_use]
     pub fn ending_at(end: DateTime<Utc>) -> Self {

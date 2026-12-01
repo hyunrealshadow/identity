@@ -274,16 +274,6 @@ pub struct PageWindow<K = SortKey> {
 
 impl<K> PageWindow<K> {
     #[must_use]
-    pub fn map_keys<U>(self, mut f: impl FnMut(K) -> U) -> PageWindow<U> {
-        PageWindow {
-            direction: self.direction,
-            after: self.after.map(&mut f),
-            before: self.before.map(f),
-            limit: self.limit,
-        }
-    }
-
-    #[must_use]
     pub const fn order_is_descending(&self, default_descending: bool) -> bool {
         self.direction.order_is_descending(default_descending)
     }

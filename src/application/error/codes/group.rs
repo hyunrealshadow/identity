@@ -16,7 +16,6 @@ define_error_codes! {
         BuiltInProtected = 19010 { kind: Forbidden, optional: [key] },
         Disabled = 19011 { kind: Conflict, module: "rbac.group.membership" },
         InvalidReason = 19012 { kind: Validation, required: [max] },
-        InvalidVersion = 19013 { kind: Validation },
         InvalidClientMutationId = 19014 { kind: Validation, required: [max] },
         EmptyUpdate = 19015 { kind: Validation },
         InvalidCollectionSize = 19016 { kind: Validation, required: [max] },

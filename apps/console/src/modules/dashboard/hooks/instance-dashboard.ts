@@ -16,9 +16,6 @@ import { dashboardScope, type DashboardScope } from '#/modules/dashboard/lib/das
 
 export type InstanceOverview = NonNullable<InstanceDashboardQuery['instanceOverview']>
 export type InstanceDashboardUsers = NonNullable<InstanceOverview['users']>
-export type InstanceDashboardClients = NonNullable<InstanceOverview['clients']>
-export type InstanceDashboardSessions = NonNullable<InstanceOverview['sessions']>
-export type InstanceDashboardResources = NonNullable<InstanceOverview['resources']>
 export type RegistrationBucket = InstanceDashboardUsers['registrations'][number]
 
 export type DashboardStatus = 'idle' | 'loading' | 'ready' | 'error'

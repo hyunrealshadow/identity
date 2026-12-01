@@ -96,13 +96,3 @@ export function fieldErrorsFromIssues(
   }
   return result
 }
-
-export function formLevelIssues(
-  issues: ReadonlyArray<GraphQLIssue>,
-): GraphQLIssue[] {
-  return issues.filter(
-    (issue) =>
-      issue.fields.length === 0 &&
-      Boolean(issue.message || issue.code !== undefined || issue.kind),
-  )
-}

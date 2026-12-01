@@ -8,7 +8,6 @@ use identity_application::key::asymmetric::GenerateAsymmetricKeyInput;
 use identity_domain::key::model::AsymmetricKeyAlgorithm;
 use salvo::{Depot, Response, Router, handler};
 use serde::Serialize;
-use uuid::Uuid;
 
 use super::response::{JsonWebResult, app_state, render_json};
 

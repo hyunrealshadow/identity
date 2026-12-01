@@ -22,14 +22,7 @@ import {
   type ScopeStateInput,
   type UpdateScopeInput,
 } from '#/generated/graphql'
-import type { GraphQLResult } from '#/lib/graphql/transport'
 import { useGraphQLMutation } from '#/lib/graphql/use-graphql-mutation'
-
-export type PermissionWriteResult =
-  | GraphQLResult<ConsoleCreatePermissionMutation>
-  | GraphQLResult<ConsoleUpdatePermissionMutation>
-  | GraphQLResult<ConsoleEnablePermissionMutation>
-  | GraphQLResult<ConsoleDisablePermissionMutation>
 
 export function usePermissionMutations() {
   const request = useGraphQLMutation()

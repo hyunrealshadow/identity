@@ -15,4 +15,3 @@ E28015 = Instance metadata is unavailable.
 E28016 = The passkey challenge is invalid.
 E28017 = The passkey ID is invalid.
 E28018 = The response could not be serialized.
-E28019 = The account is unavailable.

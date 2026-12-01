@@ -2,11 +2,6 @@ import { Button } from '@identity/ui/components/button'
 import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react'
 import { Fragment } from 'react'
 
-export interface NumberedPaginationPage {
-  number: number
-  active?: boolean
-}
-
 /**
  * Page-numbered control for client-side paged lists. Cursor-backed relations use
  * `CursorPagination` instead.

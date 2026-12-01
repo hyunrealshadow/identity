@@ -1,21 +1,8 @@
 # 应用元信息
 app-name = Identity
-link-terms = 使用条款
-link-privacy = 隐私与 Cookie
 
 # 页面标题
-page-sign-in = 登录
-page-enter-password = 输入密码
-page-enter-otp = 输入验证码
 page-signed-out = 已退出登录
-
-# 通用按钮
-btn-next = 下一步
-btn-sign-in = 登录
-btn-verify = 验证
-btn-change = 更改
-btn-back = 返回
-btn-sign-up = 注册
 
 # 错误页面
 error-404-title = 页面未找到

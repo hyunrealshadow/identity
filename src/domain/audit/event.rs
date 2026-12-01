@@ -492,18 +492,6 @@ impl AuditChanges {
         self
     }
 
-    /// Records the final value of a removed object.
-    pub fn unset<T: Serialize + ?Sized>(&mut self, field: AuditField, old: &T) -> &mut Self {
-        let old = to_value(old);
-        if old.as_ref().is_some_and(|value| !is_empty(value)) {
-            self.0.push(AuditChange {
-                field,
-                value: AuditChangeValue::Value { old, new: None },
-            });
-        }
-        self
-    }
-
     /// Records collection membership changes between `old` and `new`.
     pub fn members<T, I, J>(&mut self, field: AuditField, old: I, new: J) -> &mut Self
     where
@@ -567,11 +555,6 @@ impl AuditChanges {
     #[must_use]
     pub fn as_slice(&self) -> &[AuditChange] {
         &self.0
-    }
-
-    #[must_use]
-    pub fn into_vec(self) -> Vec<AuditChange> {
-        self.0
     }
 }
 

@@ -88,6 +88,9 @@ impl SectionBinding {
     }
 }
 
+/// The live slot of every registered section.
+pub(crate) type SettingSlots = HashMap<TypeId, Box<dyn LiveSettingSlot>>;
+
 /// The registered setting sections in the `setting` table and how to bind them.
 #[derive(Clone, Default)]
 pub struct SettingRegistry {
@@ -152,13 +155,7 @@ impl SettingRegistry {
     pub(crate) fn create_slots(
         &self,
         raw: &HashMap<String, Value>,
-    ) -> Result<
-        (
-            HashMap<String, Value>,
-            HashMap<TypeId, Box<dyn LiveSettingSlot>>,
-        ),
-        SettingError,
-    > {
+    ) -> Result<(HashMap<String, Value>, SettingSlots), SettingError> {
         let mut effective = HashMap::with_capacity(self.registered_keys.len());
         let mut slots = HashMap::with_capacity(self.sections.len());
         for section in &self.sections {

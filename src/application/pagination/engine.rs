@@ -61,19 +61,6 @@ impl<K: CursorPolicy> PreparedPage<K> {
     ) -> Result<Page<T, Cursor<K>>, AppError> {
         seal_page::<K, T>(protector, &self.scope_fingerprint, page).await
     }
-
-    /// Seal a versioned repository page while preserving its snapshot version.
-    pub async fn seal_versioned<T, V>(
-        &self,
-        protector: &dyn DataProtector,
-        versioned: VersionedPage<Page<T, K::Key>, V>,
-    ) -> Result<VersionedPage<Page<T, Cursor<K>>, V>, AppError> {
-        let page = self.seal(protector, versioned.page).await?;
-        Ok(VersionedPage {
-            page,
-            user_version: versioned.user_version,
-        })
-    }
 }
 
 /// Validate [`PageInput`], hash `scope`, and decode any boundary cursors for kind `K`.

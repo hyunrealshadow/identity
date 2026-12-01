@@ -12,8 +12,6 @@ import { useConsoleQuery } from '#/lib/graphql/use-console-query'
 
 export type UserConnection = ConsoleUsersQuery['users']
 export type UserSummary = UserConnection['edges'][number]['node']
-export type UsersPageInfo = UserConnection['pageInfo']
-
 export type UsersStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 export interface UsersState {

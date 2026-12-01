@@ -9,7 +9,6 @@ E19008 = The group locale is invalid or too long.
 E19010 = Built-in group definitions cannot be changed.
 E19011 = Disabled groups cannot receive new members.
 E19012 = The optional note must not exceed { $max } characters.
-E19013 = The version must be a valid UUID.
 E19014 = The client mutation ID must not exceed { $max } characters.
 E19015 = The update does not change any field.
 E19016 = The selected collection exceeds the maximum of { $max } entries.

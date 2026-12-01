@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use identity_domain::audit::AuditAction;
 use identity_domain::{
     authorization::catalog::{ManagementScope, validate_catalog},
-    openid_connect::{ApiScope, ScopeSet, model::claim::StandardScopes},
+    openid_connect::{ApiScope, model::claim::StandardScopes},
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
@@ -485,12 +485,6 @@ pub(super) async fn replace_client_scopes(
         }
     }
     Ok(changed)
-}
-
-/// Parse the fixed scope ceiling as a domain set. Used by source tests.
-#[must_use]
-pub fn console_scope_set() -> ScopeSet {
-    ScopeSet::parse(&console_scope_names().join(" ")).expect("console scope ceiling is valid")
 }
 
 #[cfg(test)]

@@ -39,8 +39,6 @@ use crate::{
     setting::{AppSettings, EmailRuntimeSettings, PasswordSettings, Setting},
 };
 
-/// How long an invitation link stays valid.
-pub const USER_INVITATION_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How often one account may be sent an invitation: a minute apart, with no
 /// limit, since only administrators send them.
 pub const USER_INVITATION_DELIVERY: DeliveryPolicy = DeliveryPolicy {

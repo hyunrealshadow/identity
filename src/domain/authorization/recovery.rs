@@ -11,11 +11,4 @@ pub struct OwnerAccessSnapshot {
     pub other_usable_owner_count: u64,
 }
 
-impl OwnerAccessSnapshot {
-    #[must_use]
-    pub fn target_is_usable_owner(&self) -> bool {
-        self.target_is_active_owner
-            && self.target_user_enabled
-            && self.target_has_recoverable_credential
-    }
-}
+impl OwnerAccessSnapshot {}

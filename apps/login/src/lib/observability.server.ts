@@ -539,11 +539,6 @@ export function renderMetrics(): string {
   return lines.join('\n') + '\n'
 }
 
-/** Whether the pipeline is active. */
-export function observabilityEnabled(): boolean {
-  return enabled
-}
-
 /**
  * Initialize from environment. Idempotent; safe to call from the server entry
  * point and from request middlewares.

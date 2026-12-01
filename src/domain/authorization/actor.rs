@@ -202,14 +202,6 @@ impl ActorPrincipal {
     }
 
     #[must_use]
-    pub fn as_client(&self) -> Option<ClientOid> {
-        match self {
-            Self::Client { client_oid } => Some(*client_oid),
-            Self::User { .. } => None,
-        }
-    }
-
-    #[must_use]
     pub fn human_authentication(&self) -> Option<HumanAuthenticationContext> {
         match self {
             Self::User { authentication, .. } => Some(*authentication),

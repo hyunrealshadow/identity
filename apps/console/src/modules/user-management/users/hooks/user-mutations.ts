@@ -51,22 +51,9 @@ export type CreateUserPayload = NonNullable<
 export type UpdateUserPayload = NonNullable<
   ConsoleUpdateUserMutation['updateUser']
 >
-export type EnableUserPayload = NonNullable<
-  ConsoleEnableUserMutation['enableUser']
->
-export type DisableUserPayload = NonNullable<
-  ConsoleDisableUserMutation['disableUser']
->
-export type UnlockUserPayload = NonNullable<
-  ConsoleUnlockUserMutation['unlockUser']
->
 
 export type CreateUserResult = GraphQLResult<ConsoleCreateUserMutation>
 export type UpdateUserResult = GraphQLResult<ConsoleUpdateUserMutation>
-export type StateUserResult =
-  | GraphQLResult<ConsoleEnableUserMutation>
-  | GraphQLResult<ConsoleDisableUserMutation>
-  | GraphQLResult<ConsoleUnlockUserMutation>
 
 export interface UserMutations {
   create: (input: CreateUserInput) => Promise<CreateUserResult>

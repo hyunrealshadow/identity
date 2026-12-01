@@ -10,5 +10,3 @@ export function auditScope(permissions: EffectivePermissions | null | undefined)
     readActorClient: fieldAffordance(permissions, 'AuditActor', 'client'),
   }
 }
-
-export type AuditScope = ReturnType<typeof auditScope>

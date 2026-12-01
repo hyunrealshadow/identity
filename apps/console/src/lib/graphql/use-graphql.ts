@@ -6,9 +6,6 @@ import { useRuntimeConfig } from '#/lib/runtime-config'
 import { RequestableAccessContext } from './access-context'
 import { createGraphQLRequester, type GraphQLRequester } from './requester'
 
-/** @deprecated Prefer `GraphQLRequester`; kept for existing imports. */
-export type GraphQLRequest = GraphQLRequester
-
 /**
  * The single request entry point. Preflight, step-up recovery, unauthorized
  * handling and request correlation live in `createGraphQLRequester` so the

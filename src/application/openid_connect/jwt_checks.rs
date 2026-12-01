@@ -66,10 +66,6 @@ pub fn validate_optional_time_window(
     Ok(())
 }
 
-pub fn json_audience_matches(value: &Value, valid_audiences: &[&str]) -> bool {
-    audience_value_matches(value, valid_audiences)
-}
-
 fn numeric_date(value: &Value) -> Option<i64> {
     if let Some(value) = value.as_i64() {
         return Some(value);

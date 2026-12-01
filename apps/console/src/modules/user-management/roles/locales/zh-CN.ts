@@ -3,7 +3,6 @@ import type enUS from './en-US'
 const zhCN = {
   roleTabGroups: '用户组',
   roleGroupsTitle: '角色用户组',
-  roleGroupsDescription: '当前通过有效关联授予此角色的用户组',
   roleGroupsListTitle: '关联用户组',
   roleGroupsListDescription:
     '与此角色有效关联的已启用用户组，角色关联请在用户组页面管理',
@@ -19,14 +18,12 @@ const zhCN = {
   roleGroupsOrderCreatedAsc: '最早创建',
   roleGroupsApplyFilters: '应用筛选',
   roleGroupsResetFilters: '重置筛选',
-  roleGroupsActiveOnlyNote: '仅显示与此角色有效关联的已启用用户组',
   roleGroupsTableLabel: '此角色的关联用户组',
   roleGroupsColumnGroup: '用户组',
   roleGroupsColumnKind: '类型',
   roleGroupsColumnStatus: '状态',
   roleGroupsColumnUpdated: '更新时间',
   roleGroupsColumnActions: '操作',
-  roleGroupsViewFor: '查看 {name}',
   roleGroupsPreviousPage: '上一页',
   roleGroupsNextPage: '下一页',
   roleGroupsPaginationLabel: '关联用户组分页',

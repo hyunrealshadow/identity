@@ -2,14 +2,12 @@
 
 define_error_codes! {
     pub enum AuthorizationErrorCode(module = "authorization") {
-        InvalidPrincipal = 27000 { kind: Unauthorized, optional: [principal_kind], module: "authorization.policy" },
         MissingPrincipal = 27001 { kind: Unauthorized, optional: [principal_kind], module: "authorization.guards" },
         InsufficientScope = 27002 { kind: Forbidden, required: [required_scope], module: "authorization.guards" },
         ForbiddenManagementAuthority = 27003 { kind: Forbidden, optional: [required_scope], module: "authorization.policy" },
         TargetForbidden = 27004 { kind: Forbidden, optional: [target_type], module: "authorization.policy" },
         LastOwnerProtected = 27007 { kind: Conflict, module: "authorization.owner" },
         OwnerTargetProtected = 27008 { kind: Forbidden, module: "authorization.owner" },
-        DuplicatePermissionCode = 27014 { kind: Conflict, optional: [permission], module: "rbac.repository" },
         ReservedManagementScope = 27015 { kind: Validation, required: [scope], module: "authorization.catalog" },
         InvalidManagementScope = 27016 { kind: Validation, required: [scope], module: "authorization.catalog" },
         BusinessScopeBoundaryViolation = 27017 { kind: Validation, required: [scope], optional: [reason_code], module: "rbac.boundary" },
@@ -18,9 +16,6 @@ define_error_codes! {
         InvalidTarget = 27020 { kind: Validation, optional: [target_type], module: "authorization.policy" },
         MissingHumanAuthentication = 27021 { kind: Unauthorized, required: [required_authentication], module: "authorization.policy" },
         HumanOnlyManagementCapability = 27022 { kind: Forbidden, required: [scope], module: "authorization.policy" },
-        MachineAssuranceNotAllowed = 27023 { kind: Forbidden, module: "authorization.policy" },
-        InvalidPermissionDefinition = 27026 { kind: Validation, optional: [field], module: "rbac.model" },
-        InvalidRoleDefinition = 27027 { kind: Validation, optional: [field], module: "rbac.model" },
         VersionConflict = 27028 { kind: Conflict, required: [current_version], module: "administrator.repository" },
     }
 }

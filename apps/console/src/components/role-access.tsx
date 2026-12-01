@@ -3,7 +3,6 @@ import { Card, CardContent } from '@identity/ui/components/card'
 import { Lock } from 'lucide-react'
 
 import { useTranslator, type MessageKey } from '#/lib/i18n'
-import type { RbacScope } from '#/lib/rbac-scope'
 
 export function RbacAccessRestricted({
   title,
@@ -39,8 +38,4 @@ export function RbacAccessRestricted({
       </Card>
     </div>
   )
-}
-
-export function roleReadAllowed(scope: RbacScope): boolean {
-  return scope.rolesRead
 }

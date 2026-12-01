@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import {
   canonicalTranslationLocale,
   createLocalizedDraft,
-  hasLocalizedValue,
   localizedEntries,
   localizedMetadata,
   localizedValuesEqual,
@@ -44,7 +43,6 @@ describe('localized field values', () => {
         { 'fr-FR': ' Lire ' },
       ),
     ).toBe(true)
-    expect(hasLocalizedValue({ 'ja-JP': '閲覧者' })).toBe(true)
   })
 
   it('restores only edited translations over a fresh server read and preserves deletion', () => {

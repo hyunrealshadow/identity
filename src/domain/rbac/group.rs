@@ -91,23 +91,6 @@ impl Group {
         Ok(())
     }
 
-    /// Metadata-only edit. The row version rotates for optimistic concurrency;
-    /// display changes do not withdraw an existing authorization.
-    pub fn update_metadata(
-        &mut self,
-        metadata: Option<LocalizedMetadata>,
-        now: DateTime<Utc>,
-    ) -> Result<(), GroupValidationError> {
-        self.ensure_definition_mutable()?;
-        if let Some(metadata) = metadata {
-            validate_group_metadata(&metadata)?;
-            self.metadata = metadata;
-        }
-        self.version = AuthorizationVersion::fresh();
-        self.updated_at = Some(now);
-        Ok(())
-    }
-
     /// Enable/disable is an authorization change and advances the group version.
     pub fn set_enabled(
         &mut self,
@@ -122,16 +105,6 @@ impl Group {
         self.version = AuthorizationVersion::fresh();
         self.updated_at = Some(now);
         Ok(true)
-    }
-
-    /// Advance the group authorization version for a relation change.
-    pub fn advance_authorization(
-        &mut self,
-        now: DateTime<Utc>,
-    ) -> Result<(), GroupValidationError> {
-        self.version = AuthorizationVersion::fresh();
-        self.updated_at = Some(now);
-        Ok(())
     }
 }
 
@@ -390,10 +363,6 @@ mod tests {
         .expect("built-in group");
         assert!(group.ensure_definition_mutable().is_err());
         assert!(matches!(
-            group.update_metadata(Some(metadata), Utc::now()),
-            Err(GroupValidationError::BuiltInDefinition)
-        ));
-        assert!(matches!(
             group.set_enabled(false, Utc::now()),
             Err(GroupValidationError::BuiltInDefinition)
         ));
@@ -439,31 +408,6 @@ mod tests {
         )
         .expect("blank role binding reason is optional");
         assert_eq!(binding.reason, "");
-    }
-
-    #[test]
-    fn metadata_edits_rotate_the_row_version() {
-        let mut group = Group::new(
-            GroupOid::new(),
-            "Auditors".into(),
-            "".into(),
-            metadata(&[("en-US", "Auditors")], &[]),
-            Utc::now(),
-        )
-        .expect("custom group");
-        let version = group.version;
-        group
-            .update_metadata(
-                Some(metadata(&[("en-US", "Security auditors")], &[])),
-                Utc::now(),
-            )
-            .expect("metadata update");
-        assert_ne!(group.version, version);
-        assert_eq!(group.metadata.base_name(), Some("Security auditors"));
-        assert_eq!(
-            group.name, "Auditors",
-            "translation edits preserve default text"
-        );
     }
 
     #[test]

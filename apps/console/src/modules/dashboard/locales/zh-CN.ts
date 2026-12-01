@@ -18,7 +18,6 @@ const zhCN = {
   dashboardStepUpDescription: '完成两步验证后即可查看实例概览',
   dashboardStepUpNote: '验证后请返回此页并重新加载数据',
   dashboardLoading: '正在加载实例概览…',
-  dashboardRefreshing: '正在刷新实例概览…',
   dashboardRefreshLabel: '刷新实例概览',
   dashboardLastUpdated: '最近更新',
   dashboardNewUsersTitle: '过去 7 天新增用户',
@@ -33,10 +32,6 @@ const zhCN = {
   dashboardChartDay: '{date}：{count, plural, other {# 位新增用户}}',
   dashboardPartialTitle: '部分概览数据无法加载',
   dashboardPartialDescription: '下方显示可用内容，其余部分请重试',
-  instanceIssuer: '签发者',
-  instanceVersion: '版本',
-  instanceUnavailableTitle: '实例信息不可用',
-  instanceUnavailableDescription: '无法加载此会话的实例信息',
 } satisfies Record<keyof typeof enUS, string>
 
 export default zhCN

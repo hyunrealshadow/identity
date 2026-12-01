@@ -10,7 +10,9 @@ use opentelemetry::{
     metrics::{Counter, Gauge, Histogram},
 };
 use rand::RngExt as _;
-use tokio::{spawn, sync::watch, task::JoinHandle, time};
+#[cfg(test)]
+use tokio::{spawn, task::JoinHandle};
+use tokio::{sync::watch, time};
 use tracing::{Instrument as _, info, info_span, warn};
 
 struct RefreshInstruments {
@@ -183,6 +185,7 @@ impl SettingsRefresher {
         }
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn spawn_with_shutdown(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         spawn(self.run_until_shutdown(shutdown))

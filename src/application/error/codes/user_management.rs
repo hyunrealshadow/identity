@@ -12,7 +12,6 @@ define_error_codes! {
         ValidationFailed = 16000 { kind: Validation, optional: [field] },
         UserNotFound = 16007 { kind: NotFound },
         VersionConflict = 16008 { kind: Conflict, required: [current_version] },
-        InvalidVersion = 16009 { kind: Validation },
         ReasonTooLong = 16011 { kind: Validation, required: [max] },
         PageSizeInvalid = 16012 { kind: Validation, required: [max] },
         PageArgumentsConflict = 16013 { kind: Validation },
@@ -22,7 +21,6 @@ define_error_codes! {
         InvalidTheme = 16017 { kind: Validation },
         InvalidClientMutationId = 16018 { kind: Validation, required: [max] },
         StorageFailed = 16019 { kind: Internal },
-        AccessInvalidationFailed = 16020 { kind: Internal },
         /// Only a disabled user may be deleted.
         UserNotDisabled = 16021 { kind: Conflict },
         /// Second factors are cleared only from an account that still has a

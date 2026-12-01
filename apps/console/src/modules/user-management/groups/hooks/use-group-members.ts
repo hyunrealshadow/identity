@@ -17,7 +17,6 @@ import {
   type ConsoleRemoveGroupMemberMutationVariables,
   type RemoveGroupMemberInput,
 } from '#/generated/graphql'
-import type { GraphQLResult } from '#/lib/graphql/transport'
 import { useGraphQLMutation } from '#/lib/graphql/use-graphql-mutation'
 import {
   sameVariable,
@@ -42,10 +41,6 @@ export function useGroupMembers(
     { keepPreviousData: sameVariable('groupId') },
   )
 }
-
-export type GroupMemberWriteResult =
-  | GraphQLResult<ConsoleAddGroupMemberMutation>
-  | GraphQLResult<ConsoleRemoveGroupMemberMutation>
 
 export function useGroupMemberMutations() {
   const request = useGraphQLMutation()

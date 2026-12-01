@@ -133,10 +133,6 @@ export function consumeTransaction(
   return parsed
 }
 
-export function clearTransaction(storage: StorageLike = defaultStorage()): void {
-  storage.removeItem(AUTH_TRANSACTION_KEY)
-}
-
 export function validateTransaction(
   transaction: AuthTransaction,
   expected: { state: string; nonce?: string },

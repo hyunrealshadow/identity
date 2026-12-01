@@ -27,7 +27,6 @@ const messages = {
   settingsInstallationSection: 'Installation',
   settingsInitializedAt: 'Installed',
   settingsSave: 'Save',
-  settingsSavePending: 'Saving',
   settingsDiscard: 'Discard changes',
   settingsSavedToast: 'Settings saved',
   settingsWholeNumberRequired: 'Enter a whole number.',
@@ -279,7 +278,6 @@ const messages = {
   keysStatusDefault: 'Default',
   keysSigningAlgorithm: 'Signing algorithm',
   keysAdd: 'Add key',
-  keysAddPending: 'Adding key',
   keysAddSigning: 'Add signing key',
   keysAddSigningTitle: 'Add signing key',
   keysAddSigningDescription:

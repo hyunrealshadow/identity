@@ -106,21 +106,6 @@ impl RequestMessages {
     }
 }
 
-/// Run `render` with the request's catalog and language.
-pub fn with_request_catalog<R>(
-    depot: &Depot,
-    headers: &HeaderMap,
-    render: impl FnOnce(&I18n, &LanguageIdentifier) -> R,
-) -> R {
-    let messages = RequestMessages::from_request(depot, headers);
-    render(&messages.i18n, &messages.locale)
-}
-
-/// Localized message for `error` in the request's language.
-pub fn request_error_message(depot: &Depot, headers: &HeaderMap, error: &AppError) -> String {
-    RequestMessages::from_request(depot, headers).error(error)
-}
-
 /// Catalog message for `code`, or the generic internal message when the
 /// catalog lacks it, so raw `E<code>` keys never reach clients.
 pub fn code_message(

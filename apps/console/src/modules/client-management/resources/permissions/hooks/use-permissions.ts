@@ -1,13 +1,10 @@
 import {
   ConsolePermissionDocument,
   ConsoleResourcePermissionsDocument,
-  ConsoleScopesDocument,
   type ConsolePermissionQuery,
   type ConsolePermissionQueryVariables,
   type ConsoleResourcePermissionsQuery,
   type ConsoleResourcePermissionsQueryVariables,
-  type ConsoleScopesQuery,
-  type ConsoleScopesQueryVariables,
 } from '#/generated/graphql'
 import { useConsoleQuery } from '#/lib/graphql/use-console-query'
 
@@ -43,17 +40,5 @@ export function usePermissionDetail(
     enabled ? { id: permissionId, includeResource } : null,
     enabled,
     'missing_permission',
-  )
-}
-
-export function useScopeOptions(
-  variables: ConsoleScopesQueryVariables | null,
-  enabled: boolean,
-) {
-  return useConsoleQuery<ConsoleScopesQuery, ConsoleScopesQueryVariables>(
-    ConsoleScopesDocument,
-    variables,
-    enabled,
-    'missing_scope_connection',
   )
 }

@@ -5,9 +5,8 @@ use http::HeaderMap;
 use identity_application::{
     observability::outbound_trace,
     openid_connect::remote::{
-        DEFAULT_REMOTE_DOCUMENT_MAX_BYTES, RemoteDocumentFetcher, RemoteFetchError,
-        RemoteTransportError, RemoteUrlError, fetchable_url, resolved_address_is_allowed,
-        validate_https_public_url,
+        RemoteDocumentFetcher, RemoteFetchError, RemoteTransportError, RemoteUrlError,
+        fetchable_url, resolved_address_is_allowed, validate_https_public_url,
     },
 };
 use reqwest::{Client, Error, StatusCode, redirect::Policy};
@@ -227,10 +226,6 @@ pub async fn fetch_document_with_client(
     }
 
     Ok(body)
-}
-
-pub fn default_max_remote_document_bytes() -> usize {
-    DEFAULT_REMOTE_DOCUMENT_MAX_BYTES
 }
 
 #[cfg(test)]

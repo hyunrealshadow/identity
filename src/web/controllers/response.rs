@@ -48,27 +48,13 @@ pub fn render_html(res: &mut Response, status: StatusCode, body: String) {
     res.render(Text::Html(body));
 }
 
-pub fn render_status(res: &mut Response, status: StatusCode) {
-    res.status_code(status);
-}
-
 pub fn redirect_to(res: &mut Response, location: &str) {
     redirect(res, StatusCode::SEE_OTHER, location);
-}
-
-pub fn redirect_temporary(res: &mut Response, location: &str) {
-    redirect(res, StatusCode::TEMPORARY_REDIRECT, location);
 }
 
 pub fn redirect_to_response(location: &str) -> Response {
     let mut response = Response::new();
     redirect_to(&mut response, location);
-    response
-}
-
-pub fn html_response(status: StatusCode, body: String) -> Response {
-    let mut response = Response::new();
-    render_html(&mut response, status, body);
     response
 }
 
@@ -339,6 +325,7 @@ pub async fn not_found_fallback(
 
 #[cfg(test)]
 mod tests {
+    use identity_infrastructure::test_app_state_with_mock_settings;
     use std::io::{Error, ErrorKind};
 
     use http::StatusCode;
@@ -352,10 +339,7 @@ mod tests {
     };
 
     use super::{JsonWebResult, WebResult, render_app_error, write_error_response};
-    use crate::{
-        application::error::codes::{authorize, common, install},
-        infrastructure::test_app_state_with_mock_settings,
-    };
+    use crate::application::error::codes::{authorize, common, install};
 
     #[handler]
     async fn direct_app_error() -> WebResult<()> {

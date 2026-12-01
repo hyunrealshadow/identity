@@ -79,10 +79,6 @@ export function localizedValuesEqual(
   )
 }
 
-export function hasLocalizedValue(values: LocalizedValues): boolean {
-  return Object.values(values).some((value) => value.trim() !== '')
-}
-
 export function createLocalizedDraft(
   source: LocalizedSource = {},
 ): LocalizedDraft {

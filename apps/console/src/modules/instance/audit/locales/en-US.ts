@@ -60,7 +60,6 @@ const auditMessages = {
   auditChangeOff: 'Off',
   auditChangeEmpty: 'Empty',
   auditTargetUnknown: 'an unknown object',
-  auditActorNone: 'None',
   auditFieldCategoryDesc: 'Audit category',
   auditFieldActionDesc: 'Action, for example user_create or role_*',
   auditFieldOutcomeDesc: 'Result: success or failure',

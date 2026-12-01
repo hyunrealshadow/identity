@@ -58,6 +58,7 @@ impl TokenService {
     }
 
     #[cfg(test)]
+    #[cfg(test)]
     pub(super) async fn load_signing_key(
         &self,
     ) -> Result<(String, String, JwaSigningAlgorithm), AppError> {

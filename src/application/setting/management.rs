@@ -667,9 +667,11 @@ mod tests {
             .with_section(&EmailTemplatesSettings(state.email_templates.clone()))
     }
 
+    type RecordedUpdate = (EditableSettingGroup, Vec<(String, serde_json::Value)>);
+
     struct StubSettingRepository {
         snapshot: std::sync::Mutex<SettingsSnapshot>,
-        recorded: std::sync::Mutex<Vec<(EditableSettingGroup, Vec<(String, serde_json::Value)>)>>,
+        recorded: std::sync::Mutex<Vec<RecordedUpdate>>,
     }
 
     impl StubSettingRepository {

@@ -210,21 +210,6 @@ pub fn public_jwk_to_jose(jwk: &PublicJwk) -> Result<Jwk, JoseError> {
     Jwk::from_bytes(&jwk_json)
 }
 
-pub fn encrypt_compact_with_public_jwk(
-    plaintext: &[u8],
-    public_jwk: &PublicJwk,
-    encryption_alg: &str,
-    content_enc: &str,
-) -> Result<String, JoseError> {
-    encrypt_compact_with_public_jwk_with_content_type(
-        plaintext,
-        public_jwk,
-        encryption_alg,
-        content_enc,
-        None,
-    )
-}
-
 pub fn encrypt_compact_with_public_jwk_with_content_type(
     plaintext: &[u8],
     public_jwk: &PublicJwk,

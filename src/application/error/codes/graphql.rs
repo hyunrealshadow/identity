@@ -23,6 +23,5 @@ define_error_codes! {
         InvalidPasskeyChallenge = 28016 { kind: Validation },
         InvalidPasskeyId = 28017 { kind: Validation },
         SerializationFailed = 28018 { kind: Internal },
-        AccountUnavailable = 28019 { kind: NotFound },
     }
 }

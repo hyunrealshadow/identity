@@ -86,16 +86,3 @@ export function permissionDisplayDescription(
     undefined
   )
 }
-
-/** Exact locale lookup used to seed editors, never a fallback translation. */
-export function localizedValueFor(
-  entries: ReadonlyArray<LocalizedTextValue> | null | undefined,
-  locale: string,
-): string {
-  const normalized = locale.trim().toLowerCase()
-  return (
-    entries?.find(
-      (entry) => entry.locale.trim().toLowerCase() === normalized,
-    )?.value.trim() ?? ''
-  )
-}

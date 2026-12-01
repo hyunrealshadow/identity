@@ -1,8 +1,6 @@
 const enUS = {
   roleTabGroups: 'Groups',
   roleGroupsTitle: 'Role groups',
-  roleGroupsDescription:
-    'Groups that currently grant this role through an active link.',
   roleGroupsListTitle: 'Related groups',
   roleGroupsListDescription:
     'Enabled groups with an active link to this role. Manage role links from the group page.',
@@ -18,15 +16,12 @@ const enUS = {
   roleGroupsOrderCreatedAsc: 'Oldest first',
   roleGroupsApplyFilters: 'Apply filters',
   roleGroupsResetFilters: 'Reset filters',
-  roleGroupsActiveOnlyNote:
-    'Only enabled groups with an active link to this role are shown.',
   roleGroupsTableLabel: 'Groups linked to this role',
   roleGroupsColumnGroup: 'Group',
   roleGroupsColumnKind: 'Type',
   roleGroupsColumnStatus: 'Status',
   roleGroupsColumnUpdated: 'Updated',
   roleGroupsColumnActions: 'Actions',
-  roleGroupsViewFor: 'View {name}',
   roleGroupsPreviousPage: 'Previous page',
   roleGroupsNextPage: 'Next page',
   roleGroupsPaginationLabel: 'Linked groups pagination',

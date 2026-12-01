@@ -22,7 +22,6 @@ pub const MAX_URI_LENGTH: usize = 2_048;
 pub const MAX_QUERY_FILTER_LENGTH: usize = 255;
 pub const MIN_SECRET_LIFETIME_DAYS: u32 = 1;
 pub const MAX_SECRET_LIFETIME_DAYS: u32 = 3_650;
-pub const DEFAULT_SECRET_LIFETIME_DAYS: u32 = 365;
 
 /// Grant types an administrator can configure here. Implicit flows remain
 /// readable for existing registrations but cannot be newly selected.
@@ -233,10 +232,6 @@ pub struct ClientPageRequest {
     pub page: crate::pagination::PageInput,
 }
 
-pub type ClientPageItem = crate::pagination::PageItem<
-    ClientRecord,
-    crate::pagination::Cursor<crate::pagination::cursor_kind::Client>,
->;
 pub type ClientPage = crate::pagination::Page<
     ClientRecord,
     crate::pagination::Cursor<crate::pagination::cursor_kind::Client>,

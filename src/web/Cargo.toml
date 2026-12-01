@@ -23,7 +23,6 @@ identity-application = { workspace = true }
 identity-domain = { workspace = true }
 identity-infrastructure = { workspace = true }
 ipnet = { workspace = true }
-josekit = { workspace = true }
 opentelemetry = { workspace = true }
 rand = { workspace = true }
 salvo = { workspace = true }
@@ -49,6 +48,7 @@ oidc-conformance = [
 ]
 
 [dev-dependencies]
+salvo = { workspace = true, features = ["test"] }
 chrono = { workspace = true }
 identity-infrastructure = { workspace = true, features = ["test-support"] }
 opentelemetry_sdk = { workspace = true }

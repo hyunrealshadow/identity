@@ -117,9 +117,6 @@ const ALL_FLOWS_RESPONSE_TYPES: &[ResponseType] = &[
     ResponseType::CodeTokenIdToken,
 ];
 
-/// Legacy public constant for the default Basic conformance client OID.
-pub const CONFORMANCE_CLIENT_OID: &str = BASIC_CLIENT_OID;
-
 pub const CONFORMANCE_USERNAME: &str = "conformance-test";
 pub const CONFORMANCE_EMAIL: &str = "conformance-test@example.com";
 /// Password used by the Python browser driver through the standard login UI.

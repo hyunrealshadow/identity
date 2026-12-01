@@ -9,8 +9,6 @@ define_error_codes! {
         MethodNotAllowed = 22001 { kind: Validation, required: [method] },
         /// One or more required OAuth parameters are missing.
         RequiredParamMissing = 22002 { kind: Validation, required: [fields] },
-        /// Internal client reached the authorize endpoint without an active session.
-        InternalClientLoginRequired = 22003 { kind: Validation },
         /// Consent request references an account with no matching active session.
         ConsentSessionNotFound = 22004 { kind: Validation },
         /// The domain the login application is served from is not configured.

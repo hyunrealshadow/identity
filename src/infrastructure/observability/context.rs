@@ -194,24 +194,6 @@ impl ExtractedTrace {
             ParentDecision::NewTraceWithLink(span_context)
         }
     }
-
-    /// Remote span context of a valid inbound trace, used for link creation.
-    #[must_use]
-    pub fn remote_span_context(&self) -> Option<SpanContext> {
-        self.traceparent.map(|traceparent| {
-            SpanContext::new(
-                traceparent.trace_id,
-                traceparent.span_id,
-                if traceparent.sampled {
-                    TraceFlags::SAMPLED
-                } else {
-                    TraceFlags::default()
-                },
-                true,
-                self.tracestate.clone().unwrap_or_default(),
-            )
-        })
-    }
 }
 
 /// Trace trust and outbound propagation policy.
@@ -298,22 +280,11 @@ impl Injector for DynHeaderInjector<'_> {
     }
 }
 
-/// Inject an explicit span context using the global propagator.
-pub fn inject_span_context(span_context: &SpanContext, headers: &mut HeaderMap) {
-    let context = Context::new().with_remote_span_context(span_context.clone());
-    inject_context(&context, headers);
-}
-
 /// Inject an OTel context using the global W3C propagator.
 pub fn inject_context(context: &Context, headers: &mut HeaderMap) {
     global::get_text_map_propagator(|propagator| {
         propagator.inject_context(context, &mut HeaderInjector(headers));
     });
-}
-
-/// Inject the currently active span (if any) into outbound headers.
-pub fn inject_current_span(headers: &mut HeaderMap) {
-    inject_current_span_into(&mut HttpHeaderInjector(headers));
 }
 
 /// Inject the currently active span (if any) into a transport-neutral header sink.

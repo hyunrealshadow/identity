@@ -155,53 +155,6 @@ impl AsymmetricKeyService {
         Ok(key)
     }
 
-    pub async fn get_by_oid(&self, oid: Uuid) -> Result<Key, AppError> {
-        let key = self
-            .repo
-            .find_by_oid(oid.into())
-            .await?
-            .ok_or(key::error::NotFound)?;
-
-        if key.revoked_at.is_some()
-            || key
-                .expires_at
-                .is_some_and(|expires_at| expires_at <= Utc::now())
-        {
-            return Err(key::error::Revoked.into());
-        }
-
-        if let Some(ref jwk_repo) = self.jwk_repo {
-            jwk_repo.delete_by_key_oid(key.oid).await?;
-            jwk_repo
-                .create_batch(build_jwk_inputs(&key, self.jwk_generator.as_ref())?)
-                .await?;
-        }
-
-        self.refresh_runtime_key_ring().await?;
-        Ok(key)
-    }
-
-    pub async fn attach_certificate(
-        &self,
-        oid: Uuid,
-        certificate_pem: &str,
-    ) -> Result<Key, AppError> {
-        validate_certificate_pem(certificate_pem)?;
-
-        let key = self
-            .repo
-            .update_certificate_by_oid(oid.into(), certificate_pem)
-            .await?
-            .ok_or(key::error::NotFound)?;
-
-        if key.revoked_at.is_some() {
-            return Err(key::error::Revoked.into());
-        }
-
-        self.refresh_runtime_key_ring().await?;
-        Ok(key)
-    }
-
     pub async fn revoke(&self, oid: Uuid) -> Result<Key, AppError> {
         let key = self
             .repo

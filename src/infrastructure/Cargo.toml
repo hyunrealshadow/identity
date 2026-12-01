@@ -31,7 +31,6 @@ icu_locale_core = "2.3.0"
 icu_provider = { version = "2.3.1", features = ["sync"] }
 identity-application = { workspace = true }
 identity-domain = { workspace = true }
-idna = { workspace = true }
 ipnet = { workspace = true }
 josekit = { workspace = true }
 lettre = { workspace = true }
@@ -42,7 +41,6 @@ opentelemetry-otlp = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 openssl = { workspace = true }
 rand = { workspace = true }
-regex = { workspace = true }
 reqwest = { workspace = true }
 writeable = "0.6.4"
 sea-orm = { workspace = true }
@@ -67,8 +65,9 @@ webauthn-rs = { version = "0.5.4", features = ["danger-allow-state-serialisation
 
 [features]
 oidc-conformance = []
-test-support = []
+test-support = ["sea-orm/mock"]
 
 [dev-dependencies]
+sea-orm = { workspace = true, features = ["mock"] }
 tokio = { workspace = true, features = ["test-util"] }
 migration = { workspace = true }

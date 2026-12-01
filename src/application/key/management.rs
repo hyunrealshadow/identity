@@ -154,7 +154,6 @@ pub struct ManagedKeyQuery {
 }
 
 pub type ManagedKeyPageData = Page<ManagedKeyRecord, TimestampOidKey>;
-pub type ManagedKeyPageItem = crate::pagination::PageItem<ManagedKeyView, Cursor<cursor_kind::Key>>;
 pub type ManagedKeyPage = Page<ManagedKeyView, Cursor<cursor_kind::Key>>;
 
 #[derive(Debug, Clone)]

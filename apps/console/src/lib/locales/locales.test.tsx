@@ -1,11 +1,7 @@
-import { screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
-import { LanguageMenu } from '#/components/toolbar-controls'
 import enUS from '#/lib/locales/en-US'
 import zhCN from '#/lib/locales/zh-CN'
-import { renderWithLocale } from '#/test/render'
 
 function placeholders(message: string): string[] {
   const result: string[] = []
@@ -50,21 +46,5 @@ describe('message catalogs', () => {
     for (const key of Object.keys(enUS) as Array<keyof typeof enUS>) {
       expect(placeholders(zhCN[key])).toEqual(placeholders(enUS[key]))
     }
-  })
-
-  it('renders the selected locale and switches language without reloading', async () => {
-    const user = userEvent.setup()
-    renderWithLocale(<LanguageMenu />, { locale: 'zh-CN' })
-
-    const trigger = await screen.findByRole('button', { name: '语言: 简体中文' })
-    await waitFor(() => expect(document.documentElement.lang).toBe('zh-CN'))
-
-    await user.click(trigger)
-    await user.click(await screen.findByRole('menuitem', { name: 'English' }))
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Language: English' })).toBeTruthy()
-      expect(document.documentElement.lang).toBe('en-US')
-    })
   })
 })

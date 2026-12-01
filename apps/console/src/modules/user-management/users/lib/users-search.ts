@@ -60,19 +60,6 @@ export interface UsersFilterDraft {
   order?: UsersOrder
 }
 
-export function emptyUsersFilterDraft(): UsersFilterDraft {
-  return {
-    q: '',
-    username: '',
-    email: '',
-    enabled: 'any',
-    locked: 'any',
-    createdFrom: '',
-    createdTo: '',
-    order: undefined,
-  }
-}
-
 function text(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
@@ -307,29 +294,4 @@ export function usersSearchKey(search: UsersSearch): string {
     search.after ?? '',
     search.before ?? '',
   ])
-}
-
-export function resetUsersCursors(search: UsersSearch): UsersSearch {
-  const next = { ...search }
-  delete next.after
-  delete next.before
-  return next
-}
-
-export function nextUsersPage(
-  search: UsersSearch,
-  endCursor: string,
-): UsersSearch {
-  const next = resetUsersCursors(search)
-  next.after = endCursor
-  return next
-}
-
-export function previousUsersPage(
-  search: UsersSearch,
-  startCursor: string,
-): UsersSearch {
-  const next = resetUsersCursors(search)
-  next.before = startCursor
-  return next
 }

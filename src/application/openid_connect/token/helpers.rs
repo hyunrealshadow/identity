@@ -21,8 +21,8 @@ pub(crate) fn decode_assertion_with_alg(
     assertion: &str,
     public_key_pem: &[u8],
 ) -> Result<JwtPayload, AppError> {
-    let verifier = asymmetric_verifier_from_pem(alg.as_str(), public_key_pem)
-        .map_err(|error| assertion_key_error(error))?;
+    let verifier =
+        asymmetric_verifier_from_pem(alg.as_str(), public_key_pem).map_err(assertion_key_error)?;
     decode_with_verifier(assertion, verifier.as_ref())
         .map_err(token::error::AssertionVerifyFailed::map_source())
 }
@@ -32,8 +32,8 @@ pub(crate) fn decode_assertion_with_jwk(
     assertion: &str,
     jwk: &PublicJwk,
 ) -> Result<JwtPayload, AppError> {
-    let verifier = asymmetric_verifier_from_public_jwk(alg.as_str(), jwk)
-        .map_err(|error| assertion_key_error(error))?;
+    let verifier =
+        asymmetric_verifier_from_public_jwk(alg.as_str(), jwk).map_err(assertion_key_error)?;
     decode_with_verifier(assertion, verifier.as_ref())
         .map_err(token::error::AssertionVerifyFailed::map_source())
 }

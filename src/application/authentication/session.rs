@@ -12,8 +12,7 @@ use crate::{
         data_protection::DataProtector,
         error::AppError,
         pagination::{
-            Cursor, Page, PageDirection, PageItem, ValidatedPage, cursor_kind,
-            prepare_validated_page,
+            Cursor, Page, PageDirection, ValidatedPage, cursor_kind, prepare_validated_page,
         },
     },
     domain::auth::{
@@ -23,9 +22,6 @@ use crate::{
     },
     observability::{BusinessEvent, EventSeverity, EventSink, EventValue, NoopEventSink},
 };
-
-/// One edge in an active-session Relay connection page.
-pub type SessionEdge = PageItem<Session, Cursor<cursor_kind::Session>>;
 
 /// Protected Relay connection page of active sessions for one user.
 pub type SessionConnectionPage = Page<Session, Cursor<cursor_kind::Session>>;
