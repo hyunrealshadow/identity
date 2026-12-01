@@ -13,3 +13,7 @@ minimumReleaseAgeExclude:
   - intl-messageformat@12.1.3
   - react-intl@12.1.4
   - vite@8.3.3
+
+overrides:
+  # GHSA-g3hv-75wg-m249: graphql-config still asks for minimatch 10.
+  graphql-config>minimatch: ^11.0.1
