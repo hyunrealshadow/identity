@@ -42,7 +42,7 @@ interface AccountSessionsResult {
 
 export async function fetchAccountSessions(
   input: AccountSessionsSearch,
-): Promise<AccountSessionConnection | undefined> {
+): Promise<{ sessions?: AccountSessionConnection; signedOut?: boolean }> {
   const variables = input.before
     ? { last: ACCOUNT_SESSIONS_PAGE_SIZE, before: input.before }
     : { first: ACCOUNT_SESSIONS_PAGE_SIZE, after: input.after }
@@ -51,9 +51,9 @@ export async function fetchAccountSessions(
       ACCOUNT_SESSIONS_QUERY,
       variables,
     )
-    return result?.sessions
+    return result ? { sessions: result.sessions } : { signedOut: true }
   } catch (error) {
-    if (error instanceof GraphqlRequestError) return undefined
+    if (error instanceof GraphqlRequestError) return {}
     throw error
   }
 }

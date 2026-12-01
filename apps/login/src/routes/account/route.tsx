@@ -1,7 +1,8 @@
 import { hasManagementAccess } from '@identity/graphql-access'
 import { queryOptions, useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
+import { useEffect } from 'react'
 
 import type { ThemePreference } from '#/lib/appearance'
 import { beginAuthorization } from '#/lib/authorization-flow'
@@ -12,7 +13,7 @@ import {
 } from '#/lib/graphql.server'
 import { translate } from '#/lib/i18n'
 import { requestLocale } from '#/lib/i18n.server'
-import { mfaUiState, storeTotpEnabled } from '#/lib/oauth.server'
+import { mfaUiState, rememberAccountHint, storeTotpEnabled } from '#/lib/oauth.server'
 import { consumeAccountFlash } from '#/lib/oauth-session.server'
 import { loadConsoleUrl } from '#/lib/runtime-config.server'
 import {
@@ -43,7 +44,10 @@ const loadAccountData = createServerFn({ method: 'GET' }).handler(async () => {
       identityGraphql<AccountData>(ACCOUNT_QUERY),
       mfaUiState(),
     ])
-    if (data) await storeTotpEnabled(data.security.totpEnabled)
+    if (data) {
+      await storeTotpEnabled(data.security.totpEnabled)
+      await rememberAccountHint(data.account.username)
+    }
     const consoleUrl = hasManagementAccess(data?.effectivePermissions)
       ? await loadConsoleUrl()
       : undefined
@@ -86,6 +90,10 @@ export const accountQuery = queryOptions({
   // actions invalidate this key, and the router invalidation that follows
   // lets the loader revalidate it.
   staleTime: 30_000,
+  // A background read that finds the token expired would replace the page, and
+  // the drafts on it, without the user having asked for anything.
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
 })
 
 export const Route = createFileRoute('/account')({
@@ -100,7 +108,9 @@ export const Route = createFileRoute('/account')({
       // tree, and come back to the page that needed it (for example after an
       // MFA change withdrew the previous account-center token).
       throw redirect({
-        href: await beginAuthorization({ data: { returnTo: location.href } }),
+        href: await beginAuthorization({
+          data: { returnTo: location.href, renewAccount: true },
+        }),
         reloadDocument: true,
       })
     }
@@ -113,6 +123,13 @@ export const Route = createFileRoute('/account')({
 function AccountLayout() {
   const { flash } = Route.useLoaderData()
   const { data: current } = useSuspenseQuery(accountQuery)
+  const router = useRouter()
+  // A read outside the loader found no usable token. The loader sees the same
+  // cached result and starts authorization for this page.
+  const signedOut = !current.data && !current.error
+  useEffect(() => {
+    if (signedOut) void router.invalidate()
+  }, [router, signedOut])
   return <AccountLayoutView current={current} flash={flash} />
 }
 

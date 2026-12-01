@@ -14,6 +14,8 @@ import {
 import {
   type OAuthFlowSession,
   type OAuthTokenSession,
+  openOAuthFlowSession,
+  useAccountHintSession,
   useAuthorizationSession,
   useAccountFlashSession,
   useOAuthFlowSession,
@@ -29,8 +31,11 @@ import {
 } from './identity-url.server'
 
 const API_RESOURCE = 'urn:identity:graphql'
+// No `offline_access`: the account center only acts while its user is present,
+// and the provider session renews an expired token. A single-use refresh token
+// could not be shared by concurrent requests and Login replicas.
 const SCOPES =
-  'openid profile email offline_access user.* session.* password.change'
+  'openid profile email user.* session.* password.change'
 const REAUTHENTICATION_SCOPES = {
   password: 'openid password.change',
   account: 'openid user.*',
@@ -39,7 +44,6 @@ const REAUTHENTICATION_SCOPES = {
 
 interface TokenResponse {
   access_token: string
-  refresh_token?: string
   id_token?: string
   expires_in: number
 }
@@ -90,11 +94,67 @@ export class OAuthTokenExchangeError extends Error {
 
 export async function startSignIn(
   returnTo?: string,
-  options?: { selectAccount?: boolean },
+  options?: { selectAccount?: boolean; renewAccount?: boolean },
 ) {
+  const selectAccount = options?.selectAccount === true
   return startAuthorizationFlow('signin', safeReturnTo(returnTo, '/'), {
-    selectAccount: options?.selectAccount === true,
+    selectAccount,
+    // A browser with several remembered accounts continues as the one whose
+    // token expired instead of asking on every renewal.
+    loginHint:
+      options?.renewAccount && !selectAccount
+        ? (await expiredAccount())?.loginHint
+        : undefined,
   })
+}
+
+/**
+ * Renews an expired account token in a popup, so the page that needed it keeps
+ * its drafts. Returns nothing when no expired token names an account: rejected
+ * or missing credentials recover through ordinary sign-in.
+ */
+export async function startPopupRenewal(
+  returnTo: string,
+): Promise<AccountReauthRequest | undefined> {
+  const account = await expiredAccount()
+  if (!account) return
+  emitEvent('account.authentication.recovery', { outcome: 'started', reason: 'token_expired' })
+  return openPopupRenewal(returnTo, account.loginHint)
+}
+
+async function openPopupRenewal(returnTo: string, loginHint?: string) {
+  return popupRequest(
+    await startAuthorizationFlow('renew', safeReturnTo(returnTo, '/account'), {
+      popup: true,
+      loginHint,
+    }),
+  )
+}
+
+function popupRequest(authorizeUrl: URL): AccountReauthRequest {
+  const state = authorizeUrl.searchParams.get('state')
+  if (!state) throw new Error('Popup authorization state is missing')
+  return { url: authorizeUrl.toString(), state }
+}
+
+/** The account whose stored token has reached its own expiry. */
+async function expiredAccount() {
+  const stored = storedTokens((await useAuthorizationSession()).data)
+  if (!stored || usable(stored)) return
+  const subject = tokenSubject(stored.id_token) ?? tokenSubject(stored.access_token)
+  if (!subject) return
+  const hint = (await useAccountHintSession()).data
+  return { loginHint: hint.subject === subject ? hint.username : undefined }
+}
+
+/** Remembers how the provider names the signed-in account. */
+export async function rememberAccountHint(username: string) {
+  const stored = storedTokens((await useAuthorizationSession()).data)
+  const subject = tokenSubject(stored?.id_token) ?? tokenSubject(stored?.access_token)
+  if (!subject) return
+  const hint = await useAccountHintSession()
+  if (hint.data.subject === subject && hint.data.username === username) return
+  hint.update({ subject, username })
 }
 
 /** Clear rejected account credentials before starting ordinary top-level sign-in. */
@@ -136,28 +196,42 @@ export async function startPopupReauthorization(
   purpose: 'password' | 'account' | 'mfa' = 'password',
   requirements: ReauthenticationRequirements,
 ): Promise<AccountReauthRequest> {
-  const authorizeUrl = await startAuthorizationFlow(
-    'reauth',
-    safeReturnTo(returnTo, '/?message=reauthenticated'),
-    { reauthPurpose: purpose, requirements, popup: true },
+  return popupRequest(
+    await startAuthorizationFlow(
+      'reauth',
+      safeReturnTo(returnTo, '/?message=reauthenticated'),
+      { reauthPurpose: purpose, requirements, popup: true },
+    ),
   )
-  const state = authorizeUrl.searchParams.get('state')
-  if (!state) throw new Error('Reauthentication state is missing')
-  return { url: authorizeUrl.toString(), state }
 }
 
 /** Retries only the sealed pending flow, with a fresh state and PKCE verifier. */
 export async function restartPopupReauthorization(state: string) {
-  const flow = await useOAuthFlowSession()
+  const flow = await useOAuthFlowSession(state)
   if (!state || flow.data.mode !== 'reauth' || !flow.data.popup ||
       !flow.data.state || !constantTimeEqual(state, flow.data.state) ||
       !flow.data.reauth_requirements) {
     return undefined
   }
+  flow.clear()
   return startPopupReauthorization(
     flow.data.return_to,
     flow.data.reauth_purpose,
     flow.data.reauth_requirements,
+  )
+}
+
+/** Retries a pending renewal popup, with a fresh state and PKCE verifier. */
+export async function restartPopupRenewal(state: string) {
+  const flow = await useOAuthFlowSession(state)
+  if (!state || flow.data.mode !== 'renew' || !flow.data.state ||
+      !constantTimeEqual(state, flow.data.state)) {
+    return undefined
+  }
+  flow.clear()
+  return openPopupRenewal(
+    safeReturnTo(flow.data.return_to, '/account'),
+    (await expiredAccount())?.loginHint,
   )
 }
 
@@ -204,14 +278,15 @@ async function startAuthorizationFlow(
     requirements?: ReauthenticationRequirements
     selectAccount?: boolean
     popup?: boolean
+    loginHint?: string
   }
 ) {
   const reauthPurpose = options?.reauthPurpose ?? 'password'
   const requirements = options?.requirements
   const selectAccount = resolveAccountSelection(mode, options?.selectAccount)
   const popup = options?.popup === true
-  if (popup && mode !== 'reauth') {
-    throw new Error('Only reauthentication can use a popup')
+  if (popup && mode === 'signin') {
+    throw new Error('Sign-in cannot use a popup')
   }
   const oauthClient = await loadOAuthClient()
   const state = randomBytes(32).toString('base64url')
@@ -247,13 +322,16 @@ async function startAuthorizationFlow(
     // Only the explicit switch-account mode asks the provider to choose an
     // account. It intentionally carries no prior-user hint or binding.
     authorizeUrl.searchParams.set('prompt', 'select_account')
+  } else if (options?.loginHint) {
+    authorizeUrl.searchParams.set('login_hint', options.loginHint)
   }
 
-  const flow = await useOAuthFlowSession()
+  const flow = await openOAuthFlowSession(state)
   const flowData: SelectAccountFlow = {
     state,
     verifier,
     mode,
+    started_at: Date.now(),
     return_to: returnTo,
     reauth_purpose: mode === 'reauth' ? reauthPurpose : undefined,
     select_account: selectAccount ? true : undefined,
@@ -285,12 +363,11 @@ async function finishAuthorizationInner(request: Request): Promise<CallbackOutco
   const url = new URL(request.url)
   const code = url.searchParams.get('code')
   const returnedState = url.searchParams.get('state')
-  const flow = await useOAuthFlowSession()
+  const flow = await useOAuthFlowSession(returnedState ?? '')
   const flowState =
     typeof flow.data.state === 'string' ? flow.data.state : ''
   const flowReturnTo = safeReturnTo(flow.data.return_to, '/')
-  const popupReauth =
-    flow.data.mode === 'reauth' && flow.data.popup === true
+  const popupReauth = flow.data.mode !== 'signin' && flow.data.popup === true
   const stateMatches =
     !!returnedState &&
     !!flowState &&
@@ -382,20 +459,23 @@ async function finishAuthorizationInner(request: Request): Promise<CallbackOutco
   }
 
   const authorization = await useAuthorizationSession()
-  const mode = flow.data.mode === 'reauth' ? 'reauth' : 'signin'
-  const switchingAccount =
+  const mode = flow.data.mode ?? 'signin'
+  const existingSubject =
+    tokenSubject(authorization.data.id_token) ??
+    tokenSubject(authorization.data.access_token)
+  const grantedSubject =
+    tokenSubject(tokens.id_token) ?? tokenSubject(tokens.access_token)
+  // Signing in over an expired token may come back as another account, just
+  // as an explicit switch does.
+  const changingAccount =
     mode === 'signin' &&
-    (flow.data as SelectAccountFlow).select_account === true
+    ((flow.data as SelectAccountFlow).select_account === true ||
+      (existingSubject !== undefined && existingSubject !== grantedSubject))
   const returnTo = flowReturnTo
-  if (mode === 'reauth') {
-    // A reauthentication strengthens the account that is already signed in.
-    // It must never replace that account with whichever subject the provider
-    // happens to return for the login hint.
-    const existingSubject =
-      tokenSubject(authorization.data.id_token) ??
-      tokenSubject(authorization.data.access_token)
-    const grantedSubject =
-      tokenSubject(tokens.id_token) ?? tokenSubject(tokens.access_token)
+  if (mode !== 'signin') {
+    // Reauthentication and renewal act for the account that is already signed
+    // in. They must never replace that account with whichever subject the
+    // provider happens to return for the login hint.
     if (
       !existingSubject ||
       !grantedSubject ||
@@ -423,24 +503,29 @@ async function finishAuthorizationInner(request: Request): Promise<CallbackOutco
         reason: 'provider_error',
       }
     }
-    await authorization.update({
-      elevated_access_token: tokens.access_token,
-      elevated_expires_at: Date.now() + tokens.expires_in * 1000,
-    })
-    if (returnTo !== PASSWORD_CHANGE_CONTINUATION) {
-      await storeAccountFlash({ message: 'reauthenticated' })
+    if (mode === 'renew') {
+      await authorization.update(toStoredTokens(tokens))
+      await storeAccountFlash({ message: 'renewed' })
+    } else {
+      await authorization.update({
+        elevated_access_token: tokens.access_token,
+        elevated_expires_at: Date.now() + tokens.expires_in * 1000,
+      })
+      if (returnTo !== PASSWORD_CHANGE_CONTINUATION) {
+        await storeAccountFlash({ message: 'reauthenticated' })
+      }
     }
   } else {
     // The previous account stays usable until the new grant succeeds. Only
     // then is the old account's elevated access and account-specific UI state
     // cleared, so a canceled or failed switch cannot destroy it first.
-    if (switchingAccount) {
+    if (changingAccount) {
       await (await useMfaUiSession()).clear()
       await (await useAccountFlashSession()).clear()
     }
     await authorization.update({
       ...toStoredTokens(tokens),
-      ...(switchingAccount
+      ...(changingAccount
         ? {
             elevated_access_token: undefined,
             elevated_expires_at: undefined,
@@ -450,18 +535,13 @@ async function finishAuthorizationInner(request: Request): Promise<CallbackOutco
   }
   await flow.clear()
 
-  if (popupReauth) {
-    return {
-      response: popupAuthorizationResponse({
+  const response = popupReauth
+    ? popupAuthorizationResponse({
         state: flowState,
         returnTo: flowReturnTo,
         result: 'success',
-      }),
-      outcome: 'success',
-    }
-  }
-
-  const response = redirect(new URL(returnTo, loadApplicationUrl()))
+      })
+    : redirect(new URL(returnTo, loadApplicationUrl()))
   // The callback is the only sign-in path that never touches the login
   // transport. Without this, a browser whose provider session answered the
   // authorization silently would return with tokens but no session for the
@@ -543,7 +623,7 @@ async function clearFailedAuthorization(
 ) {
   // An unsuccessful popup attempt does not withdraw earlier authorization.
   // Keep its sealed retry parameters until success, replacement, or cookie expiry.
-  if (flow.data.mode === 'reauth' && flow.data.popup) return
+  if (flow.data.mode !== 'signin' && flow.data.popup) return
   const mode = flow.data.mode === 'reauth' ? 'reauth' : 'signin'
   const switchingAccount =
     mode === 'signin' &&
@@ -564,6 +644,7 @@ async function clearFailedAuthorization(
 
 export async function clearAuthorizationCookie() {
   await (await useAuthorizationSession()).clear()
+  await (await useAccountHintSession()).clear()
   await (await useMfaUiSession()).clear()
   await (await useAccountFlashSession()).clear()
 }
@@ -577,6 +658,7 @@ export async function finishLogout(applicationUrl: string) {
       : undefined
   const oauthClient = await loadOAuthClient()
   await authorization.clear()
+  await (await useAccountHintSession()).clear()
   await (await useMfaUiSession()).clear()
   await (await useAccountFlashSession()).clear()
   const logoutUrl = providerLogoutUrl(
@@ -673,44 +755,19 @@ export async function storeRegeneratedRecoveryCodes(recoveryCodes: Array<string>
   })
 }
 
+/** The account token, or nothing once it expired: the caller then renews it. */
 export async function accessToken() {
-  const session = await useAuthorizationSession()
-  const stored = storedTokens(session.data)
-  if (!stored) return
-  if (stored.expires_at > Date.now() + 30_000) return stored.access_token
-  if (!stored.refresh_token) return
+  const stored = storedTokens((await useAuthorizationSession()).data)
+  return stored && usable(stored) ? stored.access_token : undefined
+}
 
-  const oauthClient = await loadOAuthClient()
-  let refreshed: TokenResponse
-  try {
-    refreshed = await exchangeToken(
-      new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: stored.refresh_token,
-      }),
-      oauthClient.client_id,
-      oauthClient.client_secret,
-    )
-  } catch (error) {
-    if (error instanceof OAuthTokenExchangeError) {
-      await clearAuthorizationCookie()
-      return
-    }
-    throw error
-  }
-  const next = toStoredTokens({
-    ...refreshed,
-    refresh_token: refreshed.refresh_token ?? stored.refresh_token,
-    id_token: refreshed.id_token ?? stored.id_token,
-  })
-  await session.update(next)
-  return next.access_token
+function usable(tokens: OAuthTokenSession) {
+  return tokens.expires_at > Date.now() + 30_000
 }
 
 function toStoredTokens(tokens: TokenResponse): OAuthTokenSession {
   return {
     access_token: tokens.access_token,
-    refresh_token: tokens.refresh_token,
     id_token: tokens.id_token,
     expires_at: Date.now() + tokens.expires_in * 1000,
   }
@@ -722,8 +779,6 @@ function storedTokens(
   if (
     typeof data.access_token !== 'string' ||
     typeof data.expires_at !== 'number' ||
-    (data.refresh_token !== undefined &&
-      typeof data.refresh_token !== 'string') ||
     (data.id_token !== undefined && typeof data.id_token !== 'string')
   ) {
     return

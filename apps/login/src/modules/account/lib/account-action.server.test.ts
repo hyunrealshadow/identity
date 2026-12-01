@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   restartAccountSignIn: vi.fn(),
   startAccountSwitch: vi.fn(),
   startPopupReauthorization: vi.fn(),
+  startPopupRenewal: vi.fn(),
+  restartPopupRenewal: vi.fn(),
   restartPopupReauthorization: vi.fn(),
 }))
 
@@ -54,6 +56,8 @@ vi.mock('#/lib/oauth.server', () => ({
   restartAccountSignIn: mocks.restartAccountSignIn,
   startAccountSwitch: mocks.startAccountSwitch,
   startPopupReauthorization: mocks.startPopupReauthorization,
+  startPopupRenewal: mocks.startPopupRenewal,
+  restartPopupRenewal: mocks.restartPopupRenewal,
   restartPopupReauthorization: mocks.restartPopupReauthorization,
 }))
 
@@ -653,4 +657,24 @@ it('does not turn a failed live-session lookup into either a popup or a login re
   expect(await executeAccountAction({ action: 'update-username', values: {}, preflightOnly: true })).toEqual({ ok: false })
   expect(mocks.startPopupReauthorization).not.toHaveBeenCalled()
   expect(mocks.restartAccountSignIn).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['update-profile', '/account/profile'],
+  ['prepare-change-password', '/account/security?confirm=change-password'],
+])('renews an expired token beside the drafts of %s', async (action, returnTo) => {
+  const renewal = { url: 'https://identity.example.com/oauth2/authorize?state=renew', state: 'renew' }
+  mocks.identityGraphql.mockResolvedValueOnce(undefined)
+  mocks.preflightIdentityGraphql.mockRejectedValueOnce(new AccountSessionExpiredError())
+  mocks.startPopupRenewal.mockResolvedValueOnce(renewal)
+  expect(await executeAccountAction({ action, values: {} })).toEqual({ reauth: renewal })
+  expect(mocks.startPopupRenewal).toHaveBeenCalledExactlyOnceWith(returnTo)
+  expect(mocks.restartAccountSignIn).not.toHaveBeenCalled()
+})
+
+it('retries a renewal popup without requiring the token it renews', async () => {
+  const renewal = { url: 'https://identity.example.com/oauth2/authorize?state=next', state: 'next' }
+  mocks.restartPopupRenewal.mockResolvedValueOnce(renewal)
+  expect(await executeAccountAction({ action: 'retry-reauthentication', values: { state: 'renew' } })).toEqual({ reauth: renewal })
+  expect(mocks.identityGraphql).not.toHaveBeenCalled()
 })

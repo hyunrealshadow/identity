@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ graphql: vi.fn(), reauthorize: vi.fn(), restart: vi.fn(), origin: vi.fn() }))
+const mocks = vi.hoisted(() => ({ graphql: vi.fn(), reauthorize: vi.fn(), restart: vi.fn(), renew: vi.fn(), origin: vi.fn() }))
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: mocks.origin }))
 vi.mock('#/lib/graphql.server', async (original) => ({ ...await original<typeof import('#/lib/graphql.server')>(), identityGraphql: mocks.graphql }))
-vi.mock('#/lib/oauth.server', () => ({ restartAccountSignIn: mocks.restart, startReauthorization: mocks.reauthorize }))
+vi.mock('#/lib/oauth.server', () => ({ restartAccountSignIn: mocks.restart, startPopupRenewal: mocks.renew, startReauthorization: mocks.reauthorize }))
 vi.mock('#/lib/runtime-config.server', () => ({ loadApplicationUrl: () => 'https://login.example.com' }))
 vi.mock('#/lib/i18n.server', () => ({ requestLocale: () => 'en-US' }))
 
@@ -80,4 +80,12 @@ it('returns localized fallback on malformed credential JSON or generic errors wi
   expect(result).toEqual({
     error: 'Unable to verify the passkey, try again or use another sign-in method',
   })
+})
+
+it('renews an expired token in the popup instead of leaving the passkey dialog', async () => {
+  const renewal = { url: 'https://identity.example.com/oauth2/authorize?state=renew', state: 'renew' }
+  mocks.graphql.mockResolvedValueOnce(undefined)
+  mocks.renew.mockResolvedValueOnce(renewal)
+  expect(await passkeyAccountAction({ action: 'finish', id: 'c', name: 'Lap', credential: '{}' })).toEqual({ reauth: renewal })
+  expect(mocks.restart).not.toHaveBeenCalled()
 })

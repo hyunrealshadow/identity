@@ -474,6 +474,27 @@ cannot be redeemed twice.
   rejected rather than silently downgraded.
 - A machine token is withdrawn through the client credential that issued it.
 
+### The account center holds no refresh token
+
+Login keeps its account-center tokens in an encrypted cookie that every tab and
+every Login replica reads. A single-use refresh token cannot be shared that way:
+concurrent requests would present it twice and end the grant. Login therefore
+does not request `offline_access`. When its access token expires, the provider
+session renews it:
+
+- A page load goes through `GET /oauth2/authorize` without `prompt`, with the
+  account's `login_hint`, and returns to the page. A live session that satisfies
+  the request answers without asking for credentials, and the renewal is audited
+  as `session_reuse`.
+- An action opens the same request in a popup, so the page keeps its drafts. The
+  callback accepts only the account that held the expired token, and the user
+  submits again.
+- A token the API rejects, rather than one that reached its own expiry, recovers
+  through ordinary sign-in.
+
+Each pending authorization keeps its state and verifier in its own short-lived
+cookie, so tabs that renew at the same time do not replace each other's flow.
+
 ## Device authorization
 
 Device clients use the RFC 8628 flow:

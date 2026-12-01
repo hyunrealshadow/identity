@@ -59,6 +59,7 @@ const zhCN = {
   accountSecurityDescription: '管理密码、两步验证和登录设备',
   accountSaved: '更改已保存',
   accountReauthenticated: '身份验证已完成，请重新提交安全设置变更',
+  accountRenewed: '登录状态已更新，请重新提交更改',
   accountRequestFailed: '无法保存更改',
   accountPasswordMismatch: '两次输入的新密码不一致',
   accountMfaSetupExpired: '身份验证器设置已过期，请重新开始设置',

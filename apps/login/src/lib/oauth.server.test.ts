@@ -139,7 +139,7 @@ describe('OAuth token exchange', () => {
       access_token: 'access', expires_in: 3600,
     }))
     vi.stubGlobal('fetch', fetchMock)
-    await exchangeToken(new URLSearchParams({ grant_type: 'refresh_token' }), 'client', 'secret')
+    await exchangeToken(new URLSearchParams({ grant_type: 'authorization_code' }), 'client', 'secret')
     const options = fetchMock.mock.calls[0]?.[1]
     expect(new Headers(options?.headers).get('accept-language')).toBe('zh-CN,zh;q=0.9')
   })
@@ -154,8 +154,8 @@ describe('OAuth token exchange', () => {
     const fetchMock = vi.fn<(input: unknown) => Promise<Response>>(() => response)
     vi.stubGlobal('fetch', fetchMock)
     const body = new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: 'one-time-token',
+      grant_type: 'authorization_code',
+      code: 'one-time-code',
     })
 
     const first = exchangeToken(body, 'client', 'secret')

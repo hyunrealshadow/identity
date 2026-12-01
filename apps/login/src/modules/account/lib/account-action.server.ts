@@ -22,7 +22,9 @@ import {
   mfaUiState,
   startAccountSwitch,
   startPopupReauthorization,
+  startPopupRenewal,
   restartPopupReauthorization,
+  restartPopupRenewal,
   restartAccountSignIn,
   storeMfaEnrollment,
   storeRegeneratedRecoveryCodes,
@@ -38,7 +40,7 @@ export interface AccountActionInput {
 
 export interface AccountActionResult {
   redirect?: string
-  /** Present only when a reauthentication should continue in the dialog. */
+  /** Present only when authentication should continue in the popup. */
   reauth?: AccountReauthRequest
   ok?: boolean
 }
@@ -65,6 +67,8 @@ export async function executeAccountAction(
       return { ok: true }
     }
     if (action === 'retry-reauthentication') {
+      const renewal = await restartPopupRenewal(values.state ?? '')
+      if (renewal) return { reauth: renewal }
       if (!await currentAccountLoginHint()) throw new AccountSessionExpiredError()
       const reauth = await restartPopupReauthorization(values.state ?? '')
       return reauth ? { reauth } : { ok: false }
@@ -298,7 +302,7 @@ export async function executeAccountAction(
     return { ok: true }
   } catch (error) {
     if (error instanceof AccountSessionExpiredError) {
-      return { redirect: (await restartAccountSignIn(accountActionDestination(action))).toString() }
+      return recoverAccountSession(action)
     }
     if (
       (action === 'change-password' ||
@@ -318,9 +322,7 @@ export async function executeAccountAction(
         await storeAccountFlash(accountFlashFromError(lookupError, locale))
         return { ok: false }
       }
-      if (!loginHint) {
-        return { redirect: (await restartAccountSignIn(accountActionDestination(action))).toString() }
-      }
+      if (!loginHint) return recoverAccountSession(action)
       const reauth = await startPopupReauthorization(
         accountReauthenticationReturnTo(action),
         reauthPurpose(action),
@@ -335,6 +337,13 @@ export async function executeAccountAction(
     await storeAccountFlash(accountFlashFromError(error, locale))
     return { ok: false }
   }
+}
+
+/** An expired token renews beside the page's drafts; a lost session signs in again. */
+async function recoverAccountSession(action: string): Promise<AccountActionResult> {
+  const reauth = await startPopupRenewal(accountReauthenticationReturnTo(action))
+  if (reauth) return { reauth }
+  return { redirect: (await restartAccountSignIn(accountActionDestination(action))).toString() }
 }
 
 async function currentAccountLoginHint() {

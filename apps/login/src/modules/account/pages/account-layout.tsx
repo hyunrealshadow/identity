@@ -181,9 +181,11 @@ export function AccountLayoutView({
                     <AlertTitle>
                       {visibleMessage === 'reauthenticated'
                         ? t('accountReauthenticated')
-                        : visibleMessage === 'verificationSent'
-                          ? t('accountVerificationEmailSent')
-                          : t('accountSaved')}
+                        : visibleMessage === 'renewed'
+                          ? t('accountRenewed')
+                          : visibleMessage === 'verificationSent'
+                            ? t('accountVerificationEmailSent')
+                            : t('accountSaved')}
                     </AlertTitle>
                     <AlertAction>
                       <Button

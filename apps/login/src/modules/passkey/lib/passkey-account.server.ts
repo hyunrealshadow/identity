@@ -7,7 +7,8 @@ import { PASSKEY_MANAGEMENT_CONTINUATION, requiresAccountReauthentication } from
 import { AccountSessionExpiredError, GraphqlRequestError, identityGraphql } from '#/lib/graphql.server'
 import { translate } from '#/lib/i18n'
 import { requestLocale } from '#/lib/i18n.server'
-import { restartAccountSignIn, startReauthorization } from '#/lib/oauth.server'
+import { restartAccountSignIn, startPopupRenewal, startReauthorization } from '#/lib/oauth.server'
+import type { AccountReauthRequest } from '#/lib/popup-reauth'
 import { loadApplicationUrl } from '#/lib/runtime-config.server'
 import { MAX_PASSKEYS_PER_ACCOUNT } from '#/modules/passkey/lib/passkey'
 import type { PasskeyOptions } from '#/modules/passkey/lib/passkey'
@@ -18,7 +19,7 @@ export async function passkeyAccountAction(input: {
   name?: string
   credential?: string
   recoveryEnrollmentToken?: string | null
-}): Promise<{ options?: PasskeyOptions; recoveryEnrollment?: { recoveryCodes: Array<string>; enrollmentToken?: string | null }; redirect?: string; error?: string; ok?: boolean }> {
+}): Promise<{ options?: PasskeyOptions; recoveryEnrollment?: { recoveryCodes: Array<string>; enrollmentToken?: string | null }; redirect?: string; reauth?: AccountReauthRequest; error?: string; ok?: boolean }> {
   const locale = requestLocale()
   const origin = getRequestHeader('origin')
   if (origin && origin !== new URL(loadApplicationUrl()).origin) {
@@ -63,15 +64,13 @@ export async function passkeyAccountAction(input: {
     }
     return { ok: true }
   } catch (error) {
-    if (error instanceof AccountSessionExpiredError) {
-      return { redirect: (await restartAccountSignIn(PASSKEY_MANAGEMENT_CONTINUATION)).toString() }
-    }
+    if (error instanceof AccountSessionExpiredError) return recoverAccountSession()
     if (error instanceof GraphqlRequestError && error.errors.some(({ extensions }) => extensions?.code === AuthErrorCode.PasskeyLimitReached)) {
       return { error: translate(locale, 'passkeyLimitReached', { limit: MAX_PASSKEYS_PER_ACCOUNT }) }
     }
     if (error instanceof GraphqlRequestError && requiresAccountReauthentication(error)) {
       const account = await identityGraphql<{ account: { username: string } }>('query { account { username } }')
-      if (!account) return { redirect: (await restartAccountSignIn(PASSKEY_MANAGEMENT_CONTINUATION)).toString() }
+      if (!account) return recoverAccountSession()
       const response = await startReauthorization(PASSKEY_MANAGEMENT_CONTINUATION, 'account', {
         loginHint: account.account.username,
         acrValues: error.challenge?.acrValues ?? AuthenticationContextClass.SingleFactor,
@@ -86,4 +85,10 @@ export async function passkeyAccountAction(input: {
           : translate(locale, 'passkeyFailed'),
     }
   }
+}
+
+async function recoverAccountSession() {
+  const reauth = await startPopupRenewal(PASSKEY_MANAGEMENT_CONTINUATION)
+  if (reauth) return { reauth }
+  return { redirect: (await restartAccountSignIn(PASSKEY_MANAGEMENT_CONTINUATION)).toString() }
 }

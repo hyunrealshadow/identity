@@ -1,6 +1,7 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 
+import { beginAuthorization } from '#/lib/authorization-flow'
 import {
   fetchAccountSessions,
   type AccountSessionsSearch,
@@ -30,9 +31,18 @@ export const Route = createFileRoute('/account/sessions')({
     after: search.after,
     before: search.before,
   }),
-  loader: async ({ deps }) => ({
-    sessions: await loadAccountSessions({ data: deps }),
-  }),
+  loader: async ({ deps, location }) => {
+    const { sessions, signedOut } = await loadAccountSessions({ data: deps })
+    if (signedOut) {
+      throw redirect({
+        href: await beginAuthorization({
+          data: { returnTo: location.href, renewAccount: true },
+        }),
+        reloadDocument: true,
+      })
+    }
+    return { sessions }
+  },
   component: SessionsRoute,
 })
 

@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
     data: {
       state: 'expected-state',
       verifier: 'verifier',
-      mode: 'signin' as 'signin' | 'reauth',
+      mode: 'signin' as 'signin' | 'reauth' | 'renew',
       return_to: '/',
       select_account: undefined as boolean | undefined,
       popup: undefined as boolean | undefined,
@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     update: vi.fn(),
   },
   authorization: { data: {}, clear: vi.fn(), update: vi.fn() },
+  hint: { data: {} as { subject?: string; username?: string }, clear: vi.fn(), update: vi.fn() },
   mfa: { data: {}, clear: vi.fn(), update: vi.fn() },
   flash: { data: {}, clear: vi.fn(), update: vi.fn() },
   storeAccountFlash: vi.fn(),
@@ -44,6 +45,8 @@ vi.mock('./i18n.server', () => ({
 
 vi.mock('./oauth-session.server', () => ({
   useOAuthFlowSession: vi.fn(async () => mocks.flow),
+  openOAuthFlowSession: vi.fn(async () => mocks.flow),
+  useAccountHintSession: vi.fn(async () => mocks.hint),
   useAuthorizationSession: vi.fn(async () => mocks.authorization),
   useMfaUiSession: vi.fn(async () => mocks.mfa),
   useAccountFlashSession: vi.fn(async () => mocks.flash),
@@ -53,9 +56,12 @@ vi.mock('./oauth-session.server', () => ({
 import {
   accessToken,
   finishAuthorization,
+  rememberAccountHint,
   restartPopupReauthorization,
+  restartPopupRenewal,
   restartAccountSignIn,
   startPopupReauthorization,
+  startPopupRenewal,
   startReauthorization,
   startSignIn,
   tokenSubject,
@@ -65,33 +71,133 @@ function token(claims: Record<string, unknown>) {
   return `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`
 }
 
-describe('refresh failure recovery', () => {
-  afterEach(() => vi.unstubAllGlobals())
+describe('expired account token', () => {
+  const expired = () => ({
+    access_token: token({ sub: 'user' }), id_token: token({ sub: 'user' }), expires_at: 0,
+  })
 
-  it.each(['invalid_grant', 'server_error'])('starts a new sign-in after %s', async (oauthError) => {
+  beforeEach(() => {
     vi.clearAllMocks()
+    vi.unstubAllGlobals()
     mocks.getRequestHeader.mockReturnValue(undefined)
-    mocks.authorization.data = {
-      access_token: 'expired-access', refresh_token: 'old-refresh', expires_at: 0,
-    }
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
-      error: oauthError, error_description: 'Refresh failed',
-    }, { status: oauthError === 'server_error' ? 500 : 400 })))
-
-    await expect(accessToken()).resolves.toBeUndefined()
-    expect(mocks.authorization.clear).toHaveBeenCalledOnce()
-    expect(mocks.mfa.clear).toHaveBeenCalledOnce()
-    expect(mocks.flash.clear).toHaveBeenCalledOnce()
-
-    const location = await startSignIn('/account/security')
-    expect(location.pathname).toBe('/oauth2/authorize')
-    expect(location.searchParams.get('state')).toBeTruthy()
-    expect(location.searchParams.get('code_challenge')).toBeTruthy()
-    expect(location.searchParams.get('ui_locales')).toBeNull()
-    expect(mocks.flow.update).toHaveBeenCalledWith(expect.objectContaining({
-      mode: 'signin', return_to: '/account/security',
-    }))
+    mocks.authorization.data = expired()
+    mocks.hint.data = { subject: 'user', username: 'alice' }
+    mocks.flow.data.popup = undefined
+    mocks.flow.data.select_account = undefined
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
     mocks.authorization.data = {}
+    mocks.hint.data = {}
+    mocks.flow.data.mode = 'signin'
+  })
+
+  it('is neither used nor exchanged, and keeps the account it belongs to', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    await expect(accessToken()).resolves.toBeUndefined()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(mocks.authorization.clear).not.toHaveBeenCalled()
+  })
+
+  it('never asks for a grant that outlives the user', async () => {
+    const location = await startSignIn('/account/profile')
+    expect(location.searchParams.get('scope')!.split(' ')).not.toContain('offline_access')
+  })
+
+  it('continues as its own account only when a page renews it', async () => {
+    const renewal = await startSignIn('/account/profile', { renewAccount: true })
+    expect(renewal.searchParams.get('login_hint')).toBe('alice')
+    expect(renewal.searchParams.get('prompt')).toBeNull()
+    const ordinary = await startSignIn('/account/profile')
+    expect(ordinary.searchParams.get('login_hint')).toBeNull()
+    const selection = await startSignIn('/', { renewAccount: true, selectAccount: true })
+    expect(selection.searchParams.get('login_hint')).toBeNull()
+  })
+
+  it('does not hint at an account remembered for another subject', async () => {
+    mocks.hint.data = { subject: 'other', username: 'bob' }
+    const location = await startSignIn('/account/profile', { renewAccount: true })
+    expect(location.searchParams.get('login_hint')).toBeNull()
+  })
+
+  it('renews in a popup without demanding stronger authentication', async () => {
+    const request = await startPopupRenewal('/account/profile')
+    const location = new URL(request!.url)
+    expect(location.searchParams.get('state')).toBe(request!.state)
+    expect(location.searchParams.get('login_hint')).toBe('alice')
+    for (const name of ['prompt', 'max_age', 'acr_values']) {
+      expect(location.searchParams.get(name)).toBeNull()
+    }
+    expect(mocks.flow.update).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'renew', popup: true, return_to: '/account/profile',
+    }))
+  })
+
+  it('offers no popup while the token is usable or once it is gone', async () => {
+    mocks.authorization.data = { ...expired(), expires_at: Date.now() + 600_000 }
+    await expect(startPopupRenewal('/account/profile')).resolves.toBeUndefined()
+    mocks.authorization.data = {}
+    await expect(startPopupRenewal('/account/profile')).resolves.toBeUndefined()
+  })
+
+  it('retries only the pending renewal of the presented state', async () => {
+    mocks.flow.data.mode = 'renew'
+    mocks.flow.data.return_to = '/account/profile'
+    await expect(restartPopupRenewal('other-state')).resolves.toBeUndefined()
+    const request = await restartPopupRenewal('expected-state')
+    expect(request!.state).not.toBe('expected-state')
+    mocks.flow.data.mode = 'reauth'
+    await expect(restartPopupRenewal('expected-state')).resolves.toBeUndefined()
+  })
+
+  const finishRenewal = (subject: string) => {
+    mocks.flow.data.mode = 'renew'
+    mocks.flow.data.popup = true
+    mocks.flow.data.return_to = '/account/profile'
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      access_token: 'renewed-token', id_token: token({ sub: subject, sid: 'protected-session' }), expires_in: 3600,
+    })))
+    return finishAuthorization(new Request(
+      'https://identity.example/callback?code=authorization-code&state=expected-state',
+    ))
+  }
+
+  it('is replaced for the same account, leaving any elevation in place', async () => {
+    const response = await finishRenewal('user')
+    await expect(response.text()).resolves.toContain('"result":"success"')
+    expect(response.headers.get('set-cookie')).toContain('protected-session')
+    const stored = mocks.authorization.update.mock.calls[0][0]
+    expect(stored).toMatchObject({ access_token: 'renewed-token' })
+    expect(stored).not.toHaveProperty('elevated_access_token')
+    expect(mocks.storeAccountFlash).toHaveBeenCalledWith({ message: 'renewed' })
+  })
+
+  it('is not replaced by another account in the popup', async () => {
+    const response = await finishRenewal('mallory')
+    await expect(response.text()).resolves.toContain('"result":"error"')
+    expect(mocks.authorization.update).not.toHaveBeenCalled()
+  })
+
+  it('takes the old elevation with it when a sign-in returns another account', async () => {
+    mocks.flow.data.mode = 'signin'
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      access_token: 'other-token', id_token: token({ sub: 'other' }), expires_in: 3600,
+    })))
+    await finishAuthorization(new Request(
+      'https://identity.example/callback?code=authorization-code&state=expected-state',
+    ))
+    expect(mocks.authorization.update).toHaveBeenCalledWith(expect.objectContaining({
+      access_token: 'other-token', elevated_access_token: undefined, elevated_expires_at: undefined,
+    }))
+    expect(mocks.mfa.clear).toHaveBeenCalledOnce()
+  })
+
+  it('remembers the account name once per change', async () => {
+    await rememberAccountHint('alice')
+    expect(mocks.hint.update).not.toHaveBeenCalled()
+    await rememberAccountHint('alice-renamed')
+    expect(mocks.hint.update).toHaveBeenCalledExactlyOnceWith({ subject: 'user', username: 'alice-renamed' })
   })
 })
 
@@ -310,7 +416,6 @@ describe('OAuth callback errors', () => {
     mocks.flow.data.return_to = '/account/profile'
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       access_token: 'new-access',
-      refresh_token: 'new-refresh',
       expires_in: 3600,
     }), {
       status: 200,
@@ -399,7 +504,6 @@ describe('popup reauthentication callback', () => {
   it('answers the same-origin frame with state and result but no tokens', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({
       access_token: 'elevated-token',
-      refresh_token: 'private-refresh-token',
       id_token: token({ sub: 'user' }),
       expires_in: 3600,
     })))
@@ -420,7 +524,6 @@ describe('popup reauthentication callback', () => {
     expect(html).toContain('"result":"success"')
     expect(html).toContain('"https://identity.example"')
     expect(html).not.toContain('elevated-token')
-    expect(html).not.toContain('private-refresh-token')
     expect(html).not.toContain('authorization-code')
     expect(mocks.authorization.update).toHaveBeenCalledWith({
       elevated_access_token: 'elevated-token',

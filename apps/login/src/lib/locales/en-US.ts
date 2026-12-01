@@ -57,6 +57,7 @@ const enUS = {
   accountSecurityDescription: 'Manage your password, two-step verification, and signed-in devices.',
   accountSaved: 'Your changes were saved',
   accountReauthenticated: 'Identity verified. Submit the security change again.',
+  accountRenewed: 'Your sign-in was renewed. Submit your change again.',
   accountRequestFailed: 'Unable to save changes',
   accountPasswordMismatch: 'The new passwords do not match.',
   accountMfaSetupExpired: 'Authenticator setup expired. Start the setup again.',

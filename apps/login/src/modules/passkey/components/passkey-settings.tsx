@@ -23,10 +23,10 @@ import { passkeyAccountAction } from '#/modules/passkey/lib/passkey-account.serv
 const action = createServerFn({ method: 'POST' })
   .validator((data: Parameters<typeof passkeyAccountAction>[0]) => data)
   .handler(async ({ data }) => {
-    const { options, redirect, ...result } = await passkeyAccountAction(data)
+    const { options, redirect, reauth: renewal, ...result } = await passkeyAccountAction(data)
     // Inside the account center the standard passkey reauthorization redirect
     // becomes a dialog request that resumes the passkey continuation.
-    const reauth = await startPopupPasskeyReauthFromRedirect(redirect)
+    const reauth = renewal ?? await startPopupPasskeyReauthFromRedirect(redirect)
     return {
       ...result,
       redirect: reauth ? undefined : redirect,

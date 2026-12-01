@@ -1,26 +1,35 @@
 import { createHash } from 'node:crypto'
+import { getCookies } from '@tanstack/react-start/server'
 
 import { loadSessionSecret } from './runtime-config.server'
 import { createSessionCookie, type SessionCookie } from './session-cookie.server'
 
 const AUTH_SESSION_NAME = '__Host-login.account'
-const FLOW_SESSION_NAME = '__Host-login.oauth'
+const FLOW_SESSION_PREFIX = '__Host-login.oauth.'
+const ACCOUNT_HINT_SESSION_NAME = '__Host-login.account-hint'
 const MFA_UI_SESSION_NAME = '__Host-login.mfa-ui'
 const ACCOUNT_FLASH_SESSION_NAME = '__Host-login.flash'
 const AUTH_SESSION_MAX_AGE = 30 * 24 * 60 * 60
 const FLOW_SESSION_MAX_AGE = 10 * 60
+/** Authorization flows one browser may have pending, for example in several tabs. */
+const MAX_PENDING_FLOWS = 5
 const MFA_UI_SESSION_MAX_AGE = 15 * 60
 const ACCOUNT_FLASH_SESSION_MAX_AGE = 5 * 60
 
 export interface OAuthFlowSession {
   state: string
   verifier: string
-  mode: 'signin' | 'reauth'
+  /**
+   * `renew` replaces an expired account token for the account that held it,
+   * in a popup so the page keeps its drafts.
+   */
+  mode: 'signin' | 'reauth' | 'renew'
+  started_at: number
   return_to: string
   reauth_purpose?: 'password' | 'account' | 'mfa'
   /**
-   * Reauthentication requested by the account-center popup. Its callback
-   * answers the opener window instead of navigating the whole page.
+   * Requested by the account-center popup. Its callback answers the opener
+   * window instead of navigating the whole page.
    */
   popup?: boolean
   reauth_requirements?: {
@@ -32,11 +41,16 @@ export interface OAuthFlowSession {
 
 export interface OAuthTokenSession {
   access_token: string
-  refresh_token?: string
   id_token?: string
   expires_at: number
   elevated_access_token?: string
   elevated_expires_at?: number
+}
+
+/** The account behind the stored tokens, as the provider's `login_hint` names it. */
+export interface AccountHintSession {
+  subject: string
+  username: string
 }
 
 export interface MfaUiSession {
@@ -51,7 +65,7 @@ export interface MfaUiSession {
 }
 
 export interface AccountFlashSession {
-  message?: 'saved' | 'reauthenticated' | 'verificationSent'
+  message?: 'saved' | 'reauthenticated' | 'renewed' | 'verificationSent'
   error?: string
   fields?: Record<string, string>
 }
@@ -64,11 +78,45 @@ export async function useAuthorizationSession() {
   })
 }
 
-export async function useOAuthFlowSession() {
+/**
+ * The pending flow of one `state`. Each flow has its own cookie, so tabs that
+ * authorize at the same time do not replace each other's verifier.
+ */
+export async function useOAuthFlowSession(state: string) {
+  return flowSession(`${FLOW_SESSION_PREFIX}${flowId(state)}`)
+}
+
+/** Opens the flow of a new `state`, dropping the oldest abandoned ones. */
+export async function openOAuthFlowSession(state: string) {
+  const pending = await Promise.all(
+    Object.keys(getCookies())
+      .filter((name) => name.startsWith(FLOW_SESSION_PREFIX))
+      .map((name) => flowSession(name)),
+  )
+  pending
+    .sort((left, right) => (right.data.started_at ?? 0) - (left.data.started_at ?? 0))
+    .slice(MAX_PENDING_FLOWS - 1)
+    .forEach((flow) => flow.clear())
+  return useOAuthFlowSession(state)
+}
+
+async function flowSession(name: string) {
   return createSessionCookie<OAuthFlowSession>({
-    name: FLOW_SESSION_NAME,
+    name,
     password: await sessionPassword('oauth-flow'),
     maxAge: FLOW_SESSION_MAX_AGE,
+  })
+}
+
+function flowId(state: string) {
+  return createHash('sha256').update(state).digest('hex').slice(0, 16)
+}
+
+export async function useAccountHintSession() {
+  return createSessionCookie<AccountHintSession>({
+    name: ACCOUNT_HINT_SESSION_NAME,
+    password: await sessionPassword('account-hint'),
+    maxAge: AUTH_SESSION_MAX_AGE,
   })
 }
 
