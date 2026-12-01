@@ -11,15 +11,19 @@ use identity_domain::{
     client_authorization::AccessTokenPrincipal,
     openid_connect::{API_RESOURCE, OpenIdConnectClient, ScopeSet},
     rbac::{
-        ACCOUNT_SELF_SERVICE_SCOPES, RbacAuthorizationRepository, STANDARD_OIDC_SCOPES,
-        effective_scope_names,
+        ACCOUNT_SELF_SERVICE_SCOPES, RbacAuthorizationError, RbacAuthorizationRepository,
+        STANDARD_OIDC_SCOPES, effective_scope_names,
     },
     user::UserOid,
 };
 
 use crate::{
     application::openid_connect::provider::OpenIdProviderService,
-    error::{AppError, codes::openid_connect},
+    error::{
+        AppError,
+        codes::{authorization, openid_connect},
+        kind::ErrorKind,
+    },
 };
 
 /// Business scopes name a permission of an API resource: neither protocol
@@ -69,6 +73,20 @@ pub(crate) struct LiveScopePorts<'a> {
 pub(crate) enum ScopeSubject {
     User(UserOid),
     Client,
+}
+
+/// Maps a refusal of the live scope with `denied`, keeping a failure to evaluate
+/// it a server error: the credential may still be good.
+pub(crate) fn scope_denial(
+    denied: impl FnOnce(AppError) -> AppError,
+) -> impl FnOnce(AppError) -> AppError {
+    |error| {
+        if error.kind() == ErrorKind::Internal {
+            error
+        } else {
+            denied(error)
+        }
+    }
 }
 
 /// The part of a granted scope that is usable now: the granted scope, within
@@ -128,7 +146,13 @@ pub(crate) async fn current_scope(
                 .ok_or_else(invalid)?
                 .authorization_state(user, resource)
                 .await
-                .map_err(openid_connect::error::InvalidToken::map_source())?;
+                .map_err(|error| match error {
+                    RbacAuthorizationError::ResourceNotFound
+                    | RbacAuthorizationError::UserNotFound => {
+                        openid_connect::error::InvalidToken.with_source(error)
+                    }
+                    error => authorization::error::RbacPolicyUnavailable.with_source(error),
+                })?;
             let held = if state.resource.enabled && state.user_enabled && !state.user_locked {
                 effective_scope_names(&state)
                     .map_err(openid_connect::error::InvalidToken::map_source())?

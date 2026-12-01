@@ -18,7 +18,7 @@ use sea_orm::TransactionTrait;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, SelectTwo, Set,
-    sea_query::{Expr, ExprTrait, SimpleExpr},
+    sea_query::{Expr, ExprTrait},
 };
 use serde_json::{from_value, json};
 use uuid::Uuid;
@@ -30,11 +30,10 @@ use super::{
 };
 use crate::database::{
     audit,
+    client_authorization_boundary::withdraw_artifacts,
     entity::{
         client_authorization,
-        client_authorization::{
-            Column as ClientAuthorizationColumn, Entity as ClientAuthorizationEntity,
-        },
+        client_authorization::Column as ClientAuthorizationColumn,
         session,
         session::{Column as SessionColumn, Entity as SessionEntity},
         user,
@@ -441,37 +440,27 @@ impl SessionRepository for SessionRepositoryImpl {
         challenge::clear_for_binding(&transaction, ChallengeBinding::Session(oid.0))
             .await
             .map_err(|e| SessionRepositoryError::RevokeFailed(Box::new(e)))?;
-        ClientAuthorizationEntity::update_many()
-            .col_expr(
-                ClientAuthorizationColumn::RevokedAt,
-                SimpleExpr::Value(Some(revoked_at).into()),
-            )
-            .col_expr(
-                ClientAuthorizationColumn::UpdatedAt,
-                SimpleExpr::Value(Some(revoked_at).into()),
-            )
-            .filter(
-                Condition::all()
-                    .add(ClientAuthorizationColumn::RevokedAt.is_null())
-                    .add(ClientAuthorizationColumn::Type.is_in([
-                        ClientAuthorizationType::AuthorizationCode.to_string(),
-                        ClientAuthorizationType::AccessToken.to_string(),
-                        ClientAuthorizationType::RefreshToken.to_string(),
-                    ]))
-                    .add(
-                        json_text(
-                            (
-                                client_authorization::Entity,
-                                ClientAuthorizationColumn::Data,
-                            ),
-                            "session_oid",
-                        )
-                        .eq(Uuid::from(oid).to_string()),
-                    ),
-            )
-            .exec(&transaction)
-            .await
-            .map_err(|error| SessionRepositoryError::RevokeFailed(Box::new(error)))?;
+        withdraw_artifacts(
+            &transaction,
+            Condition::all()
+                .add(ClientAuthorizationColumn::Type.is_in([
+                    ClientAuthorizationType::AuthorizationCode.to_string(),
+                    ClientAuthorizationType::AccessToken.to_string(),
+                    ClientAuthorizationType::RefreshToken.to_string(),
+                ]))
+                .add(
+                    json_text(
+                        (
+                            client_authorization::Entity,
+                            ClientAuthorizationColumn::Data,
+                        ),
+                        "session_oid",
+                    )
+                    .eq(Uuid::from(oid).to_string()),
+                ),
+        )
+        .await
+        .map_err(|error| SessionRepositoryError::RevokeFailed(Box::new(error)))?;
         if !already_revoked {
             audit::record(
                 &transaction,

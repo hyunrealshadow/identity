@@ -2,6 +2,7 @@ use chrono::Duration;
 use identity_domain::{
     auth::SessionOid,
     client_authorization::ClientAuthorization,
+    data_protection::DataProtectionError,
     openid_connect::{ApiScope, ScopeSet},
 };
 use serde_json::{Value, from_slice, json};
@@ -13,6 +14,8 @@ use crate::{
     openid_connect::{tests::fixtures::mocks::MockDeviceAuthorizationRepository, token::TokenType},
 };
 
+use crate::error::code::AppErrorCode;
+use crate::openid_connect::token::DataProtector;
 use crate::openid_connect::token::tests::fixtures::*;
 use crate::openid_connect::token::tests::*;
 
@@ -795,4 +798,114 @@ async fn unreadable_key_material_is_not_an_invalid_refresh_token() {
         .unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Internal);
+}
+
+fn refresh_params(refresh_token: &str) -> RefreshTokenGrantParams {
+    RefreshTokenGrantParams {
+        resources: Vec::new(),
+        scope: None,
+        refresh_token: refresh_token.to_owned(),
+        client_id: Some(identity_domain::openid_connect::identifier::client_id(
+            Uuid::nil(),
+        )),
+        client_secret: Some("secret-123".to_owned()),
+        client_secret_basic: true,
+        client_assertion_type: None,
+        client_assertion: None,
+    }
+}
+
+async fn stored_refresh_token(repo: &MockClientAuthorizationRepository, user_oid: Uuid) -> String {
+    let record = repo
+        .create(
+            Uuid::nil(),
+            ClientAuthorizationData::RefreshToken(RefreshTokenData {
+                scope: "openid offline_access".to_owned(),
+                resources: Vec::new(),
+                user_oid: user_oid.to_string(),
+                session_oid: None,
+                protected_session_id: None,
+                auth_time: None,
+                acr: None,
+                amr: vec!["pwd".to_owned()],
+                acr_values: Vec::new(),
+                rotated_from: None,
+                authorization_code_oid: None,
+                device_authorization_oid: None,
+                client_authentication_mode: None,
+            }),
+            Utc::now() + Duration::days(1),
+        )
+        .await
+        .unwrap();
+    STANDARD.encode(record.oid.as_bytes())
+}
+
+#[tokio::test]
+async fn repeated_reuse_is_rejected_but_reported_once() {
+    let repo = Arc::new(mock_client_auth_repo());
+    let user_oid = Uuid::new_v4();
+    let sink = Arc::new(RecordingSink::default());
+    let service = build_token_service(repo.clone(), user_oid).with_events(sink.clone());
+    let token = stored_refresh_token(&repo, user_oid).await;
+
+    service
+        .exchange_refresh_token(refresh_params(&token))
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        let error = service
+            .exchange_refresh_token(refresh_params(&token))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.code(),
+            crate::error::codes::token::TokenErrorCode::RefreshTokenInvalid.code()
+        );
+    }
+    let reports = sink
+        .names()
+        .into_iter()
+        .filter(|name| *name == "refresh_token.reuse_detected")
+        .count();
+    assert_eq!(reports, 1);
+}
+
+/// Reads protected tokens but cannot issue new ones.
+struct UnprotectOnly;
+
+#[async_trait::async_trait]
+impl DataProtector for UnprotectOnly {
+    async fn protect(
+        &self,
+        purpose: &str,
+        plaintext: &[u8],
+    ) -> Result<String, DataProtectionError> {
+        UnreadableKeyProtector.protect(purpose, plaintext).await
+    }
+
+    async fn unprotect(&self, purpose: &str, token: &str) -> Result<Vec<u8>, DataProtectionError> {
+        InMemoryDataProtector.unprotect(purpose, token).await
+    }
+}
+
+#[tokio::test]
+async fn a_token_that_could_not_be_issued_leaves_the_presented_one_usable() {
+    let repo = Arc::new(mock_client_auth_repo());
+    let user_oid = Uuid::new_v4();
+    let mut service = build_token_service(repo.clone(), user_oid);
+    let token = stored_refresh_token(&repo, user_oid).await;
+
+    let working = std::mem::replace(&mut service.data_protector, Arc::new(UnprotectOnly));
+    let error = service
+        .exchange_refresh_token(refresh_params(&token))
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Internal);
+
+    service.data_protector = working;
+    service
+        .exchange_refresh_token(refresh_params(&token))
+        .await
+        .unwrap();
 }

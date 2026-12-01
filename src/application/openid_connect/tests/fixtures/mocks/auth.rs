@@ -198,12 +198,19 @@ pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
             Ok(true)
         });
 
+    // Roots of grants that a replay already terminated.
+    let ended: Arc<Mutex<HashSet<Uuid>>> = Arc::default();
+
     let r = records.clone();
+    let e = ended.clone();
     mock.expect_rotate_refresh_token()
         .returning(move |refresh_oid, client_oid, issued, now| {
             let mut records = r.lock().unwrap();
             let active = records.get_mut(&refresh_oid).is_some_and(|record| {
-                let active = record.revoked_at.is_none() && record.expires_at > now;
+                let active = record.client_oid == client_oid
+                    && record.type_ == ClientAuthorizationType::RefreshToken
+                    && record.revoked_at.is_none()
+                    && record.expires_at > now;
                 if active {
                     record.revoked_at = Some(now);
                     record.updated_at = Some(now);
@@ -213,6 +220,7 @@ pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
             if !active {
                 return Ok(RefreshRotation::Rejected(reject_spent(
                     &mut records,
+                    &mut e.lock().unwrap(),
                     refresh_oid,
                     client_oid,
                     now,
@@ -242,6 +250,7 @@ pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
         .returning(move |refresh_oid, client_oid, now| {
             Ok(reject_spent(
                 &mut r.lock().unwrap(),
+                &mut ended.lock().unwrap(),
                 refresh_oid,
                 client_oid,
                 now,
@@ -261,6 +270,7 @@ fn has_successor(records: &HashMap<Uuid, ClientAuthorization>, refresh_oid: Uuid
 
 fn reject_spent(
     records: &mut HashMap<Uuid, ClientAuthorization>,
+    ended: &mut HashSet<Uuid>,
     refresh_oid: Uuid,
     client_oid: ClientOid,
     now: DateTime<Utc>,
@@ -286,6 +296,9 @@ fn reject_spent(
             break;
         };
         root_oid = parent;
+    }
+    if !ended.insert(root_oid) {
+        return SpentRefreshToken::Ended;
     }
     let (code_oid, device_oid) = match &records[&root_oid].data {
         ClientAuthorizationData::RefreshToken(data) => (

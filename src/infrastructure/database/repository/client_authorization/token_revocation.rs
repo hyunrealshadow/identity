@@ -3,6 +3,7 @@ use crate::database::{
     audit,
     client_authorization_boundary::authority_withdrawn,
     entity::{
+        client,
         client::Entity as ClientEntity,
         client_authorization,
         client_authorization::{
@@ -20,7 +21,7 @@ use identity_domain::{
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
-    EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, TransactionTrait,
     sea_query::{Expr, ExprTrait, Func, SimpleExpr},
 };
 use serde_json::Value;
@@ -67,6 +68,63 @@ fn token_record(
     record
 }
 
+async fn lock_family_root(
+    transaction: &DatabaseTransaction,
+    root_oid: Uuid,
+) -> Result<(), ClientAuthorizationRepositoryError> {
+    transaction
+        .query_one(&advisory_transaction_lock(
+            Func::cust("hashtextextended")
+                .args([Expr::value(root_oid.to_string()), Expr::value(0_i64)]),
+        ))
+        .await
+        .map_err(query_error("client_authorization.lock_refresh_family"))?;
+    Ok(())
+}
+
+/// Whether the grant behind a root refresh token was already terminated.
+pub(super) fn grant_ended(root: &Value) -> bool {
+    root["_authority_withdrawn"] == true
+        || root["replay_detected"] == true
+        || root["grant_revoked"] == true
+}
+
+/// Locks the refresh families issued from a code whose row is locked, so no
+/// rotation can store a successor the caller does not see. Returns whether one
+/// of those grants was already terminated.
+async fn lock_code_families(
+    transaction: &DatabaseTransaction,
+    authorization_code_oid: Uuid,
+) -> Result<bool, ClientAuthorizationRepositoryError> {
+    let data = (
+        client_authorization::Entity,
+        ClientAuthorizationColumn::Data,
+    );
+    let roots = ClientAuthorizationEntity::find()
+        .filter(
+            ClientAuthorizationColumn::Type.eq(ClientAuthorizationType::RefreshToken.to_string()),
+        )
+        .filter(json_text(data, "authorization_code_oid").eq(authorization_code_oid.to_string()))
+        .filter(json_text(data, "rotated_from").is_null())
+        .order_by_asc(ClientAuthorizationColumn::Oid);
+    let error = "client_authorization.lock_code_families";
+    for root in roots
+        .clone()
+        .all(transaction)
+        .await
+        .map_err(query_error(error))?
+    {
+        lock_family_root(transaction, root.oid).await?;
+    }
+    // Read again: a grant may have ended while its lock was awaited.
+    Ok(roots
+        .all(transaction)
+        .await
+        .map_err(query_error(error))?
+        .iter()
+        .any(|root| grant_ended(&root.data)))
+}
+
 pub(super) async fn lock_refresh_family(
     transaction: &DatabaseTransaction,
     refresh_oid: Uuid,
@@ -86,13 +144,7 @@ pub(super) async fn lock_refresh_family(
     let root_oid: Uuid = root
         .try_get("", "root_oid")
         .map_err(query_error("client_authorization.lock_refresh_family"))?;
-    transaction
-        .query_one(&advisory_transaction_lock(
-            Func::cust("hashtextextended")
-                .args([Expr::value(root_oid.to_string()), Expr::value(0_i64)]),
-        ))
-        .await
-        .map_err(query_error("client_authorization.lock_refresh_family"))?;
+    lock_family_root(transaction, root_oid).await?;
     if reject_compromised {
         let row = transaction
             .query_one(&query::refresh_compromised(root_oid))
@@ -126,7 +178,27 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
     let transaction = db.begin().await.map_err(query_error(
         "client_authorization.revoke_access_tokens_for_authorization_code",
     ))?;
-    // Concurrent replays wait here; all but the first find the code withdrawn.
+    // Client, code, then families: registration writers lock the client before
+    // its authorizations, and a rotation holding a family waits for the client.
+    ClientEntity::find()
+        .select_only()
+        .column(client::Column::Id)
+        .filter(
+            client::Column::Id.in_subquery(
+                ClientAuthorizationEntity::find()
+                    .select_only()
+                    .column(ClientAuthorizationColumn::ClientId)
+                    .filter(ClientAuthorizationColumn::Oid.eq(authorization_code_oid))
+                    .into_query(),
+            ),
+        )
+        .lock_shared()
+        .into_tuple::<i64>()
+        .one(&transaction)
+        .await
+        .map_err(query_error(
+            "client_authorization.revoke_access_tokens_for_authorization_code",
+        ))?;
     let code = ClientAuthorizationEntity::find()
         .filter(ClientAuthorizationColumn::Oid.eq(authorization_code_oid))
         .lock_exclusive()
@@ -135,9 +207,13 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
         .map_err(query_error(
             "client_authorization.revoke_access_tokens_for_authorization_code",
         ))?;
-    if code.is_none_or(|code| code.data["_authority_withdrawn"] == true) {
+    let Some(code) = code else {
         return Ok(());
-    }
+    };
+    let grant_ended = lock_code_families(&transaction, authorization_code_oid).await?;
+    // Withdrawing again is harmless; only the first replay of a live grant is
+    // audited.
+    let audited = !grant_ended && code.data["_authority_withdrawn"] != true;
     let changed = ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::RevokedAt,
@@ -185,7 +261,7 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
             "client_authorization.revoke_access_tokens_for_authorization_code",
         ))?;
 
-    if changed.rows_affected > 0 {
+    if audited && changed.rows_affected > 0 {
         let (user_oid, client_oid) = grant_parties(&transaction, authorization_code_oid)
             .await
             .map_err(query_error(

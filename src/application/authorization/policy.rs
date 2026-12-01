@@ -184,11 +184,17 @@ pub fn evaluate_management_authority(
         return Err(ManagementAuthorizationError::InvalidTarget);
     }
 
-    if !request.token_scopes.contains(&request.required) {
-        return Err(ManagementAuthorizationError::InsufficientScope {
-            required: request.required,
-        });
-    }
+    // Checked after live authority: a token is only asked for a scope its
+    // principal could obtain.
+    let require_token_scope = || {
+        if request.token_scopes.contains(&request.required) {
+            Ok(())
+        } else {
+            Err(ManagementAuthorizationError::InsufficientScope {
+                required: request.required,
+            })
+        }
+    };
 
     let current = request
         .current_authority
@@ -210,6 +216,7 @@ pub fn evaluate_management_authority(
                     permission: request.required,
                 });
             }
+            require_token_scope()?;
             enforce_human_authentication(
                 *authentication,
                 definition.human_authentication,
@@ -236,6 +243,7 @@ pub fn evaluate_management_authority(
                     permission: request.required,
                 });
             }
+            require_token_scope()?;
             if request.required.is_human_only() || !request.required.m2m_allowed() {
                 return Err(ManagementAuthorizationError::HumanOnlyCapability {
                     scope: request.required,
@@ -456,6 +464,26 @@ mod tests {
             )),
             Err(ManagementAuthorizationError::InsufficientScope {
                 required: ManagementScope::UsersRead
+            })
+        );
+    }
+
+    #[test]
+    fn a_scope_the_user_no_longer_holds_is_not_challenged_for() {
+        let user = UserOid(Uuid::new_v4());
+        let current = CurrentManagementAuthority::UserPermissions(authority(user, []));
+        let actor = actor(user, HumanAuthenticationContext::aal2(Some(at(999))));
+        assert_eq!(
+            evaluate_management_authority(&request(
+                &actor,
+                &BTreeSet::new(),
+                ManagementScope::UsersRead,
+                ManagementTarget::instance(),
+                &current,
+                at(1_000),
+            )),
+            Err(ManagementAuthorizationError::PermissionNotAuthorized {
+                permission: ManagementScope::UsersRead
             })
         );
     }

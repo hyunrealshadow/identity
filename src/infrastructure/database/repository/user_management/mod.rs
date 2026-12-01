@@ -62,6 +62,7 @@ use super::{
 };
 use crate::{
     database::{
+        client_authorization_boundary::withdraw_artifacts,
         entity::{
             authentication_challenge, client_authorization, group_membership, group_role, login,
             session, user,
@@ -797,7 +798,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                 .await
                 .map_err(storage)?;
             let session_oids = targets.iter().map(|session| session.oid.to_string());
-            revoke_authorizations(
+            withdraw_artifacts(
                 &txn,
                 Condition::all()
                     .add(client_authorization::Column::Type.is_in([
@@ -807,7 +808,8 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                     ]))
                     .add(authorization_data("session_oid").is_in(session_oids)),
             )
-            .await?;
+            .await
+            .map_err(storage)?;
         }
         append_semantic_audit(
             &txn,

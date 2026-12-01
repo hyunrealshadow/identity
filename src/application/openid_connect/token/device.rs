@@ -34,6 +34,7 @@ use crate::{
 };
 
 use super::*;
+use crate::openid_connect::rbac::scope_denial;
 
 impl TokenService {
     #[tracing::instrument(
@@ -194,9 +195,9 @@ impl TokenService {
         let usable_scope = self
             .current_user_scope(&client, &approval.user_oid, device_resources, &scope)
             .await
-            .map_err(token::error::DeviceRequestStateInvalid::map_source())?;
+            .map_err(scope_denial(token::error::DeviceCodeRevoked::map_source()))?;
         if !scope.names().is_empty() && usable_scope.names().is_empty() {
-            return Err(token::error::DeviceRequestStateInvalid.into_error());
+            return Err(token::error::DeviceCodeRevoked.into_error());
         }
         let selection = self
             .provider_service

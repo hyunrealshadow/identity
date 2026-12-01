@@ -59,23 +59,6 @@ pub(super) async fn revoke_sessions(
     Ok(())
 }
 
-/// Revoke the matching authorizations that are not already revoked.
-pub(super) async fn revoke_authorizations(
-    txn: &DatabaseTransaction,
-    condition: Condition,
-) -> Result<(), UserManagementRepositoryError> {
-    use client_authorization::Column;
-    client_authorization::Entity::update_many()
-        .col_expr(Column::RevokedAt, Expr::current_timestamp())
-        .col_expr(Column::UpdatedAt, Expr::current_timestamp())
-        .filter(Column::RevokedAt.is_null())
-        .filter(condition)
-        .exec(txn)
-        .await
-        .map_err(storage)?;
-    Ok(())
-}
-
 pub(super) async fn insert_password(
     txn: &DatabaseTransaction,
     user_id: i64,
@@ -182,13 +165,14 @@ pub(super) async fn invalidate_access_in_txn(
         .await
         .map_err(storage)?;
     // Device requests and selected device authorizations carry the user OID.
-    revoke_authorizations(
+    withdraw_artifacts(
         txn,
         Condition::all()
             .add(client_authorization::Column::Type.eq("device_authorization"))
             .add(authorization_data("user_oid").eq(Uuid::from(user_oid).to_string())),
     )
-    .await?;
+    .await
+    .map_err(storage)?;
     // Generation + binding versions + code/token/refresh revocation.
     sync_user_authority_in_txn(txn, user_id)
         .await

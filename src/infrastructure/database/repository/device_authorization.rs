@@ -21,8 +21,9 @@ use identity_domain::{
     },
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    TransactionTrait,
     sea_query::{ExprTrait, SimpleExpr},
 };
 use serde_json::{Value, from_value, to_value};
@@ -34,6 +35,7 @@ use super::{
 };
 use crate::database::{
     audit,
+    client_authorization_boundary::withdraw_artifacts,
     entity::{
         client::{Column as ClientColumn, Entity as ClientEntity},
         client_authorization,
@@ -79,6 +81,38 @@ fn json_field_equals(field: &str, value: &str) -> SimpleExpr {
         field,
     )
     .eq(value)
+}
+
+/// Withdraws the tokens issued from revoked device relations, whose rows the
+/// transaction already holds.
+async fn withdraw_issued_tokens(
+    transaction: &DatabaseTransaction,
+    relations: impl IntoIterator<Item = Uuid>,
+) -> Result<(), DeviceAuthorizationRepositoryError> {
+    let relations = relations
+        .into_iter()
+        .map(|oid| oid.to_string())
+        .collect::<Vec<_>>();
+    withdraw_artifacts(
+        transaction,
+        Condition::all()
+            .add(ClientAuthorizationColumn::Type.is_in([
+                ClientAuthorizationType::AccessToken.to_string(),
+                ClientAuthorizationType::RefreshToken.to_string(),
+            ]))
+            .add(
+                json_text(
+                    (
+                        client_authorization::Entity,
+                        ClientAuthorizationColumn::Data,
+                    ),
+                    "device_authorization_oid",
+                )
+                .is_in(relations),
+            ),
+    )
+    .await
+    .map_err(query_failed)
 }
 
 fn json_field_is_null(field: &str) -> SimpleExpr {
@@ -145,7 +179,7 @@ impl DeviceAuthorizationRepositoryImpl {
         })
     }
 
-    /// Locks the row for the enclosing transaction, so competing decisions,
+    /// Locks the row of an enabled client for the enclosing transaction, so competing decisions,
     /// polls and redemptions serialize on the request.
     async fn lock_row<C: ConnectionTrait>(
         transaction: &C,
@@ -161,7 +195,13 @@ impl DeviceAuthorizationRepositoryImpl {
         else {
             return Ok(None);
         };
-        Self::lock_live_client(transaction, candidate.client_id).await?;
+        // A disabled client's request can no longer be decided or redeemed.
+        if !client_authority::lock_live_client(transaction, candidate.client_id)
+            .await
+            .map_err(query_failed)?
+        {
+            return Ok(None);
+        }
         ClientAuthorizationEntity::find()
             .filter(ClientAuthorizationColumn::Oid.eq(oid))
             .lock_exclusive()
@@ -399,6 +439,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
             .map_err(query_failed)?;
         let revoked = result.rows_affected == 1;
         if revoked {
+            withdraw_issued_tokens(&transaction, [device_authorization_oid]).await?;
             audit::record(
                 &transaction,
                 AuditRecord::success(AuditAction::DeviceRevoke, device_authorization_oid),
@@ -436,6 +477,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
             .exec_with_returning(&transaction)
             .await
             .map_err(query_failed)?;
+        withdraw_issued_tokens(&transaction, revoked.iter().map(|relation| relation.oid)).await?;
         for relation in &revoked {
             audit::record(
                 &transaction,

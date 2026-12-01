@@ -20,6 +20,7 @@ use crate::{
 };
 
 use super::*;
+use crate::openid_connect::rbac::scope_denial;
 
 impl TokenService {
     #[tracing::instrument(skip_all, name = "token.refresh")]
@@ -239,7 +240,7 @@ impl TokenService {
                 &requested_scope,
             )
             .await
-            .map_err(token::error::RefreshTokenInvalid::map_source())?;
+            .map_err(scope_denial(token::error::RefreshTokenInvalid::map_source()))?;
         if !requested_scope.names().is_empty() && usable_scope.names().is_empty() {
             return Err(token::error::RefreshTokenInvalid.into_error());
         }

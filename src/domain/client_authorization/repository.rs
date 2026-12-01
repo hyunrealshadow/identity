@@ -84,8 +84,8 @@ pub trait ClientAuthorizationRepository: Send + Sync {
     ) -> Result<bool, ClientAuthorizationRepositoryError>;
 
     /// Handles a code that is no longer active. A redeemed code is a replay:
-    /// it and every token issued from it are withdrawn and audited, once per
-    /// code. A code that was already withdrawn is left as it is.
+    /// it and every token issued from it are withdrawn, and audited unless the
+    /// code was withdrawn or its grant terminated before.
     async fn revoke_access_tokens_for_authorization_code(
         &self,
         authorization_code_oid: Uuid,
@@ -158,7 +158,8 @@ pub enum RefreshRotation {
 pub enum SpentRefreshToken {
     /// It had already been rotated; its grant was terminated by this call.
     Replayed,
-    /// It was revoked or expired, or its grant had already ended.
+    /// It was revoked or expired without being rotated, its grant had already
+    /// ended, or its client or subject may not use it.
     Ended,
 }
 

@@ -29,19 +29,20 @@ use identity_domain::{
     user::UserOid,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
     QuerySelect, QueryTrait, Set,
     sea_query::{Expr, ExprTrait, Func},
 };
 use uuid::Uuid;
 
 /// Locks and verifies the resources, user, and session an artifact is issued
-/// for, ahead of any token family or client lock.
+/// for, ahead of any token family or client lock. The inner error is live state
+/// that refuses issuance; the transaction stays usable.
 pub(super) async fn lock_subject(
     transaction: &DatabaseTransaction,
     data: &ClientAuthorizationData,
     target_resources: &[String],
-) -> Result<(), ClientAuthorizationRepositoryError> {
+) -> Result<Result<(), LiveAuthorizationState>, ClientAuthorizationRepositoryError> {
     let user_oid = subject_user_oid(data)?;
     let session_oid = match data {
         ClientAuthorizationData::AuthorizationCode(data) => Some(data.session_oid),
@@ -54,9 +55,11 @@ pub(super) async fn lock_subject(
         .map_err(query_error("client_authorization.create"))?;
     // Resource target rows follow the shared lifecycle lock, in URI order and
     // before the credential/user/session/client/parent sequence below.
-    lock_resource_rows(transaction, target_resources)
-        .await
-        .map_err(query_error("client_authorization.create"))?;
+    match lock_resource_rows(transaction, target_resources).await {
+        Ok(()) => {}
+        Err(DbErr::RecordNotFound(_)) => return Ok(Err(LiveAuthorizationState::ResourceInactive)),
+        Err(error) => return Err(query_failed("client_authorization.create", error)),
+    }
     // Lock order matches password/session transitions: the account
     // credential lock first, then session locks, then the client row and
     // its protocol registration before persistence. Machine tokens carry no user
@@ -69,10 +72,7 @@ pub(super) async fn lock_subject(
             .await
             .map_err(query_error("client_authorization.create"))?
         {
-            return Err(query_failed(
-                "client_authorization.create",
-                LiveAuthorizationState::UserInactive,
-            ));
+            return Ok(Err(LiveAuthorizationState::UserInactive));
         }
     }
     if let Some(session_oid) = session_oid {
@@ -108,13 +108,40 @@ pub(super) async fn lock_subject(
             .map_err(query_error("client_authorization.create"))?
             .is_some();
         if !active {
-            return Err(query_failed(
-                "client_authorization.create",
-                LiveAuthorizationState::SessionInactive,
-            ));
+            return Ok(Err(LiveAuthorizationState::SessionInactive));
         }
     }
-    Ok(())
+    Ok(Ok(()))
+}
+
+/// Share-locks the client and its protocol registration, and returns its
+/// internal id. Held through INSERT so disablement, registration changes, or
+/// deletion cannot interleave between validation and persistence. Writers lock
+/// the client before its authorizations, so this precedes any lock on those.
+pub(super) async fn lock_client(
+    transaction: &DatabaseTransaction,
+    client_oid: ClientOid,
+) -> Result<Result<i64, LiveAuthorizationState>, ClientAuthorizationRepositoryError> {
+    let Some(client_id) = ClientEntity::find()
+        .select_only()
+        .column(client::Column::Id)
+        .filter(client::Column::Oid.eq(client_oid))
+        .filter(client::Column::Enabled.eq(true))
+        .lock_shared()
+        .into_tuple::<i64>()
+        .one(transaction)
+        .await
+        .map_err(query_error("client_authorization.create"))?
+    else {
+        return Ok(Err(LiveAuthorizationState::ClientInactive));
+    };
+    // Both the client and its protocol registration must still exist.
+    let configured = client_authority::lock_live_client(transaction, client_id)
+        .await
+        .map_err(query_error("client_authorization.create"))?;
+    Ok(configured
+        .then_some(client_id)
+        .ok_or(LiveAuthorizationState::ClientInactive))
 }
 
 /// Stores an artifact whose subject is locked, while its client and parent
@@ -135,34 +162,9 @@ pub(super) async fn insert(
     if let Some(parent_oid) = family_refresh_oid {
         lock_refresh_family(transaction, parent_oid, client_oid, true).await?;
     }
-    // Hold the client share lock through INSERT so disablement, registration
-    // changes, or deletion cannot interleave between validation and persistence.
-    let client_id = ClientEntity::find()
-        .select_only()
-        .column(client::Column::Id)
-        .filter(client::Column::Oid.eq(client_oid))
-        .filter(client::Column::Enabled.eq(true))
-        .lock_shared()
-        .into_tuple::<i64>()
-        .one(transaction)
-        .await
-        .map_err(query_error("client_authorization.create"))?
-        .ok_or_else(|| {
-            query_failed(
-                "client_authorization.create",
-                LiveAuthorizationState::ClientInactive,
-            )
-        })?;
-    // Both the client and its protocol registration must still exist.
-    let client_configured = client_authority::lock_live_client(transaction, client_id)
-        .await
+    let client_id = lock_client(transaction, client_oid)
+        .await?
         .map_err(query_error("client_authorization.create"))?;
-    if !client_configured {
-        return Err(query_failed(
-            "client_authorization.create",
-            LiveAuthorizationState::ClientInactive,
-        ));
-    }
 
     // Code redemption/refresh may have passed application validation before
     // a concurrent disable/re-enable cycle. Re-read their original records

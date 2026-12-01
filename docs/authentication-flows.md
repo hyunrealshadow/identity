@@ -463,9 +463,13 @@ cannot be redeemed twice.
   the whole token family and writes a failed `token_replay` audit record. The
   record is written once per family, however often and on however many nodes its
   tokens are presented again. Authorization codes follow the same rule.
-- A token that expired, was revoked, or was withdrawn by a security event is
-  rejected with `invalid_grant` but is not a replay; the event that ended it has
-  its own audit record.
+- A token that was never replaced and has expired or been revoked, and any token
+  whose grant was already ended by revocation, sign-out, or another security
+  event, is rejected with `invalid_grant` but is not a replay; the event that
+  ended it has its own audit record. A replaced token stays a replay after its
+  own expiry.
+- A failure to evaluate the current scope is a server error, so the client keeps
+  its token and may retry.
 - Management scopes are never persisted as a refreshable grant; such a request is
   rejected rather than silently downgraded.
 - A machine token is withdrawn through the client credential that issued it.

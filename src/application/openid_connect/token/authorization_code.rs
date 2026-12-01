@@ -21,6 +21,7 @@ use crate::{
 };
 
 use super::*;
+use crate::openid_connect::rbac::scope_denial;
 
 impl TokenService {
     #[tracing::instrument(
@@ -284,7 +285,7 @@ impl TokenService {
                 &code_scope,
             )
             .await
-            .map_err(token::error::AuthCodeInvalid::map_source())?;
+            .map_err(scope_denial(token::error::AuthCodeInvalid::map_source()))?;
         if !code_scope.names().is_empty() && usable_scope.names().is_empty() {
             return Err(token::error::AuthCodeInvalid.into_error());
         }
@@ -306,7 +307,7 @@ impl TokenService {
                 identity_domain::client_authorization::AccessTokenPrincipal::User,
             )
             .await
-            .map_err(token::error::AuthCodeInvalid::map_source())?;
+            .map_err(scope_denial(token::error::AuthCodeInvalid::map_source()))?;
         if management
             && (!management::is_single_graphql_resource(&selection.resources)
                 || selected_scope_set.management_scopes() != usable_scope.management_scopes())
@@ -378,7 +379,7 @@ impl TokenService {
             .await?;
         let audience = client_id.clone();
         let access_token_audience =
-            if code_scope.has_api_scopes() || code_scope.has_management_scopes() {
+            if usable_scope.has_api_scopes() || usable_scope.has_management_scopes() {
                 API_RESOURCE
             } else {
                 audience.as_str()

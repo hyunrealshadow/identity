@@ -1,7 +1,7 @@
 //! Single-use rotation of refresh tokens and detection of their replay.
 use super::{
     issuance, query_error, query_failed, target_resource_uris,
-    token_revocation::{lock_refresh_family, terminate_replayed_grant},
+    token_revocation::{grant_ended, lock_refresh_family, terminate_replayed_grant},
 };
 use crate::database::{
     entity::{
@@ -42,6 +42,7 @@ pub(super) async fn rotate_refresh_token(
     let transaction = db.begin().await.map_err(query_error(ROTATE))?;
     // The issued tokens share one subject; their targets are locked together
     // to keep the global lock order.
+    let mut live = true;
     if let Some(first) = issued.first() {
         let mut targets: Vec<String> = issued
             .iter()
@@ -49,9 +50,21 @@ pub(super) async fn rotate_refresh_token(
             .collect();
         targets.sort_unstable();
         targets.dedup();
-        issuance::lock_subject(&transaction, &first.data, &targets).await?;
+        live = issuance::lock_subject(&transaction, &first.data, &targets)
+            .await?
+            .is_ok();
     }
     let root_oid = lock_refresh_family(&transaction, refresh_oid, client_oid, false).await?;
+    live = live
+        && issuance::lock_client(&transaction, client_oid)
+            .await?
+            .is_ok();
+    if !live {
+        // Nothing may be issued, but presenting a rotated token is still a replay.
+        let rejected = reject_spent(&transaction, root_oid, refresh_oid, client_oid, now).await?;
+        transaction.commit().await.map_err(query_error(ROTATE))?;
+        return Ok(RefreshRotation::Rejected(rejected));
+    }
 
     let spent = ClientAuthorizationEntity::update_many()
         .col_expr(ClientAuthorizationColumn::RevokedAt, Expr::value(Some(now)))
@@ -105,9 +118,7 @@ async fn reject_spent(
 ) -> Result<SpentRefreshToken, ClientAuthorizationRepositoryError> {
     let presented = stored_data(transaction, refresh_oid).await?;
     let root = stored_data(transaction, root_oid).await?;
-    let ended = presented["_authority_withdrawn"] == true
-        || root["replay_detected"] == true
-        || root["grant_revoked"] == true;
+    let ended = presented["_authority_withdrawn"] == true || grant_ended(&root);
     if ended || !has_successor(transaction, refresh_oid).await? {
         return Ok(SpentRefreshToken::Ended);
     }

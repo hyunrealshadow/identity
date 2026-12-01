@@ -123,7 +123,7 @@ pub(super) async fn consume_device_request_with_tokens(
     // on it, otherwise a revocation that commits between this read and the
     // token insert would still let the redemption succeed. The request row
     // is locked first in every path (approve, deny, poll, redeem), and
-    // revocation only ever locks the relation, so the lock order stays
+    // revocation locks the relation before its tokens, so the lock order stays
     // consistent and cannot deadlock.
     let Some(relation) = ClientAuthorizationEntity::find()
         .filter(ClientAuthorizationColumn::Oid.eq(relation_oid))

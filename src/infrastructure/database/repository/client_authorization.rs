@@ -46,6 +46,8 @@ mod token_revocation;
 enum LiveAuthorizationState {
     #[error("client management policy is unavailable or disabled")]
     ClientInactive,
+    #[error("a target resource is disabled or no longer exists")]
+    ResourceInactive,
     #[error("user is disabled or locked")]
     UserInactive,
     #[error("session is not active or does not belong to the subject")]
@@ -185,7 +187,8 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
             &record.data,
             &target_resource_uris(&record.data),
         )
-        .await?;
+        .await?
+        .map_err(query_error("client_authorization.create"))?;
         let model = issuance::insert(&transaction, client_oid, record).await?;
         transaction
             .commit()
