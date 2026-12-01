@@ -13,7 +13,7 @@ cargo test --workspace --lib
 Run integration tests that do not require a database:
 
 ```powershell
-cargo test -p identity --test http --test network --test filesystem --test observability --test compose_configuration
+cargo test -p identity --test http --test network --test filesystem --test observability --test compose_configuration --test termination
 cargo test -p identity --features oidc-conformance --test http
 ```
 
@@ -29,6 +29,7 @@ cargo test -p identity --test helm_configuration -- --ignored
 - `filesystem/`: TLS files and workload credential loading
 - `compose_configuration.rs`: rendered Docker Compose Identity configs loaded through `AppConfig::load()`
 - `observability.rs`: initialization through the public entry point inside an async runtime, actual OTLP export, and shutdown
+- `termination.rs`: SIGTERM handling, draining of open requests, and the startup lock
 - `repository_behavior.rs`: query isolation, lifecycle checks, cursor pagination, settings and profile updates, and concurrent single-use redemption
 - `repository_security.rs`: password revocation, login concurrency, audit persistence, and transaction rollback
 - `common/`: a separate temporary schema for each database test, initialized through the normal migration entry point and cleaned up afterward, including on assertion failures
@@ -37,7 +38,7 @@ cargo test -p identity --test helm_configuration -- --ignored
 Set `IDENTITY_TEST_DATABASE_URL` from `DATABASE_URL` in the repository-root `.env`. Do not print connection credentials. Each test runs in its own temporary schema and does not use or clear existing business schemas.
 
 ```powershell
-cargo test -p identity --test repository_behavior --test repository_security -- --ignored --test-threads=1
+cargo test -p identity --test repository_behavior --test repository_security --test termination -- --ignored --test-threads=1
 # The installer uses its own temporary schema and preserves existing data.
 cargo test -p identity --test installation -- --ignored
 ```

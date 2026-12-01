@@ -5,13 +5,13 @@ use std::sync::{
 
 use tokio::sync::watch;
 
-use crate::database::install_lock::InstallLockGuard;
+use crate::database::session_lock::SessionLockGuard;
 
 #[derive(Clone)]
 pub struct AppLifecycle {
     shutdown_requested: Arc<AtomicBool>,
     shutdown_tx: watch::Sender<bool>,
-    install_lock: Arc<Mutex<Option<InstallLockGuard>>>,
+    install_lock: Arc<Mutex<Option<SessionLockGuard>>>,
 }
 
 impl Default for AppLifecycle {
@@ -30,7 +30,7 @@ impl AppLifecycle {
         }
     }
 
-    pub fn hold_install_lock(&self, guard: Option<InstallLockGuard>) {
+    pub fn hold_install_lock(&self, guard: Option<SessionLockGuard>) {
         if let Ok(mut slot) = self.install_lock.lock() {
             *slot = guard;
         }
@@ -38,7 +38,7 @@ impl AppLifecycle {
 
     pub fn request_shutdown(&self) {
         self.shutdown_requested.store(true, Ordering::SeqCst);
-        let _ = self.shutdown_tx.send(true);
+        self.shutdown_tx.send_replace(true);
     }
 
     pub fn subscribe_shutdown(&self) -> watch::Receiver<bool> {
@@ -51,15 +51,26 @@ impl AppLifecycle {
     }
 }
 
+/// Wait until shutdown is requested; returns at once when it already was.
 pub async fn wait_for_shutdown(lifecycle: Arc<AppLifecycle>) {
-    if lifecycle.shutdown_requested() {
-        return;
-    }
+    let mut shutdown = lifecycle.subscribe_shutdown();
+    let _ = shutdown.wait_for(|&requested| requested).await;
+}
 
-    let mut rx = lifecycle.subscribe_shutdown();
-    while rx.changed().await.is_ok() {
-        if *rx.borrow() {
-            break;
-        }
+#[cfg(test)]
+mod tests {
+    use std::{sync::Arc, time::Duration};
+
+    use tokio::time::timeout;
+
+    use super::{AppLifecycle, wait_for_shutdown};
+
+    #[tokio::test]
+    async fn a_shutdown_requested_before_waiting_is_not_missed() {
+        let lifecycle = Arc::new(AppLifecycle::new());
+        lifecycle.request_shutdown();
+        timeout(Duration::from_secs(1), wait_for_shutdown(lifecycle))
+            .await
+            .expect("an earlier request ends the wait");
     }
 }

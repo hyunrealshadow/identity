@@ -342,7 +342,11 @@ kubectl api-resources --api-group=gateway.networking.k8s.io
 ## Availability and network policy
 
 The default two replicas and PodDisruptionBudgets allow one voluntary
-disruption per component. Login readiness includes availability of a usable
+disruption per component. Instances that start together apply migrations and
+seeds one after another. On SIGTERM Identity stops accepting connections, gives
+open requests and background workers up to 10 seconds each, and flushes
+telemetry within 5 seconds, so it fits the default 30-second grace period.
+Login readiness includes availability of a usable
 built-in OAuth credential. The chart NetworkPolicies leave public and health
 ports reachable, restrict Identity's internal port to Login Pods (and to Console
 Pods while `console.enabled` is true) in the same namespace, and do not impose

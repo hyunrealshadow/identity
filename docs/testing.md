@@ -29,6 +29,7 @@ authorization semantics, or persistence behaviour.
 | HTTP routes, GraphQL schema, authorize/consent/continuation, metadata | `cargo test -p identity --test http` |
 | Outbound HTTP peers, back-channel logout, breach checks | `cargo test -p identity --test network` |
 | TLS material, workload credentials | `cargo test -p identity --test filesystem` |
+| Shutdown and startup coordination | `cargo test -p identity --test termination -- --include-ignored` |
 | Tracing and OTLP export | `cargo test -p identity --test observability` |
 | Repository behaviour and effective permissions | `cargo test -p identity --test repository_behavior -- --ignored --test-threads=1` |
 | Security boundaries in client and instance management | `cargo test -p identity --test repository_security -- --ignored --test-threads=1` |
@@ -60,6 +61,7 @@ discovery.
 | `network` | Local TCP peers and a local HTTP server | Outbound document fetching rules (redirect, size, timeout), back-channel logout delivery, breach-check integration |
 | `filesystem` | Temporary directories | TLS material loading and workload credential files |
 | `observability` | A local OTLP collector | Spans and logs actually leave the process |
+| `termination` | A local listener that receives SIGTERM, and a real database for the lock | Requests drain, listeners stop, and starting instances hold the startup lock one at a time |
 | `repository_behavior` | A real PostgreSQL database | Repository behaviour and effective-permission totals |
 | `repository_security` | A real PostgreSQL database | Security boundaries of client and instance management |
 | `helm_configuration` | Helm and the production configuration loader | Rendered chart values load as a valid configuration in both TLS modes |

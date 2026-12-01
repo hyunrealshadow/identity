@@ -23,6 +23,8 @@ services:
       dockerfile: deploy/docker/identity.Dockerfile
     image: ${IDENTITY_IMAGE:-identity:local}
     restart: unless-stopped
+    # Covers connection draining, worker shutdown and the telemetry flush
+    stop_grace_period: 30s
     environment:
       APP_ENV: production
       DATABASE_URL: postgres://identity:${POSTGRES_PASSWORD}@postgres:5432/identity

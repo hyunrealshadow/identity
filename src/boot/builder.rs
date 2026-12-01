@@ -10,7 +10,11 @@ use identity_infrastructure::{
     auth::workload::build_workload_authenticator,
     config::{AppConfig, AppEnvironment, InstallConfig},
     database,
-    database::{install_lock::InstallLockGuard, seed, seed::console::ConsoleClientSeedConfig},
+    database::{
+        seed,
+        seed::console::ConsoleClientSeedConfig,
+        session_lock::{SessionLockGuard, acquire_startup_lock},
+    },
     i18n::I18n,
     observability,
     services::AppServices,
@@ -34,7 +38,7 @@ pub struct AppBuilder {
     i18n: Option<I18n>,
     tera: Option<Arc<Tera>>,
     runtime_settings: Option<Arc<AppRuntimeSettings>>,
-    install_lock: Option<InstallLockGuard>,
+    install_lock: Option<SessionLockGuard>,
     services: Option<Arc<AppServices>>,
 }
 
@@ -64,12 +68,14 @@ impl AppBuilder {
     /// Connect to the database and optionally run migrations and seeds.
     pub async fn connect_database(mut self) -> AppResult<Self> {
         let db = database::connect(&self.config.database).await?;
+        let startup_lock = acquire_startup_lock(&self.config.database).await?;
 
         if self.config.database.auto_migrate {
             database::migrate(&db).await?;
         }
 
         seed::run_all(&db).await?;
+        startup_lock.release().await?;
         self.db = Some(db);
         Ok(self)
     }
@@ -132,8 +138,9 @@ impl AppBuilder {
     /// automatically. Otherwise this is a no-op (the installation API remains
     /// available for the external application).
     ///
-    /// Must be called after `build_services`.
-    pub async fn maybe_auto_install(self) -> AppResult<Self> {
+    /// Must be called after `guard_installation`, so only the instance holding
+    /// the installation lock installs. The lock is released once installed.
+    pub async fn maybe_auto_install(mut self) -> AppResult<Self> {
         if self.config.install.domain.is_none()
             || self.config.install.username.is_none()
             || self.config.install.password.is_none()
@@ -153,11 +160,6 @@ impl AppBuilder {
         info!("auto install: running from config");
 
         let cfg = &self.config.install;
-        info!(
-            domain = %cfg.domain.as_deref().unwrap_or("<none>"),
-            username = %cfg.username.as_deref().unwrap_or("<none>"),
-            "auto install: config values"
-        );
         // The configured key decides both the key type and the algorithm it
         // signs with by default; keys that cannot sign are rejected here.
         let unsupported =
@@ -195,6 +197,9 @@ impl AppBuilder {
             .await?;
 
         info!("auto install: complete");
+        if let Some(guard) = self.install_lock.take() {
+            guard.release().await?;
+        }
         Ok(self)
     }
 

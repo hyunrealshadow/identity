@@ -22,7 +22,10 @@ use salvo::{
 use tokio::{spawn, task::JoinSet};
 use tracing::{info, warn};
 
-use super::AppResult;
+use super::{
+    AppResult, TerminationSignals,
+    shutdown::{HTTP_DRAIN_TIMEOUT, WORKER_DRAIN_TIMEOUT},
+};
 
 /// Start the main HTTP server (and optionally a separate health-check server)
 /// with graceful shutdown support.
@@ -31,7 +34,13 @@ pub async fn start_servers(
     config: &AppConfig,
     app: Service,
     internal: Service,
+    mut signals: TerminationSignals,
 ) -> AppResult<()> {
+    let lifecycle = state.lifecycle().clone();
+    spawn(async move {
+        signals.recv().await;
+        lifecycle.request_shutdown();
+    });
     let workers = spawn_background_workers(state.clone(), config).await?;
     let shared_health = health::shares_listener(&config.health, &config.server);
     let shared_graphql = graphql::shares_listener(&config.graphql, &config.server);
@@ -113,7 +122,7 @@ pub async fn start_servers(
         }
     }
 
-    workers.shutdown(std::time::Duration::from_secs(15)).await;
+    workers.shutdown(WORKER_DRAIN_TIMEOUT).await;
     Ok(())
 }
 
@@ -127,7 +136,9 @@ fn copy_service(service: &Service) -> Service {
     copy
 }
 
-async fn serve_with_shutdown<A>(
+/// Serve until shutdown is requested, then let open connections finish within
+/// the drain timeout.
+pub async fn serve_with_shutdown<A>(
     acceptor: A,
     app: Service,
     lifecycle: Arc<AppLifecycle>,
@@ -140,7 +151,7 @@ where
 
     spawn(async move {
         wait_for_shutdown(lifecycle).await;
-        handle.stop_graceful(None);
+        handle.stop_graceful(HTTP_DRAIN_TIMEOUT);
     });
 
     server.serve(app).await;
