@@ -14,6 +14,7 @@ use sea_orm::{
     sea_query::{Expr, Func},
 };
 use serde_json::json;
+use url::Url;
 use uuid::Uuid;
 
 use super::{
@@ -117,12 +118,11 @@ pub(crate) async fn client_boundary<C: ConnectionTrait>(
         .await?
         .map(|model| {
             // Presentation and response formats, which no credential relies on.
-            // A pairwise sector identifier changes every user's `sub`.
-            let sector_identifier_uri = if model.subject_type.as_deref() == Some("pairwise") {
-                model.sector_identifier_uri
-            } else {
-                None
-            };
+            // Pairwise subjects derive from the sector's host alone.
+            let sector_identifier_uri = model
+                .sector_identifier_uri
+                .filter(|_| model.subject_type.as_deref() == Some("pairwise"))
+                .and_then(|uri| Url::parse(&uri).ok()?.host_str().map(str::to_owned));
             client_openid_connect::Model {
                 contacts: None,
                 logo_uri: None,
@@ -285,10 +285,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn client_boundary_preserves_pairwise_sector_identifier_only() {
+    async fn client_boundary_follows_the_pairwise_sector_host_only() {
         let pairwise_a = boundary_for("pairwise", "https://sector-a.example.com/list.json").await;
         let pairwise_b = boundary_for("pairwise", "https://sector-b.example.com/list.json").await;
         assert!(pairwise_a.withdrawn_by(&pairwise_b));
+        let moved = boundary_for("pairwise", "https://sector-a.example.com/v2/list.json").await;
+        assert!(!pairwise_a.withdrawn_by(&moved));
 
         let public_a = boundary_for("public", "https://sector-a.example.com/list.json").await;
         let public_b = boundary_for("public", "https://sector-b.example.com/list.json").await;

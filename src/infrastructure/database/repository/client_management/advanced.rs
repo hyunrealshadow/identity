@@ -122,24 +122,16 @@ fn list(values: &[String]) -> Option<Value> {
     (!values.is_empty()).then(|| Value::Array(values.iter().cloned().map(Value::String).collect()))
 }
 
-/// Additional changes recorded during an advanced settings write.
-pub(super) struct AdvancedChange {
-    /// The pairwise sector moved, so every user's `sub` for this client moves.
-    pub(super) subject_identity: bool,
-}
-
 /// Write the changed advanced metadata columns of one client row.
 pub(super) async fn write_advanced(
     txn: &DatabaseTransaction,
     row: client_openid_connect::Model,
     next: &ClientAdvancedSettings,
-) -> Result<AdvancedChange, ClientManagementRepositoryError> {
+) -> Result<(), ClientManagementRepositoryError> {
     let current = advanced_from_metadata(&to_metadata(row.clone()).map_err(|_| corrupt())?);
     let next = canonical(next)?;
     if current == next {
-        return Ok(AdvancedChange {
-            subject_identity: false,
-        });
+        return Ok(());
     }
     let mut active: client_openid_connect::ActiveModel = row.into();
 
@@ -235,9 +227,5 @@ pub(super) async fn write_advanced(
     assign!(initiate_login_uri, initiate_login_uri, string);
     active.updated_at = Set(Some(chrono::Utc::now().into()));
     active.update(txn).await.map_err(storage)?;
-
-    Ok(AdvancedChange {
-        subject_identity: next.subject_type == SubjectType::Pairwise
-            && current.sector_identifier_uri != next.sector_identifier_uri,
-    })
+    Ok(())
 }

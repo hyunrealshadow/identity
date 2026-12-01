@@ -422,7 +422,6 @@ pub(super) async fn update(
     if let Some(settings) = &command.settings {
         write_protocol(&txn, model.id, settings).await?;
     }
-    let mut subject_identity_changed = false;
     if let Some(advanced) = &command.advanced {
         let row = OpenIdConnectEntity::find()
             .filter(OpenIdConnectColumn::ClientId.eq(model.id))
@@ -430,10 +429,10 @@ pub(super) async fn update(
             .await
             .map_err(storage)?
             .ok_or_else(corrupt)?;
-        subject_identity_changed = write_advanced(&txn, row, advanced).await?.subject_identity;
+        write_advanced(&txn, row, advanced).await?;
     }
     let after = client_boundary(&txn, model.id).await.map_err(storage)?;
-    let changed = subject_identity_changed || before.withdrawn_by(&after);
+    let changed = before.withdrawn_by(&after);
     finish(
         txn,
         model,
