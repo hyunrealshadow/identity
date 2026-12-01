@@ -1,11 +1,11 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
 use identity_domain::{
     authorization::{ActorContext, ActorPrincipal, HumanAuthenticationContext, RequestId},
     user::{RequiredAction, RequiredActions, User, UserOid},
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::authorization::ManagementAuthority;
@@ -317,8 +317,8 @@ fn filter_normalization_lowercases_and_rejects_reversed_dates() {
     assert_eq!(normalized.username.as_deref(), Some("alice"));
 
     let reversed = UserFilter {
-        created_from: Some(Utc::now()),
-        created_before: Some(Utc::now() - Duration::seconds(1)),
+        created_from: Some(Timestamp::now()),
+        created_before: Some(Timestamp::now() - SignedDuration::from_secs(1)),
         ..Default::default()
     };
     assert_eq!(normalize_filter(reversed).unwrap_err().code(), 16015);

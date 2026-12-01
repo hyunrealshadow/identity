@@ -4,8 +4,8 @@
 //! port; the infrastructure implementation shares the JOSE and X.509 handling
 //! the server uses for its own keys.
 
-use chrono::{DateTime, Utc};
 use identity_domain::key::PublicJwk;
+use jiff::Timestamp;
 
 /// A validated key in the form the credential stores it. Client assertion
 /// verification accepts either form directly.
@@ -22,7 +22,7 @@ pub struct ReadPublicKey {
     /// thumbprint, or the SHA-256 of a PEM key's SubjectPublicKeyInfo.
     pub hint: String,
     /// `notAfter` of a certificate; bare keys carry no expiry.
-    pub certificate_expiry: Option<DateTime<Utc>>,
+    pub certificate_expiry: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -240,13 +240,13 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
     };
 
     use async_trait::async_trait;
-    use chrono::Utc;
     use identity_domain::{
         authorization::{ActorContext, HumanAuthenticationContext, ManagementScope, RequestId},
         client::model::ClientOid,
         data_protection::DataProtectionError,
         user::UserOid,
     };
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::{
@@ -428,7 +428,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
         advanced: ClientAdvancedSettings::default(),
         cors_origins: vec!["https://app.example.com".to_owned()],
         version,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     };
     let refresher = Arc::new(CountingCorsRefresher(AtomicUsize::new(0)));
@@ -442,7 +442,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
     let authority = ManagementAuthority::new(
         ActorContext::for_user(
             UserOid(Uuid::new_v4()),
-            HumanAuthenticationContext::aal2(Some(Utc::now())),
+            HumanAuthenticationContext::aal2(Some(Timestamp::now())),
             RequestId::new("req-client-cors-test").unwrap(),
             None,
         ),

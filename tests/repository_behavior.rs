@@ -5,8 +5,8 @@ mod common;
 #[path = "repository_behavior/effective_permission_totals.rs"]
 mod effective_permission_totals;
 use common::isolated;
+use identity_infrastructure::database::timestamp::DbTimestamp;
 
-use chrono::{Duration, Utc};
 use identity_application::{
     rbac::{RbacManagementRepository, RoleFilter, RoleOrder, RoleQuery},
     setting::{AppSettings, DynamicRegistrationSettings, OpenIdConnectSettings, SettingChanges},
@@ -27,6 +27,7 @@ use identity_domain::{
         repository::{UserIdentifierUpdate, UserProfilePatch},
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -65,24 +66,24 @@ async fn postgres_device_token_set_is_committed_once_under_concurrent_redemption
         let request = repo.create_device_request(app, serde_json::from_value(serde_json::json!({
             "scope": "openid offline_access", "device_code_digest": "device-digest", "user_code": "ABCDEFGH",
             "user_code_display": "ABCD-EFGH", "interval_seconds": 5, "status": "pending",
-        })).unwrap(), Utc::now()+Duration::minutes(5)).await.unwrap();
+        })).unwrap(), Timestamp::now()+SignedDuration::from_mins(5)).await.unwrap();
         let approval = serde_json::from_value(serde_json::json!({
             "user_oid": owner.to_string(), "approved_scope": "openid offline_access", "device_authorization_oid": relation,
         })).unwrap();
-        assert_eq!(repo.approve_device_request(request.oid, approval, Utc::now()).await.unwrap(), Some(relation));
+        assert_eq!(repo.approve_device_request(request.oid, approval, Timestamp::now()).await.unwrap(), Some(relation));
         let payload = serde_json::json!({"scope": "openid offline_access", "user_oid":owner.to_string(),"device_authorization_oid":relation.to_string()});
         let records = vec![
-            PreparedAuthorizationRecord { oid:Uuid::new_v4(), data:ClientAuthorizationData::AccessToken(serde_json::from_value(payload.clone()).unwrap()), expires_at:Utc::now()+Duration::minutes(5) },
-            PreparedAuthorizationRecord { oid:Uuid::new_v4(), data:ClientAuthorizationData::RefreshToken(serde_json::from_value(payload).unwrap()), expires_at:Utc::now()+Duration::days(1) },
+            PreparedAuthorizationRecord { oid:Uuid::new_v4(), data:ClientAuthorizationData::AccessToken(serde_json::from_value(payload.clone()).unwrap()), expires_at:Timestamp::now()+SignedDuration::from_mins(5) },
+            PreparedAuthorizationRecord { oid:Uuid::new_v4(), data:ClientAuthorizationData::RefreshToken(serde_json::from_value(payload).unwrap()), expires_at:Timestamp::now()+SignedDuration::from_hours(24) },
         ];
         let (first, second) = tokio::join!(
-            repo.consume_device_request_with_tokens(request.oid, records.clone(), Utc::now()),
-            repo.consume_device_request_with_tokens(request.oid, records.clone(), Utc::now()),
+            repo.consume_device_request_with_tokens(request.oid, records.clone(), Timestamp::now()),
+            repo.consume_device_request_with_tokens(request.oid, records.clone(), Timestamp::now()),
         );
         let outcomes = [first.unwrap(), second.unwrap()];
         assert_eq!(outcomes.iter().filter(|&&o|o==DeviceConsumeOutcome::Consumed).count(),1);
         assert_eq!(outcomes.iter().filter(|&&o|o==DeviceConsumeOutcome::NotRedeemable).count(),1);
-        assert_eq!(repo.consume_device_request_with_tokens(request.oid,records,Utc::now()).await.unwrap(),DeviceConsumeOutcome::NotRedeemable);
+        assert_eq!(repo.consume_device_request_with_tokens(request.oid,records,Timestamp::now()).await.unwrap(),DeviceConsumeOutcome::NotRedeemable);
         let stored = repo.find_device_request_by_oid(request.oid).await.unwrap().unwrap();
         assert!(stored.completed_at.is_some());
         let ClientAuthorizationData::DeviceAuthorizationRequest(data) = stored.data else {panic!("wrong artifact kind")};
@@ -131,11 +132,11 @@ async fn postgres_par_consumption_checks_lifecycle_owner_and_replay() {
                 now()+interval '{expiry}',{completed},{revoked},{expired})")).await;
         }
         let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
-        assert!(repo.consume_pushed_authorization_request("valid", other, Utc::now()).await.unwrap().is_none());
+        assert!(repo.consume_pushed_authorization_request("valid", other, Timestamp::now()).await.unwrap().is_none());
         for digest in ["expired", "completed", "revoked", "marked", "wrong-type"] {
-            assert!(repo.consume_pushed_authorization_request(digest, owner, Utc::now()).await.unwrap().is_none(), "{digest}");
+            assert!(repo.consume_pushed_authorization_request(digest, owner, Timestamp::now()).await.unwrap().is_none(), "{digest}");
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         let (a, b) = tokio::join!(repo.consume_pushed_authorization_request("valid", owner, now), repo.consume_pushed_authorization_request("valid", owner, now));
         let consumed: Vec<_> = [a.unwrap(), b.unwrap()].into_iter().flatten().collect();
         assert_eq!(consumed.len(), 1, "exactly one concurrent redemption succeeds");
@@ -273,8 +274,8 @@ async fn postgres_session_lifecycle_and_tied_cursor_round_trip() {
         assert!(!back.has_previous_page);assert!(back.has_next_page);
         for (oid, expected) in oids[..6].iter().zip([true,true,true,false,false,false]) {
             assert_eq!(repo.touch_active_by_oid(SessionOid(*oid)).await.unwrap(),expected);
-            let timestamp:chrono::DateTime<chrono::FixedOffset>=row(&db,&format!("SELECT last_active_at FROM session WHERE oid='{oid}'")).await.try_get("","last_active_at").unwrap();
-            assert_eq!(timestamp>"2026-01-01T00:00:00Z".parse::<chrono::DateTime<Utc>>().unwrap(),expected);
+            let timestamp:DbTimestamp=row(&db,&format!("SELECT last_active_at FROM session WHERE oid='{oid}'")).await.try_get("","last_active_at").unwrap();
+            assert_eq!(timestamp.instant()>"2026-01-01T00:00:00Z".parse::<Timestamp>().unwrap(),expected);
         }
         assert!(!repo.touch_active_by_oid(SessionOid(Uuid::new_v4())).await.unwrap());
     }).await;
@@ -553,7 +554,6 @@ async fn postgres_relation_node_batches_return_only_existing_records() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_settings_store_syncs_incrementally_by_updated_at_and_reconciles_deletes() {
-    use chrono::DateTime;
     use identity_application::setting::{AppSettings, DeviceAuthorizationSettings};
     use identity_infrastructure::{
         database::seed::setting::ensure_setting_defaults,
@@ -583,12 +583,12 @@ async fn postgres_settings_store_syncs_incrementally_by_updated_at_and_reconcile
             .unwrap();
         write_settings(&db, changes).await.unwrap();
 
-        let login_updated_at: Option<DateTime<Utc>> =
+        let login_updated_at: Option<DbTimestamp> =
             row(&db, "SELECT updated_at FROM setting WHERE key = 'app.login_domain'")
                 .await
                 .try_get("", "updated_at")
                 .unwrap();
-        let domain_updated_at: Option<DateTime<Utc>> =
+        let domain_updated_at: Option<DbTimestamp> =
             row(&db, "SELECT updated_at FROM setting WHERE key = 'app.domain'")
                 .await
                 .try_get("", "updated_at")
@@ -613,7 +613,7 @@ async fn postgres_settings_store_syncs_incrementally_by_updated_at_and_reconcile
             )
             .unwrap();
         write_settings(&db, same_changes).await.unwrap();
-        let login_updated_at_after_noop: Option<DateTime<Utc>> =
+        let login_updated_at_after_noop: Option<DbTimestamp> =
             row(&db, "SELECT updated_at FROM setting WHERE key = 'app.login_domain'")
                 .await
                 .try_get("", "updated_at")

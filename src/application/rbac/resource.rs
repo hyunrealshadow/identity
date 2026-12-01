@@ -1,7 +1,7 @@
 //! API resource management types.
 
-use chrono::{DateTime, Utc};
 use identity_domain::rbac::ResourceOid;
+use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -18,8 +18,8 @@ pub struct ApiResourceRecord {
     pub accepted_scopes: Vec<String>,
     /// `resource.version`; UUID optimistic lock.
     pub version: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]

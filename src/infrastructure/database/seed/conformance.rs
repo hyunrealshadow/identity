@@ -11,7 +11,6 @@ use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use std::env;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_application::{
     auth::password::{HashOptions, PasswordHasher},
     setting::{DynamicRegistrationSettings, OpenIdConnectSettings, SettingChanges},
@@ -20,6 +19,7 @@ use identity_application::{
 use identity_domain::openid_connect::{
     GrantType, OpenIdConnectCredentialData, ResponseType, TokenEndpointAuthMethod,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     Set, TransactionTrait,
@@ -65,6 +65,7 @@ use crate::{
             openid_connect_credential::serialize_data as serialize_credential_data,
             setting::write_settings,
         },
+        timestamp::DbTimestamp,
     },
 };
 
@@ -161,7 +162,7 @@ struct ConformanceOidcMetadataValues {
 pub async fn run(db: &DatabaseConnection) -> Result<(), AppError> {
     let txn = db.begin().await.map_err(AppError::internal)?;
 
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     write_settings(&txn, conformance_settings()?).await?;
 
@@ -431,7 +432,7 @@ fn conformance_client_specs() -> &'static [ConformanceClientSpec] {
 async fn ensure_conformance_client(
     db: &impl ConnectionTrait,
     spec: &ConformanceClientSpec,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(i64, Uuid, bool), AppError> {
     let client_oid: Uuid = spec.oid.parse().expect("client OID literal is valid");
     let credential_oid: Uuid = spec
@@ -484,7 +485,7 @@ async fn ensure_conformance_oidc_metadata(
     db: &impl ConnectionTrait,
     client_id: i64,
     spec: &ConformanceClientSpec,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<bool, AppError> {
     let values = conformance_oidc_metadata_values(spec);
 
@@ -573,14 +574,13 @@ async fn ensure_conformance_client_secret(
     client_id: i64,
     credential_oid: Uuid,
     secret: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), AppError> {
     let serialized_credential =
         serialize_credential_data(OpenIdConnectCredentialData::ClientSecret {
             secret: secret.to_owned(),
         });
-    let expires_at = DateTime::parse_from_rfc3339("9999-12-31T23:59:59+00:00")
-        .expect("non-expiring timestamp literal is valid");
+    let expires_at = DbTimestamp::NEVER;
 
     let exists = ClientOpenIdConnectCredentialEntity::find()
         .filter(ClientOpenIdConnectCredentialColumn::Oid.eq(credential_oid))
@@ -724,7 +724,7 @@ async fn ensure_web_platform_redirect_uri(
         client_id: Set(client_id),
         platform: Set("web".to_owned()),
         redirect_uris: Set(Some(conformance_redirect_uris())),
-        created_at: Set(Utc::now().into()),
+        created_at: Set(Timestamp::now().into()),
         updated_at: Set(None),
         ..Default::default()
     }

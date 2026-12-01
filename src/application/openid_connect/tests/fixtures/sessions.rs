@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use chrono::Utc;
 use identity_domain::auth::{
     AuthenticationContextClass, SessionOid, SessionStatus, model::Session,
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::mocks::session::MockSessionRepository;
@@ -24,7 +24,7 @@ pub(in crate::openid_connect) fn active_session(oid: SessionOid, user_oid: Uuid)
         last_active_at: None,
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         acr: None,
         acr_expires_at: None,
         amr: Vec::new(),

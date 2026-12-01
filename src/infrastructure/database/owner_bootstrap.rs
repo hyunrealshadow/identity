@@ -5,7 +5,6 @@
 //! module supports deliberate operator recovery through the same unified group
 //! membership model used at installation.
 
-use chrono::Utc;
 use identity_application::{
     error::{AppError, codes::authorization},
     setting::InstallationSettings,
@@ -18,6 +17,7 @@ use identity_domain::{
     rbac::{GroupMembershipOid, GroupOid, OWNER_PRESET},
     user::UserOid,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait,
     QueryFilter, QuerySelect, QueryTrait, Set, TransactionTrait, sea_query::Expr,
@@ -104,7 +104,7 @@ pub async fn bootstrap_owner(
         reason: Set(reason.as_str().to_owned()),
         enabled: Set(true),
         version: Set(Uuid::new_v4()),
-        created_at: Set(Utc::now().into()),
+        created_at: Set(Timestamp::now().into()),
         ..Default::default()
     }
     .insert(&transaction)

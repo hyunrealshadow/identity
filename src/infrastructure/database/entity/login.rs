@@ -4,6 +4,7 @@ use super::{
     client::Entity as ClientEntity, client_authorization::Entity as ClientAuthorizationEntity,
     session::Entity as SessionEntity, user::Entity as UserEntity,
 };
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -43,10 +44,10 @@ pub struct Model {
     )]
     pub amr: Json,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub created_at: DateTimeWithTimeZone,
+    pub created_at: DbTimestamp,
     #[sea_orm(indexed)]
-    pub expires_at: DateTimeWithTimeZone,
-    pub updated_at: Option<DateTimeWithTimeZone>,
+    pub expires_at: DbTimestamp,
+    pub updated_at: Option<DbTimestamp>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

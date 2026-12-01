@@ -167,14 +167,16 @@ async fn a_required_change_refuses_the_current_password_and_other_states() {
 #[tokio::test]
 async fn an_expired_password_must_be_replaced_and_a_current_one_need_not() {
     let flow = policy_flow(test_user(), 30, 0);
-    *flow.credentials.password_set_at.lock().unwrap() = Utc::now() - Duration::days(31);
+    *flow.credentials.password_set_at.lock().unwrap() =
+        Timestamp::now() - SignedDuration::from_hours(24 * 31);
     assert!(matches!(
         flow.sign_in().await,
         ChallengeOutcome::PasswordChangeRequired { .. }
     ));
 
     let flow = policy_flow(test_user(), 30, 0);
-    *flow.credentials.password_set_at.lock().unwrap() = Utc::now() - Duration::days(29);
+    *flow.credentials.password_set_at.lock().unwrap() =
+        Timestamp::now() - SignedDuration::from_hours(24 * 29);
     assert!(matches!(
         flow.sign_in().await,
         ChallengeOutcome::Authenticated { .. }
@@ -182,7 +184,8 @@ async fn an_expired_password_must_be_replaced_and_a_current_one_need_not() {
 
     // Expiry off: however old the password is.
     let flow = policy_flow(test_user(), 0, 0);
-    *flow.credentials.password_set_at.lock().unwrap() = Utc::now() - Duration::days(3_000);
+    *flow.credentials.password_set_at.lock().unwrap() =
+        Timestamp::now() - SignedDuration::from_hours(24 * 3_000);
     assert!(matches!(
         flow.sign_in().await,
         ChallengeOutcome::Authenticated { .. }

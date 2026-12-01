@@ -4,8 +4,8 @@ use std::{
     time::{Duration as TimeDuration, SystemTime},
 };
 
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::auth::AuthenticationContextClass;
+use jiff::{SignedDuration, Timestamp};
 use josekit::{
     jws::{JwsHeader, RS256},
     jwt,
@@ -71,7 +71,7 @@ fn provider_service() -> Arc<OpenIdProviderService> {
             }),
             installation: Setting::fixed(InstallationSettings {
                 initialized: true,
-                initialized_at: Some(Utc::now()),
+                initialized_at: Some(Timestamp::now()),
             }),
             ..Default::default()
         }),
@@ -118,9 +118,9 @@ fn client_secret_credential() -> OpenIdConnectCredential {
         data: OpenIdConnectCredentialData::ClientSecret {
             secret: "secret-123".to_owned(),
         },
-        expires_at: Utc::now() + Duration::days(1),
+        expires_at: Timestamp::now() + SignedDuration::from_hours(24),
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -205,7 +205,7 @@ fn build_service_with_credential(
 fn request_record(
     client_oid: ClientOid,
     data: DeviceAuthorizationRequestData,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 ) -> ClientAuthorization {
     ClientAuthorization {
         oid: Uuid::new_v4(),
@@ -215,7 +215,7 @@ fn request_record(
         expires_at,
         completed_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -345,9 +345,9 @@ fn private_key_jwt_client(public_key: String) -> (OpenIdConnectClient, OpenIdCon
             public_key,
             jwk: None,
         },
-        expires_at: Utc::now() + Duration::days(1),
+        expires_at: Timestamp::now() + SignedDuration::from_hours(24),
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     };
 
@@ -624,7 +624,7 @@ async fn management_scopes_are_rejected_at_device_approval() {
     let mut record = pending_record(
         "WDJBMJHT",
         "openid management.user.read",
-        Utc::now() + Duration::minutes(5),
+        Timestamp::now() + SignedDuration::from_mins(5),
     );
     let login = bound_login(&mut record);
     let service = build_service(
@@ -713,7 +713,7 @@ fn skip_consent_device_client() -> OpenIdConnectClient {
     .unwrap()
 }
 
-fn pending_record(user_code: &str, scope: &str, expires_at: DateTime<Utc>) -> ClientAuthorization {
+fn pending_record(user_code: &str, scope: &str, expires_at: Timestamp) -> ClientAuthorization {
     request_record(
         CLIENT_ID,
         DeviceAuthorizationRequestData {
@@ -748,8 +748,8 @@ fn bound_login(record: &mut ClientAuthorization) -> Login {
         submitted_identifier: None,
         status: LoginStatus::AUTHENTICATED,
         failed_attempts: 0,
-        created_at: Utc::now(),
-        expires_at: Utc::now() + Duration::minutes(10),
+        created_at: Timestamp::now(),
+        expires_at: Timestamp::now() + SignedDuration::from_mins(10),
         acr: Some(AuthenticationContextClass::SingleFactor),
         requested_acr_values: Vec::new(),
         amr: vec!["pwd".to_owned()],
@@ -786,7 +786,7 @@ async fn describe_reports_the_pending_request_to_the_user() {
     let record = pending_record(
         "WDJBMJHT",
         "openid profile",
-        Utc::now() + Duration::minutes(10),
+        Timestamp::now() + SignedDuration::from_mins(10),
     );
     let service = build_service(
         device_client(device_grant(), false),
@@ -807,7 +807,11 @@ async fn describe_reports_the_pending_request_to_the_user() {
 
 #[tokio::test]
 async fn describe_never_changes_authorization_state() {
-    let record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let record = pending_record(
+        "WDJBMJHT",
+        "openid",
+        Timestamp::now() + SignedDuration::from_mins(10),
+    );
     // A trusted client would be auto approved by an eager implementation; the
     // mock panics if the read path calls the approve transition at all.
     let service = build_service(skip_consent_device_client(), device_repo_with(record));
@@ -831,7 +835,11 @@ async fn describe_never_changes_authorization_state() {
 
 #[tokio::test]
 async fn trusted_clients_still_approve_through_the_decision_path() {
-    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let mut record = pending_record(
+        "WDJBMJHT",
+        "openid",
+        Timestamp::now() + SignedDuration::from_mins(10),
+    );
     let login = bound_login(&mut record);
     let mut device_repo = MockDeviceAuthorizationRepository::new();
     let record_for_lookup = record.clone();
@@ -867,7 +875,7 @@ async fn decide_approves_with_the_session_authentication_context() {
     let mut record = pending_record(
         "WDJBMJHT",
         "openid profile",
-        Utc::now() + Duration::minutes(10),
+        Timestamp::now() + SignedDuration::from_mins(10),
     );
     let login = bound_login(&mut record);
     let mut device_repo = MockDeviceAuthorizationRepository::new();
@@ -904,7 +912,11 @@ async fn decide_approves_with_the_session_authentication_context() {
 
 #[tokio::test]
 async fn decide_denies_the_request() {
-    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let mut record = pending_record(
+        "WDJBMJHT",
+        "openid",
+        Timestamp::now() + SignedDuration::from_mins(10),
+    );
     let login = bound_login(&mut record);
     let mut device_repo = MockDeviceAuthorizationRepository::new();
     device_repo
@@ -934,7 +946,11 @@ async fn decide_denies_the_request() {
 
 #[tokio::test]
 async fn only_the_login_bound_to_the_request_can_decide_it() {
-    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let mut record = pending_record(
+        "WDJBMJHT",
+        "openid",
+        Timestamp::now() + SignedDuration::from_mins(10),
+    );
     let login = bound_login(&mut record);
     let service = build_service(
         device_client(device_grant(), false),
@@ -965,7 +981,11 @@ async fn only_the_login_bound_to_the_request_can_decide_it() {
 
 #[tokio::test]
 async fn decide_is_rejected_when_another_decision_won_the_race() {
-    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() + Duration::minutes(10));
+    let mut record = pending_record(
+        "WDJBMJHT",
+        "openid",
+        Timestamp::now() + SignedDuration::from_mins(10),
+    );
     let login = bound_login(&mut record);
     let mut device_repo = MockDeviceAuthorizationRepository::new();
     device_repo
@@ -994,9 +1014,17 @@ async fn decide_is_rejected_when_another_decision_won_the_race() {
 
 #[tokio::test]
 async fn expired_requests_cannot_be_decided() {
-    let mut record = pending_record("WDJBMJHT", "openid", Utc::now() - Duration::seconds(1));
+    let mut record = pending_record(
+        "WDJBMJHT",
+        "openid",
+        Timestamp::now() - SignedDuration::from_secs(1),
+    );
     let login = bound_login(&mut record);
-    let unclaimed = pending_record("WDJBMJHT", "openid", Utc::now() - Duration::seconds(1));
+    let unclaimed = pending_record(
+        "WDJBMJHT",
+        "openid",
+        Timestamp::now() - SignedDuration::from_secs(1),
+    );
     let service = build_service(
         device_client(device_grant(), false),
         device_repo_with(record),

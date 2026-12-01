@@ -188,7 +188,7 @@ impl RbacManagementRepositoryImpl {
                 return Err(RbacManagementRepositoryError::RoleNotAssigned { role_oid: role.oid });
             };
             user_role_oids.push(UserRoleOid(binding.oid));
-            let now = chrono::Utc::now().into();
+            let now = jiff::Timestamp::now().into();
             let mut active: user_role::ActiveModel = binding.into();
             active.enabled = Set(false);
             active.revoked_at = Set(Some(now));

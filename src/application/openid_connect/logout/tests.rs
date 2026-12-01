@@ -6,8 +6,8 @@ use std::{
 
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Utc;
 use identity_domain::auth::{SessionOid, SessionStatus, model::Session};
+use jiff::Timestamp;
 use josekit::{
     jws::{JwsHeader, RS256},
     jwt,
@@ -146,7 +146,7 @@ fn test_client(
             description: None,
             built_in: false,
             enabled: true,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         },
         OpenIdConnectClientMetadata {
@@ -207,7 +207,7 @@ fn signing_material() -> SigningMaterial {
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     };
     let binding = KeyJwk {
@@ -224,7 +224,7 @@ fn signing_material() -> SigningMaterial {
             x5t: None,
             x5t_s256: None,
         },
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     };
 
     SigningMaterial {
@@ -697,7 +697,7 @@ async fn backchannel_logout_uses_subject_when_sid_is_unavailable_and_client_allo
         last_active_at: None,
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         acr: None,
         acr_expires_at: None,
         amr: Vec::new(),

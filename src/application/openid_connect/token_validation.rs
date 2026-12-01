@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use identity_domain::{
     auth::{AuthenticationContextClass, SessionOid, SessionStatus, repository::SessionRepository},
     authorization::ManagementAuthorityRepository,
@@ -21,6 +20,7 @@ use identity_domain::{
         repository::{UserRepository, UserRepositoryError},
     },
 };
+use jiff::Timestamp;
 use josekit::{
     jws::JwsHeader,
     jwt::{self, JwtPayload},
@@ -96,7 +96,7 @@ pub(super) struct LiveAccessTokenCheck<'a> {
     pub persisted_scope: &'a str,
     pub presented_scope: Option<&'a str>,
     pub audience: &'a [String],
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 impl<'a> LiveAccessTokenCheck<'a> {
@@ -106,7 +106,7 @@ impl<'a> LiveAccessTokenCheck<'a> {
         subject: &'a str,
         presented_scope: Option<&'a str>,
         audience: &'a [String],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Self {
         Self {
             record_client_oid,

@@ -1,5 +1,5 @@
+use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{ID, Object};
-use chrono::{DateTime, Utc};
 use identity_domain::auth::{SessionOid, model::Session};
 use identity_domain::global_id::GlobalId;
 use uuid::Uuid;
@@ -67,16 +67,16 @@ impl SessionNode {
         self.session.ip_address.as_deref()
     }
 
-    async fn last_active_at(&self) -> Option<DateTime<Utc>> {
-        self.session.last_active_at
+    async fn last_active_at(&self) -> Option<DateTime> {
+        self.session.last_active_at.map(Into::into)
     }
 
-    async fn expires_at(&self) -> Option<DateTime<Utc>> {
-        self.session.expires_at
+    async fn expires_at(&self) -> Option<DateTime> {
+        self.session.expires_at.map(Into::into)
     }
 
-    async fn created_at(&self) -> DateTime<Utc> {
-        self.session.created_at
+    async fn created_at(&self) -> DateTime {
+        self.session.created_at.into()
     }
 }
 
@@ -132,9 +132,9 @@ impl RevokeOtherSessionsPayload {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use identity_domain::auth::{SessionOid, SessionStatus, model::Session};
     use identity_domain::global_id::GlobalId;
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::{SessionGlobalId, SessionNode};
@@ -155,7 +155,7 @@ mod tests {
             last_active_at: None,
             expires_at: None,
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             acr: None,
             acr_expires_at: None,
             amr: Vec::new(),

@@ -1,5 +1,6 @@
 //! Locks, live-authority rechecks, cursor conditions and access invalidation shared by user writes.
 
+use crate::database::timestamp::ToDb;
 use identity_domain::user::repository::UserProfilePatch;
 
 use super::*;
@@ -200,7 +201,7 @@ pub(super) fn filtered_users(filter: &UserFilter) -> sea_orm::Select<UserEntity>
         select = select.filter(UserColumn::Enabled.eq(enabled));
     }
     if let Some(locked) = filter.locked {
-        let now = Utc::now().fixed_offset();
+        let now = Timestamp::now().to_db();
         if locked {
             select = select.filter(
                 Condition::all().add(UserColumn::Locked.eq(true)).add(
@@ -220,10 +221,10 @@ pub(super) fn filtered_users(filter: &UserFilter) -> sea_orm::Select<UserEntity>
         }
     }
     if let Some(from) = filter.created_from {
-        select = select.filter(UserColumn::CreatedAt.gte(from.fixed_offset()));
+        select = select.filter(UserColumn::CreatedAt.gte(from.to_db()));
     }
     if let Some(before) = filter.created_before {
-        select = select.filter(UserColumn::CreatedAt.lt(before.fixed_offset()));
+        select = select.filter(UserColumn::CreatedAt.lt(before.to_db()));
     }
     select
 }

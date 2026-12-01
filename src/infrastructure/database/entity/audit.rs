@@ -1,3 +1,4 @@
+use crate::database::timestamp::DbTimestamp;
 use sea_orm::entity::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -7,7 +8,7 @@ pub struct Model {
     pub id: i64,
     #[sea_orm(unique)]
     pub oid: Uuid,
-    pub occurred_at: DateTimeWithTimeZone,
+    pub occurred_at: DbTimestamp,
     pub category: String,
     pub action: String,
     pub outcome: String,

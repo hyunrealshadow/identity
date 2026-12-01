@@ -1,5 +1,6 @@
 //! Recovery-code invariants shared by all credential mutations.
 use super::*;
+use crate::database::timestamp::ToDb;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Select};
 use user::Column as UserColumn;
 use user_credential::{Column as UserCredentialColumn, Relation as UserCredentialRelation};
@@ -14,7 +15,7 @@ fn active(user_id: i64, types: &[CredentialType]) -> Select<user_credential::Ent
         .filter(
             Condition::any()
                 .add(UserCredentialColumn::ExpiresAt.is_null())
-                .add(UserCredentialColumn::ExpiresAt.gt(Utc::now())),
+                .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
         )
 }
 
@@ -76,7 +77,7 @@ pub(super) async fn install_recovery_codes(
             r#type: Set(CredentialType::RecoveryCode.to_string()),
             data: Set(to_value(code).map_err(UserCredentialRepositoryError::Serialization)?),
             expires_at: Set(None),
-            created_at: Set(Utc::now().into()),
+            created_at: Set(Timestamp::now().into()),
             ..Default::default()
         }
         .insert(txn)
@@ -181,7 +182,7 @@ pub(super) async fn consume_recovery_code(
         .filter(
             Condition::any()
                 .add(UserCredentialColumn::ExpiresAt.is_null())
-                .add(UserCredentialColumn::ExpiresAt.gt(Utc::now())),
+                .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
         )
         .exec(&txn)
         .await

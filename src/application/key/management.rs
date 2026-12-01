@@ -17,11 +17,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::key::{
     AsymmetricKeyAlgorithm, JwaSigningAlgorithm, Key, KeyData, KeyOid, KeyType,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
+use jiff::Timestamp;
 use serde::Serialize;
 use thiserror::Error;
 use uuid::Uuid;
@@ -85,10 +85,10 @@ pub enum ManagedKeyStatus {
 impl ManagedKeyStatus {
     #[must_use]
     pub fn of(
-        now: DateTime<Utc>,
-        expires_at: Option<DateTime<Utc>>,
-        rotated_at: Option<DateTime<Utc>>,
-        revoked_at: Option<DateTime<Utc>>,
+        now: Timestamp,
+        expires_at: Option<Timestamp>,
+        rotated_at: Option<Timestamp>,
+        revoked_at: Option<Timestamp>,
     ) -> Self {
         if revoked_at.is_some() {
             Self::Revoked
@@ -113,15 +113,15 @@ pub struct ManagedKeyRecord {
     pub key_ids: Vec<String>,
     pub has_certificate: bool,
     pub rotated_from: Option<KeyOid>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub rotated_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub expires_at: Option<Timestamp>,
+    pub rotated_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
 }
 
 impl ManagedKeyRecord {
     #[must_use]
-    pub fn status(&self, now: DateTime<Utc>) -> ManagedKeyStatus {
+    pub fn status(&self, now: Timestamp) -> ManagedKeyStatus {
         ManagedKeyStatus::of(now, self.expires_at, self.rotated_at, self.revoked_at)
     }
 }
@@ -149,7 +149,7 @@ pub struct ManagedKeyPageRequest {
 
 pub struct ManagedKeyQuery {
     pub filter: ManagedKeyFilter,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
     pub window: PageWindow<TimestampOidKey>,
 }
 
@@ -169,7 +169,7 @@ pub struct RotateKeyTransaction {
     /// Also revoke the predecessor in the same transaction, for a key that
     /// must stop verifying or decrypting immediately.
     pub revoke_previous: bool,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 /// A new, independent key. Its JWK bindings receive their `kid` on insert.
@@ -177,7 +177,7 @@ pub struct CreateKeyTransaction {
     pub authority: ManagementAuthority,
     pub data: KeyData,
     pub jwks: Vec<GeneratedKeyJwk>,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -207,7 +207,7 @@ pub fn signing_key_algorithms() -> Vec<(JwaSigningAlgorithm, AsymmetricKeyAlgori
 pub struct RevokeKeyTransaction {
     pub authority: ManagementAuthority,
     pub key_oid: KeyOid,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 /// The rotated key and its successor.
@@ -242,7 +242,7 @@ pub trait KeyManagementRepository: Send + Sync {
     async fn count(
         &self,
         filter: ManagedKeyFilter,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<u64, KeyManagementRepositoryError>;
 
     async fn list(
@@ -312,7 +312,7 @@ impl KeyManagementService {
         self
     }
 
-    fn view(&self, record: ManagedKeyRecord, now: DateTime<Utc>) -> ManagedKeyView {
+    fn view(&self, record: ManagedKeyRecord, now: Timestamp) -> ManagedKeyView {
         let ring = self.runtime_key_ring.current_value();
         let in_use = match record.key_use {
             ManagedKeyUse::Signing => ring
@@ -333,7 +333,7 @@ impl KeyManagementService {
     #[tracing::instrument(skip_all, name = "key.management.count")]
     pub async fn count(&self, filter: ManagedKeyFilter) -> Result<u64, AppError> {
         self.repository
-            .count(normalize_filter(filter), Utc::now())
+            .count(normalize_filter(filter), Timestamp::now())
             .await
             .map_err(map_repository_error)
     }
@@ -341,7 +341,7 @@ impl KeyManagementService {
     #[tracing::instrument(skip_all, name = "key.management.list")]
     pub async fn list(&self, request: ManagedKeyPageRequest) -> Result<ManagedKeyPage, AppError> {
         let filter = normalize_filter(request.filter);
-        let now = Utc::now();
+        let now = Timestamp::now();
         let page = paginate::<cursor_kind::Key, _, _, _, _>(
             self.data_protector.as_ref(),
             (KEY_ORDER_CREATED_AT_DESC, filter),
@@ -368,7 +368,7 @@ impl KeyManagementService {
             .find(oid)
             .await
             .map_err(map_repository_error)?;
-        Ok(record.map(|record| self.view(record, Utc::now())))
+        Ok(record.map(|record| self.view(record, Timestamp::now())))
     }
 
     /// Add an independent signing key with `algorithm`. It becomes the newest
@@ -400,7 +400,7 @@ impl KeyManagementService {
                 None,
                 &[algorithm],
             )?;
-            let now = Utc::now();
+            let now = Timestamp::now();
             let record = self
                 .repository
                 .create(CreateKeyTransaction {
@@ -472,7 +472,7 @@ impl KeyManagementService {
             // Generation happens outside the transaction; the repository
             // re-checks that the key is still in use before storing it.
             let material = self.generator.generate(&previous)?;
-            let now = Utc::now();
+            let now = Timestamp::now();
             let rotated = self
                 .repository
                 .rotate(RotateKeyTransaction {
@@ -508,7 +508,7 @@ impl KeyManagementService {
     ) -> Result<ManagedKeyView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
-            let now = Utc::now();
+            let now = Timestamp::now();
             let record = self
                 .repository
                 .revoke(RevokeKeyTransaction {
@@ -579,15 +579,15 @@ fn map_repository_error(error: KeyManagementRepositoryError) -> AppError {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
+    use jiff::SignedDuration;
 
     use super::ManagedKeyStatus;
 
     #[test]
     fn status_prefers_revocation_then_expiry_then_retirement() {
-        let now = chrono::Utc::now();
-        let later = Some(now + Duration::days(1));
-        let earlier = Some(now - Duration::days(1));
+        let now = jiff::Timestamp::now();
+        let later = Some(now + SignedDuration::from_hours(24));
+        let earlier = Some(now - SignedDuration::from_hours(24));
         assert_eq!(
             ManagedKeyStatus::of(now, later, None, None),
             ManagedKeyStatus::Active

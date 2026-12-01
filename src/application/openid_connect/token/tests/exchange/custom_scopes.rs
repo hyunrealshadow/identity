@@ -1,9 +1,9 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::Duration;
 use identity_domain::{
     auth::SessionOid,
     client_authorization::{AccessTokenData, AccessTokenPrincipal},
 };
+use jiff::SignedDuration;
 use serde_json::{Value, from_slice};
 
 use crate::openid_connect::{
@@ -75,7 +75,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
                 redirect_uri: "https://client.example.com/callback".into(),
                 redirect_uri_was_supplied: true,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -228,7 +228,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
                 client_authentication_mode: None,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -322,7 +322,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
                     redirect_uri: "https://client.example.com/callback".into(),
                     redirect_uri_was_supplied: true,
                 }),
-                Utc::now() + Duration::minutes(10),
+                Timestamp::now() + SignedDuration::from_mins(10),
             )
             .await
             .unwrap()
@@ -371,7 +371,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
                 client_authentication_mode: None,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -444,7 +444,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
                 device_authorization_oid: None,
                 client_authentication_mode: None,
             }),
-            Utc::now() + Duration::days(7),
+            Timestamp::now() + SignedDuration::from_hours(24 * 7),
         )
         .await
         .unwrap();
@@ -501,7 +501,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
                 device_authorization_oid: None,
                 client_authentication_mode: None,
             }),
-            Utc::now() + Duration::days(7),
+            Timestamp::now() + SignedDuration::from_hours(24 * 7),
         )
         .await
         .unwrap();

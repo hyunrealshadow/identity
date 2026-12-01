@@ -8,8 +8,8 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::user::{RequiredActions, User, UserOid, repository::UserProfilePatch};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::model::{UserFilter, UserOrder};
@@ -82,7 +82,7 @@ pub enum UserInvitationOutcome {
     /// The user already has a password.
     HasPassword,
     TooSoon {
-        available_at: DateTime<Utc>,
+        available_at: Timestamp,
     },
     /// The account's address is no longer the one the email was written
     /// for; nothing was stored or queued.

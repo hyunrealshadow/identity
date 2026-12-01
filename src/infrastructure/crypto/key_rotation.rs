@@ -105,13 +105,13 @@ fn certificate_domain(certificate: &str) -> Result<String, AppError> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use identity_application::key::rotation::KeyRotationMaterialGenerator;
     use identity_domain::key::{
         AsymmetricKeyAlgorithm, AsymmetricKeyData, Key, KeyData, KeyOid, KeyType,
         SymmetricKeyAlgorithm, SymmetricKeyData,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
     };
+    use jiff::Timestamp;
     use josekit::{
         jwk::{KeyPair, alg::rsapss::RsaPssKeyPair},
         util::HashAlgorithm,
@@ -149,7 +149,7 @@ mod tests {
             data: KeyData::Asymmetric(previous),
             expires_at: None,
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         };
 
@@ -208,7 +208,7 @@ mod tests {
                 }),
                 expires_at: None,
                 revoked_at: None,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             };
             let rotated = KeyRotationMaterialGeneratorImpl.generate(&key).unwrap();
@@ -231,7 +231,7 @@ mod tests {
             data: KeyData::Symmetric(previous_data.clone()),
             expires_at: None,
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         };
 

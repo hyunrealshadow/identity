@@ -1,9 +1,10 @@
+use crate::database::timestamp::ToDb;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::key::{
     Key, KeyData, KeyOid, KeyType, ParseKeyTypeError,
     repository::{KeyRepository, KeyRepositoryError},
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
     sea_query::Expr,
@@ -62,9 +63,9 @@ pub fn to_domain(model: key::Model) -> Result<Key, KeyRepositoryError> {
         r#type: key_type,
         data,
         expires_at: decode_nonnullable_expiry(model.expires_at),
-        revoked_at: model.revoked_at.map(|value| value.with_timezone(&Utc)),
-        created_at: model.created_at.with_timezone(&Utc),
-        updated_at: model.updated_at.map(|value| value.with_timezone(&Utc)),
+        revoked_at: model.revoked_at.map(|value| value.instant()),
+        created_at: model.created_at.instant(),
+        updated_at: model.updated_at.map(|value| value.instant()),
     })
 }
 
@@ -83,7 +84,7 @@ impl KeyRepository for KeyRepositoryImpl {
         KeyEntity::find()
             .filter(KeyColumn::Type.eq(KeyType::Asymmetric.to_string()))
             .filter(KeyColumn::RevokedAt.is_null())
-            .filter(KeyColumn::ExpiresAt.gt(Utc::now()))
+            .filter(KeyColumn::ExpiresAt.gt(Timestamp::now().to_db()))
             .order_by_desc(KeyColumn::CreatedAt)
             .order_by_desc(KeyColumn::Oid)
             .all(&self.db)
@@ -111,9 +112,9 @@ impl KeyRepository for KeyRepositoryImpl {
     async fn create(
         &self,
         data: &KeyData,
-        expires_at: Option<DateTime<Utc>>,
+        expires_at: Option<Timestamp>,
     ) -> Result<Key, KeyRepositoryError> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let active = key::ActiveModel {
             oid: Set(Uuid::new_v4()),
             r#type: Set(data.key_type().to_string()),
@@ -153,14 +154,14 @@ impl KeyRepository for KeyRepositoryImpl {
             }
         };
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let updated = KeyEntity::update_many()
             .col_expr(KeyColumn::Data, Expr::value(serialize_key_data(&data)?))
-            .col_expr(KeyColumn::UpdatedAt, Expr::value(Some(now.fixed_offset())))
+            .col_expr(KeyColumn::UpdatedAt, Expr::value(Some(now.to_db())))
             .filter(KeyColumn::Id.eq(model.id))
             .filter(KeyColumn::Type.eq(KeyType::Asymmetric.to_string()))
             .filter(KeyColumn::RevokedAt.is_null())
-            .filter(KeyColumn::ExpiresAt.gt(now))
+            .filter(KeyColumn::ExpiresAt.gt(now.to_db()))
             .exec_with_returning(&self.db)
             .await
             .map_err(|e| KeyRepositoryError::UpdateFailed(Box::new(e)))?
@@ -180,16 +181,13 @@ impl KeyRepository for KeyRepositoryImpl {
     async fn revoke_by_oid(
         &self,
         oid: KeyOid,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
     ) -> Result<Option<Key>, KeyRepositoryError> {
         let updated = KeyEntity::update_many()
-            .col_expr(
-                KeyColumn::RevokedAt,
-                Expr::value(Some(revoked_at.fixed_offset())),
-            )
+            .col_expr(KeyColumn::RevokedAt, Expr::value(Some(revoked_at.to_db())))
             .col_expr(
                 KeyColumn::UpdatedAt,
-                Expr::value(Some(Utc::now().fixed_offset())),
+                Expr::value(Some(Timestamp::now().to_db())),
             )
             .filter(KeyColumn::Oid.eq(Uuid::from(oid)))
             .filter(KeyColumn::RevokedAt.is_null())

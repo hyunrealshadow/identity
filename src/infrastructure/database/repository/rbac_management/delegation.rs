@@ -8,12 +8,12 @@
 
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use identity_application::{
     authorization::{ManagementAuthority, ManagementAuthorizationError},
     rbac::{RbacManagementRepositoryError, ScopeOid},
 };
 use identity_domain::{authorization::ManagementScope, openid_connect::API_RESOURCE, rbac};
+use jiff::Timestamp;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 
 use super::support::storage;
@@ -56,7 +56,7 @@ pub(crate) async fn ensure_delegable_permissions(
                 .contains(&ManagementScope::PermissionDelegate)
         }) {
             let recent_aal2_ttl = recent_authentication_ttl(txn).await;
-            if !authentication.is_recent_aal2(Utc::now(), recent_aal2_ttl) {
+            if !authentication.is_recent_aal2(Timestamp::now(), recent_aal2_ttl) {
                 return Err(RbacManagementRepositoryError::Authorization(
                     ManagementAuthorizationError::RecentAuthenticationRequired,
                 ));

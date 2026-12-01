@@ -1,5 +1,5 @@
+use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{Context, Enum, ID, InputObject, Object, Result as GraphqlResult};
-use chrono::{DateTime, Utc};
 use identity_application::{
     authorization::ManagementTarget,
     rbac::{
@@ -177,12 +177,12 @@ impl GroupNode {
         self.record.version
     }
 
-    async fn created_at(&self) -> DateTime<Utc> {
-        self.record.created_at
+    async fn created_at(&self) -> DateTime {
+        self.record.created_at.into()
     }
 
-    async fn updated_at(&self) -> Option<DateTime<Utc>> {
-        self.record.updated_at
+    async fn updated_at(&self) -> Option<DateTime> {
+        self.record.updated_at.map(Into::into)
     }
 
     /// Users in the group, with the membership facts on each edge.

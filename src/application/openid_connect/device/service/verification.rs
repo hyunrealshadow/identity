@@ -5,7 +5,6 @@ use crate::{
     error::{AppError, codes::device},
     observability::{BusinessEvent, EventValue},
 };
-use chrono::{DateTime, Utc};
 use identity_domain::{
     auth::AuthenticationContextClass,
     client_authorization::{
@@ -14,6 +13,7 @@ use identity_domain::{
     },
     openid_connect::{OpenIdConnectClient, ScopeSet},
 };
+use jiff::Timestamp;
 use url::Url;
 use uuid::Uuid;
 
@@ -78,7 +78,7 @@ impl DeviceAuthorizationService {
         let record = self.resolve_verification(user_code).await?;
         let data = request_data(&record)?;
         let client = self.load_client(record.client_oid).await?;
-        let status = verification_status(&record, Utc::now());
+        let status = verification_status(&record, Timestamp::now());
 
         Ok(description(&client, &data, status))
     }
@@ -112,7 +112,7 @@ impl DeviceAuthorizationService {
         user: &DeviceVerificationUser,
         decision: DeviceVerificationDecision,
     ) -> Result<(), AppError> {
-        if record.expires_at <= Utc::now() {
+        if record.expires_at <= Timestamp::now() {
             return Err(device::error::RequestExpired.into_error());
         }
         if !data.is_pending() {
@@ -132,7 +132,7 @@ impl DeviceAuthorizationService {
             return Err(device::error::ScopeInvalid.into_error());
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let device_authorization_oid = Uuid::new_v4();
         let applied = match decision {
             DeviceVerificationDecision::Approve => self
@@ -209,7 +209,7 @@ pub(super) fn request_data(
 
 pub(super) fn verification_status(
     record: &ClientAuthorization,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> DeviceVerificationStatus {
     if record.expires_at <= now {
         return DeviceVerificationStatus::Expired;

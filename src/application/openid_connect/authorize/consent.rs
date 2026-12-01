@@ -1,12 +1,12 @@
 use super::AuthorizeService;
 use crate::error::{AppError, codes::authorize};
 use crate::observability::{BusinessEvent, EventValue};
-use chrono::Utc;
 use identity_domain::{
     client::model::ClientOid,
     client_authorization::ConsentState,
     openid_connect::{AuthorizationRequestData, OpenIdConnectClient, ScopeSet},
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
 impl AuthorizeService {
@@ -82,7 +82,7 @@ impl AuthorizeService {
             .record_authorization_request_consent(
                 authorization_request_id,
                 consent_state,
-                Utc::now(),
+                Timestamp::now(),
             )
             .await
             .map_err(authorize::error::StoreRequestFailed::map_source())?;

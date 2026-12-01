@@ -3,7 +3,6 @@
 //! concurrent requests, links, and address changes are serialized.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
     auth::challenge::{ChallengePurpose, DeliveryDecision},
@@ -16,6 +15,7 @@ use identity_domain::{
         },
     },
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
     QueryFilter, QuerySelect, Set, TransactionTrait,
@@ -83,7 +83,7 @@ fn to_domain(row: &Verification, user_oid: Uuid) -> EmailVerification {
 }
 
 /// Whether a stored verification can still be followed for `account`.
-fn usable(row: &Verification, account: &user::Model, now: DateTime<Utc>) -> bool {
+fn usable(row: &Verification, account: &user::Model, now: Timestamp) -> bool {
     row.model.token_digest.is_some()
         && row.expires_at() > now
         && row.state.current_email_normalized == account.email_normalized
@@ -109,7 +109,7 @@ pub(crate) async fn discard_for_user_in_txn(
     connection: &impl ConnectionTrait,
     user_id: i64,
 ) -> Result<(), DbErr> {
-    account_challenge::void(connection, user_id, PURPOSE, Utc::now()).await?;
+    account_challenge::void(connection, user_id, PURPOSE, Timestamp::now()).await?;
     Ok(())
 }
 
@@ -192,7 +192,7 @@ impl EmailVerificationRepository for EmailVerificationRepositoryImpl {
     async fn pending(
         &self,
         user_oid: UserOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<EmailVerification>, EmailVerificationRepositoryError> {
         let Some(account) = UserEntity::find()
             .filter(UserColumn::Oid.eq(Uuid::from(user_oid)))
@@ -221,7 +221,7 @@ impl EmailVerificationRepository for EmailVerificationRepositoryImpl {
         else {
             return Ok(false);
         };
-        account_challenge::void(&self.db, account.id, PURPOSE, Utc::now())
+        account_challenge::void(&self.db, account.id, PURPOSE, Timestamp::now())
             .await
             .map_err(query_failed)
     }
@@ -230,7 +230,7 @@ impl EmailVerificationRepository for EmailVerificationRepositoryImpl {
     async fn confirm(
         &self,
         token_digest: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<EmailVerificationOutcome, EmailVerificationRepositoryError> {
         let txn = self.db.begin().await.map_err(query_failed)?;
         let Some(row) =

@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, SubsecRound, Utc};
 use identity_domain::{
     audit::{
         AuditEvent, AuditEventOid, AuditEventOrder, AuditEventQuery, AuditEventSortKey,
@@ -9,6 +8,7 @@ use identity_domain::{
     },
     time_zone::TimeZone,
 };
+use jiff::Timestamp;
 
 use crate::{
     data_protection::DataProtector,
@@ -37,7 +37,7 @@ pub struct AuditEventPageRequest {
 pub struct AuditEventCountRequest {
     pub query: Option<String>,
     pub time_zone: Option<String>,
-    pub snapshot_at: Option<DateTime<Utc>>,
+    pub snapshot_at: Option<Timestamp>,
 }
 
 pub type AuditEventPageItem =
@@ -46,7 +46,7 @@ pub type AuditEventPageItem =
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEventPageResult {
     pub page: Page<AuditEvent, Cursor<cursor_kind::AuditEvent>>,
-    pub snapshot_at: DateTime<Utc>,
+    pub snapshot_at: Timestamp,
 }
 
 pub struct AuditQueryService {
@@ -161,13 +161,14 @@ fn parse_time_zone(raw: Option<&str>) -> Result<TimeZone, AppError> {
 /// Snapshots are persisted in cursors with microsecond precision, matching the
 /// database timestamp resolution, so relative expressions resolve identically
 /// on every page.
-fn snapshot_instant(requested: Option<DateTime<Utc>>) -> DateTime<Utc> {
-    requested.unwrap_or_else(Utc::now).trunc_subsecs(6)
+fn snapshot_instant(requested: Option<Timestamp>) -> Timestamp {
+    let instant = requested.unwrap_or_else(Timestamp::now);
+    Timestamp::from_microsecond(instant.as_microsecond()).unwrap_or(instant)
 }
 
 fn parse_query(
     normalized_query: &str,
-    snapshot_at: DateTime<Utc>,
+    snapshot_at: Timestamp,
     time_zone: TimeZone,
 ) -> Result<AuditQueryExpr, AppError> {
     parse_audit_query(normalized_query, snapshot_at, time_zone).map_err(map_query_error)
@@ -221,13 +222,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
-    use chrono::Duration;
     use identity_domain::audit::{
         AuditAction, AuditActor, AuditCategory, AuditEvent, AuditEventOid, AuditEventOrder,
         AuditEventPage, AuditEventQuery, AuditEventRecord, AuditEventSortKey, AuditOutcome,
         AuditQueryExpr, AuditQueryRepository, AuditQueryRepositoryError, AuditTarget,
         AuditTargetKind,
     };
+    use jiff::SignedDuration;
     use uuid::Uuid;
 
     use identity_domain::data_protection::DataProtectionError;
@@ -304,7 +305,7 @@ mod tests {
         }
     }
 
-    fn sample_event(id: i64, occurred_at: DateTime<Utc>) -> AuditEventRecord {
+    fn sample_event(id: i64, occurred_at: Timestamp) -> AuditEventRecord {
         AuditEventRecord {
             item: AuditEvent {
                 oid: AuditEventOid::from_uuid(Uuid::new_v4()),
@@ -333,11 +334,11 @@ mod tests {
 
     #[tokio::test]
     async fn list_events_freezes_relative_snapshot_at_inside_cursor() {
-        let base_time = Utc::now();
+        let base_time = Timestamp::now();
         let repo = Arc::new(RecordingRepository {
             events: vec![
-                sample_event(10, base_time - Duration::seconds(10)),
-                sample_event(9, base_time - Duration::seconds(20)),
+                sample_event(10, base_time - SignedDuration::from_secs(10)),
+                sample_event(9, base_time - SignedDuration::from_secs(20)),
             ],
             ..Default::default()
         });
@@ -374,8 +375,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            page1.snapshot_at.timestamp_micros(),
-            page2.snapshot_at.timestamp_micros()
+            page1.snapshot_at.as_microsecond(),
+            page2.snapshot_at.as_microsecond()
         );
         let recorded = repo.queries.lock().unwrap();
         assert_eq!(recorded.len(), 2);
@@ -385,7 +386,7 @@ mod tests {
     #[tokio::test]
     async fn cursor_mismatch_when_query_or_time_zone_changes() {
         let repo = Arc::new(RecordingRepository {
-            events: vec![sample_event(1, Utc::now())],
+            events: vec![sample_event(1, Timestamp::now())],
             ..Default::default()
         });
         let service = AuditQueryService::new(repo, Arc::new(PassthroughProtector));

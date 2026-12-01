@@ -14,7 +14,7 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::json;
 
 use identity_domain::{auth::challenge::DeliveryPolicy, email::EmailDeliveryReport};
@@ -55,8 +55,8 @@ const INVITATION_ROUTE: &str = "invitation";
 /// the account gets a password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UserInvitationStatus {
-    pub sent_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub sent_at: Timestamp,
+    pub expires_at: Timestamp,
     /// Where the latest invitation email stands.
     pub delivery: EmailDeliveryReport,
 }
@@ -71,8 +71,8 @@ pub struct InvitationIssue {
     /// The normalized address the email goes to. The link is stored only
     /// while the account still has this address.
     pub recipient_normalized: String,
-    pub sent_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub sent_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 /// Outcome of accepting an invitation.
@@ -97,7 +97,7 @@ pub trait UserInvitationRepository: Send + Sync {
     async fn find_by_token(
         &self,
         token_digest: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<User>, AppError>;
 
     /// Use the invitation up: set the account's first password, mark its
@@ -106,7 +106,7 @@ pub trait UserInvitationRepository: Send + Sync {
         &self,
         token_digest: &str,
         password: &Password,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<InvitationAcceptance, AppError>;
 }
 
@@ -139,12 +139,12 @@ impl InvitationDelivery {
     pub(crate) fn issue(
         &self,
         invitee: &Invitee<'_>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<InvitationIssue, AppError> {
         let email_policy = self.email.policy.current();
         let templates = self.email.templates.current();
-        let lifetime = chrono::Duration::from_std(email_policy.user_invitation_lifetime())
-            .unwrap_or_else(|_| chrono::Duration::days(7));
+        let lifetime = jiff::SignedDuration::try_from(email_policy.user_invitation_lifetime())
+            .unwrap_or_else(|_| jiff::SignedDuration::from_hours(24 * 7));
         let link_prefix = invitation_link_prefix(&self.app.current())?;
         let LinkToken { token, digest } = LinkToken::generate();
         let expires_at = now + lifetime;
@@ -240,7 +240,7 @@ impl InvitationService {
             return Err(link_invalid());
         }
         self.repository
-            .find_by_token(&link_digest(token), Utc::now())
+            .find_by_token(&link_digest(token), Timestamp::now())
             .await?
             .ok_or_else(link_invalid)
     }
@@ -284,7 +284,7 @@ impl InvitationService {
         let password = run_password_hashing(move || hasher.hash(&password, &options)).await?;
         match self
             .repository
-            .accept(&link_digest(token), &password, Utc::now())
+            .accept(&link_digest(token), &password, Timestamp::now())
             .await?
         {
             InvitationAcceptance::Accepted { .. } => Ok(()),

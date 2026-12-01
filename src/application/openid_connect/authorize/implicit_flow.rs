@@ -1,4 +1,3 @@
-use chrono::{Duration, Utc};
 use identity_domain::{
     auth::{AuthenticationContextClass, SessionOid},
     client_authorization::{
@@ -6,6 +5,7 @@ use identity_domain::{
     },
     openid_connect::{API_RESOURCE, TokenEndpointAuthMethod},
 };
+use jiff::{SignedDuration, Timestamp};
 use url::form_urlencoded::Serializer;
 use uuid::Uuid;
 
@@ -80,7 +80,7 @@ impl AuthorizeService {
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ImplicitUserNotFound.into_error())?;
-        if !user.enabled || user.is_effectively_locked(Utc::now()) {
+        if !user.enabled || user.is_effectively_locked(Timestamp::now()) {
             return Err(authorize::error::ImplicitUserNotFound.into_error());
         }
 
@@ -89,7 +89,7 @@ impl AuthorizeService {
         let audience = identity_domain::openid_connect::identifier::client_id(client_id);
         let auth_time_val = authentication
             .auth_time
-            .unwrap_or_else(|| Utc::now().timestamp());
+            .unwrap_or_else(|| Timestamp::now().as_second());
         let scope =
             ScopeSet::parse(&request.scope).map_err(authorize::error::ScopeInvalid::map_source())?;
         let access_token_audience = if scope.has_api_scopes() {
@@ -270,14 +270,14 @@ impl AuthorizeService {
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ImplicitUserNotFound.into_error())?;
-        if !user.enabled || user.is_effectively_locked(Utc::now()) {
+        if !user.enabled || user.is_effectively_locked(Timestamp::now()) {
             return Err(authorize::error::ImplicitUserNotFound.into_error());
         }
 
         let access_token = if response_type.includes_access_token() {
             let auth_time_val = authentication
                 .auth_time
-                .unwrap_or_else(|| Utc::now().timestamp());
+                .unwrap_or_else(|| Timestamp::now().as_second());
             let (token_oid, resources) = self
                 .create_front_channel_access_token_record(
                     client_id,
@@ -347,7 +347,7 @@ impl AuthorizeService {
                     auth_time: Some(
                         authentication
                             .auth_time
-                            .unwrap_or_else(|| Utc::now().timestamp()),
+                            .unwrap_or_else(|| Timestamp::now().as_second()),
                     ),
                     acr: authentication.acr,
                     amr: authentication.amr,
@@ -418,8 +418,8 @@ impl AuthorizeService {
             .create(
                 client_id,
                 ClientAuthorizationData::AccessToken(data),
-                Utc::now()
-                    + Duration::seconds(
+                Timestamp::now()
+                    + SignedDuration::from_secs(
                         self.provider_service
                             .openid_connect_settings()
                             .tokens

@@ -1,12 +1,12 @@
 //! Steps shared by the user grants: client authentication, the live user and
 //! the ID token.
 
-use chrono::{DateTime, Utc};
 use identity_domain::{
     auth::AuthenticationContextClass,
     client_authorization::ClientAuthenticationMode,
     openid_connect::{ClientAssertionType, TokenEndpointAuthMethod},
 };
+use jiff::Timestamp;
 use url::Url;
 
 use super::{
@@ -121,7 +121,7 @@ impl TokenService {
     pub(super) async fn grant_user(
         &self,
         user_oid: Uuid,
-        now: DateTime<Utc>,
+        now: Timestamp,
         unavailable: impl Fn() -> AppError,
     ) -> Result<User, AppError> {
         let user = self

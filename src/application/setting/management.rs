@@ -14,11 +14,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::{
     audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
     rbac::builtin::deterministic_oid,
 };
+use jiff::Timestamp;
 use serde::Serialize;
 use thiserror::Error;
 use uuid::Uuid;
@@ -228,7 +228,7 @@ pub struct GeneralSettingsView {
     pub issuer: Option<String>,
     pub login_url: Option<String>,
     pub console_url: Option<String>,
-    pub initialized_at: Option<DateTime<Utc>>,
+    pub initialized_at: Option<Timestamp>,
 }
 
 /// One editable group as stored, with its optimistic-lock version.
@@ -726,7 +726,7 @@ mod tests {
         ManagementAuthority::new(
             ActorContext::for_user(
                 UserOid(Uuid::new_v4()),
-                HumanAuthenticationContext::aal2(Some(Utc::now())),
+                HumanAuthenticationContext::aal2(Some(Timestamp::now())),
                 RequestId::new("req-settings-test").unwrap(),
                 None,
             ),

@@ -9,13 +9,13 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::{
     audit::AuditAction,
     client::model::ClientOid,
     openid_connect::{OpenIdConnectCredentialData, OpenIdConnectCredentialOid},
     rbac::LocalizedText,
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::model::{
@@ -136,7 +136,7 @@ pub struct AddClientCredentialTransaction {
     pub data: OpenIdConnectCredentialData,
     /// Replaces the stored hint derived from `data`, such as a key thumbprint.
     pub hint: Option<String>,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     pub action: AuditAction,
     pub authority: ManagementAuthority,
 }

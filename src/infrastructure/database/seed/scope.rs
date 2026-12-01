@@ -1,11 +1,11 @@
 use identity_domain::audit::AuditAction;
 
 use async_trait::async_trait;
-use chrono::Utc;
 use identity_domain::{
     authorization::catalog::{ManagementScope, RETIRED_MANAGEMENT_SCOPE_NAMES},
     rbac::built_in_permission_oid,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -814,7 +814,7 @@ async fn upsert_scope(db: &impl ConnectionTrait, row: ScopeUpsert<'_>) -> Result
         active.descriptions = Set(descriptions);
         active.enabled = Set(true);
         active.version = Set(Uuid::new_v4());
-        active.updated_at = Set(Some(Utc::now().into()));
+        active.updated_at = Set(Some(Timestamp::now().into()));
         active.update(db).await.map_err(AppError::internal)?;
         return Ok(());
     }

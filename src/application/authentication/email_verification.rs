@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::user::{
     User, UserOid,
     email_verification::{
@@ -17,6 +16,7 @@ use identity_domain::user::{
     },
     repository::UserIdentifierUpdate,
 };
+use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -61,14 +61,14 @@ pub enum EmailChange {
 #[derive(Debug, Clone)]
 pub struct EmailVerificationSent {
     pub verification: EmailVerification,
-    pub resend_available_at: DateTime<Utc>,
+    pub resend_available_at: Timestamp,
 }
 
 /// An outstanding verification as shown in the account center.
 #[derive(Debug, Clone)]
 pub struct PendingEmailVerification {
     pub verification: EmailVerification,
-    pub resend_available_at: DateTime<Utc>,
+    pub resend_available_at: Timestamp,
 }
 
 /// The result of following a verification link.
@@ -79,8 +79,8 @@ pub struct VerifiedEmail {
     pub changed: bool,
 }
 
-fn duration(value: std::time::Duration) -> Duration {
-    Duration::from_std(value).unwrap_or(Duration::MAX)
+fn duration(value: std::time::Duration) -> SignedDuration {
+    SignedDuration::try_from(value).unwrap_or(SignedDuration::MAX)
 }
 
 impl AccountService {
@@ -172,7 +172,7 @@ impl AccountService {
         };
         let pending = dependencies
             .repository
-            .pending(user_oid, Utc::now())
+            .pending(user_oid, Timestamp::now())
             .await
             .map_err(AppError::internal)?;
         let resend_interval = dependencies.email.policy.current().resend_interval();
@@ -232,7 +232,7 @@ impl AccountService {
         }
         match dependencies
             .repository
-            .confirm(&link_digest(token), Utc::now())
+            .confirm(&link_digest(token), Timestamp::now())
             .await
             .map_err(AppError::internal)?
         {
@@ -295,7 +295,7 @@ impl AccountService {
         let templates = dependencies.email.templates.current();
         let link_prefix = verification_link_prefix(&app)?;
         let LinkToken { token, digest } = LinkToken::generate();
-        let now = Utc::now();
+        let now = Timestamp::now();
         let expires_at = now + duration(email_policy.email_verification_lifetime());
         let changes_email = email_normalized != user.email_normalized;
         let locales: Vec<&str> = user
@@ -350,7 +350,7 @@ impl AccountService {
                 resend_available_at,
             },
             EmailVerificationAdmission::TooSoon { available_at } => {
-                let seconds = (available_at - now).num_seconds().max(1);
+                let seconds = (available_at - now).as_secs().max(1);
                 return Err(account::error::EmailVerificationResendTooSoon::new(seconds).into());
             }
             EmailVerificationAdmission::LimitReached => {

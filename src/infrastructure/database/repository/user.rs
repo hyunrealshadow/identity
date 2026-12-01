@@ -1,11 +1,12 @@
+use crate::database::timestamp::{DbTimestamp, ToDb};
 use async_trait::async_trait;
-use chrono::{DateTime, FixedOffset, Utc};
 use identity_domain::audit::{AuditAction, AuditActor, AuditChanges, AuditField, AuditRecord};
 use identity_domain::user::{
     MfaMethod, RequiredActions, User, UserOid, UserTheme,
     normalization::normalize_identifier,
     repository::{UserIdentifierUpdate, UserProfilePatch, UserRepository, UserRepositoryError},
 };
+use jiff::Timestamp;
 use sea_orm::TransactionTrait;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
@@ -75,10 +76,10 @@ pub(crate) fn to_domain(m: user::Model) -> Result<User, UserRepositoryError> {
         failed_attempts: m.failed_attempts,
         enabled: m.enabled,
         locked: m.locked,
-        locked_until: m.locked_until.map(DateTime::<Utc>::from),
+        locked_until: m.locked_until.map(Timestamp::from),
         required_actions,
-        created_at: DateTime::<Utc>::from(m.created_at),
-        updated_at: m.updated_at.map(DateTime::<Utc>::from),
+        created_at: Timestamp::from(m.created_at),
+        updated_at: m.updated_at.map(Timestamp::from),
     })
 }
 
@@ -261,7 +262,7 @@ impl UserRepositoryImpl {
             address_postal_code,
             address_country
         );
-        active.updated_at = Set(Some(Utc::now().into()));
+        active.updated_at = Set(Some(Timestamp::now().into()));
         let mut model = active
             .update(&txn)
             .await
@@ -343,7 +344,7 @@ impl UserRepositoryImpl {
                 }
             }
         }
-        active.updated_at = Set(Some(Utc::now().into()));
+        active.updated_at = Set(Some(Timestamp::now().into()));
         let email_changed = matches!(
             &update,
             UserIdentifierUpdate::Email { normalized, .. } if normalized != &model.email_normalized
@@ -465,11 +466,11 @@ impl UserRepository for UserRepositoryImpl {
         &self,
         user_oid: UserOid,
         lock_threshold: i32,
-        lock_until: DateTime<Utc>,
+        lock_until: Timestamp,
     ) -> Result<i32, UserRepositoryError> {
         let oid = Uuid::from(user_oid);
-        let now_utc = Utc::now();
-        let now = now_utc.fixed_offset();
+        let now_utc = Timestamp::now();
+        let now = now_utc.to_db();
         let transaction = self
             .db
             .begin()
@@ -493,14 +494,14 @@ impl UserRepository for UserRepositoryImpl {
         let was_effectively_locked = updated.locked
             && updated
                 .locked_until
-                .is_none_or(|until| until.with_timezone(&Utc) > now_utc);
+                .is_none_or(|until| until.instant() > now_utc);
 
         if attempts >= lock_threshold && !was_permanently_locked {
             UserEntity::update_many()
                 .col_expr(UserColumn::Locked, Expr::value(true))
                 .col_expr(
                     UserColumn::LockedUntil,
-                    Expr::value(Some(lock_until.fixed_offset())),
+                    Expr::value(Some(lock_until.to_db())),
                 )
                 .col_expr(UserColumn::UpdatedAt, Expr::value(Some(now)))
                 .filter(UserColumn::Oid.eq(oid))
@@ -532,7 +533,7 @@ impl UserRepository for UserRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "reset_failed_attempts"))]
     async fn reset_failed_attempts(&self, user_oid: UserOid) -> Result<(), UserRepositoryError> {
         let oid = Uuid::from(user_oid);
-        let now = Utc::now().fixed_offset();
+        let now = Timestamp::now().to_db();
         let transaction = self
             .db
             .begin()
@@ -543,7 +544,7 @@ impl UserRepository for UserRepositoryImpl {
             .columns([UserColumn::Id, UserColumn::Locked, UserColumn::LockedUntil])
             .filter(UserColumn::Oid.eq(oid))
             .lock_exclusive()
-            .into_tuple::<(i64, bool, Option<DateTime<FixedOffset>>)>()
+            .into_tuple::<(i64, bool, Option<DbTimestamp>)>()
             .one(&transaction)
             .await
             .map_err(|error| UserRepositoryError::ResetFailedAttempts(Box::new(error)))?;
@@ -559,7 +560,7 @@ impl UserRepository for UserRepositoryImpl {
             .col_expr(UserColumn::Locked, Expr::value(false))
             .col_expr(
                 UserColumn::LockedUntil,
-                Expr::value(Option::<DateTime<FixedOffset>>::None),
+                Expr::value(Option::<DbTimestamp>::None),
             )
             .col_expr(UserColumn::UpdatedAt, Expr::value(Some(now)))
             .filter(UserColumn::Oid.eq(oid))
@@ -604,8 +605,8 @@ impl UserRepository for UserRepositoryImpl {
 #[cfg(test)]
 mod tests {
 
-    use chrono::Utc;
     use identity_domain::user::{MfaMethod, UserTheme, repository::UserRepositoryError};
+    use jiff::Timestamp;
     use serde_json::json;
     use uuid::Uuid;
 
@@ -672,7 +673,7 @@ mod tests {
     }
 
     fn user_model() -> user::Model {
-        let now = Utc::now().into();
+        let now = Timestamp::now().into();
         user::Model {
             id: 1,
             oid: Uuid::nil(),

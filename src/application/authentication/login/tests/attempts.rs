@@ -277,7 +277,7 @@ async fn identify_audits_an_unknown_account_without_a_target() {
 async fn identify_audits_locked_and_disabled_accounts_against_the_account() {
     let locked = User {
         locked: true,
-        locked_until: Some(Utc::now() + Duration::minutes(10)),
+        locked_until: Some(Timestamp::now() + SignedDuration::from_mins(10)),
         ..test_user()
     };
     let locked_oid = Uuid::from(locked.oid);

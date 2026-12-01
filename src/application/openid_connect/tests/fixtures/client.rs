@@ -1,4 +1,3 @@
-use chrono::Utc;
 use identity_domain::{
     client::model::{Client, ClientOid, ClientProtocol},
     openid_connect::{
@@ -7,6 +6,7 @@ use identity_domain::{
         OpenIdConnectClientRepositoryError, OpenIdConnectClientSettings, TokenEndpointAuthMethod,
     },
 };
+use jiff::Timestamp;
 use url::Url;
 
 pub(in crate::openid_connect) fn test_client(oid: ClientOid) -> Client {
@@ -19,7 +19,7 @@ pub(in crate::openid_connect) fn test_client(oid: ClientOid) -> Client {
         description: None,
         built_in: false,
         enabled: true,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }

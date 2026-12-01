@@ -1,5 +1,5 @@
+use crate::database::timestamp::ToDb;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use identity_domain::{
     auth::{
@@ -14,6 +14,7 @@ use identity_domain::{
     client_authorization::ClientAuthorizationType,
     pagination::PageWindow,
 };
+use jiff::Timestamp;
 use sea_orm::TransactionTrait;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
@@ -72,12 +73,12 @@ pub(super) fn session_to_domain(
         browser_version: m.browser_version,
         user_agent: m.user_agent,
         ip_address: m.ip_address,
-        last_active_at: Some(m.last_active_at.with_timezone(&Utc)),
+        last_active_at: Some(m.last_active_at.instant()),
         expires_at: decode_nonnullable_expiry(m.expires_at),
-        revoked_at: m.revoked_at.map(|value| value.with_timezone(&Utc)),
-        created_at: m.created_at.with_timezone(&Utc),
+        revoked_at: m.revoked_at.map(|value| value.instant()),
+        created_at: m.created_at.instant(),
         acr: decode_acr(m.acr)?,
-        acr_expires_at: m.acr_expires_at.map(|value| value.with_timezone(&Utc)),
+        acr_expires_at: m.acr_expires_at.map(|value| value.instant()),
         amr,
     })
 }
@@ -153,7 +154,7 @@ impl SessionRepositoryImpl {
         KeysetRows::from_fetched(&window, rows).into_page(|(session, user_oid)| {
             Ok(SessionPageItem {
                 cursor: SessionSortKey {
-                    last_active_at: session.last_active_at.with_timezone(&Utc),
+                    last_active_at: session.last_active_at.instant(),
                     id: session.id,
                 },
                 item: session_to_domain(session, user_oid)?,
@@ -163,7 +164,7 @@ impl SessionRepositoryImpl {
 }
 
 fn active_session_page_query(user_oid: Uuid) -> SelectTwo<session::Entity, user::Entity> {
-    let now = Utc::now().fixed_offset();
+    let now = Timestamp::now().to_db();
     SessionEntity::find()
         .inner_join(UserEntity)
         .select_also(UserEntity)
@@ -237,7 +238,7 @@ impl SessionRepository for SessionRepositoryImpl {
             .filter(SessionColumn::Oid.is_in(uuids))
             .filter(SessionColumn::Status.eq(SessionStatus::ACTIVE.as_str()))
             .filter(SessionColumn::RevokedAt.is_null())
-            .filter(SessionColumn::ExpiresAt.gt(Utc::now().fixed_offset()))
+            .filter(SessionColumn::ExpiresAt.gt(Timestamp::now().to_db()))
             .inner_join(UserEntity)
             .select_also(UserEntity)
             .all(&self.db)
@@ -248,10 +249,10 @@ impl SessionRepository for SessionRepositoryImpl {
             .into_iter()
             .filter_map(|(s, u)| {
                 let u = u?; // inner join guarantees Some, but be safe
-                let created_at = s.created_at.with_timezone(&Utc);
+                let created_at = s.created_at.instant();
                 let authenticated_at = s
                     .authenticated_at
-                    .map(|value| value.with_timezone(&Utc))
+                    .map(|value| value.instant())
                     .unwrap_or(created_at);
                 Some(ActiveSession {
                     session_oid: SessionOid(s.oid),
@@ -259,14 +260,14 @@ impl SessionRepository for SessionRepositoryImpl {
                     user_name: u.name,
                     user_email: u.email,
                     user_picture: u.picture,
-                    last_active_at: Some(s.last_active_at.with_timezone(&Utc)),
+                    last_active_at: Some(s.last_active_at.instant()),
                     expires_at: decode_nonnullable_expiry(s.expires_at),
                     created_at,
                     authenticated_at,
                     acr: effective_acr(
                         decode_acr(s.acr).ok()?,
-                        s.acr_expires_at.map(|value| value.with_timezone(&Utc)),
-                        Utc::now(),
+                        s.acr_expires_at.map(|value| value.instant()),
+                        Timestamp::now(),
                     ),
                     amr: from_value(s.amr).unwrap_or_default(),
                 })
@@ -283,7 +284,7 @@ impl SessionRepository for SessionRepositoryImpl {
             .map_err(|e| SessionRepositoryError::QueryFailed(Box::new(e)))?
             .ok_or(SessionRepositoryError::UserNotFound)?;
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let active = session::ActiveModel {
             oid: Set(Uuid::new_v4()),
             user_id: Set(user.id),
@@ -324,17 +325,14 @@ impl SessionRepository for SessionRepositoryImpl {
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "touch_active_by_oid"))]
     async fn touch_active_by_oid(&self, oid: SessionOid) -> Result<bool, SessionRepositoryError> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let result = SessionEntity::update_many()
-            .col_expr(SessionColumn::LastActiveAt, Expr::value(now.fixed_offset()))
-            .col_expr(
-                SessionColumn::UpdatedAt,
-                Expr::value(Some(now.fixed_offset())),
-            )
+            .col_expr(SessionColumn::LastActiveAt, Expr::value(now.to_db()))
+            .col_expr(SessionColumn::UpdatedAt, Expr::value(Some(now.to_db())))
             .filter(SessionColumn::Oid.eq(Uuid::from(oid)))
             .filter(SessionColumn::Status.eq(SessionStatus::ACTIVE.as_str()))
             .filter(SessionColumn::RevokedAt.is_null())
-            .filter(SessionColumn::ExpiresAt.gt(now.fixed_offset()))
+            .filter(SessionColumn::ExpiresAt.gt(now.to_db()))
             .exec(&self.db)
             .await
             .map_err(|e| SessionRepositoryError::TouchFailed(Box::new(e)))?;
@@ -347,8 +345,8 @@ impl SessionRepository for SessionRepositoryImpl {
         oid: SessionOid,
         expected_user_oid: Uuid,
         acr: AuthenticationContextClass,
-        acr_expires_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        acr_expires_at: Timestamp,
+        expires_at: Timestamp,
         amr: &[String],
     ) -> Result<Session, SessionRepositoryError> {
         let transaction = self
@@ -371,7 +369,7 @@ impl SessionRepository for SessionRepositoryImpl {
             return Err(SessionRepositoryError::SessionNotFound);
         };
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let is_active = session_model.status == SessionStatus::ACTIVE.as_str()
             && session_model.revoked_at.is_none()
             && decode_nonnullable_expiry(session_model.expires_at)
@@ -405,7 +403,7 @@ impl SessionRepository for SessionRepositoryImpl {
     async fn revoke_by_oid(
         &self,
         oid: SessionOid,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
         client_oid: Option<Uuid>,
     ) -> Result<Option<Session>, SessionRepositoryError> {
         let transaction = self
@@ -485,21 +483,22 @@ pub(super) use super::session_security::lock_account_sessions;
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, Utc};
     use identity_application::setting::SessionSettings;
     use identity_domain::auth::{
         AMR_PASSWORD, AuthenticationContextClass, SessionOid, SessionStatus,
         repository::{SessionRepository as _, SessionRepositoryError},
     };
-    use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, sea_query::Value};
+    use jiff::{SignedDuration, Timestamp};
+    use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, sea_query::ValueType};
     use serde_json::json;
     use uuid::Uuid;
 
     use super::SessionRepositoryImpl;
     use crate::database::entity::{session, user::Model};
+    use crate::database::timestamp::{DbTimestamp, ToDb};
 
     fn reauthentication_models() -> (session::Model, Model) {
-        let now = Utc::now().fixed_offset();
+        let now = Timestamp::now();
         let session = session::Model {
             id: 1,
             oid: Uuid::new_v4(),
@@ -518,11 +517,11 @@ mod tests {
             ip_address: None,
             country: None,
             city: None,
-            last_active_at: now - Duration::days(6),
-            authenticated_at: Some(now - Duration::days(6)),
-            expires_at: now + Duration::hours(1),
+            last_active_at: (now - SignedDuration::from_hours(24 * 6)).to_db(),
+            authenticated_at: Some((now - SignedDuration::from_hours(24 * 6)).to_db()),
+            expires_at: (now + SignedDuration::from_hours(1)).to_db(),
             revoked_at: None,
-            created_at: now - Duration::days(6),
+            created_at: (now - SignedDuration::from_hours(24 * 6)).to_db(),
             updated_at: None,
         };
         let user = Model {
@@ -559,7 +558,7 @@ mod tests {
             locked: false,
             locked_until: None,
             required_actions: serde_json::json!([]),
-            created_at: now,
+            created_at: now.to_db(),
             updated_at: None,
         };
         (session, user)
@@ -570,7 +569,7 @@ mod tests {
         let (session, user) = reauthentication_models();
         let oid = SessionOid(session.oid);
         let owner = user.oid;
-        let created_at = session.created_at.with_timezone(&Utc);
+        let created_at = session.created_at.instant();
         let db = MockDatabase::new(DatabaseBackend::Postgres)
             .append_exec_results([
                 MockExecResult {
@@ -586,20 +585,21 @@ mod tests {
             .append_query_results([[session]])
             .into_connection();
         let repo = SessionRepositoryImpl::new(db);
-        let started = Utc::now();
-        let lifetime = Duration::from_std(SessionSettings::default().session_lifetime()).unwrap();
+        let started = Timestamp::now();
+        let lifetime =
+            SignedDuration::try_from(SessionSettings::default().session_lifetime()).unwrap();
         let renewed = repo
             .reauthenticate_by_oid(
                 oid,
                 owner,
                 AuthenticationContextClass::SingleFactor,
-                started + Duration::hours(1),
+                started + SignedDuration::from_hours(1),
                 started + lifetime,
                 &[AMR_PASSWORD.to_owned()],
             )
             .await
             .unwrap();
-        let finished = Utc::now();
+        let finished = Timestamp::now();
         assert_eq!(renewed.oid, oid);
         assert_eq!(renewed.user_oid, owner);
         assert_eq!(renewed.created_at, created_at);
@@ -619,12 +619,11 @@ mod tests {
             .unwrap()
             .0
             .iter()
-            .filter_map(|value| match value {
-                Value::ChronoDateTimeWithTimeZone(Some(value)) => Some(value.with_timezone(&Utc)),
-                _ => None,
-            })
+            .filter_map(|value| <DbTimestamp as ValueType>::try_from(value.clone()).ok())
+            .map(DbTimestamp::instant)
             .collect();
-        let lifetime = Duration::from_std(SessionSettings::default().session_lifetime()).unwrap();
+        let lifetime =
+            SignedDuration::try_from(SessionSettings::default().session_lifetime()).unwrap();
         assert!(
             timestamps
                 .iter()
@@ -648,8 +647,8 @@ mod tests {
                 user.oid
             };
             match invalid {
-                0 => session.expires_at = (Utc::now() - Duration::seconds(1)).into(),
-                1 => session.revoked_at = Some(Utc::now().into()),
+                0 => session.expires_at = (Timestamp::now() - SignedDuration::from_secs(1)).into(),
+                1 => session.revoked_at = Some(Timestamp::now().into()),
                 2 => session.status = "expired".to_owned(),
                 _ => {}
             }
@@ -666,8 +665,8 @@ mod tests {
                     oid,
                     owner,
                     AuthenticationContextClass::SingleFactor,
-                    Utc::now() + Duration::hours(1),
-                    Utc::now() + Duration::days(7),
+                    Timestamp::now() + SignedDuration::from_hours(1),
+                    Timestamp::now() + SignedDuration::from_hours(24 * 7),
                     &[],
                 )
                 .await;

@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{DateTime, Duration, Utc};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
     auth::{LoginStatus, SessionOid, SessionStatus},
@@ -22,6 +21,7 @@ use identity_infrastructure::{
     settings::AppRuntimeSettings,
     templates::build_tera,
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
 use serde_json::{json, to_value};
 use uuid::Uuid;
@@ -46,9 +46,9 @@ pub(super) struct ContinueFixture {
     pub(super) login_status: &'static str,
     pub(super) skip_consent: bool,
     pub(super) persisted_consent_scopes: Vec<String>,
-    pub(super) session_created_at: Option<DateTime<Utc>>,
-    pub(super) authorization_expires_at: Option<DateTime<Utc>>,
-    pub(super) authorization_completed_at: Option<DateTime<Utc>>,
+    pub(super) session_created_at: Option<Timestamp>,
+    pub(super) authorization_expires_at: Option<Timestamp>,
+    pub(super) authorization_completed_at: Option<Timestamp>,
 }
 
 impl Default for ContinueFixture {
@@ -75,7 +75,7 @@ impl Default for ContinueFixture {
 }
 
 pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, String, Option<Uuid>) {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let client_oid = Uuid::new_v4();
     let authorization_oid = Uuid::new_v4();
     let login_oid = Uuid::new_v4();
@@ -93,7 +93,7 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
     let session_created_at = fixture.session_created_at.unwrap_or(now);
     let authorization_expires_at = fixture
         .authorization_expires_at
-        .unwrap_or(now + Duration::minutes(10));
+        .unwrap_or(now + SignedDuration::from_mins(10));
     let should_query_user_consent = selected_session_oid.is_some()
         && fixture.consent_state == ConsentState::Pending
         && !fixture.skip_consent
@@ -236,10 +236,10 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
             "session_oid": selected_session_oid.unwrap_or_else(Uuid::new_v4).to_string(),
             "acr": null,
             "redirect_uri": "https://client.example.com/callback",
-            "auth_time": selected_session_oid.map(|_| now.timestamp()),
+            "auth_time": selected_session_oid.map(|_| now.as_second()),
             "claims": null,
         }),
-        expires_at: (now + Duration::minutes(10)).into(),
+        expires_at: (now + SignedDuration::from_mins(10)).into(),
         completed_at: None,
         revoked_at: None,
         expired: false,
@@ -264,7 +264,7 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
         requested_acr_values: serde_json::json!([]),
         amr: serde_json::json!([]),
         created_at: now.into(),
-        expires_at: (now + Duration::minutes(5)).into(),
+        expires_at: (now + SignedDuration::from_mins(5)).into(),
         updated_at: None,
     };
     let oidc_metadata_model = client_openid_connect::Model {
@@ -326,7 +326,7 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
             algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
         }))
         .unwrap(),
-        expires_at: (now + Duration::hours(1)).into(),
+        expires_at: (now + SignedDuration::from_hours(1)).into(),
         revoked_at: None,
         rotated_from_oid: None,
         rotated_at: None,
@@ -357,7 +357,7 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
                 city: None,
                 last_active_at: now.into(),
                 authenticated_at: Some(session_created_at.into()),
-                expires_at: (now + Duration::days(7)).into(),
+                expires_at: (now + SignedDuration::from_hours(24 * 7)).into(),
                 revoked_at: None,
                 created_at: session_created_at.into(),
                 updated_at: None,
@@ -427,7 +427,7 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
                 city: None,
                 last_active_at: now.into(),
                 authenticated_at: Some(session_created_at.into()),
-                expires_at: (now + Duration::days(7)).into(),
+                expires_at: (now + SignedDuration::from_hours(24 * 7)).into(),
                 revoked_at: None,
                 created_at: session_created_at.into(),
                 updated_at: None,

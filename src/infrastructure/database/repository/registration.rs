@@ -3,7 +3,6 @@
 //! login to the new account.
 
 use async_trait::async_trait;
-use chrono::Utc;
 use identity_application::{
     authentication::login::{NewAccount, RegistrationOutcome, RegistrationRepository},
     error::AppError,
@@ -15,6 +14,7 @@ use identity_domain::{
         challenge::{AuthenticationChallenge, ChallengeMethod, ChallengePurpose},
     },
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
@@ -157,7 +157,7 @@ impl RegistrationRepository for RegistrationRepositoryImpl {
             return Ok(RegistrationOutcome::EmailExists);
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let user_oid = Uuid::new_v4();
         let username_normalized = account.username_normalized.clone();
         let email_normalized = account.email_normalized.clone();

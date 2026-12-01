@@ -89,7 +89,7 @@ pub fn owner_target_context(
     target_is_owner: bool,
     actor_is_owner: bool,
     required_scope: ManagementScope,
-    now: chrono::DateTime<chrono::Utc>,
+    now: jiff::Timestamp,
     recent_ttl: Duration,
 ) -> OwnerTargetContext {
     let (actor_is_machine, actor_has_recent_aal2) = match &actor.principal {
@@ -110,7 +110,7 @@ pub fn owner_target_context(
 mod tests {
     use std::time::Duration;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::{
@@ -231,7 +231,7 @@ mod tests {
             true,
             true,
             ManagementScope::UsersWrite,
-            Utc.timestamp_opt(1_000, 0).single().unwrap(),
+            Timestamp::from_second(1_000).unwrap(),
             Duration::from_secs(300),
         );
         assert!(context.actor_is_machine);
@@ -251,7 +251,7 @@ mod tests {
             true,
             false,
             ManagementScope::UsersRead,
-            Utc.timestamp_opt(1_000, 0).single().unwrap(),
+            Timestamp::from_second(1_000).unwrap(),
             Duration::from_secs(300),
         );
         assert!(!context.target_is_owner);

@@ -1,5 +1,5 @@
+use crate::database::timestamp::ToDb;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::audit::{AuditAction, AuditActor, AuditFailureReason, AuditRecord};
 use identity_domain::auth::{
     AuthenticationContextClass, LoginFailureReason, LoginStatus, SessionOid, SessionStatus,
@@ -7,6 +7,7 @@ use identity_domain::auth::{
     model::Login,
     repository::{LoginRepository, LoginRepositoryError},
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
     ExprTrait, QueryFilter, QuerySelect, Set, TransactionTrait, sea_query::Expr,
@@ -87,8 +88,8 @@ fn to_domain(
         submitted_identifier: m.submitted_identifier,
         status,
         failed_attempts: m.failed_attempts,
-        created_at: DateTime::<Utc>::from(m.created_at),
-        expires_at: DateTime::<Utc>::from(m.expires_at),
+        created_at: Timestamp::from(m.created_at),
+        expires_at: Timestamp::from(m.expires_at),
         acr: decode_acr(m.acr)?,
         requested_acr_values: serde_json::from_value(m.requested_acr_values)
             .map_err(|_| LoginRepositoryError::InvalidStoredAcr)?,
@@ -134,7 +135,7 @@ impl LoginRepositoryImpl {
             None => None,
         };
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let model = LoginEntity::update_many()
             .col_expr(LoginColumn::UserId, Expr::value(user_id))
             .col_expr(
@@ -145,10 +146,7 @@ impl LoginRepositoryImpl {
                 LoginColumn::Status,
                 Expr::value(LoginStatus::IDENTIFIER_VERIFIED.as_str()),
             )
-            .col_expr(
-                LoginColumn::UpdatedAt,
-                Expr::value(Some(now.fixed_offset())),
-            )
+            .col_expr(LoginColumn::UpdatedAt, Expr::value(Some(now.to_db())))
             .filter(LoginColumn::Oid.eq(login_oid))
             .filter(LoginColumn::Status.eq(LoginStatus::CREATED.as_str()))
             .filter(LoginColumn::UserId.is_null())
@@ -244,7 +242,7 @@ impl LoginRepository for LoginRepositoryImpl {
         client_oid: Uuid,
         client_authorization_oid: Uuid,
         requested_acr_values: &[AuthenticationContextClass],
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<Login, LoginRepositoryError> {
         let client = ClientEntity::find()
             .filter(ClientColumn::Oid.eq(client_oid))
@@ -260,7 +258,7 @@ impl LoginRepository for LoginRepositoryImpl {
             .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?
             .ok_or(LoginRepositoryError::UserNotFound)?;
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let active = login::ActiveModel {
             oid: Set(Uuid::new_v4()),
             client_id: Set(client.id),
@@ -337,13 +335,13 @@ impl LoginRepository for LoginRepositoryImpl {
             let user_id = model
                 .user_id
                 .ok_or(LoginRepositoryError::InvalidTransition)?;
-            let now = Utc::now();
+            let now = Timestamp::now();
             let session = SessionEntity::find()
                 .filter(SessionColumn::Oid.eq(Uuid::from(s_oid)))
                 .filter(SessionColumn::UserId.eq(user_id))
                 .filter(SessionColumn::Status.eq(SessionStatus::ACTIVE.as_str()))
                 .filter(SessionColumn::RevokedAt.is_null())
-                .filter(SessionColumn::ExpiresAt.gt(now))
+                .filter(SessionColumn::ExpiresAt.gt(now.to_db()))
                 .one(&self.db)
                 .await
                 .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?
@@ -367,7 +365,7 @@ impl LoginRepository for LoginRepositoryImpl {
             .col_expr(LoginColumn::Status, Expr::value(status.as_str()))
             .col_expr(
                 LoginColumn::UpdatedAt,
-                Expr::value(Some(Utc::now().fixed_offset())),
+                Expr::value(Some(Timestamp::now().to_db())),
             )
             .filter(LoginColumn::Oid.eq(login_oid))
             .filter(LoginColumn::Status.eq(previous_status));
@@ -400,7 +398,7 @@ impl LoginRepository for LoginRepositoryImpl {
         login_oid: Uuid,
         failure_reason: Option<LoginFailureReason>,
     ) -> Result<i32, LoginRepositoryError> {
-        let now = Utc::now().fixed_offset();
+        let now = Timestamp::now().to_db();
         let mut update = LoginEntity::update_many()
             .col_expr(
                 LoginColumn::FailedAttempts,
@@ -482,7 +480,7 @@ impl LoginRepository for LoginRepositoryImpl {
             .col_expr(LoginColumn::FailedAttempts, Expr::value(0))
             .col_expr(
                 LoginColumn::UpdatedAt,
-                Expr::value(Some(Utc::now().fixed_offset())),
+                Expr::value(Some(Timestamp::now().to_db())),
             )
             .filter(LoginColumn::Oid.eq(login_oid))
             .filter(LoginColumn::Status.is_in([
@@ -529,7 +527,7 @@ impl LoginRepository for LoginRepositoryImpl {
             .col_expr(LoginColumn::SessionId, Expr::value(Some(session.id)))
             .col_expr(
                 LoginColumn::UpdatedAt,
-                Expr::value(Some(Utc::now().fixed_offset())),
+                Expr::value(Some(Timestamp::now().to_db())),
             )
             .filter(LoginColumn::Oid.eq(login_oid))
             .exec(&transaction)
@@ -549,7 +547,7 @@ impl LoginRepository for LoginRepositoryImpl {
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "reset_failed_attempts"))]
     async fn reset_failed_attempts(&self, login_oid: Uuid) -> Result<(), LoginRepositoryError> {
-        let now = Utc::now().fixed_offset();
+        let now = Timestamp::now().to_db();
         LoginEntity::update_many()
             .col_expr(LoginColumn::FailedAttempts, Expr::value(0))
             .col_expr(LoginColumn::UpdatedAt, Expr::value(Some(now)))
@@ -571,7 +569,7 @@ impl LoginRepository for LoginRepositoryImpl {
             .col_expr(LoginColumn::Amr, Expr::value(serde_json::json!(amr)))
             .col_expr(
                 LoginColumn::UpdatedAt,
-                Expr::value(Some(Utc::now().fixed_offset())),
+                Expr::value(Some(Timestamp::now().to_db())),
             )
             .filter(LoginColumn::Oid.eq(login_oid))
             .exec(&self.db)

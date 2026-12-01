@@ -3,7 +3,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use chrono::{DateTime, Utc};
 use identity_domain::{
     auth::SessionOid,
     client::model::ClientOid,
@@ -14,6 +13,7 @@ use identity_domain::{
     },
     openid_connect::ScopeSet,
 };
+use jiff::Timestamp;
 use mockall::mock;
 use uuid::Uuid;
 
@@ -32,14 +32,14 @@ mock! {
             &self,
             digest: &str,
             client_oid: ClientOid,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<Option<PushedAuthorizationRequestData>, ClientAuthorizationRepositoryError>;
 
         async fn create(
             &self,
             client_oid: ClientOid,
             data: ClientAuthorizationData,
-            expires_at: DateTime<Utc>,
+            expires_at: Timestamp,
         ) -> Result<ClientAuthorization, ClientAuthorizationRepositoryError>;
         async fn find_by_oid(
             &self,
@@ -57,7 +57,7 @@ mock! {
             &self,
             oid: Uuid,
             consent_state: ConsentState,
-            decided_at: DateTime<Utc>,
+            decided_at: Timestamp,
         ) -> Result<bool, ClientAuthorizationRepositoryError>;
         async fn user_consented_scope_names(
             &self,
@@ -75,12 +75,12 @@ mock! {
         async fn mark_authorization_request_completed(
             &self,
             oid: Uuid,
-            completed_at: DateTime<Utc>,
+            completed_at: Timestamp,
         ) -> Result<bool, ClientAuthorizationRepositoryError>;
         async fn complete_authorization_request_with_existing_session(
             &self,
             oid: Uuid,
-            completed_at: DateTime<Utc>,
+            completed_at: Timestamp,
             user_oid: Uuid,
             client_oid: ClientOid,
         ) -> Result<bool, ClientAuthorizationRepositoryError>;
@@ -92,32 +92,32 @@ mock! {
             &self,
             oid: Uuid,
             type_: ClientAuthorizationType,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<bool, ClientAuthorizationRepositoryError>;
         async fn rotate_refresh_token(
             &self,
             refresh_oid: Uuid,
             client_oid: ClientOid,
             issued: Vec<PreparedAuthorizationRecord>,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<RefreshRotation, ClientAuthorizationRepositoryError>;
         async fn reject_spent_refresh_token(
             &self,
             refresh_oid: Uuid,
             client_oid: ClientOid,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<SpentRefreshToken, ClientAuthorizationRepositoryError>;
         async fn revoke_access_token_for_client(
             &self,
             access_oid: Uuid,
             client_oid: ClientOid,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<(), ClientAuthorizationRepositoryError>;
         async fn revoke_refresh_grant_for_client(
             &self,
             refresh_oid: Uuid,
             client_oid: ClientOid,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<(), ClientAuthorizationRepositoryError>;
     }
 }
@@ -142,7 +142,7 @@ pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
                 expires_at,
                 completed_at: None,
                 revoked_at: None,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             };
             r.lock().unwrap().insert(record.oid, record.clone());
@@ -176,7 +176,7 @@ pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
                         _ => false,
                     };
                 if should_revoke {
-                    record.revoked_at = Some(Utc::now());
+                    record.revoked_at = Some(Timestamp::now());
                 }
             }
             Ok(())
@@ -273,7 +273,7 @@ fn reject_spent(
     ended: &mut HashSet<Uuid>,
     refresh_oid: Uuid,
     client_oid: ClientOid,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> SpentRefreshToken {
     let Some(start) = records.get(&refresh_oid) else {
         return SpentRefreshToken::Ended;

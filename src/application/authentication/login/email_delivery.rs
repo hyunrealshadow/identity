@@ -9,7 +9,6 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{
         LoginStatus,
@@ -23,6 +22,7 @@ use identity_domain::{
     email::OutboundEmail,
     user::User,
 };
+use jiff::{SignedDuration, Timestamp};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tracing::warn;
@@ -51,8 +51,8 @@ pub struct LoginEmailDependencies {
 /// The outcome of a send, identical whether or not an account matched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginEmailSent {
-    pub expires_at: DateTime<Utc>,
-    pub resend_available_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
+    pub resend_available_at: Timestamp,
 }
 
 /// One kind of email a login may ask for.
@@ -71,7 +71,7 @@ pub(super) struct LoginEmailKind {
 pub(super) struct LoginEmailDraft<'a> {
     pub login: &'a Login,
     /// How long what the message carries stays valid.
-    pub lifetime: Duration,
+    pub lifetime: SignedDuration,
     /// `None` while the login conceals that no account matched: the send is
     /// admitted alike and no email goes out.
     pub recipient: Option<LoginEmailRecipient<'a>>,
@@ -110,8 +110,8 @@ impl<'a> LoginEmailRecipient<'a> {
     }
 }
 
-pub(super) fn duration(value: std::time::Duration, fallback: Duration) -> Duration {
-    Duration::from_std(value).unwrap_or(fallback)
+pub(super) fn duration(value: std::time::Duration, fallback: SignedDuration) -> SignedDuration {
+    SignedDuration::try_from(value).unwrap_or(fallback)
 }
 
 /// Context of a challenge emailed to the account of one login.
@@ -130,7 +130,7 @@ pub(super) fn challenge_context(
 
 /// The verifier of a challenge whose email can still be used.
 pub(super) fn live_verifier<V: DeserializeOwned>(challenge: &AuthenticationChallenge) -> Option<V> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     if challenge.expires_at <= now {
         return None;
     }
@@ -148,7 +148,7 @@ impl LoginService {
         &self,
         login: &Login,
         purpose: ChallengePurpose,
-    ) -> Result<Option<DateTime<Utc>>, AppError> {
+    ) -> Result<Option<Timestamp>, AppError> {
         let Some(dependencies) = self.email.as_ref() else {
             return Ok(None);
         };
@@ -162,7 +162,7 @@ impl LoginService {
             .await?;
         let resend_interval = duration(
             self.settings.email.policy.current().resend_interval(),
-            Duration::seconds(60),
+            SignedDuration::from_secs(60),
         );
         Ok(status.map(|status| status.sent_at + resend_interval))
     }
@@ -177,7 +177,7 @@ impl LoginService {
         draft: LoginEmailDraft<'_>,
         context: impl FnOnce(i64, &str) -> Value + Send,
     ) -> Result<LoginEmailSent, AppError> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let expires_at = now + draft.lifetime;
         let (email, render_failed) = match &draft.recipient {
             Some(recipient) => {
@@ -225,7 +225,7 @@ impl LoginService {
                 resend_available_at,
             }),
             DeliveryChallengeAdmission::TooSoon { available_at } => Err((kind.resend_too_soon)(
-                (available_at - now).num_seconds().max(1),
+                (available_at - now).as_secs().max(1),
             )),
             DeliveryChallengeAdmission::LimitReached => Err(auth::error::TooManyAttempts.into()),
             DeliveryChallengeAdmission::InvalidState => Err(auth::error::InvalidLoginState.into()),
@@ -238,11 +238,11 @@ impl LoginService {
         kind: &LoginEmailKind,
         draft: &LoginEmailDraft<'_>,
         recipient: &LoginEmailRecipient<'_>,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
         context: impl FnOnce(i64, &str) -> Value,
     ) -> Result<OutboundEmail, EmailTemplateRenderError> {
         let templates = self.settings.email.templates.current();
-        let minutes = draft.lifetime.num_minutes();
+        let minutes = draft.lifetime.as_mins();
         render_templated_email(
             dependencies.renderer.as_ref(),
             &templates.0,

@@ -3,7 +3,7 @@ use crate::openid_connect::tests::fixtures::{
     scope_catalog::TestScopeCatalog,
     sessions::own_sessions,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::openid_connect::{
@@ -38,9 +38,9 @@ pub(in crate::openid_connect) fn authorize_service_with_public_key(
             public_key: String::from_utf8(public_key).unwrap(),
             jwk: None,
         },
-        expires_at: Utc::now(),
+        expires_at: Timestamp::now(),
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }];
     let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
@@ -85,9 +85,9 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
             public_key: String::from_utf8(client_signing_public_key).unwrap(),
             jwk: None,
         },
-        expires_at: Utc::now(),
+        expires_at: Timestamp::now(),
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }];
     let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
@@ -106,7 +106,7 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     };
     let mut key_repo = MockKeyRepository::new();
@@ -153,7 +153,7 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
         key_oid,
         algorithm: encryption_alg.parse().unwrap(),
         jwk: public_jwk,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     };
     let mut key_jwk_repo = MockKeyJwkRepository::new();
     key_jwk_repo

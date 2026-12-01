@@ -1,4 +1,4 @@
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{from_slice, to_string};
 use url::Url;
 
@@ -43,12 +43,12 @@ pub(super) async fn client_credentials_from_jwks_uri(
         .iter()
         .map(public_jwk_to_pem)
         .collect::<Result<Vec<_>, _>>()?;
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     Ok(Some(OpenIdConnectCredentialData::ClientJsonWebKeySet {
         jwks_uri: jwks_uri.clone(),
         last_updated: now,
-        expires_at: now + Duration::hours(1),
+        expires_at: now + SignedDuration::from_hours(1),
         public_keys,
         jwks: jwks.keys,
     }))

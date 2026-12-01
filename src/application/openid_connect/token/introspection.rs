@@ -1,7 +1,7 @@
-use chrono::Utc;
 use identity_domain::client_authorization::{
     AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationType,
 };
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -47,7 +47,8 @@ impl TokenService {
         let oid = if let Some(oid) = self.presented_refresh_token_oid(&params.token).await? {
             oid
         } else if let Some(payload) = self.verified_access_token_payload(&params.token).await? {
-            if validate_required_exp_and_optional_window(&payload, Utc::now().timestamp()).is_err()
+            if validate_required_exp_and_optional_window(&payload, Timestamp::now().as_second())
+                .is_err()
             {
                 return Ok(json!({"active": false}));
             }
@@ -82,7 +83,7 @@ impl TokenService {
         let Some(record) = record else {
             return Ok(json!({"active": false}));
         };
-        let now = Utc::now();
+        let now = Timestamp::now();
         if record.client_oid != client.client().oid
             || record.revoked_at.is_some()
             || record.expires_at <= now
@@ -203,7 +204,7 @@ impl TokenService {
         let mut response = json!({
             "active": true, "scope": live_scope, "client_id": identity_domain::openid_connect::identifier::client_id(record.client_oid),
             "sub": subject, "iss": self.provider_service.issuer()?.as_str(),
-            "exp": record.expires_at.timestamp(), "iat": record.created_at.timestamp(),
+            "exp": record.expires_at.as_second(), "iat": record.created_at.as_second(),
             "jti": identity_domain::openid_connect::identifier::access_token_id(record.oid)
         });
         if access {

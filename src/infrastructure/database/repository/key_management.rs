@@ -5,11 +5,11 @@
 //! scheduled rotation, re-check the key's lifecycle state under a row lock and
 //! append the semantic audit record before committing.
 
+use crate::database::timestamp::ToDb;
 use identity_domain::audit::{AuditAction, AuditRecord};
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_application::key::management::{
     CreateKeyTransaction, KeyManagementRepository, KeyManagementRepositoryError, KeyRotationResult,
     ManagedKeyFilter, ManagedKeyPageData, ManagedKeyQuery, ManagedKeyRecord, ManagedKeyStatus,
@@ -20,6 +20,7 @@ use identity_domain::{
     key::{JwkAlgorithm, Key, KeyData, KeyOid, KeyType, SymmetricKeyAlgorithm},
     pagination::{PageItem, TimestampOidKey},
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
@@ -61,12 +62,12 @@ fn key_use(model: &key::Model) -> Result<ManagedKeyUse, KeyManagementRepositoryE
     Ok(ManagedKeyUse::from_key_type(&key_type))
 }
 
-fn status(model: &key::Model, now: DateTime<Utc>) -> ManagedKeyStatus {
+fn status(model: &key::Model, now: Timestamp) -> ManagedKeyStatus {
     ManagedKeyStatus::of(
         now,
-        Some(model.expires_at.to_utc()),
-        model.rotated_at.map(|value| value.to_utc()),
-        model.revoked_at.map(|value| value.to_utc()),
+        Some(model.expires_at.instant()),
+        model.rotated_at.map(|value| value.instant()),
+        model.revoked_at.map(|value| value.instant()),
     )
 }
 
@@ -142,10 +143,10 @@ async fn records<C: ConnectionTrait>(
                 key_ids,
                 has_certificate,
                 rotated_from: model.rotated_from_oid.map(KeyOid),
-                created_at: model.created_at.to_utc(),
-                expires_at: Some(model.expires_at.to_utc()),
-                rotated_at: model.rotated_at.map(|value| value.to_utc()),
-                revoked_at: model.revoked_at.map(|value| value.to_utc()),
+                created_at: model.created_at.instant(),
+                expires_at: Some(model.expires_at.instant()),
+                rotated_at: model.rotated_at.map(|value| value.instant()),
+                revoked_at: model.revoked_at.map(|value| value.instant()),
             })
         })
         .collect()
@@ -167,8 +168,8 @@ async fn find_record<C: ConnectionTrait>(
         .ok_or(KeyManagementRepositoryError::NotFound)
 }
 
-fn status_condition(status: ManagedKeyStatus, now: DateTime<Utc>) -> Condition {
-    let now = now.fixed_offset();
+fn status_condition(status: ManagedKeyStatus, now: Timestamp) -> Condition {
+    let now = now.to_db();
     match status {
         ManagedKeyStatus::Revoked => Condition::all().add(KeyColumn::RevokedAt.is_not_null()),
         ManagedKeyStatus::Expired => Condition::all()
@@ -199,7 +200,7 @@ async fn lock_key<C: ConnectionTrait>(
         .ok_or(KeyManagementRepositoryError::NotFound)
 }
 
-fn filter_condition(filter: &ManagedKeyFilter, now: DateTime<Utc>) -> Condition {
+fn filter_condition(filter: &ManagedKeyFilter, now: Timestamp) -> Condition {
     let mut condition = Condition::all();
     if let Some(key_use) = filter.key_use {
         condition = condition.add(KeyColumn::Type.eq(key_use.key_type().to_string()));
@@ -220,7 +221,7 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
     async fn count(
         &self,
         filter: ManagedKeyFilter,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<u64, KeyManagementRepositoryError> {
         KeyEntity::find()
             .filter(filter_condition(&filter, now))
@@ -330,8 +331,8 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
         .await?;
         if revoke_previous {
             KeyEntity::update_many()
-                .col_expr(KeyColumn::RevokedAt, Expr::value(Some(now.fixed_offset())))
-                .col_expr(KeyColumn::UpdatedAt, Expr::value(Some(now.fixed_offset())))
+                .col_expr(KeyColumn::RevokedAt, Expr::value(Some(now.to_db())))
+                .col_expr(KeyColumn::UpdatedAt, Expr::value(Some(now.to_db())))
                 .filter(KeyColumn::Id.eq(previous.id))
                 .exec(&txn)
                 .await
@@ -417,8 +418,8 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
             ManagedKeyStatus::Retired | ManagedKeyStatus::Expired => {}
         }
         KeyEntity::update_many()
-            .col_expr(KeyColumn::RevokedAt, Expr::value(Some(now.fixed_offset())))
-            .col_expr(KeyColumn::UpdatedAt, Expr::value(Some(now.fixed_offset())))
+            .col_expr(KeyColumn::RevokedAt, Expr::value(Some(now.to_db())))
+            .col_expr(KeyColumn::UpdatedAt, Expr::value(Some(now.to_db())))
             .filter(KeyColumn::Id.eq(current.id))
             .exec(&txn)
             .await

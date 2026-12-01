@@ -3,7 +3,7 @@
 //! These claims are defined in OpenID Connect Core 1.0 specification:
 //! https://openid.net/specs/openid-connect-core-1_0.html#StandardClaims
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 
 mod filtering;
@@ -16,15 +16,12 @@ pub use standard::scoped_standard_claims;
 #[cfg(test)]
 mod tests;
 
-fn serialize_datetime_as_unix<S>(
-    dt: &Option<DateTime<Utc>>,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
+fn serialize_datetime_as_unix<S>(dt: &Option<Timestamp>, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
     match dt {
-        Some(dt) => serializer.serialize_i64(dt.timestamp()),
+        Some(dt) => serializer.serialize_i64(dt.as_second()),
         None => serializer.serialize_none(),
     }
 }
@@ -115,7 +112,7 @@ pub struct UserInfoClaims {
         skip_serializing_if = "Option::is_none",
         serialize_with = "serialize_datetime_as_unix"
     )]
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl UserInfoClaims {

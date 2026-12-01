@@ -24,7 +24,6 @@ use crate::{
     },
     user::model::{CredentialType, OtpAlgorithm, User},
 };
-use chrono::{DateTime, Utc};
 use identity_domain::auth::{
     AMR_MFA, AMR_OTP, AuthenticationContextClass, LoginFailureReason, LoginStatus,
     challenge::{
@@ -33,6 +32,7 @@ use identity_domain::auth::{
     },
     model::Login,
 };
+use jiff::Timestamp;
 use serde_json::json;
 use std::sync::Arc;
 use tracing::error;
@@ -55,7 +55,7 @@ pub struct LoginTotpEnrollment {
     /// Shown before confirmation; empty when the user already has codes.
     pub recovery_codes: Vec<String>,
     pub algorithm: OtpAlgorithm,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 impl std::fmt::Debug for LoginTotpEnrollment {
@@ -288,7 +288,7 @@ impl LoginService {
         method: CredentialType,
     ) -> Result<(Login, User), AppError> {
         let login = self.prepare_challenge(login_oid).await?;
-        if login.expires_at <= Utc::now() {
+        if login.expires_at <= Timestamp::now() {
             if let Err(e) = self
                 .login_repo
                 .update_status(login.oid, LoginStatus::EXPIRED, None, None)
@@ -363,7 +363,7 @@ fn enrollment_token(challenge: &AuthenticationChallenge) -> Result<String, AppEr
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     use super::LoginTotpEnrollment;
     use crate::user::OtpAlgorithm;
@@ -375,7 +375,7 @@ mod tests {
             otp_auth_uri: "otpauth://totp/Identity:alice?secret=JBSWY3DPEHPK3PXP".to_owned(),
             recovery_codes: vec!["ABCD-1234".to_owned()],
             algorithm: OtpAlgorithm::Sha256,
-            expires_at: Utc::now(),
+            expires_at: Timestamp::now(),
         };
         let debug = format!("{enrollment:?}");
         assert!(!debug.contains("JBSWY3DPEHPK3PXP"));

@@ -302,7 +302,7 @@ impl LogoutService {
         if let Some(session_oid) = request.session_oid
             && let Some(session) = self
                 .session_repo
-                .revoke_by_oid(session_oid, chrono::Utc::now(), client_oid)
+                .revoke_by_oid(session_oid, jiff::Timestamp::now(), client_oid)
                 .await
                 .map_err(AppError::from)?
         {

@@ -1,7 +1,7 @@
 use std::{error::Error, io::Error as IoError};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{
@@ -20,14 +20,14 @@ pub trait ClientAuthorizationRepository: Send + Sync {
         &self,
         digest: &str,
         client_oid: ClientOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<PushedAuthorizationRequestData>, ClientAuthorizationRepositoryError>;
 
     async fn create(
         &self,
         client_oid: ClientOid,
         data: ClientAuthorizationData,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<ClientAuthorization, ClientAuthorizationRepositoryError>;
 
     async fn find_by_oid(
@@ -48,7 +48,7 @@ pub trait ClientAuthorizationRepository: Send + Sync {
         &self,
         oid: Uuid,
         consent_state: ConsentState,
-        decided_at: DateTime<Utc>,
+        decided_at: Timestamp,
     ) -> Result<bool, ClientAuthorizationRepositoryError>;
 
     /// Current remembered scope approvals for this exact account and client.
@@ -70,7 +70,7 @@ pub trait ClientAuthorizationRepository: Send + Sync {
     async fn mark_authorization_request_completed(
         &self,
         oid: Uuid,
-        completed_at: DateTime<Utc>,
+        completed_at: Timestamp,
     ) -> Result<bool, ClientAuthorizationRepositoryError>;
 
     /// Completes a request approved by a session established before it and
@@ -78,7 +78,7 @@ pub trait ClientAuthorizationRepository: Send + Sync {
     async fn complete_authorization_request_with_existing_session(
         &self,
         oid: Uuid,
-        completed_at: DateTime<Utc>,
+        completed_at: Timestamp,
         user_oid: Uuid,
         client_oid: ClientOid,
     ) -> Result<bool, ClientAuthorizationRepositoryError>;
@@ -95,7 +95,7 @@ pub trait ClientAuthorizationRepository: Send + Sync {
         &self,
         oid: Uuid,
         type_: ClientAuthorizationType,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, ClientAuthorizationRepositoryError>;
 
     /// Spends an active refresh token and stores the tokens issued from it in
@@ -107,7 +107,7 @@ pub trait ClientAuthorizationRepository: Send + Sync {
         refresh_oid: Uuid,
         client_oid: ClientOid,
         issued: Vec<PreparedAuthorizationRecord>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<RefreshRotation, ClientAuthorizationRepositoryError>;
 
     /// Handles a refresh token that is no longer active. One that was already
@@ -118,7 +118,7 @@ pub trait ClientAuthorizationRepository: Send + Sync {
         &self,
         refresh_oid: Uuid,
         client_oid: ClientOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<SpentRefreshToken, ClientAuthorizationRepositoryError>;
 
     /// Voluntary RFC 7009 revocation of one access token.
@@ -126,7 +126,7 @@ pub trait ClientAuthorizationRepository: Send + Sync {
         &self,
         access_oid: Uuid,
         client_oid: ClientOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), ClientAuthorizationRepositoryError>;
 
     /// Voluntary revocation of a refresh grant and all tokens in its rotation chain.
@@ -134,7 +134,7 @@ pub trait ClientAuthorizationRepository: Send + Sync {
         &self,
         refresh_oid: Uuid,
         client_oid: ClientOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), ClientAuthorizationRepositoryError>;
 }
 
@@ -172,7 +172,7 @@ pub enum SpentRefreshToken {
 pub struct PreparedAuthorizationRecord {
     pub oid: Uuid,
     pub data: ClientAuthorizationData,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// Outcome of redeeming an approved device request.
@@ -199,7 +199,7 @@ pub trait DeviceAuthorizationRepository: Send + Sync {
         &self,
         client_oid: ClientOid,
         data: DeviceAuthorizationRequestData,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<ClientAuthorization, DeviceAuthorizationRepositoryError>;
 
     async fn find_device_request_by_oid(
@@ -231,7 +231,7 @@ pub trait DeviceAuthorizationRepository: Send + Sync {
         request_oid: Uuid,
         login_oid: Uuid,
         session_oid: SessionOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, DeviceAuthorizationRepositoryError> {
         let _ = (request_oid, login_oid, session_oid, now);
         Err(DeviceAuthorizationRepositoryError::QueryFailed(Box::new(
@@ -247,7 +247,7 @@ pub trait DeviceAuthorizationRepository: Send + Sync {
     async fn record_device_poll(
         &self,
         request_oid: Uuid,
-        polled_at: DateTime<Utc>,
+        polled_at: Timestamp,
     ) -> Result<DevicePollOutcome, DeviceAuthorizationRepositoryError>;
 
     /// Approves a pending request and creates its authorization relation in
@@ -260,7 +260,7 @@ pub trait DeviceAuthorizationRepository: Send + Sync {
         &self,
         request_oid: Uuid,
         approval: DeviceAuthorizationApproval,
-        decided_at: DateTime<Utc>,
+        decided_at: Timestamp,
     ) -> Result<Option<Uuid>, DeviceAuthorizationRepositoryError>;
 
     /// Denies a pending request. Returns `false` when the request is no longer
@@ -269,7 +269,7 @@ pub trait DeviceAuthorizationRepository: Send + Sync {
         &self,
         request_oid: Uuid,
         user_oid: Uuid,
-        decided_at: DateTime<Utc>,
+        decided_at: Timestamp,
     ) -> Result<bool, DeviceAuthorizationRepositoryError>;
 
     /// Consumes an approved request and stores its token rows in one
@@ -282,21 +282,21 @@ pub trait DeviceAuthorizationRepository: Send + Sync {
         &self,
         request_oid: Uuid,
         records: Vec<PreparedAuthorizationRecord>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<DeviceConsumeOutcome, DeviceAuthorizationRepositoryError>;
 
     /// Revokes a device authorization relation.
     async fn revoke_device_authorization(
         &self,
         device_authorization_oid: Uuid,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
     ) -> Result<bool, DeviceAuthorizationRepositoryError>;
 
     /// Revokes every relation a user holds, used by account-level logout.
     async fn revoke_device_authorizations_for_user(
         &self,
         user_oid: Uuid,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
     ) -> Result<u64, DeviceAuthorizationRepositoryError>;
 }
 

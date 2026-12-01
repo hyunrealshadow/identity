@@ -5,11 +5,11 @@
 //! concurrency guarantees come from row locks and partial unique indexes, not
 //! from process-local state.
 
+use crate::database::timestamp::ToDb;
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use std::{error::Error, fmt::Display};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::{
     auth::SessionOid,
     client::model::ClientOid,
@@ -20,6 +20,7 @@ use identity_domain::{
         DevicePollOutcome, PreparedAuthorizationRecord,
     },
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
@@ -273,7 +274,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
         &self,
         client_oid: ClientOid,
         data: DeviceAuthorizationRequestData,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<ClientAuthorization, DeviceAuthorizationRepositoryError> {
         let transaction = self.db.begin().await.map_err(query_failed)?;
         authorization_lifecycle::lock_authorization_issuance(&transaction)
@@ -296,7 +297,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
                 )))
             })?;
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         Self::lock_live_client(&transaction, client_model.id).await?;
         // Release an expired owner immediately, even if the scheduled expiry
         // job has not reached it yet. The unique index still serializes active
@@ -308,11 +309,11 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
             )
             .col_expr(
                 ClientAuthorizationColumn::UpdatedAt,
-                SimpleExpr::Value(Some(now).into()),
+                SimpleExpr::Value(Some(now.to_db()).into()),
             )
             .filter(ClientAuthorizationColumn::Type.eq(device_request_type()))
             .filter(json_field_equals("user_code", &data.user_code))
-            .filter(ClientAuthorizationColumn::ExpiresAt.lte(now))
+            .filter(ClientAuthorizationColumn::ExpiresAt.lte(now.to_db()))
             .filter(ClientAuthorizationColumn::Expired.eq(false))
             .filter(ClientAuthorizationColumn::CompletedAt.is_null())
             .filter(ClientAuthorizationColumn::RevokedAt.is_null())
@@ -386,7 +387,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
             .filter(ClientAuthorizationColumn::CompletedAt.is_null())
             .filter(ClientAuthorizationColumn::RevokedAt.is_null())
             .filter(ClientAuthorizationColumn::Expired.eq(false))
-            .filter(ClientAuthorizationColumn::ExpiresAt.gt(Utc::now()))
+            .filter(ClientAuthorizationColumn::ExpiresAt.gt(Timestamp::now().to_db()))
             // A claimed code is semantically consumed: only an unclaimed
             // request can still be answered with the code it advertises.
             .filter(json_field_is_null("claimed_login_oid"))
@@ -416,17 +417,17 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
     async fn revoke_device_authorization(
         &self,
         device_authorization_oid: Uuid,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
     ) -> Result<bool, DeviceAuthorizationRepositoryError> {
         let transaction = self.db.begin().await.map_err(query_failed)?;
         let result = ClientAuthorizationEntity::update_many()
             .col_expr(
                 ClientAuthorizationColumn::RevokedAt,
-                SimpleExpr::Value(Some(revoked_at).into()),
+                SimpleExpr::Value(Some(revoked_at.to_db()).into()),
             )
             .col_expr(
                 ClientAuthorizationColumn::UpdatedAt,
-                SimpleExpr::Value(Some(revoked_at).into()),
+                SimpleExpr::Value(Some(revoked_at.to_db()).into()),
             )
             .filter(
                 Condition::all()
@@ -456,17 +457,17 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
     async fn revoke_device_authorizations_for_user(
         &self,
         user_oid: Uuid,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
     ) -> Result<u64, DeviceAuthorizationRepositoryError> {
         let transaction = self.db.begin().await.map_err(query_failed)?;
         let revoked = ClientAuthorizationEntity::update_many()
             .col_expr(
                 ClientAuthorizationColumn::RevokedAt,
-                SimpleExpr::Value(Some(revoked_at).into()),
+                SimpleExpr::Value(Some(revoked_at.to_db()).into()),
             )
             .col_expr(
                 ClientAuthorizationColumn::UpdatedAt,
-                SimpleExpr::Value(Some(revoked_at).into()),
+                SimpleExpr::Value(Some(revoked_at.to_db()).into()),
             )
             .filter(
                 Condition::all()
@@ -498,7 +499,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
         request_oid: Uuid,
         login_oid: Uuid,
         session_oid: SessionOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, DeviceAuthorizationRepositoryError> {
         request_state::claim_device_request(&self.db, request_oid, login_oid, session_oid, now)
             .await
@@ -507,7 +508,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
     async fn record_device_poll(
         &self,
         request_oid: Uuid,
-        polled_at: DateTime<Utc>,
+        polled_at: Timestamp,
     ) -> Result<DevicePollOutcome, DeviceAuthorizationRepositoryError> {
         request_state::record_device_poll(&self.db, request_oid, polled_at).await
     }
@@ -516,7 +517,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
         &self,
         request_oid: Uuid,
         approval: DeviceAuthorizationApproval,
-        decided_at: DateTime<Utc>,
+        decided_at: Timestamp,
     ) -> Result<Option<Uuid>, DeviceAuthorizationRepositoryError> {
         request_state::approve_device_request(&self.db, request_oid, approval, decided_at).await
     }
@@ -525,7 +526,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
         &self,
         request_oid: Uuid,
         user_oid: Uuid,
-        decided_at: DateTime<Utc>,
+        decided_at: Timestamp,
     ) -> Result<bool, DeviceAuthorizationRepositoryError> {
         request_state::deny_device_request(&self.db, request_oid, user_oid, decided_at).await
     }
@@ -534,7 +535,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
         &self,
         request_oid: Uuid,
         records: Vec<PreparedAuthorizationRecord>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<DeviceConsumeOutcome, DeviceAuthorizationRepositoryError> {
         redemption::consume_device_request_with_tokens(&self.db, request_oid, records, now).await
     }

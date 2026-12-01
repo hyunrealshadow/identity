@@ -3,11 +3,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use chrono::Utc;
 use identity_domain::{
     auth::AuthenticationContextClass,
     key::{JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm},
 };
+use jiff::Timestamp;
 use josekit::{jws::JwsHeader, jwt, jwt::JwtPayload};
 use serde_json::{from_value, to_string, to_value};
 use tracing::Span;
@@ -326,7 +326,7 @@ impl UserInfoService {
             .await
             .map_err(openid_connect::error::InvalidToken::map_source())?
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         if access_token_record.type_ != ClientAuthorizationType::AccessToken
             || access_token_record.revoked_at.is_some()
             || access_token_record.expires_at <= now
@@ -406,7 +406,7 @@ impl UserInfoService {
         if acr.is_some_and(AuthenticationContextClass::is_multi_factor)
             && (verified.session_is_multi_factor == Some(false)
                 || !auth_time
-                    .is_some_and(|time| (0..=elevated_max_age).contains(&(now.timestamp() - time))))
+                    .is_some_and(|time| (0..=elevated_max_age).contains(&(now.as_second() - time))))
         {
             acr = Some(AuthenticationContextClass::SingleFactor);
         }

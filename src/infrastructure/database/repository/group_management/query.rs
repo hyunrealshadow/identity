@@ -1,6 +1,6 @@
 //! Read and page queries for groups, memberships and group roles.
 
-use chrono::{DateTime, FixedOffset};
+use crate::database::timestamp::DbTimestamp;
 use identity_application::rbac::{
     AccountGroupQuery, AccountGroupRecord, GroupEntityKind, GroupFilter,
     GroupManagementRepositoryError, GroupMembershipQuery, GroupMembershipRecord, GroupOrder,
@@ -61,10 +61,10 @@ struct RelationRow {
     granted_by_user_oid: Option<Uuid>,
     reason: String,
     enabled: bool,
-    revoked_at: Option<DateTime<FixedOffset>>,
+    revoked_at: Option<DbTimestamp>,
     version: Uuid,
-    created_at: DateTime<FixedOffset>,
-    updated_at: Option<DateTime<FixedOffset>>,
+    created_at: DbTimestamp,
+    updated_at: Option<DbTimestamp>,
     role_name: Option<String>,
 }
 

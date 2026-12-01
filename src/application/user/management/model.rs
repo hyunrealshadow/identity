@@ -6,11 +6,11 @@
 
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
-use chrono::{DateTime, Utc};
 use identity_domain::{
     time_zone::TimeZone,
     user::{RequiredActions, User, UserOid, repository::UserProfilePatch},
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::error::{
@@ -119,8 +119,8 @@ pub struct UserFilter {
     pub email: Option<String>,
     pub enabled: Option<bool>,
     pub locked: Option<bool>,
-    pub created_from: Option<DateTime<Utc>>,
-    pub created_before: Option<DateTime<Utc>>,
+    pub created_from: Option<Timestamp>,
+    pub created_before: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

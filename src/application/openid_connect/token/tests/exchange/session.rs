@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{SessionOid, SessionStatus, model::Session},
     client_authorization::{AuthorizationCodeData, ClientAuthorizationData, RefreshTokenData},
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::openid_connect::{
@@ -18,8 +18,8 @@ fn session(
     session_oid: SessionOid,
     user_oid: Uuid,
     status: SessionStatus,
-    expires_at: Option<DateTime<Utc>>,
-    revoked_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
+    revoked_at: Option<Timestamp>,
 ) -> Session {
     Session {
         status,
@@ -53,7 +53,7 @@ async fn authorization_code_for(
             redirect_uri_was_supplied: true,
             claims: None,
         }),
-        Utc::now() + Duration::minutes(10),
+        Timestamp::now() + SignedDuration::from_mins(10),
     )
     .await
     .unwrap()
@@ -116,7 +116,7 @@ async fn authorization_code_requires_a_matching_live_session() {
             user_oid,
             SessionStatus::Active,
             None,
-            Some(Utc::now()),
+            Some(Timestamp::now()),
         )),
         24056,
     )
@@ -126,7 +126,7 @@ async fn authorization_code_requires_a_matching_live_session() {
             session_oid,
             user_oid,
             SessionStatus::Active,
-            Some(Utc::now() - Duration::seconds(1)),
+            Some(Timestamp::now() - SignedDuration::from_secs(1)),
             None,
         )),
         24057,
@@ -195,7 +195,7 @@ async fn refresh_record_for(
             device_authorization_oid,
             client_authentication_mode: None,
         }),
-        Utc::now() + Duration::days(30),
+        Timestamp::now() + SignedDuration::from_hours(24 * 30),
     )
     .await
     .unwrap()
@@ -240,7 +240,7 @@ async fn refresh_requires_a_matching_live_session_for_human_tokens() {
         session_oid,
         user_oid,
         SessionStatus::Active,
-        Some(Utc::now() - Duration::seconds(1)),
+        Some(Timestamp::now() - SignedDuration::from_secs(1)),
         None,
     )))
     .await;
@@ -249,7 +249,7 @@ async fn refresh_requires_a_matching_live_session_for_human_tokens() {
         user_oid,
         SessionStatus::Active,
         None,
-        Some(Utc::now()),
+        Some(Timestamp::now()),
     )))
     .await;
     assert_refresh_session_rejected(Some(active_session(session_oid, Uuid::new_v4()))).await;

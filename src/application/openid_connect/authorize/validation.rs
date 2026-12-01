@@ -1,5 +1,5 @@
-use chrono::Utc;
 use identity_domain::openid_connect::par::PAR_REQUEST_URI_PREFIX;
+use jiff::Timestamp;
 use serde_json::{Value, from_slice};
 
 use crate::{
@@ -37,7 +37,7 @@ impl AuthorizeService {
                 .consume_pushed_authorization_request(
                     &request_uri_digest(uri),
                     client_oid,
-                    Utc::now(),
+                    Timestamp::now(),
                 )
                 .await
                 .map_err(common::error::PushedRequestStorageFailed::map_source())?

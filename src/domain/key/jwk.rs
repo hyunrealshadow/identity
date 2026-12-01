@@ -1,6 +1,6 @@
 use std::{error::Error, fmt, str::FromStr};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -80,7 +80,7 @@ pub struct KeyJwk {
     pub key_oid: KeyOid,
     pub algorithm: JwkAlgorithm,
     pub jwk: PublicJwk,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

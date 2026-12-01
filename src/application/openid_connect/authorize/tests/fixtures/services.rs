@@ -4,8 +4,8 @@ use crate::openid_connect::tests::fixtures::{
     sessions::own_sessions,
 };
 use base64::engine::general_purpose::STANDARD;
-use chrono::{Duration, Utc};
 use identity_domain::data_protection::{DataProtectionError, KeyRing};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     error::AppError,
@@ -39,7 +39,7 @@ pub(in crate::openid_connect) fn provider_service() -> Arc<OpenIdProviderService
                 }),
                 installation: Setting::fixed(InstallationSettings {
                     initialized: true,
-                    initialized_at: Some(Utc::now()),
+                    initialized_at: Some(Timestamp::now()),
                 }),
                 ..Default::default()
             },
@@ -86,9 +86,9 @@ pub(in crate::openid_connect) fn test_data_protector() -> Arc<dyn DataProtector>
                     key: raw_key,
                     algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
                 }),
-                expires_at: Some(Utc::now() + Duration::hours(1)),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(1)),
                 revoked_at: None,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             }]),
             None,

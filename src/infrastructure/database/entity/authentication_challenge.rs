@@ -1,4 +1,5 @@
 //! Shared persistence for short-lived authentication challenges.
+use crate::database::timestamp::DbTimestamp;
 use sea_orm::entity::prelude::*;
 
 use super::{
@@ -28,14 +29,14 @@ pub struct Model {
     /// interaction.
     #[sea_orm(unique)]
     pub token_digest: Option<String>,
-    pub sent_at: Option<DateTimeWithTimeZone>,
+    pub sent_at: Option<DbTimestamp>,
     #[sea_orm(default_value = 0)]
     pub send_count: i32,
-    pub window_started_at: Option<DateTimeWithTimeZone>,
+    pub window_started_at: Option<DbTimestamp>,
     #[sea_orm(indexed)]
-    pub expires_at: DateTimeWithTimeZone,
+    pub expires_at: DbTimestamp,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub created_at: DateTimeWithTimeZone,
+    pub created_at: DbTimestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -1,7 +1,7 @@
 //! Email verification state and payloads of the account center.
 
+use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{InputObject, Object, SimpleObject};
-use chrono::{DateTime, Utc};
 use identity_application::authentication::email_verification::{
     EmailVerificationSent, PendingEmailVerification,
 };
@@ -35,10 +35,10 @@ pub(crate) struct EmailVerificationRequest {
     email: String,
     /// Whether following the link replaces the account's current address.
     changes_email: bool,
-    sent_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    sent_at: DateTime,
+    expires_at: DateTime,
     /// When another link may be requested.
-    resend_available_at: DateTime<Utc>,
+    resend_available_at: DateTime,
 }
 
 impl From<PendingEmailVerification> for EmailVerificationRequest {
@@ -46,9 +46,9 @@ impl From<PendingEmailVerification> for EmailVerificationRequest {
         Self {
             email: value.verification.email,
             changes_email: value.verification.changes_email,
-            sent_at: value.verification.sent_at,
-            expires_at: value.verification.expires_at,
-            resend_available_at: value.resend_available_at,
+            sent_at: value.verification.sent_at.into(),
+            expires_at: value.verification.expires_at.into(),
+            resend_available_at: value.resend_available_at.into(),
         }
     }
 }

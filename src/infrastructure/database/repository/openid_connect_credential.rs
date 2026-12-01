@@ -1,5 +1,5 @@
+use crate::database::timestamp::ToDb;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditFailureReason, AuditRecord},
     client::model::ClientOid,
@@ -9,6 +9,7 @@ use identity_domain::{
         OpenIdConnectCredentialRepositoryError, OpenIdConnectCredentialType,
     },
 };
+use jiff::Timestamp;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::Deserialize;
 use serde_json::{Value, from_value, json};
@@ -133,12 +134,14 @@ fn deserialize_data(
                 .and_then(|data| {
                     let jwks_uri = Url::parse(&data.jwks_uri)
                         .map_err(OpenIdConnectCredentialRepositoryError::ParseUrl)?;
-                    let last_updated = DateTime::parse_from_rfc3339(&data.last_updated)
-                        .map_err(OpenIdConnectCredentialRepositoryError::ParseDateTime)?
-                        .with_timezone(&Utc);
-                    let expires_at = DateTime::parse_from_rfc3339(&data.expires_at)
-                        .map_err(OpenIdConnectCredentialRepositoryError::ParseDateTime)?
-                        .with_timezone(&Utc);
+                    let last_updated = data
+                        .last_updated
+                        .parse()
+                        .map_err(OpenIdConnectCredentialRepositoryError::ParseDateTime)?;
+                    let expires_at = data
+                        .expires_at
+                        .parse()
+                        .map_err(OpenIdConnectCredentialRepositoryError::ParseDateTime)?;
                     Ok(OpenIdConnectCredentialData::ClientJsonWebKeySet {
                         jwks_uri,
                         last_updated,
@@ -166,10 +169,10 @@ fn to_domain(
         r#type: type_.clone(),
         hint: model.hint,
         data: deserialize_data(&type_, &model.data)?,
-        expires_at: model.expires_at.with_timezone(&Utc),
-        revoked_at: model.revoked_at.map(|v| v.with_timezone(&Utc)),
-        created_at: model.created_at.with_timezone(&Utc),
-        updated_at: model.updated_at.map(|v| v.with_timezone(&Utc)),
+        expires_at: model.expires_at.instant(),
+        revoked_at: model.revoked_at.map(|v| v.instant()),
+        created_at: model.created_at.instant(),
+        updated_at: model.updated_at.map(|v| v.instant()),
     })
 }
 
@@ -216,7 +219,7 @@ impl OpenIdConnectCredentialRepository for OpenIdConnectCredentialRepositoryImpl
             .inner_join(client_openid_connect_credential::Entity)
             .filter(ClientOpenIdConnectCredentialColumn::Type.eq(type_.to_string()))
             .filter(ClientOpenIdConnectCredentialColumn::RevokedAt.is_null())
-            .filter(ClientOpenIdConnectCredentialColumn::ExpiresAt.gt(Utc::now()))
+            .filter(ClientOpenIdConnectCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db()))
             .order_by_desc(ClientOpenIdConnectCredentialColumn::CreatedAt)
             .select_only()
             .columns([

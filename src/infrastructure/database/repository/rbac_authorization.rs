@@ -3,7 +3,7 @@
 //! Every public read runs in one repeatable-read transaction. Missing users,
 //! resources or scope rows fail closed.
 
-use chrono::Utc;
+use crate::database::timestamp::DbTimestamp;
 use identity_domain::{
     authorization::ids::AuthorizationVersion,
     rbac::{
@@ -19,10 +19,10 @@ use identity_domain::{
     },
     user::UserOid,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, JoinType,
     QueryFilter, QueryOrder, QuerySelect, RelationTrait,
-    entity::prelude::DateTimeWithTimeZone,
     sea_query::{Alias, Expr},
 };
 use serde_json::Value;
@@ -144,7 +144,7 @@ async fn load_user<C: ConnectionTrait>(
         .await
         .map_err(storage)?
         .ok_or(RbacAuthorizationError::UserNotFound)?;
-    let now = Utc::now();
+    let now = Timestamp::now();
     // Match login semantics: an expired temporary lock no longer blocks the
     // user, while a permanent lock (or one that has not expired) does.
     let locked = user.locked && user.locked_until.is_none_or(|until| utc(until) > now);
@@ -190,10 +190,10 @@ async fn load_bindings<C: ConnectionTrait>(
             Option<Uuid>,
             String,
             bool,
-            Option<DateTimeWithTimeZone>,
+            Option<DbTimestamp>,
             Uuid,
-            DateTimeWithTimeZone,
-            Option<DateTimeWithTimeZone>,
+            DbTimestamp,
+            Option<DbTimestamp>,
         )>()
         .all(db)
         .await
@@ -317,7 +317,7 @@ async fn load_memberships<C: ConnectionTrait>(
         .filter(scope::Column::Enabled.eq(true))
         .filter(role::Column::Enabled.eq(true))
         .order_by_asc(role_permission::Column::Id)
-        .into_tuple::<(Uuid, Uuid, Uuid, DateTimeWithTimeZone)>()
+        .into_tuple::<(Uuid, Uuid, Uuid, DbTimestamp)>()
         .all(db)
         .await
         .map_err(storage)?;

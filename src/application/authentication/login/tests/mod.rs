@@ -1,7 +1,6 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     audit::AuditFailureReason,
     auth::{
@@ -18,6 +17,7 @@ use identity_domain::{
         repository::{UserRepository, UserRepositoryError},
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use super::{ChallengeOutcome, LoginService, LoginSettings, SessionContext};
@@ -160,7 +160,7 @@ fn test_user() -> User {
         locked: false,
         locked_until: None,
         required_actions: Default::default(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -174,8 +174,8 @@ fn test_login(user_oid: Uuid, failed_attempts: i32) -> Login {
         user_oid: Some(user_oid),
         status: LoginStatus::MFA_REQUIRED,
         failed_attempts,
-        created_at: Utc::now(),
-        expires_at: Utc::now() + Duration::minutes(5),
+        created_at: Timestamp::now(),
+        expires_at: Timestamp::now() + SignedDuration::from_mins(5),
         acr: None,
         submitted_identifier: None,
         requested_acr_values: Vec::new(),
@@ -220,7 +220,7 @@ fn assert_error_code(error: AppError, expected: AuthErrorCode) {
 }
 
 fn browser_session(user_oid: Uuid) -> ActiveSession {
-    let now = Utc::now();
+    let now = Timestamp::now();
     ActiveSession {
         session_oid: SessionOid(Uuid::new_v4()),
         user_oid,
@@ -228,9 +228,9 @@ fn browser_session(user_oid: Uuid) -> ActiveSession {
         user_email: "user@example.com".to_owned(),
         user_picture: None,
         last_active_at: Some(now),
-        expires_at: Some(now + Duration::hours(1)),
-        created_at: now - Duration::days(6),
-        authenticated_at: now - Duration::days(6),
+        expires_at: Some(now + SignedDuration::from_hours(1)),
+        created_at: now - SignedDuration::from_hours(24 * 6),
+        authenticated_at: now - SignedDuration::from_hours(24 * 6),
         acr: Some(AuthenticationContextClass::SingleFactor),
         amr: vec![AMR_PASSWORD.to_owned()],
     }

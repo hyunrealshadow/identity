@@ -1,9 +1,9 @@
+use crate::graphql::schema::scalar::DateTime;
 use std::result::Result as StdResult;
 
 use async_graphql::{
     Context, Enum, ID, InputObject, MaybeUndefined, Object, Result as GraphqlResult,
 };
-use chrono::{DateTime, Utc};
 use identity_application::{authorization::ManagementTarget, user::CredentialType};
 use identity_domain::{
     authorization::ManagementScope,
@@ -11,6 +11,7 @@ use identity_domain::{
         ParseUserThemeError, RequiredAction, User, UserOid, UserTheme, repository::UserProfilePatch,
     },
 };
+use jiff::Timestamp;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
@@ -293,12 +294,12 @@ impl UserNode {
         self.user.address_country.as_deref()
     }
 
-    async fn created_at(&self) -> DateTime<Utc> {
-        self.user.created_at
+    async fn created_at(&self) -> DateTime {
+        self.user.created_at.into()
     }
 
-    async fn updated_at(&self) -> Option<DateTime<Utc>> {
-        self.user.updated_at
+    async fn updated_at(&self) -> Option<DateTime> {
+        self.user.updated_at.map(Into::into)
     }
 
     #[graphql(directive = access::apply(ManagementGuard::policy(ManagementScope::UsersRead)))]
@@ -316,17 +317,18 @@ impl UserNode {
     #[graphql(directive = access::apply(ManagementGuard::policy(ManagementScope::UsersRead)))]
     async fn locked(&self, ctx: &Context<'_>) -> GraphqlResult<Option<bool>> {
         self.ensure_management_metadata(ctx).await?;
-        Ok(Some(self.user.is_effectively_locked(Utc::now())))
+        Ok(Some(self.user.is_effectively_locked(Timestamp::now())))
     }
 
     #[graphql(directive = access::apply(ManagementGuard::policy(ManagementScope::UsersRead)))]
-    async fn locked_until(&self, ctx: &Context<'_>) -> GraphqlResult<Option<DateTime<Utc>>> {
+    async fn locked_until(&self, ctx: &Context<'_>) -> GraphqlResult<Option<DateTime>> {
         self.ensure_management_metadata(ctx).await?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         Ok(self
             .user
             .locked_until
-            .filter(|until| self.user.locked && *until > now))
+            .filter(|until| self.user.locked && *until > now)
+            .map(Into::into))
     }
 
     #[graphql(directive = access::apply(ManagementGuard::policy(ManagementScope::UsersRead)))]
@@ -423,9 +425,9 @@ impl UserNode {
 /// An invitation to set a first password, as shown to administrators.
 #[derive(async_graphql::SimpleObject)]
 pub(crate) struct UserInvitation {
-    pub sent_at: DateTime<Utc>,
+    pub sent_at: DateTime,
     /// When the link stops working. Send the invitation again after that.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: DateTime,
     /// Where the latest invitation email stands.
     pub delivery: EmailDelivery,
 }
@@ -433,8 +435,8 @@ pub(crate) struct UserInvitation {
 impl From<identity_application::user::invitation::UserInvitationStatus> for UserInvitation {
     fn from(value: identity_application::user::invitation::UserInvitationStatus) -> Self {
         Self {
-            sent_at: value.sent_at,
-            expires_at: value.expires_at,
+            sent_at: value.sent_at.into(),
+            expires_at: value.expires_at.into(),
             delivery: value.delivery.into(),
         }
     }
@@ -488,7 +490,7 @@ pub(crate) struct EmailDelivery {
     /// Set when `status` is `FAILED`.
     pub failure: Option<EmailDeliveryFailure>,
     /// When the status was reached.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: DateTime,
 }
 
 impl From<identity_domain::email::EmailDeliveryReport> for EmailDelivery {
@@ -496,7 +498,7 @@ impl From<identity_domain::email::EmailDeliveryReport> for EmailDelivery {
         Self {
             status: value.status.into(),
             failure: value.failure.map(Into::into),
-            updated_at: value.at,
+            updated_at: value.at.into(),
         }
     }
 }

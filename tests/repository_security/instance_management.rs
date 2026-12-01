@@ -2,7 +2,6 @@
 //! authority recheck, human-only scopes, optimistic locking, key lifecycle
 //! invariants and the semantic audit written with each change.
 
-use chrono::{Duration, Utc};
 use identity_application::{
     authorization::ManagementAuthority,
     key::{
@@ -45,6 +44,7 @@ use identity_infrastructure::{
         seed,
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -293,7 +293,7 @@ async fn symmetric_key(db: &DatabaseConnection) -> KeyOid {
                 key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
                 algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
             }),
-            Some(Utc::now() + Duration::days(90)),
+            Some(Timestamp::now() + SignedDuration::from_hours(24 * 90)),
         )
         .await
         .unwrap()
@@ -314,7 +314,7 @@ async fn rotate(
         key_oid: oid,
         material,
         revoke_previous: false,
-        now: Utc::now(),
+        now: Timestamp::now(),
     })
     .await
 }
@@ -323,7 +323,7 @@ fn revoke(authority: &ManagementAuthority, oid: KeyOid) -> RevokeKeyTransaction 
     RevokeKeyTransaction {
         authority: authority.clone(),
         key_oid: oid,
-        now: Utc::now(),
+        now: Timestamp::now(),
     }
 }
 
@@ -357,12 +357,12 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
         );
 
         let rotated = rotate(&db, &owner, original).await.unwrap();
-        let now = Utc::now();
+        let now = Timestamp::now();
         assert_eq!(rotated.previous.status(now), ManagedKeyStatus::Retired);
         assert_eq!(rotated.successor.status(now), ManagedKeyStatus::Active);
         assert_eq!(rotated.successor.rotated_from, Some(original));
         assert_eq!(rotated.successor.algorithms, ["XChaCha20-Poly1305"]);
-        assert!(rotated.previous.expires_at.unwrap() <= now + Duration::days(30));
+        assert!(rotated.previous.expires_at.unwrap() <= now + SignedDuration::from_hours(24 * 30));
         assert_eq!(
             audit_count(&db, AuditAction::KeyRotate, Uuid::from(original)).await,
             1
@@ -401,7 +401,7 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
         );
 
         let revoked = repo.revoke(revoke(&owner, original)).await.unwrap();
-        assert_eq!(revoked.status(Utc::now()), ManagedKeyStatus::Revoked);
+        assert_eq!(revoked.status(Timestamp::now()), ManagedKeyStatus::Revoked);
         assert_eq!(
             audit_count(&db, AuditAction::KeyRevoke, Uuid::from(original)).await,
             1
@@ -427,16 +427,16 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
                 key_oid: current,
                 material,
                 revoke_previous: true,
-                now: Utc::now(),
+                now: Timestamp::now(),
             })
             .await
             .unwrap();
         assert_eq!(
-            replaced.previous.status(Utc::now()),
+            replaced.previous.status(Timestamp::now()),
             ManagedKeyStatus::Revoked
         );
         assert_eq!(
-            replaced.successor.status(Utc::now()),
+            replaced.successor.status(Timestamp::now()),
             ManagedKeyStatus::Active
         );
         assert_eq!(
@@ -467,7 +467,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
         let signing = KeyRepositoryImpl::new(db.clone())
             .create(
                 &KeyData::Asymmetric(data),
-                Some(Utc::now() + Duration::days(90)),
+                Some(Timestamp::now() + SignedDuration::from_hours(24 * 90)),
             )
             .await
             .unwrap()
@@ -511,11 +511,11 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
                 authority: creator.clone(),
                 data: KeyData::Asymmetric(ed25519),
                 jwks,
-                now: Utc::now(),
+                now: Timestamp::now(),
             })
             .await
             .unwrap();
-        assert_eq!(added.status(Utc::now()), ManagedKeyStatus::Active);
+        assert_eq!(added.status(Timestamp::now()), ManagedKeyStatus::Active);
         assert_eq!(added.algorithms.first().map(String::as_str), Some("EdDSA"));
         assert_eq!(
             audit_count(&db, AuditAction::KeyCreate, Uuid::from(added.oid)).await,
@@ -526,7 +526,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
             .revoke(revoke(&creator, rotated.successor.oid))
             .await
             .unwrap();
-        assert_eq!(revoked.status(Utc::now()), ManagedKeyStatus::Revoked);
+        assert_eq!(revoked.status(Timestamp::now()), ManagedKeyStatus::Revoked);
         // A key created for one RSA algorithm keeps that algorithm when it
         // is rotated, although the key could sign with every RS and PS one.
         let rsa = AsymmetricKeyGeneratorImpl
@@ -548,7 +548,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
                 authority: creator.clone(),
                 data: KeyData::Asymmetric(rsa),
                 jwks,
-                now: Utc::now(),
+                now: Timestamp::now(),
             })
             .await
             .unwrap();

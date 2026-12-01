@@ -1,8 +1,8 @@
 use std::time::{Duration, SystemTime};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use identity_domain::data_protection::DataProtectionError;
+use jiff::{SignedDuration, Timestamp};
 use openssl::pkey::PKey;
 
 use crate::{
@@ -178,7 +178,7 @@ pub(super) fn provider_service() -> Arc<OpenIdProviderService> {
                 }),
                 installation: Setting::fixed(InstallationSettings {
                     initialized: true,
-                    initialized_at: Some(Utc::now()),
+                    initialized_at: Some(Timestamp::now()),
                 }),
                 ..Default::default()
             },
@@ -232,7 +232,7 @@ impl UserRepository for InMemoryUserRepository {
         &self,
         _user_oid: UserOid,
         _lock_threshold: i32,
-        _lock_until: DateTime<Utc>,
+        _lock_until: Timestamp,
     ) -> Result<i32, UserRepositoryError> {
         Ok(self.user.failed_attempts + 1)
     }
@@ -279,7 +279,7 @@ pub(super) fn build_token_service(
 pub(super) fn locked_test_user(
     user_oid: Uuid,
     locked: bool,
-    locked_until: Option<DateTime<Utc>>,
+    locked_until: Option<Timestamp>,
 ) -> User {
     User {
         oid: UserOid(user_oid),
@@ -315,7 +315,7 @@ pub(super) fn locked_test_user(
         locked,
         locked_until,
         required_actions: Default::default(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -363,7 +363,7 @@ pub(super) fn build_token_service_with_device_repo(
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     };
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
@@ -411,7 +411,7 @@ pub(super) fn build_token_service_with_device_repo(
                 locked: false,
                 locked_until: None,
                 required_actions: Default::default(),
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             },
         }),
@@ -425,9 +425,9 @@ pub(super) fn build_token_service_with_device_repo(
                 data: OpenIdConnectCredentialData::ClientSecret {
                     secret: "secret-123".to_string(),
                 },
-                expires_at: Utc::now() + ChronoDuration::days(1),
+                expires_at: Timestamp::now() + SignedDuration::from_hours(24),
                 revoked_at: None,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             },
             OpenIdConnectCredential {
@@ -439,9 +439,9 @@ pub(super) fn build_token_service_with_device_repo(
                     public_key,
                     jwk: None,
                 },
-                expires_at: Utc::now() + ChronoDuration::days(1),
+                expires_at: Timestamp::now() + SignedDuration::from_hours(24),
                 revoked_at: None,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             },
         ])),

@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::key::{Key, KeyOid, KeyType};
 
@@ -15,7 +15,7 @@ impl KeyRing {
         Self { keys }
     }
 
-    pub fn encrypting_key(&self, now: DateTime<Utc>) -> Option<&Key> {
+    pub fn encrypting_key(&self, now: Timestamp) -> Option<&Key> {
         self.keys.iter().find(|k| Self::is_active(k, now))
     }
 
@@ -23,7 +23,7 @@ impl KeyRing {
         self.keys.iter().find(|k| &k.oid == key_id)
     }
 
-    fn is_active(key: &Key, now: DateTime<Utc>) -> bool {
+    fn is_active(key: &Key, now: Timestamp) -> bool {
         key.r#type == KeyType::Symmetric
             && key.revoked_at.is_none()
             && key.expires_at.is_none_or(|exp| exp > now)
@@ -36,18 +36,14 @@ impl KeyRing {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
+    use jiff::SignedDuration;
     use uuid::Uuid;
 
     use crate::key::{KeyData, SymmetricKeyAlgorithm, material::SymmetricKeyData};
 
     use super::*;
 
-    fn make_key(
-        created: DateTime<Utc>,
-        expires: Option<DateTime<Utc>>,
-        revoked: Option<DateTime<Utc>>,
-    ) -> Key {
+    fn make_key(created: Timestamp, expires: Option<Timestamp>, revoked: Option<Timestamp>) -> Key {
         Key {
             oid: KeyOid::from(Uuid::new_v4()),
             r#type: KeyType::Symmetric,
@@ -64,28 +60,28 @@ mod tests {
 
     #[test]
     fn encrypting_key_returns_newest_active() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let old = make_key(
-            now - Duration::hours(1),
-            Some(now + Duration::hours(2)),
+            now - SignedDuration::from_hours(1),
+            Some(now + SignedDuration::from_hours(2)),
             None,
         );
-        let new = make_key(now, Some(now + Duration::hours(3)), None);
+        let new = make_key(now, Some(now + SignedDuration::from_hours(3)), None);
         let ring = KeyRing::new(vec![old.clone(), new.clone()]);
         assert_eq!(ring.encrypting_key(now).unwrap().oid, new.oid);
     }
 
     #[test]
     fn encrypting_key_skips_expired() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let expired = make_key(
-            now - Duration::hours(2),
-            Some(now - Duration::hours(1)),
+            now - SignedDuration::from_hours(2),
+            Some(now - SignedDuration::from_hours(1)),
             None,
         );
         let active = make_key(
-            now - Duration::hours(1),
-            Some(now + Duration::hours(1)),
+            now - SignedDuration::from_hours(1),
+            Some(now + SignedDuration::from_hours(1)),
             None,
         );
         let ring = KeyRing::new(vec![expired, active.clone()]);
@@ -94,28 +90,28 @@ mod tests {
 
     #[test]
     fn encrypting_key_skips_revoked() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let revoked = make_key(
-            now - Duration::hours(1),
-            Some(now + Duration::hours(1)),
+            now - SignedDuration::from_hours(1),
+            Some(now + SignedDuration::from_hours(1)),
             Some(now),
         );
-        let active = make_key(now, Some(now + Duration::hours(2)), None);
+        let active = make_key(now, Some(now + SignedDuration::from_hours(2)), None);
         let ring = KeyRing::new(vec![revoked, active.clone()]);
         assert_eq!(ring.encrypting_key(now).unwrap().oid, active.oid);
     }
 
     #[test]
     fn encrypting_key_none_when_all_inactive() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let expired = make_key(
-            now - Duration::hours(2),
-            Some(now - Duration::hours(1)),
+            now - SignedDuration::from_hours(2),
+            Some(now - SignedDuration::from_hours(1)),
             None,
         );
         let revoked = make_key(
-            now - Duration::hours(1),
-            Some(now + Duration::hours(1)),
+            now - SignedDuration::from_hours(1),
+            Some(now + SignedDuration::from_hours(1)),
             Some(now),
         );
         let ring = KeyRing::new(vec![expired, revoked]);
@@ -124,8 +120,8 @@ mod tests {
 
     #[test]
     fn decrypting_key_finds_by_oid() {
-        let now = Utc::now();
-        let key = make_key(now, Some(now - Duration::hours(1)), None);
+        let now = Timestamp::now();
+        let key = make_key(now, Some(now - SignedDuration::from_hours(1)), None);
         let ring = KeyRing::new(vec![key.clone()]);
         assert_eq!(ring.decrypting_key(&key.oid).unwrap().oid, key.oid);
     }

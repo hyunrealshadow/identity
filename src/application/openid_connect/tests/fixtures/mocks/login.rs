@@ -1,11 +1,11 @@
 use std::sync::Mutex;
 
-use chrono::{Duration, Utc};
 use identity_domain::auth::{
     AuthenticationContextClass, LoginFailureReason, LoginStatus, SessionOid,
     model::Login,
     repository::{LoginRepository, LoginRepositoryError},
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 // ─── LoginRepository test double (mockall can't handle &str lifetime params) ───
@@ -64,7 +64,7 @@ impl LoginRepository for MockLoginRepository {
         client_oid: Uuid,
         client_authorization_oid: Uuid,
         requested_acr_values: &[AuthenticationContextClass],
-        expires_at: chrono::DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<Login, LoginRepositoryError> {
         self.create_pending_calls
             .lock()
@@ -209,8 +209,8 @@ pub fn mock_login_repo() -> MockLoginRepository {
             user_oid: None,
             status: LoginStatus::CREATED,
             failed_attempts: 0,
-            created_at: Utc::now(),
-            expires_at: Utc::now() + Duration::minutes(5),
+            created_at: Timestamp::now(),
+            expires_at: Timestamp::now() + SignedDuration::from_mins(5),
             acr: None,
             submitted_identifier: None,
             requested_acr_values: Vec::new(),
@@ -226,8 +226,8 @@ pub fn mock_login_repo() -> MockLoginRepository {
             user_oid: None,
             status: LoginStatus::AUTHENTICATED,
             failed_attempts: 0,
-            created_at: Utc::now(),
-            expires_at: Utc::now() + Duration::minutes(5),
+            created_at: Timestamp::now(),
+            expires_at: Timestamp::now() + SignedDuration::from_mins(5),
             acr: None,
             submitted_identifier: None,
             requested_acr_values: Vec::new(),

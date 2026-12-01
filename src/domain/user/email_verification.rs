@@ -11,7 +11,7 @@
 use std::{error::Error as StdError, time::Duration};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -46,8 +46,8 @@ pub struct EmailVerification {
     pub email_normalized: String,
     /// Whether verifying it replaces the account's current address.
     pub changes_email: bool,
-    pub sent_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub sent_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 /// A request to email a new verification link.
@@ -61,8 +61,8 @@ pub struct EmailVerificationRequest {
     pub token_digest: String,
     /// The message with the link, queued only if the send is admitted.
     pub message: OutboundEmail,
-    pub now: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub now: Timestamp,
+    pub expires_at: Timestamp,
     pub delivery: DeliveryPolicy,
 }
 
@@ -72,10 +72,10 @@ pub enum EmailVerificationAdmission {
     /// The new link replaces any earlier one; the caller sends it.
     Admitted {
         verification: EmailVerification,
-        resend_available_at: DateTime<Utc>,
+        resend_available_at: Timestamp,
     },
     TooSoon {
-        available_at: DateTime<Utc>,
+        available_at: Timestamp,
     },
     LimitReached,
     /// The account's current address is already verified.
@@ -120,7 +120,7 @@ pub trait EmailVerificationRepository: Send + Sync {
     async fn pending(
         &self,
         user_oid: UserOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<EmailVerification>, EmailVerificationRepositoryError>;
 
     /// Discard the account's outstanding verification. Returns whether one
@@ -133,6 +133,6 @@ pub trait EmailVerificationRepository: Send + Sync {
     async fn confirm(
         &self,
         token_digest: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<EmailVerificationOutcome, EmailVerificationRepositoryError>;
 }

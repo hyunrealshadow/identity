@@ -172,7 +172,7 @@ impl ResetFlow {
     fn forget_last_send(&self) {
         let mut stored = self.challenges.stored.lock().unwrap();
         for counter in stored.values_mut().filter_map(|item| item.counter.as_mut()) {
-            counter.sent_at -= Duration::minutes(2);
+            counter.sent_at -= SignedDuration::from_mins(2);
         }
     }
 }
@@ -188,7 +188,7 @@ async fn an_emailed_link_replaces_the_password_once() {
     assert!(flow.offered().await);
 
     let sent = flow.send().await.unwrap();
-    assert!(sent.expires_at > Utc::now() + Duration::minutes(14));
+    assert!(sent.expires_at > Timestamp::now() + SignedDuration::from_mins(14));
     let token = flow.sent_token();
     flow.service
         .check_password_reset_link(flow.login_oid, &token)
@@ -307,7 +307,7 @@ async fn a_concealed_account_looks_the_same_whether_or_not_it_can_reset() {
     assert!(flow.offered().await);
 
     let sent = flow.send().await.unwrap();
-    assert!(sent.resend_available_at > Utc::now());
+    assert!(sent.resend_available_at > Timestamp::now());
     tokio::task::yield_now().await;
     assert_eq!(flow.sent_count(), 0);
     let error = flow
@@ -338,7 +338,7 @@ async fn reset_is_not_offered_when_turned_off_or_from_a_session() {
 async fn a_lockout_from_failed_attempts_does_not_prevent_a_reset() {
     let user = User {
         locked: true,
-        locked_until: Some(Utc::now() + Duration::minutes(10)),
+        locked_until: Some(Timestamp::now() + SignedDuration::from_mins(10)),
         ..test_user()
     };
     let flow = reset_flow(user.clone(), identified(&user));

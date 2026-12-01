@@ -2,13 +2,13 @@ use std::{fmt, sync::Arc};
 
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{Duration, Utc};
 use identity_domain::{
     key::{AsymmetricKeyData, generator::AsymmetricKeySpec},
     user::normalization::{
         EmailNormalizationError, normalize_email as normalization_normalize_email,
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng};
 use url::Url;
 use uuid::Uuid;
@@ -77,7 +77,7 @@ pub struct InstallService {
     pub repository: Arc<dyn InstallRepository>,
     pub runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
     pub cors_origins: Option<Arc<dyn RefreshableSetting>>,
-    pub client_secret_lifetime: Duration,
+    pub client_secret_lifetime: SignedDuration,
 }
 
 pub trait CertificateGenerator: Send + Sync {
@@ -105,7 +105,7 @@ pub struct InstallationData {
     pub client_id: Uuid,
     pub console_client_id: Uuid,
     pub client_secret: String,
-    pub client_secret_lifetime: Duration,
+    pub client_secret_lifetime: SignedDuration,
     pub key_oid: Uuid,
     pub key_data: AsymmetricKeyData,
     /// The only algorithm the first signing key publishes and signs with.
@@ -222,7 +222,7 @@ impl InstallService {
             })?
             .set_section(&InstallationSettings {
                 initialized: true,
-                initialized_at: Some(Utc::now()),
+                initialized_at: Some(Timestamp::now()),
             })?;
 
         self.repository

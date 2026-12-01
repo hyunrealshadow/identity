@@ -1,9 +1,9 @@
 //! Maintenance runs queued once per period across all instances.
 
-use std::{future::Future, pin::Pin, str::FromStr};
+use std::{future::Future, pin::Pin};
 
 use apalis::prelude::{BoxDynError, Data, TaskBuilder, TaskSink, TaskSinkError, WorkerBuilder};
-use apalis_cron::{CronScheduler, Tick};
+use apalis_cron::{CronScheduler, Schedule, Tick, timezone::Utc};
 use apalis_postgres::{Config, Error, PostgresStorage};
 use sea_orm::sqlx::{self, PgPool};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,6 @@ pub(super) struct PeriodicJob {
     pub scheduler: &'static str,
     pub queue: &'static str,
     pub period_seconds: u64,
-    pub cron: &'static str,
     pub run: fn(AppState) -> RunFuture,
 }
 
@@ -62,7 +61,7 @@ impl PeriodicJob {
     ) {
         let storage = PostgresStorage::<PeriodicRun>::new(pool)
             .with_config(Config::default().queue(self.queue));
-        let now = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or_default();
+        let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or_default();
         if let Err(error) = self.enqueue(&mut storage.clone(), now).await {
             error!(error = %error, queue = self.queue, "failed to enqueue the initial run");
         }
@@ -79,7 +78,7 @@ impl PeriodicJob {
         });
         spawn_until_shutdown(state, workers, self.scheduler, move |signal| {
             WorkerBuilder::new(format!("{}-{}", self.scheduler, Uuid::new_v4()))
-                .backend(CronScheduler::new(schedule(self.cron)))
+                .backend(CronScheduler::new(Every::seconds(self.period_seconds)))
                 .data(storage.clone())
                 .data(self)
                 .build(handle_tick)
@@ -127,14 +126,31 @@ fn already_queued(error: &TaskSinkError<Error>) -> bool {
     )
 }
 
-/// The cron schedule `expression`, which is fixed in code.
-pub(super) fn schedule(expression: &str) -> cron::Schedule {
-    cron::Schedule::from_str(expression).expect("valid maintenance schedule")
+/// Ticks at every multiple of a fixed period since the Unix epoch, so all
+/// instances tick together.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Every(u64);
+
+impl Every {
+    pub(super) const fn seconds(period: u64) -> Self {
+        Self(period)
+    }
+
+    fn after(self, now: u64) -> u64 {
+        now - now % self.0 + self.0
+    }
+}
+
+impl Schedule<Utc> for Every {
+    fn next_tick(&mut self, _: &Utc) -> Option<Tick<Utc>> {
+        let now = u64::try_from(jiff::Timestamp::now().as_second()).ok()?;
+        Some(Tick::new(self.after(now)))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::period_key;
+    use super::{Every, period_key};
 
     #[test]
     fn a_period_key_is_shared_within_the_period_only() {
@@ -148,5 +164,13 @@ mod tests {
             period_key("rotation", start, hour),
             period_key("rotation", start + hour, hour)
         );
+    }
+
+    #[test]
+    fn ticks_fall_on_the_next_multiple_of_the_period() {
+        let every = Every::seconds(300);
+        assert_eq!(every.after(1_790_000_100), 1_790_000_400);
+        assert_eq!(every.after(1_790_000_399), 1_790_000_400);
+        assert_eq!(every.after(1_790_000_400), 1_790_000_700);
     }
 }

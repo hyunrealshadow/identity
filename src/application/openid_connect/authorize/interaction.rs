@@ -3,7 +3,7 @@ use std::{
     future::Future,
 };
 
-use chrono::Utc;
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::AuthorizeService;
@@ -68,8 +68,8 @@ pub fn selected_session_exceeds_max_age(
             return true;
         };
         !authentication_is_fresh(
-            selected_session.authenticated_at.timestamp(),
-            Utc::now().timestamp(),
+            selected_session.authenticated_at.as_second(),
+            Timestamp::now().as_second(),
             max_age,
         )
     })
@@ -105,7 +105,7 @@ fn approve_action(selected_session: &ActiveSession) -> ContinueAction {
     ContinueAction::Approve {
         session_oid: selected_session.session_oid,
         user_oid: selected_session.user_oid,
-        auth_time: Some(selected_session.authenticated_at.timestamp()),
+        auth_time: Some(selected_session.authenticated_at.as_second()),
         acr: selected_session.acr,
         amr: selected_session.amr.clone(),
     }
@@ -277,9 +277,9 @@ where
     }
 
     if let Some(max_age) = request.max_age {
-        let session_age = Utc::now()
-            .signed_duration_since(selected_session.authenticated_at)
-            .num_seconds();
+        let session_age = Timestamp::now()
+            .duration_since(selected_session.authenticated_at)
+            .as_secs();
         if session_age < 0 || session_age > i64::from(max_age) {
             if stored_request_has_prompt(request.prompt.as_ref(), PromptValue::None) {
                 return Ok(FlowDecision::OAuthError {

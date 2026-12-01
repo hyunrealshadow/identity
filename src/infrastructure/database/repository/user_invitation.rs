@@ -4,7 +4,6 @@
 //! sending a new link.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_application::{
     error::AppError,
     user::{
@@ -20,6 +19,7 @@ use identity_domain::{
     email::EmailDeliveryReport,
     user::{RequiredAction, User, UserOid},
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr,
     EntityTrait, QueryFilter, QuerySelect, SelectExt, Set, TransactionTrait,
@@ -102,7 +102,7 @@ pub(super) enum InvitationIssueOutcome {
     /// Stored, and its email queued.
     Issued,
     /// Another email is not admitted before this time.
-    TooSoon(DateTime<Utc>),
+    TooSoon(Timestamp),
     /// The account no longer has the address the email was written for.
     AddressChanged,
 }
@@ -134,11 +134,11 @@ pub(super) async fn issue_in_txn<C: ConnectionTrait>(
             let window_end = previous_counter
                 .zip(delivery.window)
                 .and_then(|(counter, window)| {
-                    chrono::Duration::from_std(window)
+                    jiff::SignedDuration::try_from(window)
                         .ok()
-                        .and_then(|window| counter.window_started_at.checked_add_signed(window))
+                        .and_then(|window| counter.window_started_at.checked_add(window).ok())
                 })
-                .unwrap_or(DateTime::<Utc>::MAX_UTC);
+                .unwrap_or(Timestamp::MAX);
             return Ok(InvitationIssueOutcome::TooSoon(window_end));
         }
     };
@@ -217,7 +217,7 @@ impl UserInvitationRepository for UserInvitationRepositoryImpl {
     async fn find_by_token(
         &self,
         token_digest: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<User>, AppError> {
         let Some(invitation) =
             account_challenge::find_by_digest::<InvitationState>(&self.db, token_digest, PURPOSE)
@@ -249,7 +249,7 @@ impl UserInvitationRepository for UserInvitationRepositoryImpl {
         &self,
         token_digest: &str,
         password: &Password,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<InvitationAcceptance, AppError> {
         let txn = self.db.begin().await.map_err(internal)?;
         let Some(invitation) =
@@ -367,7 +367,7 @@ impl UserInvitationRepository for UserInvitationRepositoryImpl {
 }
 
 /// Whether the invitation still applies to the account as it is now.
-fn usable(invitation: &Invitation, account: &user::Model, now: DateTime<Utc>) -> bool {
+fn usable(invitation: &Invitation, account: &user::Model, now: Timestamp) -> bool {
     account.enabled
         && invitation.state.email_normalized == account.email_normalized
         && invitation.expires_at() > now

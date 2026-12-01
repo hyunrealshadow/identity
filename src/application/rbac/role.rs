@@ -1,7 +1,7 @@
 //! Business Role management types.
 
-use chrono::{DateTime, Utc};
 use identity_domain::rbac::{LocalizedMetadata, LocalizedText, RoleOid};
+use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -20,8 +20,8 @@ pub struct RoleRecord {
     pub descriptions: Vec<LocalizedText>,
     pub enabled: bool,
     pub version: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl RoleRecord {

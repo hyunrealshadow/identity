@@ -1,9 +1,9 @@
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{AuthenticationContextClass, reported_acr},
     client_authorization::{AccessTokenPrincipal, AuthorizationCodeData},
     openid_connect::{API_RESOURCE, CodeChallengeMethod, OAuthProtocolVersion, ScopeSet},
 };
+use jiff::{SignedDuration, Timestamp};
 use tracing::{Span, debug, field::display};
 
 use super::{
@@ -103,7 +103,7 @@ impl TokenService {
             return Err(token::error::CodeClientMismatch.into_error());
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         debug!(
             revoked_at = ?record.revoked_at,
             expires_at = %record.expires_at,
@@ -302,7 +302,8 @@ impl TokenService {
                     client_authentication_mode: Some(client_authentication_mode),
                     claims: data.claims.clone(),
                 }),
-                Utc::now() + Duration::seconds(lifetimes.access_token_lifetime_seconds),
+                Timestamp::now()
+                    + SignedDuration::from_secs(lifetimes.access_token_lifetime_seconds),
             )
             .await
             .map_err(token::error::SignAccessTokenFailed::map_source())?;
@@ -427,7 +428,7 @@ impl TokenService {
     async fn code_session_authentication(
         &self,
         data: &AuthorizationCodeData,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(Option<AuthenticationContextClass>, Vec<String>), AppError> {
         let session = self
             .session_repo

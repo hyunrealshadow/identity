@@ -4,7 +4,6 @@ use std::{
     time::{Duration as TimeDuration, SystemTime},
 };
 
-use chrono::{DateTime, Duration, Utc};
 use http::{StatusCode, header::WWW_AUTHENTICATE};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
@@ -30,6 +29,7 @@ use identity_infrastructure::{
     settings::AppRuntimeSettings,
     templates::build_tera,
 };
+use jiff::{SignedDuration, Timestamp};
 use josekit::{
     jws::{JwsHeader, RS256},
     jwt,
@@ -777,7 +777,7 @@ async fn graphql_post(fixture: &GraphqlFixture, query: &str) -> Response {
 }
 
 async fn fixture(options: FixtureOptions) -> GraphqlFixture {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let user_oid = Uuid::new_v4();
     let user_version = Uuid::new_v4();
     let client_oid = Uuid::new_v4();
@@ -796,7 +796,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         oid: key_oid,
         r#type: KeyType::Asymmetric.to_string(),
         data: to_value(KeyData::Asymmetric(key_data.clone())).unwrap(),
-        expires_at: (now + Duration::days(1)).into(),
+        expires_at: (now + SignedDuration::from_hours(24)).into(),
         revoked_at: None,
         rotated_from_oid: None,
         rotated_at: None,
@@ -852,7 +852,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
             client_authentication_mode: None,
         })
         .unwrap(),
-        expires_at: (now + Duration::hours(1)).into(),
+        expires_at: (now + SignedDuration::from_hours(1)).into(),
         completed_at: None,
         revoked_at: options.revoked.then(|| now.into()),
         expired: false,
@@ -1020,7 +1020,7 @@ fn access_token(
     jwt::encode_with_signer(&payload, &header, &signer).unwrap()
 }
 
-fn setting_rows(now: DateTime<Utc>) -> Vec<setting::Model> {
+fn setting_rows(now: Timestamp) -> Vec<setting::Model> {
     vec![
         setting_model(1, "app.installation.initialized", json!(true), now),
         setting_model(2, "app.domain", json!("identity.example.com"), now),
@@ -1047,12 +1047,7 @@ fn setting_rows(now: DateTime<Utc>) -> Vec<setting::Model> {
     ]
 }
 
-fn setting_model(
-    id: i32,
-    key: &str,
-    value: serde_json::Value,
-    now: DateTime<Utc>,
-) -> setting::Model {
+fn setting_model(id: i32, key: &str, value: serde_json::Value, now: Timestamp) -> setting::Model {
     setting::Model {
         id,
         oid: Uuid::new_v4(),
@@ -1063,7 +1058,7 @@ fn setting_model(
     }
 }
 
-fn test_user(oid: Uuid, version: Uuid, now: DateTime<Utc>) -> user::Model {
+fn test_user(oid: Uuid, version: Uuid, now: Timestamp) -> user::Model {
     user::Model {
         id: 10,
         oid,
@@ -1103,7 +1098,7 @@ fn test_user(oid: Uuid, version: Uuid, now: DateTime<Utc>) -> user::Model {
     }
 }
 
-fn test_metadata(client_id: i64, now: DateTime<Utc>) -> ClientOpenIdConnectModel {
+fn test_metadata(client_id: i64, now: Timestamp) -> ClientOpenIdConnectModel {
     ClientOpenIdConnectModel {
         id: 8,
         client_id,
@@ -1143,7 +1138,7 @@ fn test_metadata(client_id: i64, now: DateTime<Utc>) -> ClientOpenIdConnectModel
     }
 }
 
-fn test_session(oid: Uuid, user_id: i64, now: DateTime<Utc>) -> SessionModel {
+fn test_session(oid: Uuid, user_id: i64, now: Timestamp) -> SessionModel {
     SessionModel {
         id: 9,
         oid,
@@ -1164,7 +1159,7 @@ fn test_session(oid: Uuid, user_id: i64, now: DateTime<Utc>) -> SessionModel {
         city: None,
         last_active_at: now.into(),
         authenticated_at: None,
-        expires_at: (now + Duration::days(7)).into(),
+        expires_at: (now + SignedDuration::from_hours(24 * 7)).into(),
         revoked_at: None,
         created_at: now.into(),
         updated_at: None,

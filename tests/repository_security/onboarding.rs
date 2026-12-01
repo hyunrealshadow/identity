@@ -3,7 +3,6 @@
 //! and self-registration that creates the account in the same transaction
 //! that uses up the login's link and binds the login to it.
 
-use chrono::{Duration as ChronoDuration, Utc};
 use identity_application::{
     authentication::{
         challenge::ChallengeRepository,
@@ -38,6 +37,7 @@ use identity_infrastructure::database::{
     },
     seed,
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -47,8 +47,8 @@ use super::{
 
 /// A new invitation link whose email was written for `recipient`.
 fn issue(digest: &str, recipient: &str) -> InvitationIssue {
-    let now = Utc::now();
-    let expires_at = now + ChronoDuration::days(7);
+    let now = Timestamp::now();
+    let expires_at = now + SignedDuration::from_hours(24 * 7);
     InvitationIssue {
         token_digest: digest.to_owned(),
         email: identity_domain::email::OutboundEmail {
@@ -172,7 +172,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         );
         assert!(invitations.find_for_user(invitee.into()).await.unwrap().is_some());
         let shown = invitations
-            .find_by_token("digest-first", Utc::now())
+            .find_by_token("digest-first", Timestamp::now())
             .await
             .unwrap()
             .expect("the link shows its account");
@@ -194,7 +194,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
             UserInvitationOutcome::Sent { .. }
         ));
         assert_eq!(common::queued_emails(&db).await, 2);
-        assert!(invitations.find_by_token("digest-first", Utc::now()).await.unwrap().is_none());
+        assert!(invitations.find_by_token("digest-first", Timestamp::now()).await.unwrap().is_none());
 
         // Each queued email names the invitation it carries; the worker's
         // outcome shows on the invitation. A late outcome of the replaced
@@ -213,14 +213,14 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         record_delivery(
             &db,
             reported[1],
-            &EmailDeliveryReport::failed(EmailDeliveryFailure::InvalidAddress, Utc::now()),
+            &EmailDeliveryReport::failed(EmailDeliveryFailure::InvalidAddress, Timestamp::now()),
         )
         .await
         .unwrap();
         let failed = status(db.clone()).await;
         assert_eq!(failed.status, EmailDeliveryStatus::Failed);
         assert_eq!(failed.failure, Some(EmailDeliveryFailure::InvalidAddress));
-        record_delivery(&db, reported[0], &EmailDeliveryReport::delivered(Utc::now()))
+        record_delivery(&db, reported[0], &EmailDeliveryReport::delivered(Timestamp::now()))
             .await
             .unwrap();
         assert_eq!(status(db.clone()).await.status, EmailDeliveryStatus::Failed);
@@ -240,8 +240,8 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
             .unwrap();
         assert!(matches!(stale, UserInvitationOutcome::AddressChanged { .. }));
         assert_eq!(common::queued_emails(&db).await, 2);
-        assert!(invitations.find_by_token("digest-stale-address", Utc::now()).await.unwrap().is_none());
-        assert!(invitations.find_by_token("digest-second", Utc::now()).await.unwrap().is_some());
+        assert!(invitations.find_by_token("digest-stale-address", Timestamp::now()).await.unwrap().is_none());
+        assert!(invitations.find_by_token("digest-second", Timestamp::now()).await.unwrap().is_some());
 
         // Disabling the account ends its logins and sessions with their
         // challenges, but not the invitation, which needs neither. It works
@@ -260,10 +260,10 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
                 .unwrap();
             assert!(matches!(outcome, UserManagementMutationOutcome::Success(_)));
         }
-        assert!(invitations.find_by_token("digest-second", Utc::now()).await.unwrap().is_some());
+        assert!(invitations.find_by_token("digest-second", Timestamp::now()).await.unwrap().is_some());
         assert_eq!(
             invitations
-                .accept("digest-first", &password("STALE"), Utc::now())
+                .accept("digest-first", &password("STALE"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -274,7 +274,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         assert!(invitations.find_for_user(invitee.into()).await.unwrap().is_none());
         assert_eq!(
             invitations
-                .accept("digest-second", &password("MOVED"), Utc::now())
+                .accept("digest-second", &password("MOVED"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -284,7 +284,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         // Accepting sets the password, verifies the address, and is audited.
         assert_eq!(
             invitations
-                .accept("digest-second", &password("FIRST"), Utc::now())
+                .accept("digest-second", &password("FIRST"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Accepted {
@@ -305,7 +305,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         assert_eq!(audit.actor_oid, Some(invitee));
         assert_eq!(
             invitations
-                .accept("digest-second", &password("AGAIN"), Utc::now())
+                .accept("digest-second", &password("AGAIN"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -364,7 +364,7 @@ async fn an_administrator_password_replaces_an_outstanding_invitation() {
         );
         assert_eq!(
             invitations
-                .accept("digest-pending", &password("LATE"), Utc::now())
+                .accept("digest-pending", &password("LATE"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -392,7 +392,7 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
                 client,
                 relation,
                 &[],
-                Utc::now() + ChronoDuration::minutes(5),
+                Timestamp::now() + SignedDuration::from_mins(5),
             )
             .await
             .unwrap();
@@ -403,7 +403,7 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
         assert!(!registrations.email_registered("new@example.test").await.unwrap());
 
         // The login has no account yet, so the challenge has none either.
-        let now = Utc::now();
+        let now = Timestamp::now();
         let admitted = challenges
             .admit_delivery(
                 DeliveryChallengeContext {
@@ -416,7 +416,7 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
                     now,
                     policy: identity_application::setting::EmailPolicySettings::default()
                         .login_delivery_policy(),
-                    code_expires_at: now + ChronoDuration::minutes(15),
+                    code_expires_at: now + SignedDuration::from_mins(15),
                     required_login_status: Some(LoginStatus::CREATED),
                     verifier: Some(serde_json::json!({
                         "link": "digest",
@@ -514,14 +514,14 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         record_delivery(
             &db,
             reported[0],
-            &EmailDeliveryReport::delivered(Utc::now()),
+            &EmailDeliveryReport::delivered(Timestamp::now()),
         )
         .await
         .unwrap();
         record_delivery(
             &db,
             reported[0],
-            &EmailDeliveryReport::failed(EmailDeliveryFailure::InvalidAddress, Utc::now()),
+            &EmailDeliveryReport::failed(EmailDeliveryFailure::InvalidAddress, Timestamp::now()),
         )
         .await
         .unwrap();
@@ -567,7 +567,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         );
         assert_eq!(
             invitations
-                .accept("digest-guard-1", &password("MOVED"), Utc::now())
+                .accept("digest-guard-1", &password("MOVED"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -629,7 +629,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         assert!(matches!(resent, UserInvitationOutcome::Sent { .. }));
         assert_eq!(
             invitations
-                .accept("digest-guard-2", &password("ACCEPTED"), Utc::now())
+                .accept("digest-guard-2", &password("ACCEPTED"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Accepted {

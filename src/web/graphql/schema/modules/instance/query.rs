@@ -1,6 +1,6 @@
 use async_graphql::{Context, Object, Result, SimpleObject};
-use chrono::Utc;
 use identity_application::error::codes::graphql;
+use jiff::Timestamp;
 use tracing::error;
 
 use super::overview::InstanceOverview;
@@ -20,7 +20,7 @@ impl InstanceQuery {
     /// aggregate is guarded and loaded lazily.
     #[graphql(name = "instanceOverview", directive = access::apply(AccessPolicy::authenticated()))]
     async fn instance_overview(&self) -> InstanceOverview {
-        InstanceOverview::new(Utc::now())
+        InstanceOverview::new(Timestamp::now())
     }
 
     /// Safe public deployment metadata. No management scope is required, but

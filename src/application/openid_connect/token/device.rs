@@ -8,11 +8,11 @@
 //! second poll of an already redeemed code cannot produce a second token set
 //! (ADR 0005).
 
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     client_authorization::{AccessTokenPrincipal, ClientAuthenticationMode, ClientAuthorization},
     openid_connect::API_RESOURCE,
 };
+use jiff::{SignedDuration, Timestamp};
 use tracing::{Span, field::display};
 
 use super::{
@@ -112,7 +112,7 @@ impl TokenService {
         if issued_mode != grant_client.mode {
             return Err(token::error::DeviceCodeClientMismatch.into_error());
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         if record.expires_at <= now {
             return Err(token::error::DeviceCodeExpired.into_error());
         }
@@ -224,7 +224,7 @@ impl TokenService {
     async fn poll_schedule(
         &self,
         record: &ClientAuthorization,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<PollDecision, AppError> {
         match self
             .device_repo
@@ -289,7 +289,7 @@ impl TokenService {
         user: &User,
         request_oid: Uuid,
         device_authorization_oid: Uuid,
-        now: DateTime<Utc>,
+        now: Timestamp,
         client_authentication_mode: ClientAuthenticationMode,
     ) -> Result<TokenResponse, AppError> {
         let issuer = self.provider_service.issuer()?;
@@ -381,7 +381,7 @@ impl TokenService {
                 claims: None,
             }),
             expires_at: now
-                + Duration::seconds(self.token_lifetimes().access_token_lifetime_seconds),
+                + SignedDuration::from_secs(self.token_lifetimes().access_token_lifetime_seconds),
         }];
         if refresh_token.is_some() {
             records.push(PreparedAuthorizationRecord {
@@ -402,13 +402,15 @@ impl TokenService {
                     client_authentication_mode: Some(client_authentication_mode),
                 }),
                 expires_at: now
-                    + Duration::days(self.token_lifetimes().refresh_token_lifetime_days),
+                    + SignedDuration::from_hours(
+                        24 * (self.token_lifetimes().refresh_token_lifetime_days),
+                    ),
             });
         }
 
         let outcome = self
             .device_repo
-            .consume_device_request_with_tokens(request_oid, records, Utc::now())
+            .consume_device_request_with_tokens(request_oid, records, Timestamp::now())
             .await
             .map_err(token::error::DeviceRedemptionFailed::map_source())?;
         match outcome {

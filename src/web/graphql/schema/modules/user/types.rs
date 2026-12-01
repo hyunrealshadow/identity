@@ -1,7 +1,7 @@
+use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{
     Context, Enum, ID, InputObject, MaybeUndefined, Object, Result as GraphqlResult,
 };
-use chrono::{DateTime, Utc};
 use identity_application::{
     error::codes::user_management,
     user::management::{UserFilter as ManagementFilter, UserOrder as ManagementOrder},
@@ -54,8 +54,8 @@ pub(super) struct UserFilter {
     pub email: Option<String>,
     pub enabled: Option<bool>,
     pub locked: Option<bool>,
-    pub created_from: Option<DateTime<Utc>>,
-    pub created_before: Option<DateTime<Utc>>,
+    pub created_from: Option<DateTime>,
+    pub created_before: Option<DateTime>,
 }
 
 impl From<UserFilter> for ManagementFilter {
@@ -66,8 +66,8 @@ impl From<UserFilter> for ManagementFilter {
             email: filter.email,
             enabled: filter.enabled,
             locked: filter.locked,
-            created_from: filter.created_from,
-            created_before: filter.created_before,
+            created_from: filter.created_from.map(Into::into),
+            created_before: filter.created_before.map(Into::into),
         }
     }
 }

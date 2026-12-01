@@ -1,6 +1,5 @@
 use std::sync::Mutex;
 
-use chrono::{DateTime, Duration};
 use identity_domain::{
     client_authorization::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationRepositoryError,
@@ -8,6 +7,7 @@ use identity_domain::{
     },
     openid_connect::{API_RESOURCE, ClientAssertionType, par::PAR_REQUEST_URI_PREFIX},
 };
+use jiff::{SignedDuration, Timestamp};
 use tokio::join;
 
 use crate::{
@@ -24,7 +24,7 @@ use crate::{
 
 use super::{fixtures::*, *};
 
-type ParRecords = HashMap<String, (Uuid, AuthorizationRequestParams, DateTime<Utc>)>;
+type ParRecords = HashMap<String, (Uuid, AuthorizationRequestParams, Timestamp)>;
 
 #[derive(Default)]
 struct MemoryPar(Mutex<ParRecords>);
@@ -44,7 +44,7 @@ impl MemoryPar {
         digest: &str,
         client: Uuid,
         params: AuthorizationRequestParams,
-        expires: DateTime<Utc>,
+        expires: Timestamp,
     ) -> Result<(), ClientAuthorizationRepositoryError> {
         self.0
             .lock()
@@ -106,7 +106,7 @@ fn setup() -> (PushedAuthorizationService, AuthorizeService, Arc<MemoryPar>) {
                 expires_at,
                 completed_at: None,
                 revoked_at: None,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             })
         });
@@ -187,7 +187,7 @@ async fn pushed_requests_preserve_resources_and_are_client_bound_expiring_and_si
         .unwrap()
         .get_mut(&request_uri_digest(&expired.request_uri))
         .unwrap()
-        .2 = Utc::now() - Duration::seconds(1);
+        .2 = Timestamp::now() - SignedDuration::from_secs(1);
     assert!(
         authorize
             .validate_request(front(&expired.request_uri))
@@ -233,7 +233,7 @@ async fn required_par_policy_accepts_pushed_requests_and_revalidates_client_scop
             &request_uri_digest(&uri),
             TEST_CLIENT_ID,
             old.clone(),
-            Utc::now() + Duration::seconds(90),
+            Timestamp::now() + SignedDuration::from_secs(90),
         )
         .await
         .unwrap();

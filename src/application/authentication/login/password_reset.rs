@@ -11,7 +11,6 @@
 //! While the login conceals the account, the answer to a send is the same
 //! whether or not the identifier matched one.
 
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{
         LoginStatus,
@@ -20,6 +19,7 @@ use identity_domain::{
     },
     user::User,
 };
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -134,7 +134,7 @@ impl LoginService {
     pub async fn password_reset_resend_available_at(
         &self,
         login: &Login,
-    ) -> Result<Option<DateTime<Utc>>, AppError> {
+    ) -> Result<Option<Timestamp>, AppError> {
         if !login_accepts_reset(login) {
             return Ok(None);
         }
@@ -158,7 +158,7 @@ impl LoginService {
         request: PasswordResetRequest,
     ) -> Result<LoginEmailSent, AppError> {
         let login = self.get(request.login_oid).await?;
-        if login.expires_at <= Utc::now() {
+        if login.expires_at <= Timestamp::now() {
             return Err(auth::error::LoginExpired.into());
         }
         if !login_accepts_reset(&login) {
@@ -193,7 +193,7 @@ impl LoginService {
                 .policy
                 .current()
                 .password_reset_lifetime(),
-            Duration::minutes(15),
+            SignedDuration::from_mins(15),
         );
         self.deliver_login_email(
             &dependencies,
@@ -297,7 +297,7 @@ impl LoginService {
         token: &str,
     ) -> Result<(LoginEmailDependencies, Login, UserOid, Uuid), AppError> {
         let login = self.get(login_oid).await?;
-        if login.expires_at <= Utc::now() {
+        if login.expires_at <= Timestamp::now() {
             return Err(auth::error::LoginExpired.into());
         }
         if !login_accepts_reset(&login) {

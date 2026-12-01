@@ -1,8 +1,8 @@
-use chrono::{
-    DateTime, Datelike, Days, Duration, LocalResult, Months, NaiveDate, NaiveDateTime, NaiveTime,
-    TimeZone as _, Timelike, Utc,
+use jiff::{
+    SignedDuration, Span, Timestamp,
+    civil::{Date, DateTime},
+    tz::TimeZone as TimeZoneRules,
 };
-use chrono_tz::Tz;
 use std::str::FromStr;
 
 use strum::{AsRefStr, EnumIter, EnumString, IntoStaticStr};
@@ -13,7 +13,10 @@ use super::event::{
     AuditAction, AuditActorKind, AuditAuthMethod, AuditCategory, AuditFailureReason, AuditOutcome,
     AuditTargetKind,
 };
-use crate::{global_id::DecodedGlobalId, time_zone::TimeZone};
+use crate::{
+    global_id::DecodedGlobalId,
+    time_zone::{TimeZone, first_instant},
+};
 
 pub const MAX_AUDIT_QUERY_LENGTH: usize = 2048;
 pub const MAX_AUDIT_QUERY_DEPTH: usize = 16;
@@ -118,7 +121,7 @@ pub enum AuditIdentifierMatch {
 /// Inclusive or exclusive UTC bound on `audit.occurred_at`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuditTimeBound {
-    pub instant: DateTime<Utc>,
+    pub instant: Timestamp,
     pub inclusive: bool,
 }
 
@@ -197,7 +200,7 @@ pub enum AuditQueryError {
 /// Adjacent implicit clauses require at least one separating whitespace character.
 pub fn parse_audit_query(
     raw: &str,
-    reference_now: DateTime<Utc>,
+    reference_now: Timestamp,
     time_zone: TimeZone,
 ) -> Result<AuditQueryExpr, AuditQueryError> {
     let char_len = raw.chars().count();
@@ -218,7 +221,7 @@ pub fn parse_audit_query(
         pos: 0,
         clauses: 0,
         reference_now,
-        tz: time_zone.as_tz(),
+        tz: time_zone.rules(),
     };
     let expr = parser.parse_implicit(None, 0)?;
     if let Some(token) = parser.peek() {

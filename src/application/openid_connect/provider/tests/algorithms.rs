@@ -1,8 +1,8 @@
-use chrono::Utc;
 use identity_domain::key::{
     Key, KeyData, KeyOid, KeyType,
     material::{AsymmetricKeyData, SymmetricKeyAlgorithm, SymmetricKeyData},
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{TestSigningAlgorithmDetector, generate_ec_p256_pem, generate_rsa_pem};
@@ -19,7 +19,7 @@ fn make_asymmetric_key(private_key_pem: String) -> Key {
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -34,7 +34,7 @@ fn make_symmetric_key() -> Key {
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }

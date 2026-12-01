@@ -1,6 +1,6 @@
 use std::{error::Error, fmt, str::FromStr};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use strum::{AsRefStr, Display, EnumIter, IntoEnumIterator};
 use uuid::Uuid;
@@ -306,11 +306,11 @@ pub struct ClientAuthorization {
     pub client_oid: ClientOid,
     pub type_: ClientAuthorizationType,
     pub data: ClientAuthorizationData,
-    pub expires_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub expires_at: Timestamp,
+    pub completed_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 #[cfg(test)]

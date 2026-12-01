@@ -1,9 +1,9 @@
 use std::time::{Duration as TimeDuration, SystemTime};
 
-use chrono::Duration;
 use identity_domain::openid_connect::{
     ClientAssertionType, OpenIdConnectClientSettings, TokenEndpointAuthMethod,
 };
+use jiff::SignedDuration;
 
 use crate::{
     error::{code::AppErrorCode, codes::token::TokenErrorCode},
@@ -99,9 +99,9 @@ fn secret_credential(secret: &str) -> OpenIdConnectCredential {
         data: OpenIdConnectCredentialData::ClientSecret {
             secret: secret.to_owned(),
         },
-        expires_at: Utc::now() + Duration::days(1),
+        expires_at: Timestamp::now() + SignedDuration::from_hours(24),
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -116,9 +116,9 @@ fn public_key_credential(public_key: String) -> OpenIdConnectCredential {
             public_key,
             jwk: None,
         },
-        expires_at: Utc::now() + Duration::days(1),
+        expires_at: Timestamp::now() + SignedDuration::from_hours(24),
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }

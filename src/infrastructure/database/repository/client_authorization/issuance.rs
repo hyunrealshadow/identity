@@ -20,7 +20,6 @@ use crate::database::{
         shared::{lock_available_user, lock_resource_rows, lock_session, lock_user_credentials},
     },
 };
-use chrono::Utc;
 use identity_domain::{
     client::model::ClientOid,
     client_authorization::{
@@ -28,6 +27,7 @@ use identity_domain::{
     },
     user::UserOid,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
     QuerySelect, QueryTrait, Set,
@@ -252,7 +252,7 @@ pub(super) async fn insert(
         }
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     client_authorization::ActiveModel {
         id: Default::default(),
         oid: Set(record.oid),

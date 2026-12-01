@@ -6,7 +6,7 @@ use std::{
     marker::PhantomData,
 };
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
@@ -29,8 +29,8 @@ pub enum Tie {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortKey {
     Timestamp {
-        #[serde(with = "chrono::serde::ts_microseconds")]
-        at: DateTime<Utc>,
+        #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+        at: Timestamp,
         tie: Tie,
     },
     Text {
@@ -41,7 +41,7 @@ pub enum SortKey {
 
 impl SortKey {
     #[must_use]
-    pub const fn created_at_id(at: DateTime<Utc>, id: i64) -> Self {
+    pub const fn created_at_id(at: Timestamp, id: i64) -> Self {
         Self::Timestamp {
             at,
             tie: Tie::Id(id),
@@ -49,7 +49,7 @@ impl SortKey {
     }
 
     #[must_use]
-    pub fn created_at_oid(at: DateTime<Utc>, oid: impl Into<Uuid>) -> Self {
+    pub fn created_at_oid(at: Timestamp, oid: impl Into<Uuid>) -> Self {
         Self::Timestamp {
             at,
             tie: Tie::Oid(oid.into()),
@@ -76,19 +76,19 @@ impl SortKey {
 /// Keyset position combining a UTC microsecond timestamp and a UUID tie-breaker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimestampOidKey {
-    #[serde(with = "chrono::serde::ts_microseconds")]
-    pub at: DateTime<Utc>,
+    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+    pub at: Timestamp,
     pub oid: Uuid,
 }
 
 /// Keyset position plus snapshot anchor for stable time-windowed audit queries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditCursorKey {
-    #[serde(with = "chrono::serde::ts_microseconds")]
-    pub occurred_at: DateTime<Utc>,
+    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+    pub occurred_at: Timestamp,
     pub id: i64,
-    #[serde(with = "chrono::serde::ts_microseconds")]
-    pub snapshot_at: DateTime<Utc>,
+    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+    pub snapshot_at: Timestamp,
 }
 
 /// Registry contract for every paginated collection that issues opaque Relay cursors.

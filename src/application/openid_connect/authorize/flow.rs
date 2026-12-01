@@ -6,12 +6,12 @@ use crate::{
     error::{AppError, codes::authorize},
     observability::{BusinessEvent, EventValue, error_outcome},
 };
-use chrono::Utc;
 use identity_domain::{
     auth::{AuthenticationContextClass, SessionOid, SessionStatus, reported_acr},
     openid_connect::AuthorizationRequestData,
     user::UserOid,
 };
+use jiff::Timestamp;
 use url::Url;
 use uuid::Uuid;
 
@@ -37,7 +37,7 @@ impl AuthorizeService {
     ) -> Result<(), AppError> {
         let updated = self
             .client_authorization_repo
-            .mark_authorization_request_completed(authorization_request_id, Utc::now())
+            .mark_authorization_request_completed(authorization_request_id, Timestamp::now())
             .await
             .map_err(authorize::error::StoreRequestFailed::map_source())?;
 
@@ -119,7 +119,7 @@ impl AuthorizeService {
             .await
             .map_err(authorize::error::LoadRequestFailed::map_source())?
             .ok_or_else(|| authorize::error::AuthzInteractionConflict.into_error())?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let active = session.status == SessionStatus::ACTIVE
             && session.revoked_at.is_none()
             && session.expires_at.is_none_or(|expires_at| expires_at > now)
@@ -137,7 +137,7 @@ impl AuthorizeService {
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ImplicitUserNotFound.into_error())?;
-        if !user.enabled || user.is_effectively_locked(Utc::now()) {
+        if !user.enabled || user.is_effectively_locked(Timestamp::now()) {
             return Err(authorize::error::ImplicitUserNotFound.into_error());
         }
         Ok(())
@@ -234,7 +234,7 @@ impl AuthorizeService {
                 .client_authorization_repo
                 .complete_authorization_request_with_existing_session(
                     authorization_request_id,
-                    Utc::now(),
+                    Timestamp::now(),
                     user_oid,
                     client_oid,
                 )

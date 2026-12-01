@@ -14,8 +14,8 @@ use crate::{
         repository::{PasswordReplacement, PasswordReplacementKind},
     },
 };
-use chrono::{Duration, Utc};
 use identity_domain::auth::{AuthenticationContextClass, LoginStatus, SessionOid};
+use jiff::{SignedDuration, Timestamp};
 use std::sync::Arc;
 use tracing::error;
 use uuid::Uuid;
@@ -162,7 +162,9 @@ impl LoginService {
             return Ok(true);
         }
         let max_age_days = self.settings.password.current().max_age_days;
-        Ok(max_age_days > 0 && set_at + Duration::days(i64::from(max_age_days)) <= Utc::now())
+        Ok(max_age_days > 0
+            && set_at + SignedDuration::from_hours(24 * i64::from(max_age_days))
+                <= Timestamp::now())
     }
 
     /// Change a password without retaining any existing browser session.
@@ -253,7 +255,7 @@ impl LoginService {
         ctx: SessionContext,
     ) -> Result<ChallengeOutcome, AppError> {
         let login = self.get(login_oid).await?;
-        if login.expires_at <= Utc::now() {
+        if login.expires_at <= Timestamp::now() {
             return Err(auth::error::LoginExpired.into());
         }
         if login.status != LoginStatus::PASSWORD_CHANGE_REQUIRED {

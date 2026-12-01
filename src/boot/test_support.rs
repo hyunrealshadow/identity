@@ -3,8 +3,8 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::composition::services_from_db;
-use chrono::Utc;
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
+use jiff::Timestamp;
 use sea_orm::{DatabaseBackend, MockDatabase, Value};
 use serde_json::to_value;
 use uuid::Uuid;
@@ -40,7 +40,7 @@ async fn test_app_state_with_environment_and_cors_origin(
         oid: Uuid::new_v4(),
         key: "auth.password.hash_options".to_owned(),
         value: to_value(PasswordSettings::default().hash_options).unwrap(),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     };
     let installation_initialized_setting = setting::Model {
@@ -48,7 +48,7 @@ async fn test_app_state_with_environment_and_cors_origin(
         oid: Uuid::new_v4(),
         key: "app.installation.initialized".to_owned(),
         value: to_value(true).unwrap(),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     };
     let domain_setting = setting::Model {
@@ -56,15 +56,15 @@ async fn test_app_state_with_environment_and_cors_origin(
         oid: Uuid::new_v4(),
         key: "app.domain".to_owned(),
         value: to_value("identity.example.com").unwrap(),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     };
     let installation_initialized_at_setting = setting::Model {
         id: 6,
         oid: Uuid::new_v4(),
         key: "app.installation.initialized_at".to_owned(),
-        value: to_value(Utc::now()).unwrap(),
-        created_at: Utc::now().into(),
+        value: to_value(Timestamp::now()).unwrap(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     };
     let dynamic_registration_setting = setting::Model {
@@ -72,7 +72,7 @@ async fn test_app_state_with_environment_and_cors_origin(
         oid: Uuid::new_v4(),
         key: "openid_connect.dynamic_registration.enabled".to_owned(),
         value: to_value(false).unwrap(),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     };
     let device_authorization_setting = setting::Model {
@@ -80,7 +80,7 @@ async fn test_app_state_with_environment_and_cors_origin(
         oid: Uuid::new_v4(),
         key: "openid_connect.device_authorization.polling_interval_seconds".to_owned(),
         value: to_value(DeviceAuthorizationSettings::default().polling_interval_seconds).unwrap(),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     };
     let login_domain_setting = setting::Model {
@@ -88,7 +88,7 @@ async fn test_app_state_with_environment_and_cors_origin(
         oid: Uuid::new_v4(),
         key: "app.login_domain".to_owned(),
         value: to_value(Option::<String>::None).unwrap(),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     };
 

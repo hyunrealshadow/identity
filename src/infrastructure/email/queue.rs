@@ -4,11 +4,12 @@
 //! refused change queues nothing. The queued job holds the message only in
 //! data-protected form: its body carries codes and links.
 
+use crate::database::timestamp::ToDb;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use identity_application::data_protection::DataProtector;
 use identity_domain::email::{EmailMessage, OutboundEmail};
+use jiff::Timestamp;
 use sea_orm::{
     ConnectionTrait, DbErr,
     sea_query::{Expr, Query},
@@ -30,7 +31,7 @@ const QUEUED_EMAIL_PURPOSE: &str = "email.queue.message";
 #[derive(Clone, Serialize, Deserialize)]
 pub struct EmailJob {
     pub kind: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub message: String,
     /// The account challenge whose link the message carries; its delivery
     /// outcome is recorded there.
@@ -111,10 +112,10 @@ impl EmailQueue {
         &self,
         connection: &impl ConnectionTrait,
         job: &EmailJob,
-        run_at: DateTime<Utc>,
+        run_at: Timestamp,
     ) -> Result<(), DbErr> {
         let encoded = serde_json::to_vec(job).map_err(failed)?;
-        self.insert(connection, encoded, Expr::value(run_at.fixed_offset()))
+        self.insert(connection, encoded, Expr::value(run_at.to_db()))
             .await
     }
 

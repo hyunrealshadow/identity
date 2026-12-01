@@ -3,8 +3,9 @@
 //! Every change renews the row's change token and records a system audit event
 //! in the caller's transaction.
 
-use chrono::Utc;
+use crate::database::timestamp::ToDb;
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
+use jiff::Timestamp;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, sea_query::Expr};
 use uuid::Uuid;
 
@@ -35,7 +36,7 @@ macro_rules! renew_version {
             .col_expr($entity::Column::Version, Expr::value(Uuid::new_v4()))
             .col_expr(
                 $entity::Column::UpdatedAt,
-                Expr::value(Utc::now().fixed_offset()),
+                Expr::value(Timestamp::now().to_db()),
             )
             .filter($entity::Column::Id.eq($id))
             .exec($transaction)

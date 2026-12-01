@@ -11,7 +11,7 @@ pub struct RecoveryCodeEnrollment {
 #[derive(Serialize, Deserialize)]
 struct PendingRecoveryCodeEnrollment {
     user_oid: UserOid,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     credentials: Vec<RecoveryCodeCredentialData>,
 }
 
@@ -31,7 +31,7 @@ impl MfaService {
         let (recovery_codes, credentials) = generate_recovery_codes();
         let pending = PendingRecoveryCodeEnrollment {
             user_oid,
-            expires_at: Utc::now() + ENROLLMENT_LIFETIME,
+            expires_at: Timestamp::now() + ENROLLMENT_LIFETIME,
             credentials,
         };
         let token = self
@@ -69,7 +69,7 @@ impl MfaService {
             .map_err(|_| invalid())?;
         let pending: PendingRecoveryCodeEnrollment =
             from_slice(&plaintext).map_err(|_| invalid())?;
-        if pending.user_oid != user_oid || pending.expires_at <= Utc::now() {
+        if pending.user_oid != user_oid || pending.expires_at <= Timestamp::now() {
             return Err(invalid());
         }
         Ok(pending.credentials)

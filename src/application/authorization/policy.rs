@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use identity_domain::{
@@ -106,7 +106,7 @@ pub struct ManagementAuthorizationRequest<'a> {
     pub required: ManagementScope,
     pub target: ManagementTarget,
     pub current_authority: Option<&'a CurrentManagementAuthority>,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
     pub recent_aal2_ttl: Duration,
 }
 
@@ -270,7 +270,7 @@ pub fn evaluate_management_authority(
 fn enforce_human_authentication(
     authentication: HumanAuthenticationContext,
     required: HumanAuthenticationRequirement,
-    now: DateTime<Utc>,
+    now: Timestamp,
     recent_ttl: Duration,
 ) -> Result<(), ManagementAuthorizationError> {
     if required.requires_aal2() && !authentication.meets_aal2() {
@@ -286,7 +286,7 @@ fn enforce_human_authentication(
 mod tests {
     use std::{collections::BTreeSet, time::Duration};
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::{
@@ -302,8 +302,8 @@ mod tests {
         user::UserOid,
     };
 
-    fn at(seconds: i64) -> chrono::DateTime<Utc> {
-        Utc.timestamp_opt(seconds, 0).single().unwrap()
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(seconds).unwrap()
     }
 
     fn authority(
@@ -323,7 +323,7 @@ mod tests {
         required: ManagementScope,
         target: ManagementTarget,
         current: &'a CurrentManagementAuthority,
-        now: chrono::DateTime<Utc>,
+        now: Timestamp,
     ) -> ManagementAuthorizationRequest<'a> {
         ManagementAuthorizationRequest {
             actor,

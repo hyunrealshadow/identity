@@ -338,8 +338,8 @@ mod tests {
         session_for_logout,
     };
     use crate::controllers::shared::{ActiveSessionEntry, SessionCookieEntry};
-    use chrono::Utc;
     use identity_domain::auth::model::ActiveSession;
+    use jiff::Timestamp;
 
     fn active(name: &str) -> ActiveSessionEntry {
         ActiveSessionEntry {
@@ -351,8 +351,8 @@ mod tests {
                 user_picture: None,
                 last_active_at: None,
                 expires_at: None,
-                created_at: Utc::now(),
-                authenticated_at: Utc::now(),
+                created_at: Timestamp::now(),
+                authenticated_at: Timestamp::now(),
                 acr: None,
                 amr: Vec::new(),
             },

@@ -50,8 +50,8 @@ async fn repeated_fresh_logins_for_different_clients_reuse_the_browser_session()
                 browser_version: None,
                 user_agent: None,
                 ip_address: None,
-                last_active_at: Some(Utc::now()),
-                expires_at: Some(Utc::now() + Duration::days(7)),
+                last_active_at: Some(Timestamp::now()),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24 * 7)),
                 revoked_at: None,
                 created_at: existing.created_at,
                 acr: input.acr,
@@ -88,7 +88,7 @@ async fn fresh_login_creates_a_session_when_no_valid_same_user_session_is_presen
         let user_oid = Uuid::from(user.oid);
         let login = test_login(user_oid, 0);
         let mut expired = browser_session(user_oid);
-        expired.expires_at = Some(Utc::now() - Duration::seconds(1));
+        expired.expires_at = Some(Timestamp::now() - SignedDuration::from_secs(1));
         let foreign = browser_session(Uuid::new_v4());
         let presented = vec![expired.session_oid, foreign.session_oid];
         let mut service = sign_in_service(user, vec![login.clone()], false);
@@ -119,10 +119,10 @@ async fn fresh_login_creates_a_session_when_no_valid_same_user_session_is_presen
                     browser_version: input.browser_version,
                     user_agent: input.user_agent,
                     ip_address: input.ip_address,
-                    last_active_at: Some(Utc::now()),
+                    last_active_at: Some(Timestamp::now()),
                     expires_at: input.expires_at,
                     revoked_at: None,
-                    created_at: Utc::now(),
+                    created_at: Timestamp::now(),
                     acr: input.acr,
                     acr_expires_at: input.acr_expires_at,
                     amr: input.amr,

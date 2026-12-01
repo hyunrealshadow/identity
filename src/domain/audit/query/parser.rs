@@ -80,8 +80,8 @@ pub(super) struct Parser {
     pub(super) tokens: Vec<SpannedToken>,
     pub(super) pos: usize,
     pub(super) clauses: usize,
-    pub(super) reference_now: DateTime<Utc>,
-    pub(super) tz: Tz,
+    pub(super) reference_now: Timestamp,
+    pub(super) tz: TimeZoneRules,
 }
 
 impl Parser {
@@ -290,7 +290,7 @@ impl Parser {
             return Err(AuditQueryError::InvalidDateValue { value: text });
         }
         self.record_clause()?;
-        build_occurred_at_cmp(op, &text, self.reference_now, self.tz)
+        build_occurred_at_cmp(op, &text, self.reference_now, &self.tz)
     }
 
     /// `[start TO end]`, both ends inclusive.
@@ -317,7 +317,7 @@ impl Parser {
             return Err(syntax("unclosed range bracket"));
         }
         self.record_clause()?;
-        build_occurred_at_range(&start, true, &end, true, self.reference_now, self.tz)
+        build_occurred_at_range(&start, true, &end, true, self.reference_now, &self.tz)
     }
 
     pub(super) fn take_value(&mut self) -> Option<TermValue> {
@@ -346,7 +346,7 @@ impl Parser {
         value.check_supported()?;
         self.record_clause()?;
         match field {
-            Some(field) => build_field_predicate(field, value, self.reference_now, self.tz),
+            Some(field) => build_field_predicate(field, value, self.reference_now, &self.tz),
             None => Ok(AuditQueryExpr::FreeText(value.text())),
         }
     }

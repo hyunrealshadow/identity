@@ -20,7 +20,6 @@ async fn metadata_state() -> identity_infrastructure::AppState {
 pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastructure::AppState {
     use std::{collections::BTreeMap, sync::Arc};
 
-    use chrono::Utc;
     use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
     use identity_infrastructure::{
         AppContext, AppLifecycle, AppResources, AppState,
@@ -30,11 +29,12 @@ pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastruct
         settings::AppRuntimeSettings,
         templates::build_tera,
     };
+    use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase, Value as DbValue};
     use serde_json::to_value;
     use uuid::Uuid;
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let password_setting = setting::Model {
         id: 1,
         oid: Uuid::new_v4(),

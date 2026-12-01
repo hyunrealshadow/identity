@@ -12,7 +12,6 @@ mod instance_management;
 mod onboarding;
 #[path = "repository_security/token_replay.rs"]
 mod token_replay;
-use chrono::{Duration as ChronoDuration, Utc};
 use identity_application::{
     authorization::ManagementAuthority,
     user::{
@@ -37,6 +36,7 @@ use identity_infrastructure::database::{
         user::UserRepositoryImpl, user_credential::UserCredentialRepositoryImpl,
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use std::{sync::Arc, time::Duration};
 use tokio::time;
@@ -144,9 +144,9 @@ fn input(user_oid: Uuid) -> CreateSessionInput {
         browser_version: None,
         user_agent: None,
         ip_address: None,
-        expires_at: Some(Utc::now() + ChronoDuration::days(7)),
+        expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24 * 7)),
         acr: Some(AuthenticationContextClass::SingleFactor),
-        acr_expires_at: Some(Utc::now() + ChronoDuration::minutes(5)),
+        acr_expires_at: Some(Timestamp::now() + SignedDuration::from_mins(5)),
         amr: vec!["pwd".into()],
     }
 }
@@ -232,8 +232,8 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
             direct.oid,
             user,
             AuthenticationContextClass::MultiFactor,
-            Utc::now() + ChronoDuration::hours(1),
-            Utc::now() + ChronoDuration::days(7),
+            Timestamp::now() + SignedDuration::from_hours(1),
+            Timestamp::now() + SignedDuration::from_hours(24 * 7),
             &["pwd".to_owned()],
         )
         .await
@@ -241,7 +241,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
     assert_eq!(semantic_count_for_target(&db, Uuid::from(direct.oid), None).await, 0);
 
     let revoked = sessions
-        .revoke_by_oid(direct.oid, Utc::now(), None)
+        .revoke_by_oid(direct.oid, Timestamp::now(), None)
         .await
         .unwrap();
     assert!(revoked.is_some());
@@ -256,7 +256,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
     // Re-revoking the same session is a no-op for the journal.
     assert!(
         sessions
-            .revoke_by_oid(direct.oid, Utc::now(), None)
+            .revoke_by_oid(direct.oid, Timestamp::now(), None)
             .await
             .unwrap()
             .is_some()
@@ -275,7 +275,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
             client,
             relation,
             &[],
-            Utc::now() + ChronoDuration::minutes(5),
+            Timestamp::now() + SignedDuration::from_mins(5),
         )
         .await
         .unwrap();
@@ -622,7 +622,7 @@ async fn mfa_enrollment_login_keeps_its_registration_until_authenticated() {
         let challenge = |token: &str| AuthenticationChallenge {
             id: Uuid::new_v4(),
             state: serde_json::json!({ "enrollment_token": token }),
-            expires_at: Utc::now() + ChronoDuration::minutes(5),
+            expires_at: Timestamp::now() + SignedDuration::from_mins(5),
         };
 
         logins
@@ -807,7 +807,7 @@ async fn a_withdrawal_between_code_consumption_and_issuance_blocks_the_token() {
                     client_authentication_mode: None,
                     claims: None,
                 }),
-                Utc::now() + ChronoDuration::hours(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
         };
         issue().await.unwrap();
@@ -843,8 +843,8 @@ async fn token_revocation_audits_each_token_kind_once() {
         let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
 
         // A client signing out revokes its access token, then its refresh token.
-        repo.revoke_access_token_for_client(access, client, Utc::now()).await.unwrap();
-        repo.revoke_refresh_grant_for_client(refresh, client, Utc::now()).await.unwrap();
+        repo.revoke_access_token_for_client(access, client, Timestamp::now()).await.unwrap();
+        repo.revoke_refresh_grant_for_client(refresh, client, Timestamp::now()).await.unwrap();
         assert_eq!(semantic_count_for_target(&db, user, Some(AuditAction::AccessTokenRevoke)).await, 1);
         assert_eq!(semantic_count_for_target(&db, user, Some(AuditAction::TokenRevoke)).await, 1);
         assert_eq!(
@@ -856,8 +856,8 @@ async fn token_revocation_audits_each_token_kind_once() {
         );
 
         // Presenting the same tokens again changes nothing and is not a new event.
-        repo.revoke_access_token_for_client(access, client, Utc::now()).await.unwrap();
-        repo.revoke_refresh_grant_for_client(refresh, client, Utc::now()).await.unwrap();
+        repo.revoke_access_token_for_client(access, client, Timestamp::now()).await.unwrap();
+        repo.revoke_refresh_grant_for_client(refresh, client, Timestamp::now()).await.unwrap();
         assert_eq!(semantic_count_for_target(&db, user, None).await, 2);
     })
     .await;
@@ -882,7 +882,7 @@ async fn existing_session_sign_in_is_audited_with_its_completion() {
         let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
 
         assert!(repo
-            .complete_authorization_request_with_existing_session(request, Utc::now(), user, client)
+            .complete_authorization_request_with_existing_session(request, Timestamp::now(), user, client)
             .await
             .unwrap());
         let audit = latest_semantic_audit(&db, client).await.expect("sign-in to the client is audited");
@@ -899,7 +899,7 @@ async fn existing_session_sign_in_is_audited_with_its_completion() {
 
         // A request completes once; a replayed completion neither succeeds nor audits.
         assert!(!repo
-            .complete_authorization_request_with_existing_session(request, Utc::now(), user, client)
+            .complete_authorization_request_with_existing_session(request, Timestamp::now(), user, client)
             .await
             .unwrap());
         assert_eq!(semantic_count_for_target(&db, client, None).await, 1);
@@ -935,7 +935,7 @@ async fn scheduled_key_rotation_is_audited_as_the_system() {
         )
         .await;
         let repo = KeyRotationRepositoryImpl::new(db.clone());
-        let now = Utc::now();
+        let now = Timestamp::now();
         let due = repo.list_due(now).await.unwrap();
         let previous = due
             .iter()
@@ -978,7 +978,7 @@ async fn logout_and_client_authentication_failure_name_their_client() {
 
         // An RP-initiated logout records the client that asked for it.
         SessionRepositoryImpl::new(db.clone())
-            .revoke_by_oid(SessionOid(session), Utc::now(), Some(client))
+            .revoke_by_oid(SessionOid(session), Timestamp::now(), Some(client))
             .await
             .unwrap()
             .unwrap();
@@ -1029,7 +1029,7 @@ async fn concealed_identifier_binding_persists_without_an_account_and_resets() {
                 client,
                 relation,
                 &[],
-                Utc::now() + ChronoDuration::minutes(5),
+                Timestamp::now() + SignedDuration::from_mins(5),
             )
             .await
             .unwrap();
@@ -1082,7 +1082,7 @@ async fn concealed_identifier_binding_persists_without_an_account_and_resets() {
                 client,
                 relation,
                 &[],
-                Utc::now() + ChronoDuration::minutes(5),
+                Timestamp::now() + SignedDuration::from_mins(5),
             )
             .await
             .unwrap();
@@ -1148,7 +1148,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
                     subject: "Code".to_owned(),
                     html: "code".to_owned(),
                 },
-                expires_at: Utc::now() + ChronoDuration::minutes(10),
+                expires_at: Timestamp::now() + SignedDuration::from_mins(10),
             })
         };
         let login = logins
@@ -1156,7 +1156,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
             client,
             relation,
             &[],
-            Utc::now() + ChronoDuration::minutes(5),
+            Timestamp::now() + SignedDuration::from_mins(5),
         )
         .await
         .unwrap();
@@ -1169,7 +1169,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
         let policy = EmailPolicySettings::default().login_delivery_policy();
         let max_sends = policy.max_sends.expect("login delivery policy has max sends");
         let make_request =
-            |now: chrono::DateTime<Utc>, code_expires_at: chrono::DateTime<Utc>| {
+            |now: Timestamp, code_expires_at: Timestamp| {
             DeliveryChallengeRequest {
                 now,
                 policy,
@@ -1184,7 +1184,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
         // Not yet waiting for a first factor.
         assert_eq!(
             challenges
-                .admit_delivery(context, make_request(Utc::now(), Utc::now()), email())
+                .admit_delivery(context, make_request(Timestamp::now(), Timestamp::now()), email())
                 .await
                 .unwrap(),
             DeliveryChallengeAdmission::InvalidState
@@ -1195,8 +1195,8 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
             .await
             .unwrap();
 
-        let now = Utc::now();
-        let extended = now + ChronoDuration::minutes(10);
+        let now = Timestamp::now();
+        let extended = now + SignedDuration::from_mins(10);
         let attempts = (0..8).map(|_| {
             let challenges = Arc::clone(&challenges);
             let request = make_request(now, extended);
@@ -1227,7 +1227,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
             .expect("delivery status recorded for concealed login");
         assert_eq!(status.send_count, 1);
         let stored = logins.find_by_oid(login.oid).await.unwrap().unwrap();
-        assert!(stored.expires_at >= extended - ChronoDuration::seconds(1));
+        assert!(stored.expires_at >= extended - SignedDuration::from_secs(1));
 
         // A user-less challenge cannot be retrieved or consumed via user-bound queries.
         let user_bound = ChallengeContext {
@@ -1241,11 +1241,11 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
         // After the interval, sends continue until the limit.
         let mut later = now;
         for expected_count in 2..=max_sends {
-            later += ChronoDuration::minutes(2);
+            later += SignedDuration::from_mins(2);
             match challenges
                 .admit_delivery(
                     context,
-                    make_request(later, later + ChronoDuration::minutes(10)),
+                    make_request(later, later + SignedDuration::from_mins(10)),
                     email(),
                 )
                 .await
@@ -1257,12 +1257,12 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
                 other => panic!("expected admission, got {other:?}"),
             }
         }
-        later += ChronoDuration::minutes(2);
+        later += SignedDuration::from_mins(2);
         assert_eq!(
             challenges
                 .admit_delivery(
                     context,
-                    make_request(later, later + ChronoDuration::minutes(10)),
+                    make_request(later, later + SignedDuration::from_mins(10)),
                     email(),
                 )
                 .await
@@ -1314,7 +1314,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
             challenges
                 .admit_delivery(
                     context,
-                    make_request(later, later + ChronoDuration::minutes(10)),
+                    make_request(later, later + SignedDuration::from_mins(10)),
                     email(),
                 )
                 .await
@@ -1338,12 +1338,12 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
                 client,
                 relation,
                 &[],
-                Utc::now() + ChronoDuration::minutes(5),
+                Timestamp::now() + SignedDuration::from_mins(5),
             )
             .await
             .unwrap();
         logins.bind_user(switch_login.oid, switch_user).await.unwrap();
-        let switch_now = Utc::now();
+        let switch_now = Timestamp::now();
         let switch_ctx = DeliveryChallengeContext {
             user_oid: Some(switch_user),
             binding: ChallengeBinding::Login(switch_login.oid),
@@ -1357,7 +1357,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
                     DeliveryChallengeRequest {
                         now: switch_now,
                         policy,
-                        code_expires_at: switch_now + ChronoDuration::minutes(10),
+                        code_expires_at: switch_now + SignedDuration::from_mins(10),
                         required_login_status: Some(LoginStatus::IDENTIFIER_VERIFIED),
                         verifier: Some(serde_json::json!({ "code": "123456" })),
                         preserve_verifier: false,
@@ -1395,7 +1395,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
                         method: ChallengeMethod::EmailOtp,
                         purpose: ChallengePurpose::Authentication,
                     },
-                    make_request(switch_now + ChronoDuration::seconds(5), switch_now + ChronoDuration::minutes(10)),
+                    make_request(switch_now + SignedDuration::from_secs(5), switch_now + SignedDuration::from_mins(10)),
                     email(),
                 )
                 .await
@@ -1549,7 +1549,7 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
 
         let cred_repo = UserCredentialRepositoryImpl::new(db.clone());
         let before_age = cred_repo.password_set_at(target.into()).await.unwrap().unwrap();
-        assert!(before_age < Utc::now() - ChronoDuration::days(59));
+        assert!(before_age < Timestamp::now() - SignedDuration::from_hours(24 * 59));
 
         // Transparent Argon2 rehash must not reset password age.
         cred_repo
@@ -1557,7 +1557,7 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
             .await
             .unwrap();
         let after_age = cred_repo.password_set_at(target.into()).await.unwrap().unwrap();
-        assert!(after_age < Utc::now() - ChronoDuration::days(59));
+        assert!(after_age < Timestamp::now() - SignedDuration::from_hours(24 * 59));
 
         // Admin reset archives the real password and marks the temporary one.
         let users = UserManagementRepositoryImpl::new(db.clone());

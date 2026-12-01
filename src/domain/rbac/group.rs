@@ -11,7 +11,7 @@
 //! that holds the relevant group permission and stays within its delegation
 //! ceiling.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::{
     authorization::ids::AuthorizationVersion,
@@ -37,8 +37,8 @@ pub struct Group {
     pub metadata: LocalizedMetadata,
     pub enabled: bool,
     pub version: AuthorizationVersion,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl Group {
@@ -47,7 +47,7 @@ impl Group {
         name: String,
         description: String,
         metadata: LocalizedMetadata,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, GroupValidationError> {
         validate_group_metadata(&metadata)?;
         let name = validate_group_default(&name, true)?;
@@ -72,7 +72,7 @@ impl Group {
         name: String,
         description: String,
         metadata: LocalizedMetadata,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, GroupValidationError> {
         let mut group = Self::new(oid, name, description, metadata, created_at)?;
         group.built_in = true;
@@ -95,7 +95,7 @@ impl Group {
     pub fn set_enabled(
         &mut self,
         enabled: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, GroupValidationError> {
         self.ensure_definition_mutable()?;
         if self.enabled == enabled {
@@ -117,10 +117,10 @@ pub struct GroupMembership {
     pub granted_by_user_oid: Option<UserOid>,
     pub reason: String,
     pub enabled: bool,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
     pub version: AuthorizationVersion,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl GroupMembership {
@@ -130,7 +130,7 @@ impl GroupMembership {
         user_oid: UserOid,
         granted_by_user_oid: Option<UserOid>,
         reason: impl Into<String>,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, GroupValidationError> {
         let reason = validate_reason(reason)?;
         Ok(Self {
@@ -154,7 +154,7 @@ impl GroupMembership {
 
     /// Tombstone this relation. The OID is retained and can never be enabled
     /// again; a regrant creates a new relation.
-    pub fn revoke(&mut self, now: DateTime<Utc>) -> Result<(), GroupLifecycleError> {
+    pub fn revoke(&mut self, now: Timestamp) -> Result<(), GroupLifecycleError> {
         if !self.is_active() {
             return Err(GroupLifecycleError::AlreadyRevoked);
         }
@@ -176,10 +176,10 @@ pub struct GroupRole {
     pub granted_by_user_oid: Option<UserOid>,
     pub reason: String,
     pub enabled: bool,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
     pub version: AuthorizationVersion,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl GroupRole {
@@ -189,7 +189,7 @@ impl GroupRole {
         role_oid: RoleOid,
         granted_by_user_oid: Option<UserOid>,
         reason: impl Into<String>,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, GroupValidationError> {
         let reason = validate_reason(reason)?;
         Ok(Self {
@@ -211,7 +211,7 @@ impl GroupRole {
         self.enabled && self.revoked_at.is_none()
     }
 
-    pub fn revoke(&mut self, now: DateTime<Utc>) -> Result<(), GroupLifecycleError> {
+    pub fn revoke(&mut self, now: Timestamp) -> Result<(), GroupLifecycleError> {
         if !self.is_active() {
             return Err(GroupLifecycleError::AlreadyRevoked);
         }
@@ -324,7 +324,7 @@ pub fn validate_group_default(value: &str, name: bool) -> Result<String, GroupVa
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     use super::{
         Group, GroupMembership, GroupRole, GroupValidationError, LocalizedMetadata, LocalizedText,
@@ -358,12 +358,12 @@ mod tests {
             "Owners".into(),
             "".into(),
             metadata.clone(),
-            Utc::now(),
+            Timestamp::now(),
         )
         .expect("built-in group");
         assert!(group.ensure_definition_mutable().is_err());
         assert!(matches!(
-            group.set_enabled(false, Utc::now()),
+            group.set_enabled(false, Timestamp::now()),
             Err(GroupValidationError::BuiltInDefinition)
         ));
         assert!(group.enabled);
@@ -377,11 +377,11 @@ mod tests {
             "Auditors".into(),
             "".into(),
             metadata(&[("en-US", "Auditors")], &[]),
-            Utc::now(),
+            Timestamp::now(),
         )
         .expect("custom group");
         let version = group.version;
-        assert_eq!(group.set_enabled(true, Utc::now()), Ok(false));
+        assert_eq!(group.set_enabled(true, Timestamp::now()), Ok(false));
         assert_eq!(group.version, version);
     }
 
@@ -393,7 +393,7 @@ mod tests {
             UserOid(Uuid::new_v4()),
             None,
             "   ",
-            Utc::now(),
+            Timestamp::now(),
         )
         .expect("blank membership reason is optional");
         assert_eq!(membership.reason, "");
@@ -404,7 +404,7 @@ mod tests {
             RoleOid::new(),
             None,
             "",
-            Utc::now(),
+            Timestamp::now(),
         )
         .expect("blank role binding reason is optional");
         assert_eq!(binding.reason, "");

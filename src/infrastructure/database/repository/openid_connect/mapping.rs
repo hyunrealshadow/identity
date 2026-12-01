@@ -2,7 +2,6 @@ use crate::database::{
     entity::{client, client_openid_connect, client_openid_connect_platform},
     repository::localized,
 };
-use chrono::Utc;
 use identity_domain::{
     client::model::Client,
     openid_connect::{
@@ -88,8 +87,8 @@ pub(crate) fn to_client(
         descriptions: decode_client_text(model.descriptions)?,
         built_in: model.built_in,
         enabled: model.enabled,
-        created_at: model.created_at.with_timezone(&Utc),
-        updated_at: model.updated_at.map(|v| v.with_timezone(&Utc)),
+        created_at: model.created_at.instant(),
+        updated_at: model.updated_at.map(|v| v.instant()),
     })
 }
 

@@ -4,6 +4,7 @@ use super::{
     client::Entity as ClientEntity,
     client_openid_connect::{Entity as OidcClientEntity, Relation as ClientOpenIdConnectRelation},
 };
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -21,8 +22,8 @@ pub struct Model {
     )]
     pub origin: String,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DbTimestamp,
+    pub updated_at: Option<DbTimestamp>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

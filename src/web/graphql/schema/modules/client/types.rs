@@ -1,7 +1,7 @@
+use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{
     Context, Enum, ID, InputObject, Object, Result as GraphqlResult, SimpleObject,
 };
-use chrono::{DateTime, Utc};
 use identity_application::{
     authorization::ManagementTarget,
     client::{
@@ -18,6 +18,7 @@ use identity_domain::{
         OpenIdConnectCredentialType, SubjectType, TokenEndpointAuthMethod,
     },
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::super::{
@@ -183,12 +184,12 @@ impl ClientCredentialNode {
     }
 
     /// `null` for a JWKS URI, whose keys refresh from the URI.
-    async fn expires_at(&self) -> Option<DateTime<Utc>> {
-        self.record.expires_at
+    async fn expires_at(&self) -> Option<DateTime> {
+        self.record.expires_at.map(Into::into)
     }
 
-    async fn revoked_at(&self) -> Option<DateTime<Utc>> {
-        self.record.revoked_at
+    async fn revoked_at(&self) -> Option<DateTime> {
+        self.record.revoked_at.map(Into::into)
     }
 
     /// Neither revoked nor expired.
@@ -197,11 +198,11 @@ impl ClientCredentialNode {
             && self
                 .record
                 .expires_at
-                .is_none_or(|expires_at| expires_at > Utc::now())
+                .is_none_or(|expires_at| expires_at > Timestamp::now())
     }
 
-    async fn created_at(&self) -> DateTime<Utc> {
-        self.record.created_at
+    async fn created_at(&self) -> DateTime {
+        self.record.created_at.into()
     }
 }
 
@@ -334,12 +335,12 @@ impl ClientNode {
         self.record.version
     }
 
-    async fn created_at(&self) -> DateTime<Utc> {
-        self.record.created_at
+    async fn created_at(&self) -> DateTime {
+        self.record.created_at.into()
     }
 
-    async fn updated_at(&self) -> Option<DateTime<Utc>> {
-        self.record.updated_at
+    async fn updated_at(&self) -> Option<DateTime> {
+        self.record.updated_at.map(Into::into)
     }
 
     /// Credential metadata, newest first.
@@ -741,7 +742,7 @@ pub(crate) struct AddClientPublicKeyInput {
     #[graphql(validator(chars_max_length = 16384))]
     pub key: String,
     /// Required unless `key` is a certificate, whose own expiry is used.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime>,
     #[graphql(default, validator(chars_max_length = 1000))]
     pub reason: String,
     #[graphql(validator(chars_max_length = 255))]

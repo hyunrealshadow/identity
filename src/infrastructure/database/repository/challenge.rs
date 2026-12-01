@@ -1,6 +1,6 @@
 //! Shared challenge persistence; cryptographic and OTP verification stay in use cases.
+use crate::database::timestamp::ToDb;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_application::{
     auth::challenge::ChallengeRepository,
     error::{AppError, codes::auth},
@@ -15,6 +15,7 @@ use identity_domain::auth::{
     },
 };
 use identity_domain::email::OutboundEmail;
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
@@ -212,7 +213,7 @@ pub(super) async fn void_for_login_switch(
         .col_expr(Column::TokenDigest, Expr::value(Option::<String>::None))
         .col_expr(
             Column::State,
-            Expr::value(json!({ "code_expires_at": Utc::now() })),
+            Expr::value(json!({ "code_expires_at": Timestamp::now() })),
         )
         .filter(owned())
         .filter(Column::SentAt.is_not_null())
@@ -302,7 +303,7 @@ impl ChallengeRepository for ChallengeRepositoryImpl {
                 else {
                     return Ok(DeliveryChallengeAdmission::InvalidState);
                 };
-                let owner_expires_at = DateTime::<Utc>::from(owner.expires_at);
+                let owner_expires_at = Timestamp::from(owner.expires_at);
                 let Ok(status) = owner.status.parse::<LoginStatus>() else {
                     return Ok(DeliveryChallengeAdmission::InvalidState);
                 };
@@ -333,7 +334,7 @@ impl ChallengeRepository for ChallengeRepositoryImpl {
                 else {
                     return Ok(DeliveryChallengeAdmission::InvalidState);
                 };
-                let owner_expires_at = DateTime::<Utc>::from(owner.expires_at);
+                let owner_expires_at = Timestamp::from(owner.expires_at);
                 if Some(owner.user_id) != expected_user_id
                     || owner.status != "active"
                     || owner.revoked_at.is_some()
@@ -383,14 +384,11 @@ impl ChallengeRepository for ChallengeRepositoryImpl {
                         login::Column::ExpiresAt,
                         Func::greatest([
                             Expr::col((login::Entity, login::Column::ExpiresAt)),
-                            Expr::value(request.code_expires_at.fixed_offset()),
+                            Expr::value(request.code_expires_at.to_db()),
                         ])
                         .into(),
                     )
-                    .col_expr(
-                        login::Column::UpdatedAt,
-                        Expr::value(request.now.fixed_offset()),
-                    )
+                    .col_expr(login::Column::UpdatedAt, Expr::value(request.now.to_db()))
                     .filter(login::Column::Id.eq(owner_id))
                     .exec(&txn)
                     .await

@@ -13,6 +13,7 @@ pub mod query;
 pub mod repository;
 pub mod seed;
 pub mod session_lock;
+pub mod timestamp;
 
 pub async fn connect(config: &DatabaseConfig) -> Result<DatabaseConnection, SeaOrmDbErr> {
     let mut options = ConnectOptions::new(config.uri.clone());

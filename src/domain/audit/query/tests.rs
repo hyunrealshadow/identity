@@ -1,8 +1,8 @@
 use super::*;
 use crate::global_id::{encode, kind};
 
-fn ref_now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 20, 10, 30, 45).unwrap()
+fn ref_now() -> Timestamp {
+    "2026-11-20T10:30:45Z".parse::<Timestamp>().unwrap()
 }
 
 fn utc() -> TimeZone {
@@ -205,11 +205,11 @@ fn occurred_at_resolves_bare_dates_in_user_time_zone() {
         parsed,
         AuditQueryExpr::OccurredAtRange {
             min: Some(AuditTimeBound {
-                instant: Utc.with_ymd_and_hms(2026, 11, 19, 16, 0, 0).unwrap(),
+                instant: "2026-11-19T16:00:00Z".parse::<Timestamp>().unwrap(),
                 inclusive: true,
             }),
             max: Some(AuditTimeBound {
-                instant: Utc.with_ymd_and_hms(2026, 11, 20, 16, 0, 0).unwrap(),
+                instant: "2026-11-20T16:00:00Z".parse::<Timestamp>().unwrap(),
                 inclusive: false,
             }),
         }
@@ -218,7 +218,7 @@ fn occurred_at_resolves_bare_dates_in_user_time_zone() {
 
 #[test]
 fn occurred_at_supports_date_math_comparisons_and_ranges() {
-    let now = Utc.with_ymd_and_hms(2026, 11, 20, 17, 15, 0).unwrap();
+    let now = "2026-11-20T17:15:00Z".parse::<Timestamp>().unwrap();
     // In Asia/Shanghai, 17:15Z is 2026-11-21 01:15+08:00 -> /d rounds to 2026-11-20T16:00Z
     let expr = parse_audit_query(
         "occurredAt:[now-1d/d TO now] AND occurredAt:>=2026-11-19T00:00:00Z",
@@ -232,7 +232,7 @@ fn occurred_at_supports_date_math_comparisons_and_ranges() {
         AuditQueryExpr::And(vec![
             AuditQueryExpr::OccurredAtRange {
                 min: Some(AuditTimeBound {
-                    instant: Utc.with_ymd_and_hms(2026, 11, 19, 16, 0, 0).unwrap(),
+                    instant: "2026-11-19T16:00:00Z".parse::<Timestamp>().unwrap(),
                     inclusive: true,
                 }),
                 max: Some(AuditTimeBound {
@@ -242,7 +242,7 @@ fn occurred_at_supports_date_math_comparisons_and_ranges() {
             },
             AuditQueryExpr::OccurredAtRange {
                 min: Some(AuditTimeBound {
-                    instant: Utc.with_ymd_and_hms(2026, 11, 19, 0, 0, 0).unwrap(),
+                    instant: "2026-11-19T00:00:00Z".parse::<Timestamp>().unwrap(),
                     inclusive: true,
                 }),
                 max: None,
@@ -262,7 +262,7 @@ fn occurred_at_handles_spring_forward_dst_gap() {
         } => {
             assert_eq!(
                 bound.instant,
-                Utc.with_ymd_and_hms(2026, 3, 8, 7, 0, 0).unwrap()
+                "2026-03-08T07:00:00Z".parse::<Timestamp>().unwrap()
             );
         }
         other => panic!("unexpected expr: {other:?}"),
@@ -348,14 +348,14 @@ fn parser_rejects_unsupported_and_invalid_queries() {
 
 #[test]
 fn field_groups_support_comparisons_ranges_and_multi_step_date_math() {
-    let now = Utc.with_ymd_and_hms(2026, 11, 20, 10, 30, 45).unwrap();
+    let now = "2026-11-20T10:30:45Z".parse::<Timestamp>().unwrap();
     let grouped = parse_audit_query("occurredAt:(>=now-7d AND <now)", now, utc()).unwrap();
     assert_eq!(
         grouped,
         AuditQueryExpr::And(vec![
             AuditQueryExpr::OccurredAtRange {
                 min: Some(AuditTimeBound {
-                    instant: now - Duration::days(7),
+                    instant: now - SignedDuration::from_hours(24 * 7),
                     inclusive: true,
                 }),
                 max: None,
@@ -377,17 +377,17 @@ fn field_groups_support_comparisons_ranges_and_multi_step_date_math() {
         AuditQueryExpr::Or(vec![
             AuditQueryExpr::OccurredAtRange {
                 min: Some(AuditTimeBound {
-                    instant: now - Duration::days(7),
+                    instant: now - SignedDuration::from_hours(24 * 7),
                     inclusive: true,
                 }),
                 max: Some(AuditTimeBound {
-                    instant: now - Duration::days(1),
+                    instant: now - SignedDuration::from_hours(24),
                     inclusive: true,
                 }),
             },
             AuditQueryExpr::OccurredAtRange {
                 min: Some(AuditTimeBound {
-                    instant: now - Duration::hours(1),
+                    instant: now - SignedDuration::from_hours(1),
                     inclusive: true,
                 }),
                 max: None,
@@ -396,7 +396,7 @@ fn field_groups_support_comparisons_ranges_and_multi_step_date_math() {
     );
 
     let multi_math = parse_audit_query("occurredAt:now-1d+2h-500ms/s", now, utc()).unwrap();
-    let expected_instant = Utc.with_ymd_and_hms(2026, 11, 19, 12, 30, 44).unwrap();
+    let expected_instant = "2026-11-19T12:30:44Z".parse::<Timestamp>().unwrap();
     assert_eq!(
         multi_math,
         AuditQueryExpr::OccurredAtRange {
@@ -419,14 +419,14 @@ fn field_groups_support_comparisons_ranges_and_multi_step_date_math() {
 
 #[test]
 fn implicit_clauses_require_separating_whitespace() {
-    let now = Utc.with_ymd_and_hms(2026, 11, 20, 10, 30, 45).unwrap();
+    let now = "2026-11-20T10:30:45Z".parse::<Timestamp>().unwrap();
     let valid = parse_audit_query("occurredAt:(>=now-7d <now)", now, utc()).unwrap();
     assert_eq!(
         valid,
         AuditQueryExpr::And(vec![
             AuditQueryExpr::OccurredAtRange {
                 min: Some(AuditTimeBound {
-                    instant: now - Duration::days(7),
+                    instant: now - SignedDuration::from_hours(24 * 7),
                     inclusive: true,
                 }),
                 max: None,
@@ -456,14 +456,12 @@ fn implicit_clauses_require_separating_whitespace() {
 
 #[test]
 fn supports_nanosecond_and_colonless_offset_timestamps_and_rejects_quoted_stars() {
-    let now = Utc.with_ymd_and_hms(2026, 11, 20, 10, 30, 45).unwrap();
+    let now = "2026-11-20T10:30:45Z".parse::<Timestamp>().unwrap();
 
     let sub_ms =
         parse_audit_query("occurredAt:2026-11-20T10:30:45.123456789Z", now, utc()).unwrap();
-    let expected_ns = Utc
-        .with_ymd_and_hms(2026, 11, 20, 10, 30, 45)
-        .unwrap()
-        .with_nanosecond(123_456_789)
+    let expected_ns = "2026-11-20T10:30:45.123456789Z"
+        .parse::<Timestamp>()
         .unwrap();
     assert_eq!(
         sub_ms,

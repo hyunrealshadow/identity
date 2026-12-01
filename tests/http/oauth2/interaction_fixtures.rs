@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{Duration, Utc};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
     auth::{LoginStatus, SessionStatus},
@@ -21,6 +20,7 @@ use identity_infrastructure::{
     settings::AppRuntimeSettings,
     templates::build_tera,
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
 use serde_json::{json, to_value};
 use uuid::Uuid;
@@ -38,7 +38,7 @@ use crate::infrastructure::database::entity::{
 /// login creation and auto-selection. No legacy client-management policy row
 /// or policy toggle is consulted.
 pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let client_oid = Uuid::nil();
     let selected_session_oid = Uuid::new_v4();
     let selected_user_oid = Uuid::new_v4();
@@ -144,7 +144,7 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
             interaction: AuthorizationInteractionState::default(),
         })
         .unwrap(),
-        expires_at: (now + Duration::minutes(10)).into(),
+        expires_at: (now + SignedDuration::from_mins(10)).into(),
         completed_at: None,
         revoked_at: None,
         expired: false,
@@ -166,7 +166,7 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
         requested_acr_values: serde_json::json!([]),
         amr: serde_json::json!([]),
         created_at: now.into(),
-        expires_at: (now + Duration::minutes(5)).into(),
+        expires_at: (now + SignedDuration::from_mins(5)).into(),
         updated_at: None,
     };
     let oidc_metadata_model = client_openid_connect::Model {
@@ -223,7 +223,7 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
             algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
         }))
         .unwrap(),
-        expires_at: (now + Duration::hours(1)).into(),
+        expires_at: (now + SignedDuration::from_hours(1)).into(),
         revoked_at: None,
         rotated_from_oid: None,
         rotated_at: None,
@@ -250,7 +250,7 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
         city: None,
         last_active_at: now.into(),
         authenticated_at: Some(now.into()),
-        expires_at: (now + Duration::days(7)).into(),
+        expires_at: (now + SignedDuration::from_hours(24 * 7)).into(),
         revoked_at: None,
         created_at: now.into(),
         updated_at: None,

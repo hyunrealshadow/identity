@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use chrono::Utc;
 use identity_application::client::{
     ClientCredentialRecord, ClientFilter, ClientManagementRepositoryError, ClientOrder,
     ClientPlatform, ClientProtocolSettings, ClientQuery, ClientRecord,
@@ -133,8 +132,8 @@ pub(super) async fn load_records<C: ConnectionTrait>(
                 advanced: advanced_from_metadata(&metadata),
                 cors_origins: origins.remove(&model.id).unwrap_or_default(),
                 version: model.version,
-                created_at: model.created_at.with_timezone(&Utc),
-                updated_at: model.updated_at.map(|value| value.with_timezone(&Utc)),
+                created_at: model.created_at.instant(),
+                updated_at: model.updated_at.map(|value| value.instant()),
             })
         })
         .collect()
@@ -191,8 +190,8 @@ pub(super) fn credential_record(
         // masks now, so only the identifying characters are returned.
         hint: model.hint.trim_start_matches('•').to_owned(),
         expires_at: decode_nonnullable_expiry(model.expires_at),
-        revoked_at: model.revoked_at.map(|value| value.with_timezone(&Utc)),
-        created_at: model.created_at.with_timezone(&Utc),
+        revoked_at: model.revoked_at.map(|value| value.instant()),
+        created_at: model.created_at.instant(),
     })
 }
 
@@ -266,7 +265,7 @@ pub(super) async fn list<C: ConnectionTrait>(
         .iter()
         .map(|model| match query.order {
             ClientOrder::CreatedAtAsc | ClientOrder::CreatedAtDesc => {
-                SortKey::created_at_id(model.created_at.with_timezone(&Utc), model.id)
+                SortKey::created_at_id(model.created_at.instant(), model.id)
             }
             ClientOrder::NameAsc | ClientOrder::NameDesc => {
                 SortKey::text_id(model.name.clone(), model.id)

@@ -1,10 +1,10 @@
 //! Self-service group, role, and effective-permission projections for the
 //! authenticated account (`user.read` only).
 
+use crate::graphql::schema::scalar::DateTime;
 use std::collections::{BTreeSet, HashMap};
 
 use async_graphql::{Context, ID, Object, Result, connection::CursorType};
-use chrono::{DateTime, Utc};
 use identity_application::{
     error::AppError,
     rbac::{
@@ -16,6 +16,7 @@ use identity_domain::{
     pagination::{PageInput, cursor_kind},
     rbac::{GroupOid, RoleOid},
 };
+use jiff::Timestamp;
 
 use super::super::{
     group::types::GroupOrder,
@@ -84,7 +85,7 @@ impl AccountGroupNode {
 
 pub(crate) struct AccountGroupEdge {
     cursor: OpaqueCursor<cursor_kind::AccountGroup>,
-    joined_at: DateTime<Utc>,
+    joined_at: Timestamp,
     node: AccountGroupNode,
 }
 
@@ -96,8 +97,8 @@ impl AccountGroupEdge {
     }
 
     #[graphql(complexity = 0)]
-    async fn joined_at(&self) -> DateTime<Utc> {
-        self.joined_at
+    async fn joined_at(&self) -> DateTime {
+        self.joined_at.into()
     }
 
     #[graphql(complexity = "child_complexity")]
@@ -159,7 +160,7 @@ impl AccountRoleNode {
 pub(crate) struct AccountRoleEdge {
     cursor: OpaqueCursor<cursor_kind::AccountRole>,
     source: AuthorizationSource,
-    granted_at: DateTime<Utc>,
+    granted_at: Timestamp,
     group_id: Option<ID>,
     group: Option<AccountGroupNode>,
     node: AccountRoleNode,
@@ -178,8 +179,8 @@ impl AccountRoleEdge {
     }
 
     #[graphql(complexity = 0)]
-    async fn granted_at(&self) -> DateTime<Utc> {
-        self.granted_at
+    async fn granted_at(&self) -> DateTime {
+        self.granted_at.into()
     }
 
     #[graphql(complexity = 0)]

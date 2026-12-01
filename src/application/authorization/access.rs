@@ -6,13 +6,13 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use chrono::Utc;
 use identity_domain::{
     authorization::{ActorContext, ManagementAuthorityRepository, ManagementScope},
     client::model::ClientOid,
     openid_connect::{API_RESOURCE, ScopeSet, resource::OAuthResourceRepository},
     user::UserOid,
 };
+use jiff::Timestamp;
 
 use super::policy::{
     CurrentManagementAuthority, ManagementAuthorizationRequest, ManagementTarget,
@@ -114,7 +114,7 @@ impl ManagementAccessService {
             required,
             target,
             current_authority: current.as_ref(),
-            now: Utc::now(),
+            now: Timestamp::now(),
             recent_aal2_ttl: self.recent_aal2_ttl(),
         })?;
         Ok(())
@@ -160,7 +160,7 @@ impl ManagementAccessService {
                     required: *scope,
                     target: ManagementTarget::instance(),
                     current_authority: Some(&current),
-                    now: Utc::now(),
+                    now: Timestamp::now(),
                     recent_aal2_ttl: self.recent_aal2_ttl(),
                 })
                 .is_ok()

@@ -5,7 +5,6 @@
 //! While the interaction conceals whether an account exists, the email is
 //! composed and sent in the background and every outcome looks alike.
 
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{
         AMR_EMAIL, LoginFailureReason, LoginStatus,
@@ -15,6 +14,7 @@ use identity_domain::{
     data_protection::DataProtectionError,
     user::User,
 };
+use jiff::{SignedDuration, Timestamp};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -82,7 +82,7 @@ pub fn can_receive_email_code(user: &User) -> bool {
     user.enabled
         && user.email_verified
         && !user.email.trim().is_empty()
-        && !user.is_effectively_locked(Utc::now())
+        && !user.is_effectively_locked(Timestamp::now())
 }
 
 impl LoginService {
@@ -101,7 +101,7 @@ impl LoginService {
     pub async fn email_code_resend_available_at(
         &self,
         login: &Login,
-    ) -> Result<Option<DateTime<Utc>>, AppError> {
+    ) -> Result<Option<Timestamp>, AppError> {
         if login.status != LoginStatus::IDENTIFIER_VERIFIED {
             return Ok(None);
         }
@@ -125,7 +125,7 @@ impl LoginService {
         request: EmailCodeRequest,
     ) -> Result<LoginEmailSent, AppError> {
         let login = self.get(request.login_oid).await?;
-        if login.expires_at <= Utc::now() {
+        if login.expires_at <= Timestamp::now() {
             return Err(auth::error::LoginExpired.into());
         }
         if login.status != LoginStatus::IDENTIFIER_VERIFIED {
@@ -173,7 +173,7 @@ impl LoginService {
 
         let lifetime = email_delivery::duration(
             self.settings.email.policy.current().sign_in_code_lifetime(),
-            Duration::minutes(10),
+            SignedDuration::from_mins(10),
         );
         self.deliver_login_email(
             &dependencies,

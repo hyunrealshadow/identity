@@ -4,12 +4,12 @@ use crate::{
     setting::SessionSettings,
     user::model::User,
 };
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::auth::{
     AuthenticationContextClass, LoginStatus,
     model::{Login, Session},
     repository::CreateSessionInput,
 };
+use jiff::{SignedDuration, Timestamp};
 use tracing::error;
 use uuid::Uuid;
 
@@ -97,7 +97,7 @@ impl LoginService {
                     .session_repo
                     .find_active_accounts_by_oids(&ctx.browser_session_oids)
                     .await?;
-                let now = Utc::now();
+                let now = Timestamp::now();
                 ctx.browser_session_oids.iter().copied().find(|oid| {
                     sessions.iter().any(|session| {
                         session.session_oid == *oid
@@ -108,10 +108,10 @@ impl LoginService {
             }
         };
         let session_settings = self.settings.session.current();
-        let now = Utc::now();
+        let now = Timestamp::now();
         let expires_at = now
-            + Duration::from_std(session_settings.session_lifetime())
-                .unwrap_or_else(|_| Duration::days(7));
+            + SignedDuration::try_from(session_settings.session_lifetime())
+                .unwrap_or_else(|_| SignedDuration::from_hours(24 * 7));
         let acr_expires_at = Some(authentication_context_expires_at(
             acr,
             &session_settings,
@@ -146,7 +146,7 @@ impl LoginService {
         if !user.enabled {
             return Err(auth::error::UserLocked.into());
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         if user.is_effectively_locked(now) {
             return Err(auth::error::UserLocked.into());
         }
@@ -160,12 +160,12 @@ impl LoginService {
 fn authentication_context_expires_at(
     acr: AuthenticationContextClass,
     settings: &SessionSettings,
-    now: DateTime<Utc>,
-) -> DateTime<Utc> {
+    now: Timestamp,
+) -> Timestamp {
     let ttl = if acr.is_multi_factor() {
         settings.elevated_authentication_lifetime()
     } else {
         settings.recent_authentication_lifetime()
     };
-    now + Duration::from_std(ttl).unwrap_or_else(|_| Duration::minutes(5))
+    now + SignedDuration::try_from(ttl).unwrap_or_else(|_| SignedDuration::from_mins(5))
 }

@@ -9,13 +9,13 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use identity_domain::{
     key::PublicJwk,
     openid_connect::{
         ClientAssertionType, OpenIdConnectClient as OpenidConnectOpenIdConnectClient,
     },
 };
+use jiff::Timestamp;
 use josekit::{jwt, jwt::JwtPayload};
 use serde_json::from_slice;
 use subtle::ConstantTimeEq;
@@ -431,7 +431,7 @@ impl ClientAuthenticator {
             return Err(token::error::AssertionAudMismatch.into_error());
         }
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         validate_required_exp_and_optional_window(payload, now).map_err(|error| match error {
             JwtTimeValidationError::ExpMissing | JwtTimeValidationError::Expired => {
                 token::error::AssertionExpired.into_error()

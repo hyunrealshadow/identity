@@ -14,12 +14,12 @@ use crate::{
     },
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::auth::challenge::{
     AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengePurpose,
     DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
     DeliveryChallengeStatus,
 };
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -30,7 +30,7 @@ use uuid::Uuid;
 fn invalid() -> AppError {
     auth::error::InvalidCredential.into()
 }
-type Challenge = (ChallengeContext, Value, DateTime<Utc>);
+type Challenge = (ChallengeContext, Value, Timestamp);
 #[derive(Default)]
 struct MemoryRepo {
     keys: Mutex<HashMap<UserOid, Vec<StoredPasskey>>>,
@@ -136,7 +136,7 @@ impl ChallengeRepository for MemoryRepo {
         Ok(
             if challenges
                 .get(&id)
-                .is_some_and(|item| item.0 == context && item.2 > Utc::now())
+                .is_some_and(|item| item.0 == context && item.2 > Timestamp::now())
             {
                 challenges.remove(&id).map(|item| AuthenticationChallenge {
                     id,
@@ -156,7 +156,7 @@ impl ChallengeRepository for MemoryRepo {
         let challenges = self.challenges.lock().unwrap();
         Ok(challenges
             .iter()
-            .filter(|(_, item)| item.0 == context && item.2 > Utc::now())
+            .filter(|(_, item)| item.0 == context && item.2 > Timestamp::now())
             .max_by_key(|(_, item)| item.2)
             .map(|(id, item)| AuthenticationChallenge {
                 id: *id,

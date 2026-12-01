@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -49,8 +49,8 @@ pub enum SessionRepositoryError {
 /// Stable sort key for session pagination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionSortKey {
-    #[serde(with = "chrono::serde::ts_microseconds")]
-    pub last_active_at: DateTime<Utc>,
+    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+    pub last_active_at: Timestamp,
     pub id: i64,
 }
 
@@ -111,9 +111,9 @@ pub struct CreateSessionInput {
     pub browser_version: Option<String>,
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     pub acr: Option<AuthenticationContextClass>,
-    pub acr_expires_at: Option<DateTime<Utc>>,
+    pub acr_expires_at: Option<Timestamp>,
     pub amr: Vec<String>,
 }
 
@@ -171,8 +171,8 @@ pub trait SessionRepository: Send + Sync {
         oid: SessionOid,
         expected_user_oid: Uuid,
         acr: AuthenticationContextClass,
-        acr_expires_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        acr_expires_at: Timestamp,
+        expires_at: Timestamp,
         amr: &[String],
     ) -> Result<Session, SessionRepositoryError>;
 
@@ -189,7 +189,7 @@ pub trait SessionRepository: Send + Sync {
     async fn revoke_by_oid(
         &self,
         oid: SessionOid,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
         client_oid: Option<Uuid>,
     ) -> Result<Option<Session>, SessionRepositoryError>;
 }
@@ -207,7 +207,7 @@ pub trait LoginRepository: Send + Sync {
         client_oid: Uuid,
         client_authorization_oid: Uuid,
         requested_acr_values: &[AuthenticationContextClass],
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<Login, LoginRepositoryError>;
 
     /// Atomically bind a resolved user to a newly-created login and transition

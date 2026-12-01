@@ -2,8 +2,8 @@
 //! the recipient, the chosen locale is offered to the template, and the
 //! result is ready to queue with the change that causes it.
 
-use chrono::{DateTime, Utc};
 use identity_domain::email::{EmailMessage, OutboundEmail};
+use jiff::Timestamp;
 use serde_json::Value;
 
 use super::{
@@ -26,7 +26,7 @@ pub fn render_templated_email(
     templates: &EmailTemplates,
     kind: EmailTemplateKind,
     recipient: EmailRecipient<'_>,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     context: impl FnOnce(&str) -> Value,
 ) -> Result<OutboundEmail, EmailTemplateRenderError> {
     let (template, _) = effective_template(templates, kind);

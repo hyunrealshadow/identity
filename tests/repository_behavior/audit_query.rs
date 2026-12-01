@@ -1,6 +1,5 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
-use chrono::{Duration, Utc};
 use identity_application::{
     audit::{AuditEventCountRequest, AuditEventPageRequest, AuditQueryService},
     client::ClientManagementRepository,
@@ -22,6 +21,7 @@ use identity_infrastructure::database::{
         audit_query::AuditQueryRepositoryImpl, client_management::ClientManagementRepositoryImpl,
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::TransactionTrait;
 use serde_json::json;
 use uuid::Uuid;
@@ -117,7 +117,7 @@ async fn postgres_audit_query_supports_lucene_time_zones_enums_and_frozen_cursor
         // - e2: 2025-03-10T15:30:00Z = 2025-03-10 23:30:00+08:00 (Mar 10 in both)
         // - e3: 2025-03-10T16:30:00Z = 2025-03-11 00:30:00+08:00 (Mar 11 in Shanghai, Mar 10 in UTC)
         // - e4: now - 10s, a failed sign-in with no failure-free nullable columns
-        let recent = (Utc::now() - Duration::seconds(10)).to_rfc3339();
+        let recent = (Timestamp::now() - SignedDuration::from_secs(10)).to_string();
 
         sql(
             &db,
@@ -233,7 +233,7 @@ async fn postgres_audit_query_supports_lucene_time_zones_enums_and_frozen_cursor
         assert_eq!(oids(&p2), vec![e3_oid, e4_oid]);
         assert!(p2.page.has_previous_page);
         assert!(!p2.page.has_next_page);
-        assert_eq!(p1.snapshot_at.timestamp_micros(), p2.snapshot_at.timestamp_micros());
+        assert_eq!(p1.snapshot_at.as_microsecond(), p2.snapshot_at.as_microsecond());
 
         let back_to_p1 = service
             .list_events(AuditEventPageRequest {

@@ -1,3 +1,4 @@
+use crate::database::timestamp::ToDb;
 use std::{
     any::TypeId,
     collections::{HashMap, HashSet},
@@ -5,12 +6,12 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use identity_application::{
     error::AppError,
     observability::{BusinessEvent, EventValue, event_sink},
     setting::{Setting, SettingSection, runtime::RefreshableSetting},
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter};
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -21,7 +22,7 @@ use crate::database::entity::setting::{self, Column as SettingColumn, Entity as 
 
 /// Lookback window subtracted from the highest seen row timestamp when polling
 /// incrementally, absorbing minor clock skew and concurrent commit ordering.
-const INCREMENTAL_OVERLAP: Duration = Duration::seconds(10);
+const INCREMENTAL_OVERLAP: SignedDuration = SignedDuration::from_secs(10);
 
 /// Perform a full table reconcile after this many incremental ticks so manual
 /// deletions or larger clock skew are still picked up.
@@ -30,8 +31,8 @@ const FULL_RECONCILE_EVERY: u32 = 12;
 #[derive(Default)]
 struct SyncState {
     raw: HashMap<String, Value>,
-    watermark: Option<DateTime<Utc>>,
-    key_timestamps: HashMap<String, DateTime<Utc>>,
+    watermark: Option<Timestamp>,
+    key_timestamps: HashMap<String, Timestamp>,
     incremental_rounds_since_full: u32,
 }
 
@@ -101,9 +102,9 @@ impl SettingsStore {
     async fn refresh_incremental_locked(
         &self,
         state: &mut SyncState,
-        watermark: DateTime<Utc>,
+        watermark: Timestamp,
     ) -> Result<(), AppError> {
-        let since = (watermark - INCREMENTAL_OVERLAP).fixed_offset();
+        let since = (watermark - INCREMENTAL_OVERLAP).to_db();
         let rows = SettingEntity::find()
             .filter(
                 Condition::any()
@@ -122,7 +123,7 @@ impl SettingsStore {
             return Ok(());
         }
 
-        let mut updates: HashMap<String, (DateTime<Utc>, Value)> = HashMap::new();
+        let mut updates: HashMap<String, (Timestamp, Value)> = HashMap::new();
         let mut max_ts = watermark;
         for row in rows {
             let ts = effective_timestamp(&row);
@@ -234,18 +235,18 @@ impl SettingsStore {
 
 struct IndexedRows {
     raw: HashMap<String, Value>,
-    key_timestamps: HashMap<String, DateTime<Utc>>,
-    watermark: Option<DateTime<Utc>>,
+    key_timestamps: HashMap<String, Timestamp>,
+    watermark: Option<Timestamp>,
 }
 
-fn effective_timestamp(row: &setting::Model) -> DateTime<Utc> {
-    row.updated_at.unwrap_or(row.created_at).with_timezone(&Utc)
+fn effective_timestamp(row: &setting::Model) -> Timestamp {
+    row.updated_at.unwrap_or(row.created_at).instant()
 }
 
 fn index_rows(rows: Vec<setting::Model>) -> IndexedRows {
     let mut raw = HashMap::with_capacity(rows.len());
     let mut key_timestamps = HashMap::with_capacity(rows.len());
-    let mut watermark: Option<DateTime<Utc>> = None;
+    let mut watermark: Option<Timestamp> = None;
     for row in rows {
         let ts = effective_timestamp(&row);
         watermark = Some(match watermark {
@@ -283,10 +284,10 @@ impl RefreshableSetting for SettingsStore {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use identity_application::setting::{
         AppSettings, DeviceAuthorizationSettings, OpenIdConnectSettings,
     };
+    use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase};
     use serde_json::{Value, json};
     use uuid::Uuid;
@@ -300,7 +301,7 @@ mod tests {
             oid: Uuid::new_v4(),
             key: key.to_owned(),
             value,
-            created_at: Utc::now().into(),
+            created_at: Timestamp::now().into(),
             updated_at: None,
         }
     }
@@ -356,7 +357,7 @@ mod tests {
     async fn incremental_refresh_queries_by_timestamp_and_skips_empty_result() {
         let registry = SettingRegistry::default().register::<AppSettings>();
         let mut first = row_at(1, "app.domain", json!("https://issuer.example"));
-        let ts = Utc::now().fixed_offset();
+        let ts = Timestamp::now().to_db();
         first.updated_at = Some(ts);
 
         let db = MockDatabase::new(DatabaseBackend::Postgres)

@@ -9,7 +9,6 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use chrono::{DateTime, TimeZone, Utc};
 use identity_application::{
     client::{
         MAX_PUBLIC_KEY_INPUT_LENGTH,
@@ -18,6 +17,7 @@ use identity_application::{
     openid_connect::jose::{asymmetric_verifier_from_pem, asymmetric_verifier_from_public_jwk},
 };
 use identity_domain::key::PublicJwk;
+use jiff::Timestamp;
 use openssl::{
     asn1::{Asn1Time, Asn1TimeRef},
     x509::X509,
@@ -65,7 +65,7 @@ fn read_public_key(input: &str) -> Result<ReadPublicKey, PublicKeyError> {
         // josekit verifies with bare keys only, so take the certificate's key.
         let certificate = X509::from_pem(input.as_bytes()).map_err(|_| PublicKeyError::Unusable)?;
         let expiry = asn1_to_utc(certificate.not_after())?;
-        if expiry <= Utc::now() {
+        if expiry <= Timestamp::now() {
             return Err(PublicKeyError::CertificateExpired);
         }
         let pem = certificate
@@ -137,13 +137,13 @@ fn pem_fingerprint(pem: &str) -> Result<String, PublicKeyError> {
     Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(der)))
 }
 
-fn asn1_to_utc(time: &Asn1TimeRef) -> Result<DateTime<Utc>, PublicKeyError> {
+fn asn1_to_utc(time: &Asn1TimeRef) -> Result<Timestamp, PublicKeyError> {
     let epoch = Asn1Time::from_unix(0).map_err(|_| PublicKeyError::Unusable)?;
     let diff = epoch.diff(time).map_err(|_| PublicKeyError::Unusable)?;
     let seconds = i64::from(diff.days) * 86_400 + i64::from(diff.secs);
-    Utc.timestamp_opt(seconds, 0)
-        .single()
-        .ok_or(PublicKeyError::Unusable)
+    // A certificate without a defined expiry ends at 9999-12-31T23:59:59Z, past
+    // what `Timestamp` represents.
+    Ok(Timestamp::from_second(seconds).unwrap_or(Timestamp::MAX))
 }
 
 #[cfg(test)]
@@ -161,6 +161,8 @@ mod tests {
 
     use identity_application::client::public_key::{PublicKeyError, PublicKeyMaterial};
 
+    use jiff::Timestamp;
+
     use super::read_public_key as parse_public_key;
 
     fn rsa_key(bits: u32) -> PKey<Private> {
@@ -172,6 +174,10 @@ mod tests {
     }
 
     fn certificate(key: &PKey<Private>, not_after_days: u32) -> String {
+        certificate_until(key, &Asn1Time::days_from_now(not_after_days).unwrap())
+    }
+
+    fn certificate_until(key: &PKey<Private>, not_after: &Asn1Time) -> String {
         let mut name = X509NameBuilder::new().unwrap();
         name.append_entry_by_text("CN", "client.example").unwrap();
         let name = name.build();
@@ -183,11 +189,17 @@ mod tests {
         builder
             .set_not_before(&Asn1Time::days_from_now(0).unwrap())
             .unwrap();
-        builder
-            .set_not_after(&Asn1Time::days_from_now(not_after_days).unwrap())
-            .unwrap();
+        builder.set_not_after(not_after).unwrap();
         builder.sign(key, MessageDigest::sha256()).unwrap();
         String::from_utf8(builder.build().to_pem().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_certificate_without_a_defined_expiry_is_accepted() {
+        let key = rsa_key(2048);
+        let until = Asn1Time::from_str_x509("99991231235959Z").unwrap();
+        let certificate = parse_public_key(&certificate_until(&key, &until)).unwrap();
+        assert_eq!(certificate.certificate_expiry, Some(Timestamp::MAX));
     }
 
     #[test]

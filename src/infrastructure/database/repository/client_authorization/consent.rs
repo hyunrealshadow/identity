@@ -2,6 +2,7 @@ use super::{
     mapping::parse_stored_authorization_request, query_error, query_failed,
     request_interaction::selection_update_condition,
 };
+use crate::database::timestamp::ToDb;
 use crate::database::{
     audit,
     entity::{
@@ -18,7 +19,6 @@ use crate::database::{
         },
     },
 };
-use chrono::{DateTime, Utc};
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use identity_domain::{
     client::model::ClientOid,
@@ -27,6 +27,7 @@ use identity_domain::{
     },
     openid_connect::{API_RESOURCE, ScopeSet},
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, QueryFilter, QuerySelect,
     QueryTrait, Set, TransactionTrait,
@@ -70,7 +71,7 @@ pub(super) async fn record_authorization_request_consent(
     db: &DatabaseConnection,
     oid: Uuid,
     consent_state: ConsentState,
-    decided_at: DateTime<Utc>,
+    decided_at: Timestamp,
 ) -> Result<bool, ClientAuthorizationRepositoryError> {
     let Some(model) = ClientAuthorizationEntity::find()
         .filter(ClientAuthorizationColumn::Oid.eq(oid))
@@ -86,7 +87,7 @@ pub(super) async fn record_authorization_request_consent(
     if model.r#type != ClientAuthorizationType::AuthorizationRequest.to_string()
         || model.completed_at.is_some()
         || model.revoked_at.is_some()
-        || model.expires_at.with_timezone(&Utc) <= Utc::now()
+        || model.expires_at.instant() <= Timestamp::now()
     {
         return Ok(false);
     }
@@ -125,9 +126,9 @@ pub(super) async fn record_authorization_request_consent(
     };
 
     stored.interaction.consent_state = consent_state;
-    stored.interaction.consent_decided_at = Some(decided_at.to_rfc3339());
+    stored.interaction.consent_decided_at = Some(decided_at.to_string());
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let stored_data = to_value(stored).map_err(query_error(
         "client_authorization.record_authorization_request_consent",
     ))?;
@@ -141,7 +142,7 @@ pub(super) async fn record_authorization_request_consent(
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
-            SimpleExpr::Value(Some(now).into()),
+            SimpleExpr::Value(Some(now.to_db()).into()),
         )
         .filter(selection_update_condition(&model, now))
         .exec(&transaction)

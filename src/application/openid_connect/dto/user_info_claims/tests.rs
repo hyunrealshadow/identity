@@ -1,8 +1,8 @@
-use chrono::{TimeZone, Utc};
 use identity_domain::{
     openid_connect::{ClaimsRequest, ScopeSet},
     user::{User, UserOid},
 };
+use jiff::Timestamp;
 use serde_json::{Value, from_value, json};
 use uuid::Uuid;
 
@@ -49,8 +49,8 @@ fn from_user_creates_claims_from_user_model() {
         locked: false,
         locked_until: None,
         required_actions: Default::default(),
-        created_at: Utc::now(),
-        updated_at: Some(Utc::now()),
+        created_at: Timestamp::now(),
+        updated_at: Some(Timestamp::now()),
     };
 
     let claims = UserInfoClaims::from_user(&user);
@@ -95,7 +95,7 @@ fn full_profile_claims() -> UserInfoClaims {
         phone_number: None,
         phone_number_verified: None,
         address: None,
-        updated_at: Some(Utc::now()),
+        updated_at: Some(Timestamp::now()),
     }
 }
 
@@ -315,7 +315,7 @@ fn scoped_standard_claims_includes_zoneinfo_only_with_profile_scope() {
 #[test]
 fn scoped_profile_claims_convert_update_time_to_unix_seconds() {
     let mut user = full_profile_user();
-    user.updated_at = Some(Utc.timestamp_opt(1_700_000_000, 123_000_000).unwrap());
+    user.updated_at = Some(Timestamp::new(1_700_000_000, 123_000_000).unwrap());
     let profile = ScopeSet::parse("openid profile").unwrap();
     let claims = scoped_standard_claims(&user, &profile, None, "https://issuer.example.com");
     assert_eq!(claims["updated_at"].as_i64(), Some(1_700_000_000));
@@ -361,7 +361,7 @@ fn full_profile_user() -> User {
         locked: false,
         locked_until: None,
         required_actions: Default::default(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }

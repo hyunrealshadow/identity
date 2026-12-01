@@ -9,7 +9,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::{
     client::model::ClientOid,
     rbac::{LocalizedMetadata, LocalizedText, ResourceOid, RoleOid},
@@ -487,9 +486,3 @@ pub trait RbacManagementRepository: Send + Sync {
 
 /// Convenience alias used by the composition root and adapters.
 pub type SharedRbacManagementRepository = Arc<dyn RbacManagementRepository>;
-
-/// Shared helper for `DateTime<Utc>` mapping in repository implementations.
-#[must_use]
-pub fn utc(value: DateTime<chrono::FixedOffset>) -> DateTime<Utc> {
-    value.with_timezone(&Utc)
-}

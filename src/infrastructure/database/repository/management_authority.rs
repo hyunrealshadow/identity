@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
 use identity_application::{
     authorization::{
         CurrentManagementAuthority, DEFAULT_RECENT_AAL2_TTL, ManagementAuthority,
@@ -22,6 +21,7 @@ use identity_domain::{
     openid_connect::API_RESOURCE,
     user::UserOid,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, JoinType,
     PaginatorTrait, QueryFilter, QuerySelect, RelationTrait,
@@ -274,7 +274,7 @@ pub(crate) async fn recheck_actor_authority(
         required,
         target,
         current_authority: current.as_ref(),
-        now: Utc::now(),
+        now: Timestamp::now(),
         recent_aal2_ttl,
     })
     .map_err(ManagementAuthorityError::Authorization)?;

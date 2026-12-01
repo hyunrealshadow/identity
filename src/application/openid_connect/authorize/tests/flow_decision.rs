@@ -4,12 +4,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{AMR_PASSWORD, AuthenticationContextClass, model::ActiveSession},
     client_authorization::SelectionSource,
     openid_connect::{AuthorizationRequest, OAuthErrorCode, PromptValue, ResponseType, ScopeSet},
 };
+use jiff::{SignedDuration, Timestamp};
 use url::Url;
 use uuid::Uuid;
 
@@ -46,7 +46,7 @@ fn request(prompt: Option<HashSet<PromptValue>>, max_age: Option<i32>) -> Author
     }
 }
 
-fn active_session(created_at: DateTime<Utc>) -> ActiveSession {
+fn active_session(created_at: Timestamp) -> ActiveSession {
     ActiveSession {
         session_oid: SessionOid(Uuid::new_v4()),
         user_oid: Uuid::new_v4(),
@@ -70,10 +70,10 @@ fn select_active_session_prefers_matching_login_hint() {
         user_name: "alice".to_string(),
         user_email: "alice@example.com".to_string(),
         user_picture: None,
-        last_active_at: Some(Utc::now()),
+        last_active_at: Some(Timestamp::now()),
         expires_at: None,
-        created_at: Utc::now(),
-        authenticated_at: Utc::now(),
+        created_at: Timestamp::now(),
+        authenticated_at: Timestamp::now(),
         acr: Some(AuthenticationContextClass::SingleFactor),
         amr: vec![AMR_PASSWORD.to_owned()],
     };
@@ -83,10 +83,10 @@ fn select_active_session_prefers_matching_login_hint() {
         user_name: "bob".to_string(),
         user_email: "bob@example.com".to_string(),
         user_picture: None,
-        last_active_at: Some(Utc::now()),
+        last_active_at: Some(Timestamp::now()),
         expires_at: None,
-        created_at: Utc::now(),
-        authenticated_at: Utc::now(),
+        created_at: Timestamp::now(),
+        authenticated_at: Timestamp::now(),
         acr: Some(AuthenticationContextClass::SingleFactor),
         amr: vec![AMR_PASSWORD.to_owned()],
     };
@@ -101,7 +101,7 @@ fn select_active_session_prefers_matching_login_hint() {
 async fn determine_authorize_flow_returns_continue_for_reusable_session() {
     let recorded = Arc::new(Mutex::new(None));
     let request = request(None, None);
-    let session = active_session(Utc::now());
+    let session = active_session(Timestamp::now());
 
     let decision = determine_authorize_flow_with_selection_recorder(
         &request,
@@ -135,7 +135,7 @@ async fn determine_authorize_flow_returns_continue_for_reusable_session() {
 async fn determine_authorize_flow_accepts_aal2_for_an_aal1_request() {
     let mut request = request(None, None);
     request.acr_values = Some(vec![AuthenticationContextClass::SingleFactor]);
-    let mut session = active_session(Utc::now());
+    let mut session = active_session(Timestamp::now());
     session.acr = Some(AuthenticationContextClass::MultiFactor);
 
     let decision = determine_authorize_flow_with_selection_recorder(
@@ -154,8 +154,8 @@ async fn determine_authorize_flow_accepts_aal2_for_an_aal1_request() {
 async fn determine_authorize_flow_requires_account_selection_for_several_sessions() {
     let recorded = Arc::new(Mutex::new(None));
     let request = request(None, None);
-    let first = active_session(Utc::now());
-    let second = active_session(Utc::now());
+    let first = active_session(Timestamp::now());
+    let second = active_session(Timestamp::now());
 
     let decision = determine_authorize_flow_with_selection_recorder(
         &request,
@@ -189,8 +189,8 @@ async fn determine_authorize_flow_requires_account_selection_for_several_session
 #[tokio::test]
 async fn determine_authorize_flow_reports_account_selection_required_for_silent_requests() {
     let request = request(Some(HashSet::from([PromptValue::None])), None);
-    let first = active_session(Utc::now());
-    let second = active_session(Utc::now());
+    let first = active_session(Timestamp::now());
+    let second = active_session(Timestamp::now());
 
     let decision = determine_authorize_flow_with_selection_recorder(
         &request,
@@ -215,8 +215,8 @@ async fn determine_authorize_flow_binds_the_account_named_by_login_hint() {
     let recorded = Arc::new(Mutex::new(None));
     let mut request = request(None, None);
     request.login_hint = Some("bob@example.com".to_string());
-    let alice = active_session(Utc::now());
-    let mut bob = active_session(Utc::now());
+    let alice = active_session(Timestamp::now());
+    let mut bob = active_session(Timestamp::now());
     bob.user_name = "bob".to_string();
     bob.user_email = "bob@example.com".to_string();
 
@@ -274,7 +274,7 @@ async fn determine_authorize_flow_returns_oauth_error_for_silent_request_without
 async fn determine_authorize_flow_requires_login_for_prompt_login() {
     let recorded = Arc::new(Mutex::new(None));
     let request = request(Some(HashSet::from([PromptValue::Login])), None);
-    let session = active_session(Utc::now());
+    let session = active_session(Timestamp::now());
 
     let decision = determine_authorize_flow_with_selection_recorder(
         &request,
@@ -305,7 +305,7 @@ async fn determine_authorize_flow_requires_login_for_prompt_login() {
 async fn determine_authorize_flow_requires_login_when_max_age_is_exceeded() {
     let recorded = Arc::new(Mutex::new(None));
     let request = request(None, Some(60));
-    let session = active_session(Utc::now() - Duration::seconds(120));
+    let session = active_session(Timestamp::now() - SignedDuration::from_secs(120));
 
     let decision = determine_authorize_flow_with_selection_recorder(
         &request,
@@ -342,8 +342,8 @@ async fn determine_authorize_flow_requires_login_when_max_age_is_exceeded() {
 #[tokio::test]
 async fn determine_authorize_flow_reuses_old_session_after_recent_reauthentication() {
     let request = request(None, Some(60));
-    let mut session = active_session(Utc::now() - Duration::hours(12));
-    session.authenticated_at = Utc::now();
+    let mut session = active_session(Timestamp::now() - SignedDuration::from_hours(12));
+    session.authenticated_at = Timestamp::now();
 
     let decision = determine_authorize_flow_with_selection_recorder(
         &request,
@@ -360,7 +360,7 @@ async fn determine_authorize_flow_reuses_old_session_after_recent_reauthenticati
 #[tokio::test]
 async fn determine_authorize_flow_requires_login_for_select_account() {
     let request = request(Some(HashSet::from([PromptValue::SelectAccount])), None);
-    let session = active_session(Utc::now());
+    let session = active_session(Timestamp::now());
 
     let decision = determine_authorize_flow_with_selection_recorder(
         &request,
@@ -380,7 +380,7 @@ async fn determine_authorize_flow_requires_login_for_select_account() {
 #[tokio::test]
 async fn determine_authorize_flow_returns_conflict_when_auto_selection_cannot_overwrite() {
     let request = request(None, None);
-    let competing_session = active_session(Utc::now());
+    let competing_session = active_session(Timestamp::now());
 
     let error = determine_authorize_flow_with_selection_recorder(
         &request,
@@ -402,7 +402,7 @@ async fn determine_authorize_flow_returns_conflict_when_auto_selection_cannot_ov
 #[tokio::test]
 async fn determine_authorize_flow_allows_large_i32_max_age() {
     let request = request(None, Some(i32::MAX));
-    let session = active_session(Utc::now() - Duration::seconds(30));
+    let session = active_session(Timestamp::now() - SignedDuration::from_secs(30));
 
     let decision = determine_authorize_flow_with_selection_recorder(
         &request,

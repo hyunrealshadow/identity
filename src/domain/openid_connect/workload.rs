@@ -1,6 +1,6 @@
 use std::error::Error as StdError;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::client::model::ClientOid;
@@ -32,24 +32,24 @@ pub struct LoginRuntimeConfig {
     pub client_oid: ClientOid,
     pub client_secret: String,
     pub generation: i64,
-    pub secret_expires_at: DateTime<Utc>,
+    pub secret_expires_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoginRotationPolicy {
-    pub credential_lifetime: Duration,
-    pub rotate_before_expiry: Duration,
-    pub retire_after: Duration,
+    pub credential_lifetime: SignedDuration,
+    pub rotate_before_expiry: SignedDuration,
+    pub retire_after: SignedDuration,
 }
 
-pub const BUILTIN_CLIENT_SECRET_LIFETIME: Duration = Duration::days(90);
+pub const BUILTIN_CLIENT_SECRET_LIFETIME: SignedDuration = SignedDuration::from_hours(24 * 90);
 
 impl Default for LoginRotationPolicy {
     fn default() -> Self {
         Self {
             credential_lifetime: BUILTIN_CLIENT_SECRET_LIFETIME,
-            rotate_before_expiry: Duration::days(30),
-            retire_after: Duration::hours(24),
+            rotate_before_expiry: SignedDuration::from_hours(24 * 30),
+            retire_after: SignedDuration::from_hours(24),
         }
     }
 }
@@ -67,14 +67,14 @@ pub trait LoginRuntimeRepository: Send + Sync {
     async fn login_runtime_config(
         &self,
         client_oid: ClientOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<LoginRuntimeConfig>, LoginRuntimeRepositoryError>;
 
     /// Rotates existing secrets for every built-in OIDC client whose newest
     /// secret is due. Clients without a secret are skipped.
     async fn rotate_builtin_if_due(
         &self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         policy: &LoginRotationPolicy,
     ) -> Result<u64, LoginRuntimeRepositoryError>;
 }

@@ -12,13 +12,13 @@ use apalis::prelude::{
     WorkerBuilderExt,
 };
 use apalis_postgres::{Config, PostgresStorage, Pubsub};
-use chrono::Utc;
 use identity_application::{
     email::EmailDeliveryError,
     key::runtime::RuntimeKeyRingProvider as _,
     observability::{BusinessEvent, EventValue, event_sink},
     setting::EmailDeliverySettings,
 };
+use jiff::Timestamp;
 use sea_orm::sqlx::PgPool;
 use tracing::{Instrument, info, info_span, warn};
 use uuid::Uuid;
@@ -112,7 +112,12 @@ async fn give_up(
     let reason = reason_of(failure);
     warn!(email_kind = %job.kind, reason, attempts, "queued email given up");
     report(&job.kind, "abandoned", Some(reason), attempts);
-    record(state, job, EmailDeliveryReport::failed(failure, Utc::now())).await;
+    record(
+        state,
+        job,
+        EmailDeliveryReport::failed(failure, Timestamp::now()),
+    )
+    .await;
     Box::new(AbortError::new(reason))
 }
 
@@ -146,7 +151,7 @@ async fn deliver(job: EmailJob, state: Data<AppState>) -> Result<(), BoxDynError
     let span = info_span!("email.deliver", email.kind = %job.kind);
     async move {
         let prior_attempts = usize::try_from(job.prior_attempts).unwrap_or(usize::MAX);
-        if Utc::now() >= job.expires_at {
+        if Timestamp::now() >= job.expires_at {
             return Err(give_up(&state, &job, EmailDeliveryFailure::Expired, prior_attempts).await);
         }
         let Ok(message) = open_message(&state, &job).await else {
@@ -195,7 +200,12 @@ async fn deliver(job: EmailJob, state: Data<AppState>) -> Result<(), BoxDynError
             Ok(()) => {
                 info!(email_kind = %job.kind, attempts, "queued email delivered");
                 report(&job.kind, "delivered", None, attempts);
-                record(&state, &job, EmailDeliveryReport::delivered(Utc::now())).await;
+                record(
+                    &state,
+                    &job,
+                    EmailDeliveryReport::delivered(Timestamp::now()),
+                )
+                .await;
                 Ok(())
             }
             Err(error) if permanent(&error) => {
@@ -205,8 +215,8 @@ async fn deliver(job: EmailJob, state: Data<AppState>) -> Result<(), BoxDynError
                 let Some(delay) = RETRY_DELAYS.get(prior_attempts) else {
                     return Err(give_up(&state, &job, failure_of(&error), attempts).await);
                 };
-                let retry_at = Utc::now()
-                    + chrono::Duration::from_std(*delay).unwrap_or(chrono::Duration::MAX);
+                let retry_at = Timestamp::now()
+                    + jiff::SignedDuration::try_from(*delay).unwrap_or(jiff::SignedDuration::MAX);
                 if retry_at >= job.expires_at {
                     return Err(give_up(&state, &job, failure_of(&error), attempts).await);
                 }

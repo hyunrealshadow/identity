@@ -1,9 +1,10 @@
+use crate::database::timestamp::ToDb;
 use async_trait::async_trait;
-use chrono::Utc;
 use identity_domain::key::{
     CreateKeyJwkInput, JwaSigningAlgorithm, JwkAlgorithm, KeyJwk, KeyJwkOid, KeyJwkRepository,
     KeyJwkRepositoryError, KeyOid, PublicJwk,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
     sea_query::{Expr, ExprTrait},
@@ -51,7 +52,7 @@ fn validate_jwk_algorithm(
 }
 
 fn to_domain(model: key_jwk::Model) -> Result<KeyJwk, KeyJwkRepositoryError> {
-    let created_at = model.created_at.with_timezone(&Utc);
+    let created_at = model.created_at.instant();
     let jwk = from_value::<PublicJwk>(model.jwk)
         .map_err(|error| KeyJwkRepositoryError::InvalidPublicJwk(error.to_string()))?;
     let algorithm = model
@@ -79,7 +80,7 @@ impl KeyJwkRepository for KeyJwkRepositoryImpl {
             return Ok(vec![]);
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let models: Vec<key_jwk::ActiveModel> = inputs
             .into_iter()
             .map(|input| {
@@ -116,7 +117,7 @@ impl KeyJwkRepository for KeyJwkRepositoryImpl {
         KeyJwkEntity::find()
             .inner_join(key::Entity)
             .filter(KeyColumn::RevokedAt.is_null())
-            .filter(KeyColumn::ExpiresAt.gt(Utc::now()))
+            .filter(KeyColumn::ExpiresAt.gt(Timestamp::now().to_db()))
             .order_by_desc(Expr::col((key::Entity, KeyColumn::CreatedAt)))
             .order_by_desc(Expr::col((key::Entity, KeyColumn::Oid)))
             .order_by_asc(Expr::expr(
@@ -145,7 +146,7 @@ impl KeyJwkRepository for KeyJwkRepositoryImpl {
         KeyJwkEntity::find()
             .inner_join(key::Entity)
             .filter(KeyColumn::RevokedAt.is_null())
-            .filter(KeyColumn::ExpiresAt.gt(Utc::now()))
+            .filter(KeyColumn::ExpiresAt.gt(Timestamp::now().to_db()))
             .filter(KeyJwkColumn::KeyOid.eq(Uuid::from(key_oid)))
             .filter(KeyJwkColumn::Algorithm.eq(algorithm.as_str()))
             .one(&self.db)
@@ -168,8 +169,8 @@ impl KeyJwkRepository for KeyJwkRepositoryImpl {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use identity_domain::key::{JwaSigningAlgorithm, KeyJwkRepository, KeyOid, PublicJwk};
+    use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, IntoMockRow, MockDatabase};
     use serde_json::json;
     use uuid::Uuid;
@@ -220,7 +221,7 @@ mod tests {
                 "n": "modulus",
                 "e": "AQAB"
             }),
-            created_at: Utc::now().into(),
+            created_at: Timestamp::now().into(),
             updated_at: None,
         })
         .unwrap();
@@ -245,7 +246,7 @@ mod tests {
                 "n": "modulus",
                 "e": "AQAB"
             }),
-            created_at: Utc::now().into(),
+            created_at: Timestamp::now().into(),
             updated_at: None,
         })
         .unwrap_err();
@@ -271,7 +272,7 @@ mod tests {
                     "n": "modulus",
                     "e": "AQAB"
                 }),
-                created_at: Utc::now().into(),
+                created_at: Timestamp::now().into(),
                 updated_at: None,
             }
             .into_mock_row()]])

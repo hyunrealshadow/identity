@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{Duration, Utc};
 use identity_domain::{
     client_authorization::{
         ClientAuthorizationData, ClientAuthorizationRepository, PushedAuthorizationRequestData,
     },
     openid_connect::{ClientAssertionType, par::PAR_REQUEST_URI_PREFIX},
 };
+use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng};
 use sha2::{Digest, Sha256};
 
@@ -126,7 +126,7 @@ impl PushedAuthorizationService {
                         parameters: params.authorization,
                     },
                 ),
-                Utc::now() + Duration::seconds(expires_in),
+                Timestamp::now() + SignedDuration::from_secs(expires_in),
             )
             .await
             .map_err(common::error::PushedRequestStorageFailed::map_source())?;

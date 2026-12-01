@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use chrono_tz::Tz;
+use jiff::{Timestamp, civil, tz};
 use thiserror::Error;
 
 /// Rejected time-zone input.
@@ -21,39 +21,41 @@ pub enum TimeZoneError {
     Invalid,
 }
 
-/// A validated IANA time zone.
+/// A validated IANA time zone, named as in the bundled database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TimeZone(Tz);
+pub struct TimeZone(&'static str);
 
 impl TimeZone {
     /// Parse a trimmed IANA identifier. Parsing is case-insensitive; aliases
-    /// keep the canonical name returned by [`Tz::name`].
+    /// keep the name under which the database lists them.
     pub fn parse(value: &str) -> Result<Self, TimeZoneError> {
         let value = value.trim();
         if value.is_empty() {
             return Err(TimeZoneError::Empty);
         }
-        Tz::from_str_insensitive(value)
-            .map(Self)
-            .map_err(|_| TimeZoneError::Invalid)
+        jiff_tzdb::get(value)
+            .map(|(name, _)| Self(name))
+            .ok_or(TimeZoneError::Invalid)
     }
 
     /// UTC, used when no preference or explicit dashboard zone is supplied.
     #[must_use]
     pub const fn utc() -> Self {
-        Self(Tz::UTC)
+        Self("UTC")
     }
 
-    /// The underlying `chrono-tz` zone.
+    /// The rules of this zone.
     #[must_use]
-    pub const fn as_tz(self) -> Tz {
-        self.0
+    pub fn rules(self) -> tz::TimeZone {
+        jiff_tzdb::get(self.0)
+            .and_then(|(name, data)| tz::TimeZone::tzif(name, data).ok())
+            .unwrap_or(tz::TimeZone::UTC)
     }
 
     /// The canonical IANA name.
     #[must_use]
-    pub fn name(self) -> &'static str {
-        self.0.name()
+    pub const fn name(self) -> &'static str {
+        self.0
     }
 
     /// Normalize a present profile value. An empty or whitespace-only string
@@ -65,6 +67,23 @@ impl TimeZone {
             return Ok(None);
         }
         Self::parse(value).map(|zone| Some(zone.name().to_owned()))
+    }
+}
+
+/// The first real instant at or after the local time `at`: the earlier
+/// occurrence of a repeated time, and the end of the gap a skipped one falls in.
+/// `None` when it is outside the representable range.
+#[must_use]
+pub fn first_instant(zone: &tz::TimeZone, at: civil::DateTime) -> Option<Timestamp> {
+    match zone.to_ambiguous_timestamp(at).offset() {
+        tz::AmbiguousOffset::Unambiguous { offset }
+        | tz::AmbiguousOffset::Fold { before: offset, .. } => offset.to_timestamp(at).ok(),
+        tz::AmbiguousOffset::Gap { after, .. } => {
+            // Read with the offset after the gap, the skipped time is an
+            // instant before the transition that ends it.
+            let before = after.to_timestamp(at).ok()?;
+            zone.following(before).next().map(|next| next.timestamp())
+        }
     }
 }
 
@@ -82,15 +101,61 @@ impl fmt::Display for TimeZone {
 
 #[cfg(test)]
 mod tests {
-    use super::{TimeZone, TimeZoneError};
+    use jiff::civil::date;
 
-    use chrono_tz::Tz;
+    use super::{TimeZone, TimeZoneError, first_instant};
+
+    #[test]
+    fn every_bundled_zone_has_rules() {
+        for name in jiff_tzdb::available() {
+            let zone = TimeZone::parse(name).unwrap();
+            assert_eq!(zone.rules().iana_name(), Some(zone.name()), "{name}");
+        }
+    }
+
+    #[test]
+    fn local_times_resolve_to_the_first_real_instant() {
+        for (zone, at, expected) in [
+            // Skipped hour, repeated hour, skipped midnight, skipped day.
+            (
+                "America/New_York",
+                date(2026, 3, 8).at(2, 30, 0, 0),
+                "2026-03-08T07:00:00Z",
+            ),
+            (
+                "America/New_York",
+                date(2026, 11, 1).at(1, 30, 0, 0),
+                "2026-11-01T05:30:00Z",
+            ),
+            (
+                "America/Sao_Paulo",
+                date(2018, 11, 4).at(0, 0, 0, 0),
+                "2018-11-04T03:00:00Z",
+            ),
+            (
+                "Pacific/Apia",
+                date(2011, 12, 30).at(0, 0, 0, 0),
+                "2011-12-30T10:00:00Z",
+            ),
+            (
+                "Asia/Tokyo",
+                date(2026, 11, 20).at(0, 0, 0, 0),
+                "2026-11-19T15:00:00Z",
+            ),
+        ] {
+            let rules = TimeZone::parse(zone).unwrap().rules();
+            assert_eq!(
+                first_instant(&rules, at).unwrap().to_string(),
+                expected,
+                "{zone}"
+            );
+        }
+    }
 
     #[test]
     fn parses_valid_iana_identifiers() {
         let zone = TimeZone::parse("Europe/Paris").unwrap();
         assert_eq!(zone.name(), "Europe/Paris");
-        assert_eq!(zone.as_tz(), Tz::Europe__Paris);
     }
 
     #[test]

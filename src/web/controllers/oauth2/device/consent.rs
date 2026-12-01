@@ -110,7 +110,7 @@ pub(in crate::controllers::oauth2) async fn device_consent_submit(
             login,
             &DeviceVerificationUser {
                 user_oid: actor.user_oid,
-                auth_time: Some(actor.authenticated_at.timestamp()),
+                auth_time: Some(actor.authenticated_at.as_second()),
                 acr: actor.acr,
                 amr: actor.amr,
             },

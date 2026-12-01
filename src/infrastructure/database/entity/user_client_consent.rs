@@ -3,6 +3,7 @@
 use super::{
     client::Entity as ClientEntity, scope::Entity as ScopeEntity, user::Entity as UserEntity,
 };
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -19,7 +20,7 @@ pub struct Model {
     #[sea_orm(unique_key = "idx_user_client_consent_unique_scope_id")]
     pub scope_id: i64,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub approved_at: DateTimeWithTimeZone,
+    pub approved_at: DbTimestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

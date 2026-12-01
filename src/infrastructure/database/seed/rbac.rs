@@ -15,7 +15,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
-use chrono::Utc;
 use identity_domain::{
     authorization::catalog::{
         ManagementScope, RENAMED_MANAGEMENT_SCOPES, RETIRED_MANAGEMENT_SCOPE_NAMES,
@@ -26,6 +25,7 @@ use identity_domain::{
         OWNER_PRESET, RolePermissionOid, VIEWER_PRESET, built_in_permission_oid,
     },
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, DbErr,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
@@ -323,7 +323,7 @@ macro_rules! ensure_definition {
                 active.names = Set(names);
                 active.descriptions = Set(descriptions);
                 active.version = Set(Uuid::new_v4());
-                active.updated_at = Set(Some(Utc::now().into()));
+                active.updated_at = Set(Some(Timestamp::now().into()));
                 active
                     .update(transaction)
                     .await
@@ -408,7 +408,7 @@ async fn ensure_group_role(
             has_target = true;
             continue;
         }
-        let now = Utc::now().into();
+        let now = Timestamp::now().into();
         let mut active: group_role::ActiveModel = binding.into();
         active.enabled = Set(false);
         active.revoked_at = Set(Some(now));

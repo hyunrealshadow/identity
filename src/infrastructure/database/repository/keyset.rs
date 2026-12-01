@@ -1,5 +1,6 @@
 //! Keyset pagination for SeaORM selects, shared by every paginated repository.
 
+use crate::database::timestamp::ToDb;
 use identity_domain::{
     audit::AuditEventSortKey,
     auth::repository::SessionSortKey,
@@ -24,7 +25,7 @@ pub(crate) trait KeysetPosition {
 impl KeysetPosition for SortKey {
     fn values(&self) -> (Value, Value) {
         match self {
-            Self::Timestamp { at, tie } => (at.fixed_offset().into(), tie_value(*tie)),
+            Self::Timestamp { at, tie } => (at.to_db().into(), tie_value(*tie)),
             Self::Text { value, tie } => (value.clone().into(), tie_value(*tie)),
         }
     }
@@ -32,19 +33,19 @@ impl KeysetPosition for SortKey {
 
 impl KeysetPosition for SessionSortKey {
     fn values(&self) -> (Value, Value) {
-        (self.last_active_at.fixed_offset().into(), self.id.into())
+        (self.last_active_at.to_db().into(), self.id.into())
     }
 }
 
 impl KeysetPosition for TimestampOidKey {
     fn values(&self) -> (Value, Value) {
-        (self.at.fixed_offset().into(), self.oid.into())
+        (self.at.to_db().into(), self.oid.into())
     }
 }
 
 impl KeysetPosition for AuditEventSortKey {
     fn values(&self) -> (Value, Value) {
-        (self.occurred_at.fixed_offset().into(), self.id.into())
+        (self.occurred_at.to_db().into(), self.id.into())
     }
 }
 

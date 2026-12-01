@@ -7,7 +7,7 @@
 
 use std::{fmt, time::Duration};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{client::model::ClientOid, user::UserOid};
@@ -102,12 +102,12 @@ impl AuthenticationAssurance {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HumanAuthenticationContext {
     pub assurance: AuthenticationAssurance,
-    pub auth_time: Option<DateTime<Utc>>,
+    pub auth_time: Option<Timestamp>,
 }
 
 impl HumanAuthenticationContext {
     #[must_use]
-    pub const fn new(assurance: AuthenticationAssurance, auth_time: Option<DateTime<Utc>>) -> Self {
+    pub const fn new(assurance: AuthenticationAssurance, auth_time: Option<Timestamp>) -> Self {
         Self {
             assurance,
             auth_time,
@@ -115,12 +115,12 @@ impl HumanAuthenticationContext {
     }
 
     #[must_use]
-    pub const fn aal1(auth_time: Option<DateTime<Utc>>) -> Self {
+    pub const fn aal1(auth_time: Option<Timestamp>) -> Self {
         Self::new(AuthenticationAssurance::Aal1, auth_time)
     }
 
     #[must_use]
-    pub const fn aal2(auth_time: Option<DateTime<Utc>>) -> Self {
+    pub const fn aal2(auth_time: Option<Timestamp>) -> Self {
         Self::new(AuthenticationAssurance::Aal2, auth_time)
     }
 
@@ -132,14 +132,14 @@ impl HumanAuthenticationContext {
     /// A recent requirement always implies AAL2; an old AAL2 session is not
     /// recent. Future timestamps are rejected conservatively.
     #[must_use]
-    pub fn is_recent_aal2(self, now: DateTime<Utc>, max_age: Duration) -> bool {
+    pub fn is_recent_aal2(self, now: Timestamp, max_age: Duration) -> bool {
         if !self.meets_aal2() {
             return false;
         }
         let Some(auth_time) = self.auth_time else {
             return false;
         };
-        let age = now.signed_duration_since(auth_time).num_seconds();
+        let age = now.duration_since(auth_time).as_secs();
         age >= 0 && age <= max_age.as_secs().min(i64::MAX as u64) as i64
     }
 }
@@ -271,7 +271,7 @@ pub enum ActorContextError {
 mod tests {
     use std::time::Duration;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::{
@@ -279,8 +279,8 @@ mod tests {
         HumanAuthenticationContext, RequestId, TraceId,
     };
 
-    fn at(seconds: i64) -> chrono::DateTime<Utc> {
-        Utc.timestamp_opt(seconds, 0).single().unwrap()
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(seconds).unwrap()
     }
 
     #[test]

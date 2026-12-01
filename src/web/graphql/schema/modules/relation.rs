@@ -5,12 +5,13 @@
 //! client reads `user.roles` or `group.members` instead of a separate
 //! relationship type. Mutations address a relation by its two endpoints.
 
+use crate::graphql::schema::scalar::DateTime;
 use std::collections::HashMap;
 
 use async_graphql::{Context, Object, Result, SimpleObject};
-use chrono::{DateTime, Utc};
 use identity_application::authorization::ManagementTarget;
 use identity_domain::{authorization::ManagementScope, user::UserOid};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::account::UserNode;
@@ -24,9 +25,9 @@ pub(crate) struct RelationFacts {
     pub granted_by_user_oid: Option<UserOid>,
     pub reason: String,
     pub enabled: bool,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 #[Object]
@@ -38,8 +39,8 @@ impl RelationFacts {
     }
 
     #[graphql(complexity = 0)]
-    async fn revoked_at(&self) -> Option<DateTime<Utc>> {
-        self.revoked_at
+    async fn revoked_at(&self) -> Option<DateTime> {
+        self.revoked_at.map(Into::into)
     }
 
     #[graphql(complexity = 0)]
@@ -49,13 +50,13 @@ impl RelationFacts {
 
     /// When the relation was granted.
     #[graphql(complexity = 0)]
-    async fn created_at(&self) -> DateTime<Utc> {
-        self.created_at
+    async fn created_at(&self) -> DateTime {
+        self.created_at.into()
     }
 
     #[graphql(complexity = 0)]
-    async fn updated_at(&self) -> Option<DateTime<Utc>> {
-        self.updated_at
+    async fn updated_at(&self) -> Option<DateTime> {
+        self.updated_at.map(Into::into)
     }
 
     /// The user who granted the relation, when one was recorded and still

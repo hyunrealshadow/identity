@@ -1,9 +1,9 @@
-use chrono::{DateTime, Utc};
 use identity_domain::key::{
     CreateKeyJwkInput, JwaSigningAlgorithm, Key, KeyData, KeyJwk, KeyJwkRepository,
     KeyJwkRepositoryError, KeyOid,
     repository::{KeyRepository, KeyRepositoryError},
 };
+use jiff::Timestamp;
 use mockall::mock;
 
 mock! {
@@ -29,11 +29,11 @@ mock! {
         async fn find_by_oid(&self, oid: KeyOid) -> Result<Option<Key>, KeyRepositoryError>;
         async fn list_active_asymmetric(&self) -> Result<Vec<Key>, KeyRepositoryError>;
         async fn list_decryptable_symmetric(&self) -> Result<Vec<Key>, KeyRepositoryError>;
-        async fn create(&self, data: &KeyData, expires_at: Option<DateTime<Utc>>)
+        async fn create(&self, data: &KeyData, expires_at: Option<Timestamp>)
             -> Result<Key, KeyRepositoryError>;
         async fn update_certificate_by_oid(&self, oid: KeyOid, certificate_pem: &str)
             -> Result<Option<Key>, KeyRepositoryError>;
-        async fn revoke_by_oid(&self, oid: KeyOid, revoked_at: DateTime<Utc>)
+        async fn revoke_by_oid(&self, oid: KeyOid, revoked_at: Timestamp)
             -> Result<Option<Key>, KeyRepositoryError>;
     }
 }

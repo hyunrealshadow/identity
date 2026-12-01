@@ -131,8 +131,8 @@ impl ClientKeyCoverageService {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, Utc};
     use identity_domain::openid_connect::OpenIdConnectCredential;
+    use jiff::{SignedDuration, Timestamp};
     use serde_json::{from_value, json};
     use uuid::Uuid;
 
@@ -153,9 +153,9 @@ mod tests {
             r#type,
             hint: "test".to_owned(),
             data,
-            expires_at: Utc::now() + Duration::hours(1),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         }
     }
@@ -191,8 +191,8 @@ mod tests {
             OpenIdConnectCredentialType::ClientJsonWebKeySet,
             OpenIdConnectCredentialData::ClientJsonWebKeySet {
                 jwks_uri: "https://client.example/jwks".parse().unwrap(),
-                last_updated: Utc::now(),
-                expires_at: Utc::now() + Duration::hours(1),
+                last_updated: Timestamp::now(),
+                expires_at: Timestamp::now() + SignedDuration::from_hours(1),
                 public_keys: Vec::new(),
                 jwks,
             },

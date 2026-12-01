@@ -36,7 +36,7 @@ pub(super) struct StoredMemoryChallenge {
     pub(super) purpose: ChallengePurpose,
     pub(super) state: Value,
     pub(super) counter: Option<DeliveryCounter>,
-    pub(super) expires_at: DateTime<Utc>,
+    pub(super) expires_at: Timestamp,
 }
 
 pub(super) struct MemoryChallenges {
@@ -182,7 +182,7 @@ impl ChallengeRepository for MemoryChallenges {
                         | LoginStatus::MFA_REQUIRED
                         | LoginStatus::MFA_ENROLLMENT_REQUIRED
                 )
-                && login.expires_at > Utc::now()
+                && login.expires_at > Timestamp::now()
         });
         if !active {
             return Ok(None);
@@ -194,7 +194,7 @@ impl ChallengeRepository for MemoryChallenges {
                 item.binding == binding
                     && item.method == method
                     && item.purpose == purpose
-                    && item.expires_at > Utc::now()
+                    && item.expires_at > Timestamp::now()
             })
         }) else {
             return Ok(None);
@@ -216,7 +216,7 @@ impl ChallengeRepository for MemoryChallenges {
                 && item.binding == context.binding
                 && item.method == context.method
                 && item.purpose == context.purpose
-                && item.expires_at > Utc::now()
+                && item.expires_at > Timestamp::now()
         });
         if matches {
             Ok(stored.remove(&id).map(|item| AuthenticationChallenge {
@@ -240,7 +240,7 @@ impl ChallengeRepository for MemoryChallenges {
                 && item.binding == context.binding
                 && item.method == context.method
                 && item.purpose == context.purpose
-                && item.expires_at > Utc::now())
+                && item.expires_at > Timestamp::now())
             .then(|| AuthenticationChallenge {
                 id: *id,
                 state: item.state.clone(),
@@ -392,7 +392,7 @@ impl EmailFlow {
     fn forget_last_send(&self) {
         let mut stored = self.challenges.stored.lock().unwrap();
         for counter in stored.values_mut().filter_map(|item| item.counter.as_mut()) {
-            counter.sent_at -= Duration::minutes(2);
+            counter.sent_at -= SignedDuration::from_mins(2);
         }
     }
 }
@@ -412,7 +412,7 @@ async fn an_emailed_code_signs_in_as_the_first_factor() {
     let sent = flow.send().await.expect("the email is sent");
     let message = flow.last_message();
     assert_eq!(message.to_address, user.email);
-    assert!(sent.expires_at > Utc::now() + Duration::minutes(9));
+    assert!(sent.expires_at > Timestamp::now() + SignedDuration::from_mins(9));
     assert!(
         flow.login().expires_at >= sent.expires_at,
         "the login lasts as long as the code"
@@ -597,7 +597,7 @@ async fn a_concealed_unknown_identifier_is_answered_like_a_real_account() {
 async fn an_expired_email_code_is_rejected_even_while_the_login_is_alive() {
     let user = test_user();
     let mut login = identified(&user);
-    login.expires_at = Utc::now() + Duration::minutes(30);
+    login.expires_at = Timestamp::now() + SignedDuration::from_mins(30);
     let flow = email_flow(user, false, login);
     flow.send().await.unwrap();
     let code = flow.last_message().subject;
@@ -607,7 +607,7 @@ async fn an_expired_email_code_is_rejected_even_while_the_login_is_alive() {
         for item in stored.values_mut() {
             let mut state: DeliveryChallengeState =
                 serde_json::from_value(item.state.clone()).unwrap();
-            state.code_expires_at = Utc::now() - Duration::seconds(1);
+            state.code_expires_at = Timestamp::now() - SignedDuration::from_secs(1);
             item.state = serde_json::to_value(state).unwrap();
         }
     }

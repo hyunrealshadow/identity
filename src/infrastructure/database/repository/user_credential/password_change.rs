@@ -1,5 +1,6 @@
 //! Account security transition: all mutations commit or roll back together.
 use super::*;
+use crate::database::timestamp::{DbTimestamp, ToDb};
 use identity_application::{setting::SessionSettings, user::repository::PasswordReplacementKind};
 use sea_orm::{DbErr, sea_query::Query};
 use user::Column as UserColumn;
@@ -51,7 +52,7 @@ impl UserCredentialRepositoryImpl {
                 s.oid == keep.0
                     && s.status == "active"
                     && s.revoked_at.is_none()
-                    && s.expires_at > Utc::now().fixed_offset()
+                    && s.expires_at > Timestamp::now().to_db()
             })
         {
             return Err(UserCredentialRepositoryError::CredentialNotFound);
@@ -219,7 +220,7 @@ impl UserCredentialRepositoryImpl {
                 .col_expr(UserColumn::Locked, Expr::value(false))
                 .col_expr(
                     UserColumn::LockedUntil,
-                    Expr::value(Option::<chrono::DateTime<chrono::FixedOffset>>::None),
+                    Expr::value(Option::<DbTimestamp>::None),
                 )
                 .filter(UserColumn::Id.eq(owner.id))
                 .filter(

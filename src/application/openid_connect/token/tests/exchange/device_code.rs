@@ -1,6 +1,5 @@
 use std::iter;
 
-use chrono::{DateTime, Duration};
 use identity_domain::{
     auth::AuthenticationContextClass,
     client::model::ClientOid,
@@ -13,6 +12,7 @@ use identity_domain::{
     key::JwsAlgorithm,
     openid_connect::{API_RESOURCE, GrantType},
 };
+use jiff::{SignedDuration, Timestamp};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::{RecordingSink, decode_unverified_payload};
@@ -30,13 +30,13 @@ use crate::openid_connect::token::tests::*;
 
 const DEVICE_CODE: &str = "device-code-for-tests";
 
-fn request_record(status: DeviceRequestStatus, expires_at: DateTime<Utc>) -> ClientAuthorization {
+fn request_record(status: DeviceRequestStatus, expires_at: Timestamp) -> ClientAuthorization {
     request_record_with_scope(status, expires_at, "openid offline_access")
 }
 
 fn request_record_with_scope(
     status: DeviceRequestStatus,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     scope: &str,
 ) -> ClientAuthorization {
     let approval =
@@ -76,7 +76,7 @@ fn request_record_with_scope(
         expires_at,
         completed_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -98,12 +98,12 @@ fn relation_record_with_scope(revoked: bool, scope: &str) -> ClientAuthorization
             acr: Some(AuthenticationContextClass::SingleFactor),
             amr: vec!["pwd".to_owned()],
             request_oid: Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
-            approved_at: Utc::now(),
+            approved_at: Timestamp::now(),
         }),
-        expires_at: Utc::now() + Duration::days(365),
+        expires_at: Timestamp::now() + SignedDuration::from_hours(24 * 365),
         completed_at: None,
-        revoked_at: revoked.then(Utc::now),
-        created_at: Utc::now(),
+        revoked_at: revoked.then(Timestamp::now),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -148,7 +148,7 @@ async fn device_grant_uses_client_algorithm_for_access_token() {
         let (repo, _records) = device_repo(
             request_record_with_scope(
                 DeviceRequestStatus::Approved,
-                Utc::now() + Duration::minutes(10),
+                Timestamp::now() + SignedDuration::from_mins(10),
                 scope,
             ),
             Some(relation_record_with_scope(false, scope)),
@@ -195,7 +195,7 @@ async fn device_grant_includes_scoped_user_claims_in_access_token_when_enabled()
     let (repo, _records) = device_repo(
         request_record_with_scope(
             DeviceRequestStatus::Approved,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
             scope,
         ),
         Some(relation_record_with_scope(false, scope)),
@@ -333,7 +333,7 @@ async fn device_codes_of_other_clients_are_rejected() {
     let (repo, _records) = device_repo(
         request_record(
             DeviceRequestStatus::Pending,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         None,
         DeviceRepoOptions {
@@ -353,7 +353,7 @@ async fn expired_requests_report_expired_token() {
     let (repo, _records) = device_repo(
         request_record(
             DeviceRequestStatus::Pending,
-            Utc::now() - Duration::seconds(1),
+            Timestamp::now() - SignedDuration::from_secs(1),
         ),
         None,
         DeviceRepoOptions::default(),
@@ -370,7 +370,7 @@ async fn pending_requests_report_authorization_pending() {
     let (repo, _records) = device_repo(
         request_record(
             DeviceRequestStatus::Pending,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         None,
         DeviceRepoOptions::default(),
@@ -395,7 +395,7 @@ async fn too_frequent_polling_reports_slow_down() {
     let (repo, _records) = device_repo(
         request_record(
             DeviceRequestStatus::Pending,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         None,
         DeviceRepoOptions {
@@ -415,7 +415,7 @@ async fn denied_requests_report_access_denied() {
     let (repo, _records) = device_repo(
         request_record(
             DeviceRequestStatus::Denied,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         None,
         DeviceRepoOptions::default(),
@@ -432,7 +432,7 @@ async fn consumed_requests_report_invalid_grant() {
     let (repo, _records) = device_repo(
         request_record(
             DeviceRequestStatus::Consumed,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         None,
         DeviceRepoOptions::default(),
@@ -450,7 +450,7 @@ async fn an_approved_request_issues_bound_tokens_and_rejects_replay() {
     let (repo, mut records) = device_repo(
         request_record(
             DeviceRequestStatus::Approved,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         Some(relation_record(false)),
         DeviceRepoOptions::default(),
@@ -563,7 +563,7 @@ async fn approved_request_for_a_disabled_or_locked_user_is_rejected() {
         let (repo, _records) = device_repo(
             request_record(
                 DeviceRequestStatus::Approved,
-                Utc::now() + Duration::minutes(10),
+                Timestamp::now() + SignedDuration::from_mins(10),
             ),
             Some(relation_record(false)),
             DeviceRepoOptions::default(),
@@ -584,7 +584,7 @@ async fn offline_access_without_the_refresh_grant_issues_no_refresh_token() {
     let (repo, mut records) = device_repo(
         request_record(
             DeviceRequestStatus::Approved,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         Some(relation_record(false)),
         DeviceRepoOptions::default(),
@@ -603,7 +603,7 @@ async fn revoked_authorizations_report_access_denied() {
     let (repo, _records) = device_repo(
         request_record(
             DeviceRequestStatus::Approved,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         Some(relation_record(true)),
         DeviceRepoOptions::default(),
@@ -620,7 +620,7 @@ async fn a_lost_redemption_race_reports_invalid_grant_without_tokens() {
     let (repo, _records) = device_repo(
         request_record(
             DeviceRequestStatus::Approved,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         Some(relation_record(false)),
         DeviceRepoOptions {
@@ -640,7 +640,7 @@ async fn a_revocation_racing_the_redemption_reports_access_denied() {
     let (repo, _records) = device_repo(
         request_record(
             DeviceRequestStatus::Approved,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         ),
         Some(relation_record(false)),
         DeviceRepoOptions {
@@ -731,7 +731,7 @@ async fn device_refresh_token(repo: &Arc<MockClientAuthorizationRepository>, sco
         .create(
             Uuid::nil(),
             ClientAuthorizationData::RefreshToken(refresh_data),
-            Utc::now() + Duration::days(30),
+            Timestamp::now() + SignedDuration::from_hours(24 * 30),
         )
         .await
         .unwrap();
@@ -884,7 +884,7 @@ async fn refreshing_a_device_token_requires_a_live_relation() {
         .create(
             Uuid::nil(),
             ClientAuthorizationData::RefreshToken(refresh_data),
-            Utc::now() + Duration::days(30),
+            Timestamp::now() + SignedDuration::from_hours(24 * 30),
         )
         .await
         .unwrap();
@@ -949,7 +949,7 @@ async fn a_live_relation_allows_refreshing_a_device_token() {
         .create(
             Uuid::nil(),
             ClientAuthorizationData::RefreshToken(refresh_data),
-            Utc::now() + Duration::days(30),
+            Timestamp::now() + SignedDuration::from_hours(24 * 30),
         )
         .await
         .unwrap();
@@ -1015,7 +1015,7 @@ async fn device_redemption_rejects_empty_usable_scope_and_drops_removed_protocol
     let (device_repo, _records) = device_repo(
         request_record_with_scope(
             DeviceRequestStatus::Approved,
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
             "openid profile offline_access",
         ),
         Some(relation_record_with_scope(

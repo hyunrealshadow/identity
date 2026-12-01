@@ -1,6 +1,6 @@
 use std::{error::Error, fmt, str::FromStr};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::rbac::LocalizedText;
@@ -61,8 +61,8 @@ pub struct Client {
     pub descriptions: Vec<LocalizedText>,
     pub built_in: bool,
     pub enabled: bool,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 #[cfg(test)]

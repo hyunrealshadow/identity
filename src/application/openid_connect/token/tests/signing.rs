@@ -55,7 +55,7 @@ pub(super) fn key_jwk_binding(key: &Key, alg: &str, binding_oid: Uuid) -> KeyJwk
         key_oid: key.oid,
         algorithm: alg.parse().unwrap(),
         jwk: from_value::<PublicJwk>(to_value(jwk).unwrap()).unwrap(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 
@@ -70,7 +70,7 @@ pub(super) fn key_for_algorithm(alg: &str) -> Key {
             }),
             expires_at: None,
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         };
     }
@@ -85,7 +85,7 @@ pub(super) fn key_for_algorithm(alg: &str) -> Key {
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -233,9 +233,9 @@ pub(super) fn build_token_service_with_key(
             data: OpenIdConnectCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Utc::now() + Duration::days(1),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         }])),
         provider_service: provider_service(),
@@ -274,9 +274,9 @@ pub(super) fn build_token_service_with_scoped_claims(
                 data: OpenIdConnectCredentialData::ClientSecret {
                     secret: "secret-123".to_string(),
                 },
-                expires_at: Utc::now() + Duration::days(1),
+                expires_at: Timestamp::now() + SignedDuration::from_hours(24),
                 revoked_at: None,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             }])),
             provider_service: provider_service(),
@@ -512,7 +512,7 @@ pub(super) fn test_user(user_oid: Uuid) -> User {
         locked: false,
         locked_until: None,
         required_actions: Default::default(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -618,7 +618,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
                 installation: crate::setting::Setting::fixed(
                     crate::setting::InstallationSettings {
                         initialized: true,
-                        initialized_at: Some(Utc::now()),
+                        initialized_at: Some(Timestamp::now()),
                     },
                 ),
                 session: crate::setting::Setting::fixed(crate::setting::SessionSettings {
@@ -674,7 +674,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
             },
         )
     };
-    let expired_at = Utc::now() + Duration::minutes(30);
+    let expired_at = Timestamp::now() + SignedDuration::from_mins(30);
     let expired_record = repo
         .create(Uuid::nil(), access_token_data(), expired_at)
         .await
@@ -686,7 +686,8 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
 
     let amr = vec!["pwd".to_owned(), "otp".to_owned()];
     let sign_for = |record_oid: Uuid, minutes_ago: i64| {
-        let auth_time = Some((Utc::now() - Duration::minutes(minutes_ago)).timestamp());
+        let auth_time =
+            Some((Timestamp::now() - SignedDuration::from_mins(minutes_ago)).as_second());
         let (token_service, issuer, client_id, subject) =
             (&token_service, &issuer, &client_id, &subject);
         let (key_id, private_key_pem, client, user, amr) =
@@ -806,7 +807,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
                     claims: None,
                 },
             ),
-            Utc::now() + Duration::minutes(30),
+            Timestamp::now() + SignedDuration::from_mins(30),
         )
         .await
         .unwrap();

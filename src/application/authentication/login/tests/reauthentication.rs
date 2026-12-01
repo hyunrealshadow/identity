@@ -213,7 +213,7 @@ async fn unbound_login_cannot_use_otp_as_a_password_replacement() {
 async fn expired_challenge_transitions_login_to_expired() {
     let user = test_user();
     let mut login = test_login(Uuid::from(user.oid), 0);
-    login.expires_at = Utc::now() - Duration::seconds(1);
+    login.expires_at = Timestamp::now() - SignedDuration::from_secs(1);
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {

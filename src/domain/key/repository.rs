@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::Error as SerdeJsonError;
 use thiserror::Error;
 
@@ -48,7 +48,7 @@ pub trait KeyRepository: Send + Sync {
     async fn create(
         &self,
         data: &KeyData,
-        expires_at: Option<DateTime<Utc>>,
+        expires_at: Option<Timestamp>,
     ) -> Result<Key, KeyRepositoryError>;
 
     async fn update_certificate_by_oid(
@@ -60,6 +60,6 @@ pub trait KeyRepository: Send + Sync {
     async fn revoke_by_oid(
         &self,
         oid: KeyOid,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
     ) -> Result<Option<Key>, KeyRepositoryError>;
 }

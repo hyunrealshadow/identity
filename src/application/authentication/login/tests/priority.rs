@@ -139,9 +139,9 @@ fn passkey_requires_identifier_verified_and_unexpired_login() {
     login.user_oid = None;
     assert!(login::validate_passkey_login(&login).is_err());
     login.user_oid = Some(Uuid::new_v4());
-    login.expires_at = Utc::now() - Duration::seconds(1);
+    login.expires_at = Timestamp::now() - SignedDuration::from_secs(1);
     assert!(login::validate_passkey_login(&login).is_err());
-    login.expires_at = Utc::now() + Duration::minutes(1);
+    login.expires_at = Timestamp::now() + SignedDuration::from_mins(1);
     login.failed_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     assert!(login::validate_passkey_login(&login).is_err());
 }

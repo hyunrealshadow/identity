@@ -1,6 +1,6 @@
 use std::error::Error as StdError;
 
-use chrono::ParseError as ChronoParseError;
+use jiff::Error as TimestampError;
 use serde_json::Error as SerdeJsonError;
 use thiserror::Error;
 use url::ParseError;
@@ -85,7 +85,7 @@ pub enum OpenIdConnectCredentialRepositoryError {
     ParseUrl(#[source] ParseError),
 
     #[error("failed to parse openid connect credential datetime")]
-    ParseDateTime(#[source] ChronoParseError),
+    ParseDateTime(#[source] TimestampError),
 
     #[error("failed to parse openid connect credential type")]
     ParseCredentialType(#[source] ParseOpenIdConnectCredentialTypeError),

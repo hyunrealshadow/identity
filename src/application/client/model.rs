@@ -1,6 +1,5 @@
 //! OAuth client management types.
 
-use chrono::{DateTime, Utc};
 use identity_domain::{
     client::model::ClientOid,
     openid_connect::{
@@ -10,6 +9,7 @@ use identity_domain::{
     },
     rbac::LocalizedText,
 };
+use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -173,8 +173,8 @@ pub struct ClientRecord {
     pub cors_origins: Vec<String>,
     /// `client.version`; shared with client scope assignment.
     pub version: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 /// Credential metadata. The secret value is never part of a record.
@@ -187,9 +187,9 @@ pub struct ClientCredentialRecord {
     /// the presentation.
     pub hint: String,
     /// `None` for a JWKS URI, whose keys refresh from the URI.
-    pub expires_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
+    pub expires_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -299,7 +299,7 @@ pub struct AddClientPublicKeyCommand {
     pub client_oid: ClientOid,
     pub expected_version: Uuid,
     pub key: String,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     pub reason: String,
     pub client_mutation_id: Option<String>,
 }

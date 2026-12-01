@@ -5,8 +5,8 @@ use super::*;
 pub(super) fn build_occurred_at_cmp(
     op: CmpOp,
     raw: &str,
-    reference_now: DateTime<Utc>,
-    tz: Tz,
+    reference_now: Timestamp,
+    tz: &TimeZoneRules,
 ) -> Result<AuditQueryExpr, AuditQueryError> {
     let parsed = parse_time_value(raw, reference_now, tz)?;
     let (min, max) = match (op, parsed) {
@@ -75,8 +75,8 @@ pub(super) fn build_occurred_at_range(
     min_inclusive: bool,
     max_term: &TermValue,
     max_inclusive: bool,
-    reference_now: DateTime<Utc>,
-    tz: Tz,
+    reference_now: Timestamp,
+    tz: &TimeZoneRules,
 ) -> Result<AuditQueryExpr, AuditQueryError> {
     let min_val = if min_term.is_bare_star() {
         None
@@ -133,61 +133,59 @@ pub(super) fn build_occurred_at_range(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ParsedTimeValue {
-    Exact(DateTime<Utc>),
+    Exact(Timestamp),
     CalendarDay {
-        start: DateTime<Utc>,
-        next_day_start: DateTime<Utc>,
+        start: Timestamp,
+        next_day_start: Timestamp,
     },
 }
 
 pub(super) fn parse_time_value(
     raw: &str,
-    reference_now: DateTime<Utc>,
-    tz: Tz,
+    reference_now: Timestamp,
+    tz: &TimeZoneRules,
 ) -> Result<ParsedTimeValue, AuditQueryError> {
     if raw == "now" || raw.starts_with("now+") || raw.starts_with("now-") || raw.starts_with("now/")
     {
         return parse_date_math(raw, reference_now, tz).map(ParsedTimeValue::Exact);
     }
 
+    let invalid = || AuditQueryError::InvalidDateValue {
+        value: raw.to_owned(),
+    };
     if raw.len() == 10
         && raw.as_bytes().get(4) == Some(&b'-')
         && raw.as_bytes().get(7) == Some(&b'-')
-        && let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        && let Ok(date) = Date::strptime("%Y-%m-%d", raw)
     {
-        let start = resolve_local_midnight(tz, date)?;
-        let next_day = date
-            .succ_opt()
-            .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                value: raw.to_owned(),
-            })?;
-        let next_day_start = resolve_local_midnight(tz, next_day)?;
+        let next_day = date.tomorrow().map_err(|_| invalid())?;
         return Ok(ParsedTimeValue::CalendarDay {
-            start,
-            next_day_start,
+            start: local_midnight(tz, date).ok_or_else(invalid)?,
+            next_day_start: local_midnight(tz, next_day).ok_or_else(invalid)?,
         });
     }
 
-    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
-        return Ok(ParsedTimeValue::Exact(dt.with_timezone(&Utc)));
-    }
-
-    for fmt in ["%Y-%m-%dT%H:%M:%S%.f%z", "%Y-%m-%dT%H:%M:%S%z"] {
-        if let Ok(dt) = DateTime::parse_from_str(raw, fmt) {
-            return Ok(ParsedTimeValue::Exact(dt.with_timezone(&Utc)));
+    // Timestamps always carry a full date and an offset; other spellings the
+    // parser understands are not part of the query language.
+    if raw.as_bytes().get(4) == Some(&b'-') && !raw.contains('[') {
+        if let Ok(instant) = raw.parse::<Timestamp>() {
+            return Ok(ParsedTimeValue::Exact(instant));
+        }
+        if let Ok(instant) = Timestamp::strptime("%Y-%m-%dT%H:%M:%S%.f%z", raw) {
+            return Ok(ParsedTimeValue::Exact(instant));
         }
     }
 
     for fmt in [
         "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y-%m-%dT%H:%M:%S",
         "%Y-%m-%dT%H:%M",
         "%Y-%m-%d %H:%M:%S%.f",
-        "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%d %H:%M",
     ] {
-        if let Ok(naive) = NaiveDateTime::parse_from_str(raw, fmt) {
-            return Ok(ParsedTimeValue::Exact(resolve_local_datetime(tz, naive)));
+        if let Ok(local) = DateTime::strptime(fmt, raw) {
+            return first_instant(tz, local)
+                .map(ParsedTimeValue::Exact)
+                .ok_or_else(invalid);
         }
     }
 
@@ -198,9 +196,9 @@ pub(super) fn parse_time_value(
 
 pub(super) fn parse_date_math(
     raw: &str,
-    reference_now: DateTime<Utc>,
-    tz: Tz,
-) -> Result<DateTime<Utc>, AuditQueryError> {
+    reference_now: Timestamp,
+    tz: &TimeZoneRules,
+) -> Result<Timestamp, AuditQueryError> {
     let mut rest = raw
         .strip_prefix("now")
         .ok_or_else(|| AuditQueryError::InvalidDateValue {
@@ -262,194 +260,74 @@ pub(super) fn parse_date_math(
 }
 
 pub(super) fn apply_date_math_offset(
-    instant: DateTime<Utc>,
-    tz: Tz,
+    instant: Timestamp,
+    tz: &TimeZoneRules,
     add: bool,
     amount: u32,
     unit: &str,
     raw: &str,
-) -> Result<DateTime<Utc>, AuditQueryError> {
-    let amount_i64 = i64::from(amount);
-    let delta_i64 = if add { amount_i64 } else { -amount_i64 };
-    match unit {
-        "ms" => instant
-            .checked_add_signed(Duration::milliseconds(delta_i64))
-            .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                value: raw.to_owned(),
-            }),
-        "s" => instant
-            .checked_add_signed(Duration::seconds(delta_i64))
-            .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                value: raw.to_owned(),
-            }),
-        "m" => instant
-            .checked_add_signed(Duration::minutes(delta_i64))
-            .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                value: raw.to_owned(),
-            }),
-        "h" => instant
-            .checked_add_signed(Duration::hours(delta_i64))
-            .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                value: raw.to_owned(),
-            }),
-        "d" | "w" => {
-            let days = if unit == "w" {
-                amount.checked_mul(7)
-            } else {
-                Some(amount)
-            }
-            .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                value: raw.to_owned(),
-            })?;
-            let local = instant.with_timezone(&tz).naive_local();
-            let date = if add {
-                local.date().checked_add_days(Days::new(u64::from(days)))
-            } else {
-                local.date().checked_sub_days(Days::new(u64::from(days)))
-            }
-            .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                value: raw.to_owned(),
-            })?;
-            Ok(resolve_local_datetime(
-                tz,
-                NaiveDateTime::new(date, local.time()),
-            ))
+) -> Result<Timestamp, AuditQueryError> {
+    let invalid = || AuditQueryError::InvalidDateValue {
+        value: raw.to_owned(),
+    };
+    let amount = if add {
+        i64::from(amount)
+    } else {
+        -i64::from(amount)
+    };
+    // Days and longer are calendar arithmetic in the viewer's time zone.
+    let calendar = match unit {
+        "ms" | "s" | "m" | "h" => {
+            let duration = match unit {
+                "ms" => SignedDuration::from_millis(amount),
+                "s" => SignedDuration::from_secs(amount),
+                "m" => SignedDuration::from_mins(amount),
+                _ => SignedDuration::from_hours(amount),
+            };
+            return instant.checked_add(duration).map_err(|_| invalid());
         }
-        "M" => {
-            let local = instant.with_timezone(&tz).naive_local();
-            let date = if add {
-                local.date().checked_add_months(Months::new(amount))
-            } else {
-                local.date().checked_sub_months(Months::new(amount))
-            }
-            .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                value: raw.to_owned(),
-            })?;
-            Ok(resolve_local_datetime(
-                tz,
-                NaiveDateTime::new(date, local.time()),
-            ))
-        }
-        "y" => {
-            let months =
-                amount
-                    .checked_mul(12)
-                    .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                        value: raw.to_owned(),
-                    })?;
-            let local = instant.with_timezone(&tz).naive_local();
-            let date = if add {
-                local.date().checked_add_months(Months::new(months))
-            } else {
-                local.date().checked_sub_months(Months::new(months))
-            }
-            .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                value: raw.to_owned(),
-            })?;
-            Ok(resolve_local_datetime(
-                tz,
-                NaiveDateTime::new(date, local.time()),
-            ))
-        }
-        _ => Err(AuditQueryError::InvalidDateValue {
-            value: raw.to_owned(),
-        }),
+        "d" => Span::new().try_days(amount),
+        "w" => Span::new().try_weeks(amount),
+        "M" => Span::new().try_months(amount),
+        "y" => Span::new().try_years(amount),
+        _ => return Err(invalid()),
     }
+    .map_err(|_| invalid())?;
+    let local = tz
+        .to_datetime(instant)
+        .checked_add(calendar)
+        .map_err(|_| invalid())?;
+    first_instant(tz, local).ok_or_else(invalid)
 }
 
 pub(super) fn floor_date_unit(
-    instant: DateTime<Utc>,
-    tz: Tz,
+    instant: Timestamp,
+    tz: &TimeZoneRules,
     unit: char,
     raw: &str,
-) -> Result<DateTime<Utc>, AuditQueryError> {
-    let local = instant.with_timezone(&tz).naive_local();
+) -> Result<Timestamp, AuditQueryError> {
+    let local = tz.to_datetime(instant);
+    let (date, time) = (local.date(), local.time());
     match unit {
-        's' => {
-            let naive = local
-                .date()
-                .and_hms_opt(local.hour(), local.minute(), local.second())
-                .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                    value: raw.to_owned(),
-                })?;
-            Ok(resolve_local_datetime(tz, naive))
-        }
-        'm' => {
-            let naive = local
-                .date()
-                .and_hms_opt(local.hour(), local.minute(), 0)
-                .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                    value: raw.to_owned(),
-                })?;
-            Ok(resolve_local_datetime(tz, naive))
-        }
-        'h' => {
-            let naive = local
-                .date()
-                .and_hms_opt(local.hour(), 0, 0)
-                .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                    value: raw.to_owned(),
-                })?;
-            Ok(resolve_local_datetime(tz, naive))
-        }
-        'd' => resolve_local_midnight(tz, local.date()),
+        's' => first_instant(tz, date.at(time.hour(), time.minute(), time.second(), 0)),
+        'm' => first_instant(tz, date.at(time.hour(), time.minute(), 0, 0)),
+        'h' => first_instant(tz, date.at(time.hour(), 0, 0, 0)),
+        'd' => local_midnight(tz, date),
         'w' => {
-            let offset_from_monday = u64::from(local.date().weekday().num_days_from_monday());
-            let monday = local
-                .date()
-                .checked_sub_days(Days::new(offset_from_monday))
-                .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                    value: raw.to_owned(),
-                })?;
-            resolve_local_midnight(tz, monday)
+            let since_monday = i64::from(date.weekday().to_monday_zero_offset());
+            date.checked_sub(Span::new().days(since_monday))
+                .ok()
+                .and_then(|monday| local_midnight(tz, monday))
         }
-        'M' => {
-            let first =
-                local
-                    .date()
-                    .with_day(1)
-                    .ok_or_else(|| AuditQueryError::InvalidDateValue {
-                        value: raw.to_owned(),
-                    })?;
-            resolve_local_midnight(tz, first)
-        }
-        'y' => {
-            let jan1 = NaiveDate::from_ymd_opt(local.year(), 1, 1).ok_or_else(|| {
-                AuditQueryError::InvalidDateValue {
-                    value: raw.to_owned(),
-                }
-            })?;
-            resolve_local_midnight(tz, jan1)
-        }
-        _ => Err(AuditQueryError::InvalidDateValue {
-            value: raw.to_owned(),
-        }),
+        'M' => local_midnight(tz, date.first_of_month()),
+        'y' => local_midnight(tz, date.first_of_year()),
+        _ => None,
     }
+    .ok_or_else(|| AuditQueryError::InvalidDateValue {
+        value: raw.to_owned(),
+    })
 }
 
-pub(super) fn resolve_local_midnight(
-    tz: Tz,
-    date: NaiveDate,
-) -> Result<DateTime<Utc>, AuditQueryError> {
-    let midnight = NaiveTime::from_hms_opt(0, 0, 0).expect("valid midnight");
-    Ok(resolve_local_datetime(
-        tz,
-        NaiveDateTime::new(date, midnight),
-    ))
-}
-
-pub(super) fn resolve_local_datetime(tz: Tz, naive: NaiveDateTime) -> DateTime<Utc> {
-    match tz.from_local_datetime(&naive) {
-        LocalResult::Single(dt) | LocalResult::Ambiguous(dt, _) => dt.with_timezone(&Utc),
-        LocalResult::None => {
-            // Spring-forward DST gap: advance minute-by-minute to first valid instant.
-            for step in 1..=180_i64 {
-                let shifted = naive + Duration::minutes(step);
-                if let Some(dt) = tz.from_local_datetime(&shifted).earliest() {
-                    return dt.with_timezone(&Utc);
-                }
-            }
-            DateTime::from_naive_utc_and_offset(naive, Utc)
-        }
-    }
+fn local_midnight(tz: &TimeZoneRules, date: Date) -> Option<Timestamp> {
+    first_instant(tz, date.at(0, 0, 0, 0))
 }

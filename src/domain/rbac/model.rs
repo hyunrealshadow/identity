@@ -14,7 +14,7 @@ use std::{
     fmt,
 };
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -84,8 +84,8 @@ pub struct ResourcePermission {
     pub metadata: LocalizedMetadata,
     pub enabled: bool,
     pub version: AuthorizationVersion,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl ResourcePermission {
@@ -94,7 +94,7 @@ impl ResourcePermission {
         resource_oid: ResourceOid,
         code: impl Into<String>,
         description: Option<String>,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, RbacValidationError> {
         let code = PermissionCode::parse(code)?;
         let metadata = LocalizedMetadata::default();
@@ -116,7 +116,7 @@ impl ResourcePermission {
         code: PermissionCode,
         metadata: LocalizedMetadata,
         description: Option<String>,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, RbacValidationError> {
         Ok(Self {
             oid,
@@ -161,7 +161,7 @@ impl ResourcePermission {
     pub fn set_metadata(
         &mut self,
         metadata: LocalizedMetadata,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), RbacValidationError> {
         if self.built_in {
             return Err(RbacValidationError::BuiltInDefinition);
@@ -172,11 +172,7 @@ impl ResourcePermission {
         Ok(())
     }
 
-    pub fn set_enabled(
-        &mut self,
-        enabled: bool,
-        now: DateTime<Utc>,
-    ) -> Result<(), RbacLifecycleError> {
+    pub fn set_enabled(&mut self, enabled: bool, now: Timestamp) -> Result<(), RbacLifecycleError> {
         if self.enabled == enabled {
             return Ok(());
         }
@@ -198,8 +194,8 @@ pub struct Role {
     pub metadata: LocalizedMetadata,
     pub enabled: bool,
     pub version: AuthorizationVersion,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl Role {
@@ -207,7 +203,7 @@ impl Role {
         oid: RoleOid,
         name: impl Into<String>,
         description: impl Into<String>,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, RbacValidationError> {
         let name = name.into();
         let description = description.into();
@@ -228,7 +224,7 @@ impl Role {
         name: String,
         description: String,
         metadata: LocalizedMetadata,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, RbacValidationError> {
         if name.trim().is_empty() || name.chars().count() > 256 {
             return Err(RbacValidationError::InvalidRoleName);
@@ -267,7 +263,7 @@ impl Role {
     pub fn set_metadata(
         &mut self,
         metadata: LocalizedMetadata,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), RbacValidationError> {
         if self.built_in {
             return Err(RbacValidationError::BuiltInDefinition);
@@ -278,11 +274,7 @@ impl Role {
         Ok(())
     }
 
-    pub fn set_enabled(
-        &mut self,
-        enabled: bool,
-        now: DateTime<Utc>,
-    ) -> Result<(), RbacLifecycleError> {
+    pub fn set_enabled(&mut self, enabled: bool, now: Timestamp) -> Result<(), RbacLifecycleError> {
         if self.built_in {
             return Err(RbacLifecycleError::BuiltInProtected);
         }
@@ -302,7 +294,7 @@ pub struct RolePermission {
     pub oid: RolePermissionOid,
     pub role_oid: RoleOid,
     pub permission_oid: ResourcePermissionOid,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// User-role grant with independent identity and lifecycle. Revoking and
@@ -315,10 +307,10 @@ pub struct UserRole {
     pub granted_by_user_oid: Option<UserOid>,
     pub reason: String,
     pub enabled: bool,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
     pub version: AuthorizationVersion,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl UserRole {
@@ -328,7 +320,7 @@ impl UserRole {
         role_oid: RoleOid,
         granted_by_user_oid: Option<UserOid>,
         reason: impl Into<String>,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, RbacValidationError> {
         let reason = reason.into();
         let reason = reason.trim();
@@ -354,7 +346,7 @@ impl UserRole {
         self.enabled && self.revoked_at.is_none()
     }
 
-    pub fn revoke(&mut self, now: DateTime<Utc>) -> Result<(), RbacLifecycleError> {
+    pub fn revoke(&mut self, now: Timestamp) -> Result<(), RbacLifecycleError> {
         if !self.is_active() {
             return Err(RbacLifecycleError::AlreadyRevoked);
         }
@@ -641,7 +633,7 @@ pub enum RbacLifecycleError {
 mod tests {
     use std::slice;
 
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::{
@@ -657,8 +649,8 @@ mod tests {
         user::UserOid,
     };
 
-    fn at() -> chrono::DateTime<Utc> {
-        Utc.timestamp_opt(1_000, 0).single().unwrap()
+    fn at() -> Timestamp {
+        Timestamp::from_second(1_000).unwrap()
     }
 
     fn permission(resource: ResourceOid, code: &str) -> ResourcePermission {

@@ -1,8 +1,9 @@
+use crate::graphql::schema::scalar::DateTime;
 use std::sync::Arc;
 
 use async_graphql::{Context, Object, Result, SimpleObject};
-use chrono::{DateTime, Utc};
 use identity_domain::auth::{AuthenticationContextClass, authentication_is_fresh};
+use jiff::Timestamp;
 
 use crate::graphql::schema::{
     access::{AccessPolicy, access},
@@ -39,7 +40,7 @@ impl AuthorizationQuery {
             .into_iter()
             .map(|scope| scope.name().to_owned())
             .collect();
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let aal2 = request
             .claims
             .acr
@@ -58,7 +59,7 @@ impl AuthorizationQuery {
         let auth_time = request
             .claims
             .auth_time
-            .and_then(|auth_time| DateTime::<Utc>::from_timestamp(auth_time, 0));
+            .and_then(|auth_time| jiff::Timestamp::from_second(auth_time).ok().map(Into::into));
 
         Ok(EffectivePermissions {
             requestable_scopes: view.requestable_scopes,
@@ -85,7 +86,7 @@ pub(crate) struct EffectivePermissions {
 #[derive(SimpleObject)]
 pub(crate) struct AuthenticationContext {
     acr: Option<String>,
-    auth_time: Option<DateTime<Utc>>,
+    auth_time: Option<DateTime>,
     aal2: bool,
     recent: bool,
 }

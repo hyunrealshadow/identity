@@ -1,6 +1,6 @@
 use std::{io::Error as IoError, sync::Arc};
 
-use chrono::Utc;
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{OpenIdProviderService, OpenIdProviderSettings, SigningAlgorithmDetector};
@@ -119,7 +119,7 @@ fn make_asymmetric_key(private_key_pem: String) -> Key {
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }

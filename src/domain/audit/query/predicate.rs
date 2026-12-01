@@ -5,8 +5,8 @@ use super::*;
 pub(super) fn build_field_predicate(
     field: AuditQueryField,
     value: &TermValue,
-    reference_now: DateTime<Utc>,
-    tz: Tz,
+    reference_now: Timestamp,
+    tz: &TimeZoneRules,
 ) -> Result<AuditQueryExpr, AuditQueryError> {
     if field.is_date() {
         if value.is_bare_star() {

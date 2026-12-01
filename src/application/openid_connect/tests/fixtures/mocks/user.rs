@@ -1,8 +1,8 @@
-use chrono::{DateTime, Utc};
 use identity_domain::user::{
     User, UserOid,
     repository::{UserIdentifierUpdate, UserProfilePatch, UserRepository, UserRepositoryError},
 };
+use jiff::Timestamp;
 use mockall::mock;
 
 mock! {
@@ -18,7 +18,7 @@ mock! {
             &self,
             user_oid: UserOid,
             lock_threshold: i32,
-            lock_until: DateTime<Utc>,
+            lock_until: Timestamp,
         ) -> Result<i32, UserRepositoryError>;
         async fn reset_failed_attempts(&self, user_oid: UserOid)
             -> Result<(), UserRepositoryError>;

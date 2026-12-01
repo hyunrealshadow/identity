@@ -4,11 +4,11 @@
 //! pure read concern and never changes identity, authorization version or the
 //! stored translation array.
 
-use chrono::{DateTime, Utc};
 use identity_domain::{
     rbac::{GroupMembershipOid, GroupOid, GroupRoleOid, LocalizedMetadata, LocalizedText, RoleOid},
     user::UserOid,
 };
+use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -27,8 +27,8 @@ pub struct GroupRecord {
     pub descriptions: Vec<LocalizedText>,
     pub enabled: bool,
     pub version: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl GroupRecord {
@@ -51,10 +51,10 @@ pub struct GroupMembershipRecord {
     pub granted_by_user_oid: Option<UserOid>,
     pub reason: String,
     pub enabled: bool,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
     pub version: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,10 +65,10 @@ pub struct GroupRoleRecord {
     pub granted_by_user_oid: Option<UserOid>,
     pub reason: String,
     pub enabled: bool,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
     pub version: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -285,7 +285,7 @@ pub struct DeleteGroupResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountGroupRecord {
     pub group: GroupRecord,
-    pub joined_at: DateTime<Utc>,
+    pub joined_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

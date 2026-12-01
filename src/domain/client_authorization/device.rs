@@ -7,7 +7,7 @@
 //! browser session used to approve it (ADR 0004).
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use strum::{AsRefStr, Display};
@@ -116,7 +116,7 @@ pub struct DeviceAuthorizationRequestData {
     pub slow_down_seconds: i64,
     /// When the last poll was accepted.
     #[serde(default)]
-    pub last_polled_at: Option<DateTime<Utc>>,
+    pub last_polled_at: Option<Timestamp>,
     pub status: DeviceRequestStatus,
     /// Set once the user approves the request.
     #[serde(default)]
@@ -125,7 +125,7 @@ pub struct DeviceAuthorizationRequestData {
     #[serde(default)]
     pub denied_by_user_oid: Option<String>,
     #[serde(default)]
-    pub decided_at: Option<DateTime<Utc>>,
+    pub decided_at: Option<Timestamp>,
     /// Relation created by the approval, mirrored from `approval`.
     #[serde(default)]
     pub device_authorization_oid: Option<Uuid>,
@@ -148,7 +148,7 @@ pub struct DeviceAuthorizationData {
     pub amr: Vec<String>,
     /// Request row this relation was created from.
     pub request_oid: Uuid,
-    pub approved_at: DateTime<Utc>,
+    pub approved_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -175,7 +175,7 @@ impl DeviceAuthorizationRequestData {
     pub fn approve(
         &mut self,
         approval: DeviceAuthorizationApproval,
-        decided_at: DateTime<Utc>,
+        decided_at: Timestamp,
     ) -> Result<(), DeviceRequestTransitionError> {
         if !self.is_pending() {
             return Err(DeviceRequestTransitionError::NotPending);
@@ -192,7 +192,7 @@ impl DeviceAuthorizationRequestData {
     pub fn deny(
         &mut self,
         user_oid: Uuid,
-        decided_at: DateTime<Utc>,
+        decided_at: Timestamp,
     ) -> Result<(), DeviceRequestTransitionError> {
         if !self.is_pending() {
             return Err(DeviceRequestTransitionError::NotPending);
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn approved_request_cannot_be_approved_or_denied_again() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut request = request_data();
         request.approve(approval(), now).unwrap();
 
@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn denied_request_cannot_be_approved() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut request = request_data();
         request.deny(Uuid::new_v4(), now).unwrap();
 
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn only_approved_requests_can_be_consumed() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut request = request_data();
         assert!(request.consume().is_err());
 

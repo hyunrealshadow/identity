@@ -22,7 +22,7 @@ impl UserRepository for TestUserRepo {
         &self,
         user_oid: UserOid,
         lock_threshold: i32,
-        lock_until: DateTime<Utc>,
+        lock_until: Timestamp,
     ) -> Result<i32, UserRepositoryError> {
         let mut user = self.user.lock().unwrap();
         if user.oid != user_oid {
@@ -71,7 +71,7 @@ pub(super) struct TestCredentialRepo {
     /// Replaced password hashes, newest first.
     pub(super) history: Mutex<Vec<Password>>,
     /// When the current password was set; a day ago unless replaced.
-    pub(super) password_set_at: Mutex<DateTime<Utc>>,
+    pub(super) password_set_at: Mutex<Timestamp>,
 }
 
 impl TestCredentialRepo {
@@ -80,7 +80,7 @@ impl TestCredentialRepo {
             credentials: Mutex::new(credentials),
             resets: Mutex::new(Vec::new()),
             history: Mutex::new(Vec::new()),
-            password_set_at: Mutex::new(Utc::now() - Duration::days(1)),
+            password_set_at: Mutex::new(Timestamp::now() - SignedDuration::from_hours(24)),
         }
     }
 }
@@ -135,7 +135,7 @@ impl UserCredentialRepository for TestCredentialRepo {
     async fn password_set_at(
         &self,
         _user: UserOid,
-    ) -> Result<Option<DateTime<Utc>>, UserCredentialRepositoryError> {
+    ) -> Result<Option<Timestamp>, UserCredentialRepositoryError> {
         let has_password = self
             .credentials
             .lock()
@@ -230,7 +230,7 @@ impl SessionRepository for TestSessionRepo {
                     input.acr_expires_at.unwrap(),
                     input
                         .expires_at
-                        .unwrap_or_else(|| Utc::now() + Duration::days(7)),
+                        .unwrap_or_else(|| Timestamp::now() + SignedDuration::from_hours(24 * 7)),
                     &input.amr,
                 )
                 .await
@@ -269,7 +269,7 @@ impl SessionRepository for TestSessionRepo {
             last_active_at: None,
             expires_at: input.expires_at,
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             acr: input.acr,
             acr_expires_at: input.acr_expires_at,
             amr: input.amr,
@@ -281,8 +281,8 @@ impl SessionRepository for TestSessionRepo {
         oid: SessionOid,
         expected_user_oid: Uuid,
         acr: AuthenticationContextClass,
-        acr_expires_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        acr_expires_at: Timestamp,
+        expires_at: Timestamp,
         amr: &[String],
     ) -> Result<Session, SessionRepositoryError> {
         Ok(Session {
@@ -297,10 +297,10 @@ impl SessionRepository for TestSessionRepo {
             browser_version: None,
             user_agent: None,
             ip_address: None,
-            last_active_at: Some(Utc::now()),
+            last_active_at: Some(Timestamp::now()),
             expires_at: Some(expires_at),
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             acr: Some(acr.to_owned()),
             acr_expires_at: Some(acr_expires_at),
             amr: amr.to_vec(),
@@ -314,7 +314,7 @@ impl SessionRepository for TestSessionRepo {
     async fn revoke_by_oid(
         &self,
         _oid: SessionOid,
-        _revoked_at: DateTime<Utc>,
+        _revoked_at: Timestamp,
         _client_oid: Option<Uuid>,
     ) -> Result<Option<Session>, SessionRepositoryError> {
         Ok(None)
@@ -389,7 +389,7 @@ impl LoginRepository for TestLoginRepo {
         _client_oid: Uuid,
         _client_authorization_oid: Uuid,
         _requested_acr_values: &[AuthenticationContextClass],
-        _expires_at: DateTime<Utc>,
+        _expires_at: Timestamp,
     ) -> Result<Login, LoginRepositoryError> {
         Err(LoginRepositoryError::LoginNotFound)
     }

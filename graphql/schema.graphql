@@ -1180,7 +1180,7 @@ type CreateUserPayload {
 }
 
 """
-Implement the DateTime<Utc> scalar
+A point in time.
 
 The input/output is a string in RFC3339 format.
 """

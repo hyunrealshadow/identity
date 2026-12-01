@@ -2,7 +2,6 @@ use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
 use base64::Engine;
-use chrono::Utc;
 use identity_domain::{
     auth::{SessionOid, repository::LoginRepository},
     client_authorization::{ClientAuthorization, ClientAuthorizationType},
@@ -17,6 +16,7 @@ use identity_domain::{
     },
     user::{User, UserOid},
 };
+use jiff::Timestamp;
 use josekit::{
     jwe::{ECDH_ES, JweHeader, RSA_OAEP, serialize_compact},
     jwk::{

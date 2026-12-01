@@ -8,7 +8,6 @@ use crate::database::entity::{
     client, client_authorization, client_openid_connect, client_openid_connect_credential,
     client_openid_connect_platform,
 };
-use chrono::{Duration, Utc};
 use identity_domain::{
     client::model::Client,
     openid_connect::{
@@ -17,6 +16,7 @@ use identity_domain::{
         OpenIdConnectCredentialData,
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 fn registration(oid: Uuid) -> OpenIdConnectClientRegistration {
@@ -30,8 +30,8 @@ fn registration(oid: Uuid) -> OpenIdConnectClientRegistration {
             description: None,
             built_in: false,
             enabled: true,
-            created_at: Utc::now(),
-            updated_at: Some(Utc::now()),
+            created_at: Timestamp::now(),
+            updated_at: Some(Timestamp::now()),
         },
         metadata: OpenIdConnectClientMetadata::default(),
         platforms: vec![],
@@ -53,7 +53,7 @@ fn client_row(oid: Uuid) -> client::Model {
         descriptions: None,
         built_in: false,
         enabled: true,
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     }
 }
@@ -93,7 +93,7 @@ fn metadata_row() -> client_openid_connect::Model {
         initiate_login_uri: None,
         request_uris: None,
         settings: json!({}),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     }
 }
@@ -106,9 +106,9 @@ fn credential_row(oid: Uuid) -> client_openid_connect_credential::Model {
         r#type: "client_secret".into(),
         data: json!({"secret": "same-secret"}),
         hint: "••••cret".into(),
-        expires_at: (Utc::now() + Duration::days(30)).into(),
+        expires_at: (Timestamp::now() + SignedDuration::from_hours(24 * 30)).into(),
         revoked_at: None,
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     }
 }
@@ -120,11 +120,11 @@ fn auth_row() -> client_authorization::Model {
         client_id: 1,
         r#type: "registration_access_token".into(),
         data: json!({"token":"rat"}),
-        expires_at: (Utc::now() + Duration::days(1)).into(),
+        expires_at: (Timestamp::now() + SignedDuration::from_hours(24)).into(),
         completed_at: None,
         revoked_at: None,
         expired: false,
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     }
 }

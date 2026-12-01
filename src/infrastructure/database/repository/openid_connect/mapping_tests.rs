@@ -1,5 +1,5 @@
-use chrono::Utc;
 use identity_domain::openid_connect::OpenIdConnectClientRepositoryError;
+use jiff::Timestamp;
 use serde_json::json;
 
 use super::mapping::{parse_optional_urls, to_metadata, to_platform};
@@ -86,7 +86,7 @@ fn maps_logout_and_multivalue_metadata() {
         initiate_login_uri: None,
         request_uris: None,
         settings: json!({}),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     })
     .unwrap();
@@ -128,7 +128,7 @@ fn maps_client_openid_connect_platform_redirect_uris() {
         client_id: 2,
         platform: "web".to_string(),
         redirect_uris: Some(json!(["http://localhost:53000"])),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     })
     .unwrap();
@@ -144,7 +144,7 @@ fn rejects_unknown_client_openid_connect_platform() {
         client_id: 2,
         platform: "ios".to_string(),
         redirect_uris: Some(json!(["com.example.app:/callback"])),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     })
     .unwrap_err();
@@ -191,7 +191,7 @@ fn empty_algorithm_lists_read_as_automatic_but_empty_grants_still_allow_none() {
         initiate_login_uri: None,
         request_uris: None,
         settings: json!({}),
-        created_at: Utc::now().into(),
+        created_at: Timestamp::now().into(),
         updated_at: None,
     })
     .unwrap();

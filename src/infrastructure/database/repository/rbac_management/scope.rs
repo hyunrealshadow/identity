@@ -86,7 +86,7 @@ async fn lock_custom_scope(
 fn renewed(scope: scope::Model) -> scope::ActiveModel {
     let mut active: scope::ActiveModel = scope.into();
     active.version = Set(Uuid::new_v4());
-    active.updated_at = Set(Some(chrono::Utc::now().into()));
+    active.updated_at = Set(Some(jiff::Timestamp::now().into()));
     active
 }
 

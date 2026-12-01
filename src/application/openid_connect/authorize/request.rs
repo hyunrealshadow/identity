@@ -1,7 +1,6 @@
 use super::AuthorizeService;
 use crate::error::{AppError, codes::authorize};
 use crate::observability::{BusinessEvent, EventValue};
-use chrono::{Duration, Utc};
 use identity_domain::{
     client_authorization::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationType,
@@ -9,6 +8,7 @@ use identity_domain::{
     },
     openid_connect::{AuthorizationRequest, AuthorizationRequestData},
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 impl AuthorizeService {
@@ -51,7 +51,11 @@ impl AuthorizeService {
 
         let record = self
             .client_authorization_repo
-            .create(request.client_id, data, Utc::now() + Duration::minutes(10))
+            .create(
+                request.client_id,
+                data,
+                Timestamp::now() + SignedDuration::from_mins(10),
+            )
             .await
             .map_err(authorize::error::StoreRequestFailed::map_source())?;
         self.events.emit(

@@ -4,8 +4,8 @@
 //! protected aggregate is a nullable nested field whose native management
 //! guard runs before the resolver loads its own aggregate.
 
+use crate::graphql::schema::scalar::{DateTime, NaiveDate};
 use async_graphql::{Context, Object, Result, SimpleObject};
-use chrono::{DateTime, NaiveDate, Utc};
 use identity_application::{
     authorization::ManagementTarget,
     instance_overview::{
@@ -14,6 +14,7 @@ use identity_application::{
     },
 };
 use identity_domain::authorization::ManagementScope;
+use jiff::Timestamp;
 
 use crate::graphql::schema::{
     access::access, authorization::request_context, error::app_error,
@@ -21,11 +22,11 @@ use crate::graphql::schema::{
 };
 
 pub(crate) struct InstanceOverview {
-    generated_at: DateTime<Utc>,
+    generated_at: Timestamp,
 }
 
 impl InstanceOverview {
-    pub(crate) fn new(generated_at: DateTime<Utc>) -> Self {
+    pub(crate) fn new(generated_at: Timestamp) -> Self {
         Self { generated_at }
     }
 }
@@ -33,8 +34,8 @@ impl InstanceOverview {
 #[Object]
 impl InstanceOverview {
     #[graphql(name = "generatedAt")]
-    async fn generated_at(&self) -> DateTime<Utc> {
-        self.generated_at
+    async fn generated_at(&self) -> DateTime {
+        self.generated_at.into()
     }
 
     #[graphql(
@@ -160,7 +161,7 @@ impl From<InstanceUserOverviewView> for InstanceUserOverview {
 impl From<InstanceDailyCountView> for InstanceDailyCount {
     fn from(view: InstanceDailyCountView) -> Self {
         Self {
-            date: view.date,
+            date: view.date.into(),
             count: view.count,
         }
     }

@@ -3,11 +3,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     client_authorization::{ClientAuthorizationData, ConsentState, StoredAuthorizationRequest},
     openid_connect::{AuthorizationRequest, AuthorizationRequestData},
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::openid_connect::tests::fixtures::mocks::MockClientAuthorizationRepository;
@@ -49,10 +49,10 @@ pub(in crate::openid_connect) fn insert_legacy_authorization_request_for_test(
                 request: AuthorizationRequestData::from(request),
                 interaction: Default::default(),
             }),
-            expires_at: Utc::now() + Duration::minutes(10),
+            expires_at: Timestamp::now() + SignedDuration::from_mins(10),
             completed_at: None,
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         },
     );
@@ -71,14 +71,14 @@ pub(in crate::openid_connect) fn set_stored_request_redirect_uri_for_test(
         panic!("test record should be authorization request");
     };
     stored.request.redirect_uri = redirect_uri.to_string();
-    record.updated_at = Some(Utc::now());
+    record.updated_at = Some(Timestamp::now());
 }
 
 /// Check whether a record has a completed_at timestamp.
 pub(in crate::openid_connect) fn completed_at_for_test(
     state: &ClientAuthorizationState,
     oid: Uuid,
-) -> Option<DateTime<Utc>> {
+) -> Option<Timestamp> {
     state
         .records
         .lock()
@@ -109,7 +109,7 @@ pub fn mock_client_auth_repo_with_state(
                 expires_at,
                 completed_at: None,
                 revoked_at: None,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             };
             s.records.lock().unwrap().insert(record.oid, record.clone());
@@ -145,7 +145,7 @@ pub fn mock_client_auth_repo_with_state(
                 stored.interaction.selected_protected_session_id = protected_session_id;
                 stored.interaction.selected_user_oid = Some(user_oid.to_string());
                 stored.interaction.selection_source = Some(source);
-                record.updated_at = Some(Utc::now());
+                record.updated_at = Some(Timestamp::now());
                 Ok(true)
             },
         );
@@ -170,8 +170,8 @@ pub fn mock_client_auth_repo_with_state(
             }
 
             stored.interaction.consent_state = consent_state;
-            stored.interaction.consent_decided_at = Some(decided_at.to_rfc3339());
-            record.updated_at = Some(Utc::now());
+            stored.interaction.consent_decided_at = Some(decided_at.to_string());
+            record.updated_at = Some(Timestamp::now());
             Ok(true)
         });
 
@@ -190,7 +190,7 @@ pub fn mock_client_auth_repo_with_state(
                 return Ok(false);
             }
             record.completed_at = Some(completed_at);
-            record.updated_at = Some(Utc::now());
+            record.updated_at = Some(Timestamp::now());
             Ok(true)
         });
 

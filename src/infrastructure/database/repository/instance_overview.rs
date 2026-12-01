@@ -1,5 +1,5 @@
+use crate::database::timestamp::{DbDate, ToDb};
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, NaiveDate, Utc};
 use identity_domain::{
     auth::SessionStatus,
     instance_overview::{
@@ -8,6 +8,7 @@ use identity_domain::{
         InstanceUserCounts, NewUserWindow,
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait,
@@ -80,16 +81,16 @@ impl InstanceOverviewRepository for InstanceOverviewRepositoryImpl {
                 "bucket_date",
             )
             .expr(Expr::col((user::Entity, user::Column::Id)).count())
-            .filter(user::Column::CreatedAt.gte(window.start.fixed_offset()))
-            .filter(user::Column::CreatedAt.lt(window.end.fixed_offset()))
+            .filter(user::Column::CreatedAt.gte(window.start.to_db()))
+            .filter(user::Column::CreatedAt.lt(window.end.to_db()))
             .group_by(Expr::col(bucket.clone()))
             .order_by_asc(Expr::col(bucket))
-            .into_tuple::<(NaiveDate, i64)>()
+            .into_tuple::<(DbDate, i64)>()
             .all(&self.db)
             .await
             .map_err(storage_error)?
             .into_iter()
-            .map(|(date, count)| InstanceDailyCount { date, count })
+            .map(|(DbDate(date), count)| InstanceDailyCount { date, count })
             .collect();
 
         Ok(InstanceUserCounts {
@@ -140,10 +141,10 @@ impl InstanceOverviewRepository for InstanceOverviewRepositoryImpl {
     )]
     async fn session_counts(
         &self,
-        generated_at: DateTime<Utc>,
+        generated_at: Timestamp,
     ) -> Result<InstanceSessionCounts, InstanceOverviewRepositoryError> {
-        let now = generated_at.fixed_offset();
-        let lower = (generated_at - Duration::hours(24)).fixed_offset();
+        let now = generated_at.to_db();
+        let lower = (generated_at - SignedDuration::from_hours(24)).to_db();
         let (active, created_last_24_hours) = session::Entity::find()
             .select_only()
             .expr(count_where(

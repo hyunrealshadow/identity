@@ -1,9 +1,9 @@
 //! Read-only PostgreSQL query compiler and keyset pagination for `audit`.
 
+use crate::database::timestamp::ToDb;
 use std::str::FromStr;
 
 use async_trait::async_trait;
-use chrono::Utc;
 use identity_domain::{
     audit::{
         AuditAction, AuditActor, AuditActorKind, AuditAuthMethod, AuditCategory, AuditChange,
@@ -133,7 +133,7 @@ fn compile_expr(expr: &AuditQueryExpr) -> Condition {
         AuditQueryExpr::OccurredAtRange { min, max } => {
             let mut condition = Condition::all().add(AuditColumn::OccurredAt.is_not_null());
             if let Some(bound) = min {
-                let at = bound.instant.fixed_offset();
+                let at = bound.instant.to_db();
                 condition = condition.add(if bound.inclusive {
                     AuditColumn::OccurredAt.gte(at)
                 } else {
@@ -141,7 +141,7 @@ fn compile_expr(expr: &AuditQueryExpr) -> Condition {
                 });
             }
             if let Some(bound) = max {
-                let at = bound.instant.fixed_offset();
+                let at = bound.instant.to_db();
                 condition = condition.add(if bound.inclusive {
                     AuditColumn::OccurredAt.lte(at)
                 } else {
@@ -306,7 +306,7 @@ fn parse_uuid_or_global_id(raw: &str) -> Option<Uuid> {
 
 fn to_record(model: AuditModel) -> Result<AuditEventRecord, AuditQueryRepositoryError> {
     let cursor = AuditEventSortKey {
-        occurred_at: model.occurred_at.with_timezone(&Utc),
+        occurred_at: model.occurred_at.instant(),
         id: model.id,
     };
     let item = to_domain(model)?;
@@ -337,7 +337,7 @@ fn to_domain(model: AuditModel) -> Result<AuditEvent, AuditQueryRepositoryError>
     };
     Ok(AuditEvent {
         oid: AuditEventOid::from_uuid(model.oid),
-        occurred_at: model.occurred_at.with_timezone(&Utc),
+        occurred_at: model.occurred_at.instant(),
         category: parse::<AuditCategory>(&model.category)?,
         action: parse::<AuditAction>(&model.action)?,
         outcome: parse::<AuditOutcome>(&model.outcome)?,

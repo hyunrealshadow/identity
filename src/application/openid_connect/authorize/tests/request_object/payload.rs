@@ -4,7 +4,7 @@ use crate::openid_connect::tests::fixtures::{
     sessions::own_sessions,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::Utc;
+use jiff::Timestamp;
 use serde_json::{json, to_vec};
 
 use crate::{
@@ -33,7 +33,7 @@ async fn parse_request_object_payload_preserves_registered_claims() {
         .await
         .unwrap()
         .unwrap();
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     let jwt = signed_request_object(
         &private_key,
         [
@@ -369,9 +369,9 @@ async fn parse_rs256_request_object_extracts_payload() {
             public_key: String::from_utf8(public_key).unwrap(),
             jwk: None,
         },
-        expires_at: Utc::now(),
+        expires_at: Timestamp::now(),
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }];
     let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
@@ -436,9 +436,9 @@ async fn parse_request_object_uses_registered_signing_algorithm() {
             public_key: String::from_utf8(public_key).unwrap(),
             jwk: None,
         },
-        expires_at: Utc::now(),
+        expires_at: Timestamp::now(),
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }];
     let mut credential_repo = MockOpenIdConnectCredentialRepository::new();

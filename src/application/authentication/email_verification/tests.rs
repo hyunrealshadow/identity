@@ -7,7 +7,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::user::{
     User, UserOid,
     email_verification::{
@@ -16,6 +15,7 @@ use identity_domain::user::{
     },
     repository::{UserIdentifierUpdate, UserProfilePatch, UserRepository, UserRepositoryError},
 };
+use jiff::Timestamp;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -66,7 +66,7 @@ fn user(email: &str, verified: bool) -> User {
         locked: false,
         locked_until: None,
         required_actions: Default::default(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -90,7 +90,7 @@ impl UserRepository for MemoryUsers {
         &self,
         _user_oid: UserOid,
         _lock_threshold: i32,
-        _lock_until: DateTime<Utc>,
+        _lock_until: Timestamp,
     ) -> Result<i32, UserRepositoryError> {
         Ok(0)
     }
@@ -166,15 +166,15 @@ impl EmailVerificationRepository for MemoryVerifications {
                 expires_at: request.expires_at,
             },
             resend_available_at: request.now
-                + chrono::Duration::from_std(request.delivery.resend_interval)
-                    .unwrap_or_else(|_| chrono::Duration::seconds(60)),
+                + jiff::SignedDuration::try_from(request.delivery.resend_interval)
+                    .unwrap_or_else(|_| SignedDuration::from_secs(60)),
         })
     }
 
     async fn pending(
         &self,
         _user_oid: UserOid,
-        _now: DateTime<Utc>,
+        _now: Timestamp,
     ) -> Result<Option<EmailVerification>, EmailVerificationRepositoryError> {
         Ok(self.pending.lock().unwrap().clone())
     }
@@ -187,7 +187,7 @@ impl EmailVerificationRepository for MemoryVerifications {
     async fn confirm(
         &self,
         token_digest: &str,
-        _now: DateTime<Utc>,
+        _now: Timestamp,
     ) -> Result<EmailVerificationOutcome, EmailVerificationRepositoryError> {
         self.confirmed.lock().unwrap().push(token_digest.to_owned());
         Ok(self
@@ -366,8 +366,8 @@ async fn a_resend_goes_to_the_pending_new_address() {
         email: "ada.new@example.com".to_owned(),
         email_normalized: "ada.new@example.com".to_owned(),
         changes_email: true,
-        sent_at: Utc::now() - chrono::Duration::minutes(5),
-        expires_at: Utc::now() + chrono::Duration::hours(23),
+        sent_at: Timestamp::now() - SignedDuration::from_mins(5),
+        expires_at: Timestamp::now() + SignedDuration::from_hours(23),
     });
 
     f.service
@@ -401,11 +401,11 @@ async fn without_a_pending_change_the_current_address_is_verified() {
 
 #[tokio::test]
 async fn refused_admissions_send_nothing_and_explain_why() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let cases = [
         (
             EmailVerificationAdmission::TooSoon {
-                available_at: now + chrono::Duration::seconds(42),
+                available_at: now + SignedDuration::from_secs(42),
             },
             AccountErrorCode::EmailVerificationResendTooSoon,
         ),

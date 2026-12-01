@@ -6,7 +6,7 @@ use crate::database::entity::{
         Column as ClientAuthorizationColumn, Entity as ClientAuthorizationEntity,
     },
 };
-use chrono::{DateTime, Utc};
+use crate::database::timestamp::ToDb;
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
     auth::SessionOid,
@@ -15,6 +15,7 @@ use identity_domain::{
         ClientAuthorizationRepositoryError, ClientAuthorizationType, SelectionSource,
     },
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter,
     TransactionTrait, sea_query::SimpleExpr,
@@ -24,7 +25,7 @@ use uuid::Uuid;
 
 pub(super) fn selection_update_condition(
     model: &client_authorization::Model,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Condition {
     let mut condition = Condition::all()
         .add(ClientAuthorizationColumn::Oid.eq(model.oid))
@@ -34,7 +35,7 @@ pub(super) fn selection_update_condition(
         )
         .add(ClientAuthorizationColumn::CompletedAt.is_null())
         .add(ClientAuthorizationColumn::RevokedAt.is_null())
-        .add(ClientAuthorizationColumn::ExpiresAt.gt(now));
+        .add(ClientAuthorizationColumn::ExpiresAt.gt(now.to_db()));
 
     condition = if let Some(updated_at) = model.updated_at {
         condition.add(ClientAuthorizationColumn::UpdatedAt.eq(updated_at))
@@ -68,7 +69,7 @@ pub(super) async fn update_authorization_request_selection(
     if model.r#type != ClientAuthorizationType::AuthorizationRequest.to_string()
         || model.completed_at.is_some()
         || model.revoked_at.is_some()
-        || model.expires_at.with_timezone(&Utc) <= Utc::now()
+        || model.expires_at.instant() <= Timestamp::now()
     {
         return Ok(false);
     }
@@ -83,7 +84,7 @@ pub(super) async fn update_authorization_request_selection(
     stored.interaction.selected_user_oid = Some(user_oid.to_string());
     stored.interaction.selection_source = Some(source);
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let stored_data = to_value(stored).map_err(query_error(
         "client_authorization.update_authorization_request_selection",
     ))?;
@@ -94,7 +95,7 @@ pub(super) async fn update_authorization_request_selection(
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
-            SimpleExpr::Value(Some(now).into()),
+            SimpleExpr::Value(Some(now.to_db()).into()),
         )
         .filter(selection_update_condition(&model, now))
         .exec(db)
@@ -110,17 +111,17 @@ pub(super) async fn update_authorization_request_selection(
 async fn complete_request<C: ConnectionTrait>(
     conn: &C,
     oid: Uuid,
-    completed_at: DateTime<Utc>,
+    completed_at: Timestamp,
 ) -> Result<bool, DbErr> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let result = ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::CompletedAt,
-            SimpleExpr::Value(Some(completed_at).into()),
+            SimpleExpr::Value(Some(completed_at.to_db()).into()),
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
-            SimpleExpr::Value(Some(now).into()),
+            SimpleExpr::Value(Some(now.to_db()).into()),
         )
         .filter(
             Condition::all()
@@ -131,7 +132,7 @@ async fn complete_request<C: ConnectionTrait>(
                 )
                 .add(ClientAuthorizationColumn::CompletedAt.is_null())
                 .add(ClientAuthorizationColumn::RevokedAt.is_null())
-                .add(ClientAuthorizationColumn::ExpiresAt.gt(now)),
+                .add(ClientAuthorizationColumn::ExpiresAt.gt(now.to_db())),
         )
         .exec(conn)
         .await?;
@@ -142,7 +143,7 @@ async fn complete_request<C: ConnectionTrait>(
 pub(super) async fn mark_authorization_request_completed(
     db: &DatabaseConnection,
     oid: Uuid,
-    completed_at: DateTime<Utc>,
+    completed_at: Timestamp,
 ) -> Result<bool, ClientAuthorizationRepositoryError> {
     complete_request(db, oid, completed_at)
         .await
@@ -155,7 +156,7 @@ pub(super) async fn mark_authorization_request_completed(
 pub(super) async fn complete_authorization_request_with_existing_session(
     db: &DatabaseConnection,
     oid: Uuid,
-    completed_at: DateTime<Utc>,
+    completed_at: Timestamp,
     user_oid: Uuid,
     client_oid: ClientOid,
 ) -> Result<bool, ClientAuthorizationRepositoryError> {

@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use identity_domain::auth::{
     AuthenticationContextClass, SessionOid,
     model::{ActiveSession, Session},
@@ -7,6 +6,7 @@ use identity_domain::auth::{
         SessionRepositoryError, SessionSortKey,
     },
 };
+use jiff::Timestamp;
 use mockall::mock;
 use uuid::Uuid;
 
@@ -32,8 +32,8 @@ mock! {
             oid: SessionOid,
             expected_user_oid: Uuid,
             acr: AuthenticationContextClass,
-            acr_expires_at: DateTime<Utc>,
-            expires_at: DateTime<Utc>,
+            acr_expires_at: Timestamp,
+            expires_at: Timestamp,
             amr: &[String],
         ) -> Result<Session, SessionRepositoryError>;
         async fn touch_active_by_oid(
@@ -43,7 +43,7 @@ mock! {
         async fn revoke_by_oid(
             &self,
             oid: SessionOid,
-            revoked_at: DateTime<Utc>,
+            revoked_at: Timestamp,
             client_oid: Option<Uuid>,
         ) -> Result<Option<Session>, SessionRepositoryError>;
         async fn list_by_user_oid(

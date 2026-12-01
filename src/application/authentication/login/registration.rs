@@ -13,7 +13,6 @@
 //! other.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{
         LoginStatus,
@@ -22,6 +21,7 @@ use identity_domain::{
     },
     user::repository::UserIdentifierUpdate,
 };
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -167,7 +167,7 @@ impl LoginService {
     #[must_use]
     pub fn registration_offered(&self, login: &Login) -> bool {
         login_accepts_registration(login)
-            && login.expires_at > Utc::now()
+            && login.expires_at > Timestamp::now()
             && self.registration_dependencies().is_some()
     }
 
@@ -176,7 +176,7 @@ impl LoginService {
     pub async fn registration_resend_available_at(
         &self,
         login: &Login,
-    ) -> Result<Option<DateTime<Utc>>, AppError> {
+    ) -> Result<Option<Timestamp>, AppError> {
         if !login_accepts_registration(login) {
             return Ok(None);
         }
@@ -204,7 +204,7 @@ impl LoginService {
         request: RegistrationRequest,
     ) -> Result<LoginEmailSent, AppError> {
         let login = self.get(request.login_oid).await?;
-        if login.expires_at <= Utc::now() {
+        if login.expires_at <= Timestamp::now() {
             return Err(auth::error::LoginExpired.into());
         }
         if !login_accepts_registration(&login) {
@@ -229,7 +229,7 @@ impl LoginService {
 
         let lifetime = email_delivery::duration(
             self.settings.email.policy.current().registration_lifetime(),
-            Duration::minutes(15),
+            SignedDuration::from_mins(15),
         );
         let link = token.map(|token| format!("{}{token}", request.link_prefix));
         // A notice or a link, depending on whether the address has an
@@ -369,7 +369,7 @@ impl LoginService {
         AppError,
     > {
         let login = self.get(login_oid).await?;
-        if login.expires_at <= Utc::now() {
+        if login.expires_at <= Timestamp::now() {
             return Err(auth::error::LoginExpired.into());
         }
         if !login_accepts_registration(&login) {

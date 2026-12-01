@@ -3,6 +3,7 @@ use super::{
     issuance, query_error, query_failed, target_resource_uris,
     token_revocation::{grant_ended, lock_refresh_family, terminate_replayed_grant},
 };
+use crate::database::timestamp::ToDb;
 use crate::database::{
     entity::{
         client_authorization,
@@ -12,7 +13,6 @@ use crate::database::{
     },
     query::json_text,
 };
-use chrono::{DateTime, Utc};
 use identity_domain::{
     client::model::ClientOid,
     client_authorization::{
@@ -20,6 +20,7 @@ use identity_domain::{
         RefreshRotation, SpentRefreshToken,
     },
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait,
     QueryFilter, TransactionTrait,
@@ -37,7 +38,7 @@ pub(super) async fn rotate_refresh_token(
     refresh_oid: Uuid,
     client_oid: ClientOid,
     issued: Vec<PreparedAuthorizationRecord>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<RefreshRotation, ClientAuthorizationRepositoryError> {
     let transaction = db.begin().await.map_err(query_error(ROTATE))?;
     // The issued tokens share one subject; their targets are locked together
@@ -67,14 +68,20 @@ pub(super) async fn rotate_refresh_token(
     }
 
     let spent = ClientAuthorizationEntity::update_many()
-        .col_expr(ClientAuthorizationColumn::RevokedAt, Expr::value(Some(now)))
-        .col_expr(ClientAuthorizationColumn::UpdatedAt, Expr::value(Some(now)))
+        .col_expr(
+            ClientAuthorizationColumn::RevokedAt,
+            Expr::value(Some(now.to_db())),
+        )
+        .col_expr(
+            ClientAuthorizationColumn::UpdatedAt,
+            Expr::value(Some(now.to_db())),
+        )
         .filter(ClientAuthorizationColumn::Oid.eq(refresh_oid))
         .filter(
             ClientAuthorizationColumn::Type.eq(ClientAuthorizationType::RefreshToken.to_string()),
         )
         .filter(ClientAuthorizationColumn::RevokedAt.is_null())
-        .filter(ClientAuthorizationColumn::ExpiresAt.gt(now))
+        .filter(ClientAuthorizationColumn::ExpiresAt.gt(now.to_db()))
         .exec(&transaction)
         .await
         .map_err(query_error(ROTATE))?;
@@ -97,7 +104,7 @@ pub(super) async fn reject_spent_refresh_token(
     db: &DatabaseConnection,
     refresh_oid: Uuid,
     client_oid: ClientOid,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<SpentRefreshToken, ClientAuthorizationRepositoryError> {
     let transaction = db.begin().await.map_err(query_error(REJECT))?;
     let root_oid = lock_refresh_family(&transaction, refresh_oid, client_oid, false).await?;
@@ -114,7 +121,7 @@ async fn reject_spent(
     root_oid: Uuid,
     refresh_oid: Uuid,
     client_oid: ClientOid,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<SpentRefreshToken, ClientAuthorizationRepositoryError> {
     let presented = stored_data(transaction, refresh_oid).await?;
     let root = stored_data(transaction, root_oid).await?;

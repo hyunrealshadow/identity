@@ -7,7 +7,7 @@
 //! committing. Display text never participates in the boundary, so profile edits
 //! do not invalidate grants.
 
-use chrono::{Duration, Utc};
+use crate::database::timestamp::ToDb;
 use identity_application::{
     authorization::ManagementAuthority,
     client::{
@@ -28,6 +28,7 @@ use identity_domain::{
         OpenIdConnectCredentialData, OpenIdConnectCredentialOid, OpenIdConnectCredentialType,
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
     ModelTrait, PaginatorTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
@@ -121,7 +122,7 @@ async fn finish(
     let name = model.name.clone();
     let mut active: client::ActiveModel = model.into();
     active.version = Set(Uuid::new_v4());
-    active.updated_at = Set(Some(Utc::now().into()));
+    active.updated_at = Set(Some(Timestamp::now().into()));
     active.update(&txn).await.map_err(storage)?;
     if withdraw {
         withdraw_client_authorizations(&txn, client_id)
@@ -155,7 +156,7 @@ async fn write_protocol(
     client_id: i64,
     settings: &ClientProtocolSettings,
 ) -> Result<(), ClientManagementRepositoryError> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let existing = OpenIdConnectEntity::find()
         .filter(OpenIdConnectColumn::ClientId.eq(client_id))
         .one(txn)
@@ -261,7 +262,7 @@ async fn ensure_credential_capacity(
         .filter(CredentialColumn::ClientId.eq(client_id))
         .filter(CredentialColumn::Type.eq(kind.to_string()))
         .filter(CredentialColumn::RevokedAt.is_null())
-        .filter(CredentialColumn::ExpiresAt.gt(Utc::now()))
+        .filter(CredentialColumn::ExpiresAt.gt(Timestamp::now().to_db()))
         .count(txn)
         .await
         .map_err(storage)?;
@@ -290,7 +291,7 @@ async fn sync_auth_methods(
     let usable: Vec<String> = CredentialEntity::find()
         .filter(CredentialColumn::ClientId.eq(client_id))
         .filter(CredentialColumn::RevokedAt.is_null())
-        .filter(CredentialColumn::ExpiresAt.gt(Utc::now()))
+        .filter(CredentialColumn::ExpiresAt.gt(Timestamp::now().to_db()))
         .select_only()
         .column(CredentialColumn::Type)
         .into_tuple()
@@ -310,7 +311,7 @@ async fn sync_auth_methods(
     }
     let mut active: client_openid_connect::ActiveModel = row.into();
     active.token_endpoint_auth_methods = Set(Some(methods));
-    active.updated_at = Set(Some(Utc::now().into()));
+    active.updated_at = Set(Some(Timestamp::now().into()));
     active.update(txn).await.map_err(storage)?;
     Ok(())
 }
@@ -330,7 +331,7 @@ pub(super) async fn create(
         built_in: Set(false),
         enabled: Set(true),
         version: Set(Uuid::new_v4()),
-        created_at: Set(Utc::now().into()),
+        created_at: Set(Timestamp::now().into()),
         updated_at: Set(None),
         ..Default::default()
     }
@@ -388,7 +389,7 @@ async fn assign_default_protocol_scopes(
             client_id: Set(client_id),
             scope_id: Set(scope.id),
             client_granted: Set(false),
-            created_at: Set(Utc::now().into()),
+            created_at: Set(Timestamp::now().into()),
             ..Default::default()
         }
         .insert(txn)
@@ -521,7 +522,7 @@ async fn revoke(
     txn: &DatabaseTransaction,
     credential: client_openid_connect_credential::Model,
 ) -> Result<ClientCredentialRecord, ClientManagementRepositoryError> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut active: client_openid_connect_credential::ActiveModel = credential.into();
     active.revoked_at = Set(Some(now.into()));
     active.updated_at = Set(Some(now.into()));
@@ -550,7 +551,7 @@ pub(super) async fn create_secret(
         None => None,
     };
     ensure_credential_capacity(&txn, model.id, &OpenIdConnectCredentialType::ClientSecret).await?;
-    let now = Utc::now();
+    let now = Timestamp::now();
     let serialized = serialize_data(command.secret.data.clone());
     let credential = client_openid_connect_credential::ActiveModel {
         oid: Set(command.secret.credential_oid),
@@ -558,7 +559,9 @@ pub(super) async fn create_secret(
         r#type: Set(serialized.type_),
         data: Set(serialized.data),
         hint: Set(serialized.hint),
-        expires_at: Set((now + Duration::days(i64::from(command.secret.lifetime_days))).into()),
+        expires_at: Set((now
+            + SignedDuration::from_hours(24 * i64::from(command.secret.lifetime_days)))
+        .into()),
         revoked_at: Set(None),
         created_at: Set(now.into()),
         updated_at: Set(None),
@@ -644,7 +647,7 @@ pub(super) async fn add_credential(
         }
     };
     ensure_credential_capacity(&txn, model.id, &kind).await?;
-    let now = Utc::now();
+    let now = Timestamp::now();
     let serialized = serialize_data(command.data);
     let credential = client_openid_connect_credential::ActiveModel {
         oid: Set(command.credential_oid),

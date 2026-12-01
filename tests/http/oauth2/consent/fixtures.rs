@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{Duration, Utc};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
     auth::{LoginStatus, SessionOid, SessionStatus},
@@ -26,6 +25,7 @@ use identity_infrastructure::{
     settings::AppRuntimeSettings,
     templates::build_tera,
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{DatabaseBackend, DatabaseConnection, MockDatabase, MockExecResult, Value};
 use serde_json::{json, to_value};
 use uuid::Uuid;
@@ -111,7 +111,7 @@ async fn consent_test_state_for(
     interaction: QueuedInteraction,
     scope: &str,
 ) -> (AppState, String, Uuid, DatabaseConnection) {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let client_oid = Uuid::new_v4();
     let authorization_oid = Uuid::new_v4();
     let login_oid = Uuid::new_v4();
@@ -233,7 +233,7 @@ async fn consent_test_state_for(
         city: None,
         last_active_at: now.into(),
         authenticated_at: Some(now.into()),
-        expires_at: (now + Duration::days(7)).into(),
+        expires_at: (now + SignedDuration::from_hours(24 * 7)).into(),
         revoked_at: None,
         created_at: now.into(),
         updated_at: None,
@@ -287,7 +287,7 @@ async fn consent_test_state_for(
         client_id: client_model.id,
         r#type: ClientAuthorizationType::AuthorizationRequest.to_string(),
         data: to_value(authorization_request).unwrap(),
-        expires_at: (now + Duration::minutes(10)).into(),
+        expires_at: (now + SignedDuration::from_mins(10)).into(),
         completed_at: None,
         revoked_at: None,
         expired: false,
@@ -309,7 +309,7 @@ async fn consent_test_state_for(
         requested_acr_values: serde_json::json!([]),
         amr: serde_json::json!([]),
         created_at: now.into(),
-        expires_at: (now + Duration::minutes(5)).into(),
+        expires_at: (now + SignedDuration::from_mins(5)).into(),
         updated_at: None,
     };
     let device_request_model = client_authorization::Model {
@@ -335,7 +335,7 @@ async fn consent_test_state_for(
             client_authentication_mode: None,
         })
         .unwrap(),
-        expires_at: (now + Duration::minutes(10)).into(),
+        expires_at: (now + SignedDuration::from_mins(10)).into(),
         completed_at: None,
         revoked_at: None,
         expired: false,
@@ -388,7 +388,7 @@ async fn consent_test_state_for(
             algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
         }))
         .unwrap(),
-        expires_at: (now + Duration::hours(1)).into(),
+        expires_at: (now + SignedDuration::from_hours(1)).into(),
         revoked_at: None,
         rotated_from_oid: None,
         rotated_at: None,

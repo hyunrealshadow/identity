@@ -5,6 +5,7 @@ use super::{
     session::{SessionRepositoryImpl, session_to_domain},
     shared::{encode_nonnullable_expiry, lock_session, lock_user_credentials},
 };
+use crate::database::timestamp::ToDb;
 use crate::database::{
     audit,
     entity::{
@@ -13,7 +14,6 @@ use crate::database::{
         user::{Column as UserColumn, Entity as UserEntity},
     },
 };
-use chrono::Utc;
 use identity_domain::audit::{AuditAction, AuditActor, AuditAuthMethod, AuditRecord};
 use identity_domain::auth::{
     SessionOid,
@@ -21,6 +21,7 @@ use identity_domain::auth::{
     model::Session,
     repository::{CreateSessionInput, SessionRepositoryError},
 };
+use jiff::Timestamp;
 use sea_orm::TransactionTrait;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
@@ -78,15 +79,13 @@ impl SessionRepositoryImpl {
             .await
             .map_err(fail)?
             .ok_or(SessionRepositoryError::UserNotFound)?;
-        let now = Utc::now();
-        let owner_effectively_locked = owner.locked
-            && owner
-                .locked_until
-                .is_none_or(|until| until.with_timezone(&Utc) > now);
+        let now = Timestamp::now();
+        let owner_effectively_locked =
+            owner.locked && owner.locked_until.is_none_or(|until| until.instant() > now);
         if login.user_id != Some(owner.id)
             || !owner.enabled
             || owner_effectively_locked
-            || login.expires_at <= now.fixed_offset()
+            || login.expires_at <= now.to_db()
             || !matches!(
                 login.status.as_str(),
                 "identifier_verified"
@@ -112,7 +111,7 @@ impl SessionRepositoryImpl {
                 return Err(SessionRepositoryError::SessionNotFound);
             }
         }
-        let now = Utc::now().fixed_offset();
+        let now = Timestamp::now().to_db();
         let model = if let Some(oid) = existing {
             SessionEntity::update_many()
                 .col_expr(
@@ -128,7 +127,7 @@ impl SessionRepositoryImpl {
                 )
                 .col_expr(
                     SessionColumn::AcrExpiresAt,
-                    Expr::value(input.acr_expires_at.map(|v| v.fixed_offset())),
+                    Expr::value(input.acr_expires_at.map(|v| v.to_db())),
                 )
                 .col_expr(SessionColumn::Amr, Expr::value(json!(input.amr)))
                 .filter(SessionColumn::Oid.eq(oid.0))

@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use chrono::Utc;
 use identity_application::{error::codes::authorize, openid_connect::authorize::ContinueContext};
 use identity_domain::auth::SessionOid;
+use jiff::Timestamp;
 
 pub(crate) use crate::application::openid_connect::authorize::FlowDecision;
 use crate::{
@@ -32,7 +32,7 @@ pub(super) async fn load_active_interaction(
         .oidc_authorize()
         .load_continue_context_by_login(login_id)
         .await?;
-    if continue_context.expires_at <= Utc::now() || continue_context.completed_at.is_some() {
+    if continue_context.expires_at <= Timestamp::now() || continue_context.completed_at.is_some() {
         return Err(authorize::error::InteractionUnavailable.into());
     }
     Ok(continue_context)

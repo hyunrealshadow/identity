@@ -6,11 +6,12 @@
 //! Callers lock the account row first, so admissions, uses and address
 //! changes of one account are serialized.
 
-use chrono::{DateTime, Utc};
+use crate::database::timestamp::ToDb;
 use identity_domain::{
     auth::challenge::{ChallengeMethod, ChallengePurpose, DeliveryCounter},
     email::EmailDeliveryReport,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
     Set,
@@ -33,11 +34,11 @@ pub(super) struct AccountChallenge<S> {
 }
 
 impl<S> AccountChallenge<S> {
-    pub fn expires_at(&self) -> DateTime<Utc> {
+    pub fn expires_at(&self) -> Timestamp {
         self.model.expires_at.into()
     }
 
-    pub fn sent_at(&self) -> Option<DateTime<Utc>> {
+    pub fn sent_at(&self) -> Option<Timestamp> {
         self.model.sent_at.map(Into::into)
     }
 
@@ -108,7 +109,7 @@ pub(super) struct AccountChallengeIssue<'a, S> {
     pub token_digest: &'a str,
     pub counter: DeliveryCounter,
     pub state: &'a S,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// Store a new link, replacing the account's earlier challenge of the same
@@ -175,7 +176,7 @@ pub(super) async fn void(
     connection: &impl ConnectionTrait,
     user_id: i64,
     purpose: ChallengePurpose,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<bool, DbErr> {
     let result = ChallengeEntity::update_many()
         .col_expr(
@@ -186,7 +187,7 @@ pub(super) async fn void(
             ChallengeColumn::ExpiresAt,
             Func::least([
                 Expr::col((ChallengeEntity, ChallengeColumn::ExpiresAt)),
-                Expr::value(now.fixed_offset()),
+                Expr::value(now.to_db()),
             ])
             .into(),
         )
@@ -197,7 +198,7 @@ pub(super) async fn void(
         .filter(
             Condition::any()
                 .add(ChallengeColumn::TokenDigest.is_not_null())
-                .add(ChallengeColumn::ExpiresAt.gt(now.fixed_offset())),
+                .add(ChallengeColumn::ExpiresAt.gt(now.to_db())),
         )
         .exec(connection)
         .await?;

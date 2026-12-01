@@ -1,4 +1,5 @@
-use chrono::{DateTime, Utc};
+use crate::database::timestamp::ToDb;
+use jiff::Timestamp;
 use sea_orm::{
     sea_query,
     sea_query::{
@@ -150,15 +151,15 @@ pub(super) fn authorization_data(oid: Uuid) -> SelectStatement {
         .to_owned()
 }
 
-pub(super) fn consume_par(digest: &str, client_oid: Uuid, now: DateTime<Utc>) -> UpdateStatement {
+pub(super) fn consume_par(digest: &str, client_oid: Uuid, now: Timestamp) -> UpdateStatement {
     Query::update()
         .table(client_authorization::Entity)
-        .value(ClientAuthorizationColumn::CompletedAt, now)
-        .value(ClientAuthorizationColumn::UpdatedAt, now)
+        .value(ClientAuthorizationColumn::CompletedAt, now.to_db())
+        .value(ClientAuthorizationColumn::UpdatedAt, now.to_db())
         .and_where(Expr::col(ClientAuthorizationColumn::Type).eq("pushed_authorization_request"))
         .and_where(json_text(ClientAuthorizationColumn::Data, "request_uri_digest").eq(digest))
         .and_where(Expr::col(ClientAuthorizationColumn::ClientId).eq(client_id(client_oid)))
-        .and_where(Expr::col(ClientAuthorizationColumn::ExpiresAt).gt(now))
+        .and_where(Expr::col(ClientAuthorizationColumn::ExpiresAt).gt(now.to_db()))
         .and_where(Expr::col(ClientAuthorizationColumn::CompletedAt).is_null())
         .and_where(Expr::col(ClientAuthorizationColumn::RevokedAt).is_null())
         .and_where(Expr::col(ClientAuthorizationColumn::Expired).eq(false))
@@ -166,7 +167,7 @@ pub(super) fn consume_par(digest: &str, client_oid: Uuid, now: DateTime<Utc>) ->
         .to_owned()
 }
 
-pub(super) fn mark_refresh_flag(root_oid: Uuid, flag: &str, now: DateTime<Utc>) -> UpdateStatement {
+pub(super) fn mark_refresh_flag(root_oid: Uuid, flag: &str, now: Timestamp) -> UpdateStatement {
     Query::update()
         .table(client_authorization::Entity)
         .value(
@@ -177,7 +178,7 @@ pub(super) fn mark_refresh_flag(root_oid: Uuid, flag: &str, now: DateTime<Utc>) 
                 Expr::value(json!(true)),
             ),
         )
-        .value(ClientAuthorizationColumn::UpdatedAt, now)
+        .value(ClientAuthorizationColumn::UpdatedAt, now.to_db())
         .and_where(Expr::col(ClientAuthorizationColumn::Oid).eq(root_oid))
         .to_owned()
 }
@@ -187,7 +188,7 @@ pub(super) fn revoke_refresh_family(
     client_oid: Uuid,
     authorization_code_oid: &str,
     device_authorization_oid: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> UpdateStatement {
     let children = Query::select()
         .column((AuthorizationQuery::Child, ClientAuthorizationColumn::Oid))
@@ -249,8 +250,8 @@ pub(super) fn revoke_refresh_family(
     }
     Query::update()
         .table(client_authorization::Entity)
-        .value(ClientAuthorizationColumn::RevokedAt, now)
-        .value(ClientAuthorizationColumn::UpdatedAt, now)
+        .value(ClientAuthorizationColumn::RevokedAt, now.to_db())
+        .value(ClientAuthorizationColumn::UpdatedAt, now.to_db())
         .and_where(Expr::col(ClientAuthorizationColumn::ClientId).eq(client_id(client_oid)))
         .and_where(Expr::col(ClientAuthorizationColumn::RevokedAt).is_null())
         .cond_where(
@@ -270,12 +271,12 @@ pub(super) fn revoke_token_for_client(
     oid: Expr,
     client_oid: Uuid,
     kind: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> UpdateStatement {
     Query::update()
         .table(client_authorization::Entity)
-        .value(ClientAuthorizationColumn::RevokedAt, now)
-        .value(ClientAuthorizationColumn::UpdatedAt, now)
+        .value(ClientAuthorizationColumn::RevokedAt, now.to_db())
+        .value(ClientAuthorizationColumn::UpdatedAt, now.to_db())
         .and_where(oid)
         .and_where(Expr::col(ClientAuthorizationColumn::ClientId).eq(client_id(client_oid)))
         .and_where(Expr::col(ClientAuthorizationColumn::Type).eq(kind))

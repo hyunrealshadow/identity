@@ -14,7 +14,6 @@ use crate::{
     setting::{AppSettings, OpenIdConnectSettings, Setting},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     client_authorization::{
         ClientAuthenticationMode, DeviceAuthorizationRepository,
@@ -26,6 +25,7 @@ use identity_domain::{
         ScopeSet,
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng as random_rng};
 use std::sync::Arc;
 use url::Url;
@@ -44,7 +44,7 @@ struct DeviceRequestInput<'a> {
     resources: &'a [String],
     device_code: &'a str,
     interval_seconds: i64,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     client_authentication_mode: ClientAuthenticationMode,
 }
 
@@ -202,8 +202,8 @@ impl DeviceAuthorizationService {
         let issuer = self.provider_service.issuer()?;
 
         let device_code = generate_device_code();
-        let now = Utc::now();
-        let expires_at = now + Duration::seconds(settings.request_ttl_seconds);
+        let now = Timestamp::now();
+        let expires_at = now + SignedDuration::from_secs(settings.request_ttl_seconds);
         let (request_oid, request) = self
             .create_request(DeviceRequestInput {
                 client: &client,

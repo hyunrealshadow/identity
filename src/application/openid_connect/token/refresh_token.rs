@@ -1,4 +1,3 @@
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{AuthenticationContextClass, reported_acr},
     client_authorization::{
@@ -6,6 +5,7 @@ use identity_domain::{
     },
     openid_connect::{API_RESOURCE, ScopeSet},
 };
+use jiff::{SignedDuration, Timestamp};
 
 use super::{
     exchange::issuance_result,
@@ -46,7 +46,7 @@ impl TokenService {
     async fn refresh_authentication(
         &self,
         refresh_data: &RefreshTokenData,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(Option<AuthenticationContextClass>, Vec<String>), AppError> {
         // A device issued refresh token follows its device authorization
         // relation instead of a browser session: revoking the relation stops
@@ -190,7 +190,7 @@ impl TokenService {
         if refresh_record.type_ != ClientAuthorizationType::RefreshToken {
             return Err(token::error::RefreshTokenNotFound.into_error());
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         if refresh_record.client_oid != authenticated_client_oid {
             return Err(token::error::RefreshTokenClientMismatch.into_error());
         }
@@ -392,7 +392,7 @@ impl TokenService {
             .and_then(|oid| oid.parse::<Uuid>().ok())
             .map(|oid| oid.to_string());
         let lifetimes = self.token_lifetimes();
-        let issued_at = Utc::now();
+        let issued_at = Timestamp::now();
         let issued = vec![
             PreparedAuthorizationRecord {
                 oid: access_token_oid,
@@ -409,7 +409,8 @@ impl TokenService {
                     client_authentication_mode: Some(issued_mode),
                     claims: None,
                 }),
-                expires_at: issued_at + Duration::seconds(lifetimes.access_token_lifetime_seconds),
+                expires_at: issued_at
+                    + SignedDuration::from_secs(lifetimes.access_token_lifetime_seconds),
             },
             PreparedAuthorizationRecord {
                 oid: rotated_refresh_oid,
@@ -428,7 +429,8 @@ impl TokenService {
                     device_authorization_oid,
                     client_authentication_mode: Some(issued_mode),
                 }),
-                expires_at: issued_at + Duration::days(lifetimes.refresh_token_lifetime_days),
+                expires_at: issued_at
+                    + SignedDuration::from_hours(24 * lifetimes.refresh_token_lifetime_days),
             },
         ];
         let rotation = self
@@ -504,7 +506,10 @@ impl TokenService {
             .create(
                 client_oid,
                 ClientAuthorizationData::RefreshToken(data),
-                Utc::now() + Duration::days(self.token_lifetimes().refresh_token_lifetime_days),
+                Timestamp::now()
+                    + SignedDuration::from_hours(
+                        24 * (self.token_lifetimes().refresh_token_lifetime_days),
+                    ),
             )
             .await
             .map_err(token::error::StoreRefreshFailed::map_source())?;

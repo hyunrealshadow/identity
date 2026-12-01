@@ -117,7 +117,7 @@ pub trait RbacAuthorizationRepository: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::{RbacAuthorizationState, RbacResourceState, effective_scope_names};
@@ -129,8 +129,8 @@ mod tests {
         user::UserOid,
     };
 
-    fn at() -> chrono::DateTime<Utc> {
-        Utc.timestamp_opt(1_000, 0).single().unwrap()
+    fn at() -> Timestamp {
+        Timestamp::from_second(1_000).unwrap()
     }
 
     fn state() -> RbacAuthorizationState {

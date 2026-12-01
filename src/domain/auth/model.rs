@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{AuthenticationContextClass, LoginStatus, SessionStatus, required_acr};
@@ -30,15 +30,15 @@ pub struct Session {
     pub browser_version: Option<String>,
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,
-    pub last_active_at: Option<DateTime<Utc>>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
+    pub last_active_at: Option<Timestamp>,
+    pub expires_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
     /// Authentication context class established by the latest authentication.
     pub acr: Option<AuthenticationContextClass>,
     /// Internal upper bound for the session's multi-factor context.
     /// RFC 9470 clients do not consume this value directly.
-    pub acr_expires_at: Option<DateTime<Utc>>,
+    pub acr_expires_at: Option<Timestamp>,
     /// Authentication methods used by the latest successful authentication event.
     pub amr: Vec<String>,
 }
@@ -51,12 +51,12 @@ pub struct ActiveSession {
     pub user_name: String,
     pub user_email: String,
     pub user_picture: Option<String>,
-    pub last_active_at: Option<DateTime<Utc>>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
+    pub last_active_at: Option<Timestamp>,
+    pub expires_at: Option<Timestamp>,
+    pub created_at: Timestamp,
     /// Time of the latest successful credential verification. This differs
     /// from session creation when an existing session is reauthenticated.
-    pub authenticated_at: DateTime<Utc>,
+    pub authenticated_at: Timestamp,
     /// Authentication context established by the latest authentication event.
     pub acr: Option<AuthenticationContextClass>,
     /// Authentication methods used by the latest successful authentication event.
@@ -65,7 +65,7 @@ pub struct ActiveSession {
 
 impl Session {
     #[must_use]
-    pub fn effective_acr(&self, now: DateTime<Utc>) -> Option<AuthenticationContextClass> {
+    pub fn effective_acr(&self, now: Timestamp) -> Option<AuthenticationContextClass> {
         effective_acr(self.acr, self.acr_expires_at, now)
     }
 }
@@ -75,8 +75,8 @@ impl Session {
 #[must_use]
 pub fn effective_acr(
     acr: Option<AuthenticationContextClass>,
-    acr_expires_at: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
+    acr_expires_at: Option<Timestamp>,
+    now: Timestamp,
 ) -> Option<AuthenticationContextClass> {
     match acr {
         Some(class)
@@ -106,9 +106,9 @@ pub struct Login {
     pub submitted_identifier: Option<String>,
     pub status: LoginStatus,
     pub failed_attempts: i32,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Absolute deadline after which this login interaction cannot advance.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// Class established by the full authentication flow (set when
     /// transitioning to `authenticated`).
     pub acr: Option<AuthenticationContextClass>,

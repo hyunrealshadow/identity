@@ -4,6 +4,7 @@ use super::{
     DeviceAuthorizationRepositoryImpl, device_authorization_type, device_request_type,
     parse_device_request, query_failed, transition_failed,
 };
+use crate::database::timestamp::{DbTimestamp, ToDb};
 use crate::database::{
     audit,
     entity::{
@@ -14,12 +15,8 @@ use crate::database::{
         login::{Column as LoginColumn, Entity as LoginEntity},
         session::{Column as SessionColumn, Entity as SessionEntity},
     },
-    repository::{
-        authorization_lifecycle,
-        shared::{lock_resource_rows, non_expiring_timestamp},
-    },
+    repository::{authorization_lifecycle, shared::lock_resource_rows},
 };
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use identity_domain::{
     auth::SessionOid,
@@ -29,6 +26,7 @@ use identity_domain::{
     },
     openid_connect::ScopeSet,
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect, Set,
     TransactionTrait,
@@ -42,7 +40,7 @@ pub(super) async fn claim_device_request(
     request_oid: Uuid,
     login_oid: Uuid,
     session_oid: SessionOid,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<bool, DeviceAuthorizationRepositoryError> {
     let transaction = db.begin().await.map_err(query_failed)?;
     let Some(request) =
@@ -53,7 +51,7 @@ pub(super) async fn claim_device_request(
     };
     if request.r#type != device_request_type()
         || request.revoked_at.is_some()
-        || request.expires_at <= now
+        || request.expires_at <= now.to_db()
         || request.completed_at.is_some()
     {
         transaction.rollback().await.map_err(query_failed)?;
@@ -76,7 +74,7 @@ pub(super) async fn claim_device_request(
     };
     if login.client_authorization_id != request.id
         || login.client_id != request.client_id
-        || login.expires_at <= now
+        || login.expires_at <= now.to_db()
         || !matches!(
             login.status.as_str(),
             "created" | "identifier_verified" | "authenticated"
@@ -89,7 +87,7 @@ pub(super) async fn claim_device_request(
         .filter(SessionColumn::Oid.eq(session_oid.0))
         .filter(SessionColumn::Status.eq("active"))
         .filter(SessionColumn::RevokedAt.is_null())
-        .filter(SessionColumn::ExpiresAt.gt(now))
+        .filter(SessionColumn::ExpiresAt.gt(now.to_db()))
         .one(&transaction)
         .await
         .map_err(query_failed)?
@@ -113,7 +111,7 @@ pub(super) async fn claim_device_request(
         .col_expr(LoginColumn::UserId, Expr::value(session.user_id))
         .col_expr(LoginColumn::Status, Expr::value("authenticated"))
         .col_expr(LoginColumn::Acr, Expr::value(session.acr))
-        .col_expr(LoginColumn::UpdatedAt, Expr::value(now))
+        .col_expr(LoginColumn::UpdatedAt, Expr::value(now.to_db()))
         .filter(LoginColumn::Id.eq(login.id))
         .exec(&transaction)
         .await
@@ -122,7 +120,10 @@ pub(super) async fn claim_device_request(
     let data = super::request_data_with_markers(&request.data, &data)?;
     ClientAuthorizationEntity::update_many()
         .col_expr(ClientAuthorizationColumn::Data, Expr::value(data))
-        .col_expr(ClientAuthorizationColumn::UpdatedAt, Expr::value(now))
+        .col_expr(
+            ClientAuthorizationColumn::UpdatedAt,
+            Expr::value(now.to_db()),
+        )
         .filter(ClientAuthorizationColumn::Id.eq(request.id))
         .exec(&transaction)
         .await
@@ -135,7 +136,7 @@ pub(super) async fn claim_device_request(
 pub(super) async fn record_device_poll(
     db: &DatabaseConnection,
     request_oid: Uuid,
-    polled_at: DateTime<Utc>,
+    polled_at: Timestamp,
 ) -> Result<DevicePollOutcome, DeviceAuthorizationRepositoryError> {
     let transaction = db.begin().await.map_err(query_failed)?;
     let Some(model) =
@@ -146,7 +147,7 @@ pub(super) async fn record_device_poll(
     if model.r#type != device_request_type()
         || model.completed_at.is_some()
         || model.revoked_at.is_some()
-        || model.expires_at.with_timezone(&Utc) <= polled_at
+        || model.expires_at.instant() <= polled_at
     {
         return Ok(DevicePollOutcome::NotPollable);
     }
@@ -156,7 +157,7 @@ pub(super) async fn record_device_poll(
         return Ok(DevicePollOutcome::NotPollable);
     }
 
-    let effective_interval = Duration::seconds(request.effective_interval_seconds());
+    let effective_interval = SignedDuration::from_secs(request.effective_interval_seconds());
     let too_frequent = request
         .last_polled_at
         .is_some_and(|last_polled_at| polled_at < last_polled_at + effective_interval);
@@ -179,7 +180,7 @@ pub(super) async fn record_device_poll(
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
-            SimpleExpr::Value(Some(polled_at).into()),
+            SimpleExpr::Value(Some(polled_at.to_db()).into()),
         )
         .filter(ClientAuthorizationColumn::Oid.eq(request_oid))
         .exec(&transaction)
@@ -195,7 +196,7 @@ pub(super) async fn approve_device_request(
     db: &DatabaseConnection,
     request_oid: Uuid,
     approval: DeviceAuthorizationApproval,
-    decided_at: DateTime<Utc>,
+    decided_at: Timestamp,
 ) -> Result<Option<Uuid>, DeviceAuthorizationRepositoryError> {
     let approved_scope = ScopeSet::parse(&approval.approved_scope).map_err(query_failed)?;
     let transaction = db.begin().await.map_err(query_failed)?;
@@ -227,7 +228,7 @@ pub(super) async fn approve_device_request(
     if model.r#type != device_request_type()
         || model.completed_at.is_some()
         || model.revoked_at.is_some()
-        || model.expires_at.with_timezone(&Utc) <= decided_at
+        || model.expires_at.instant() <= decided_at
     {
         return Ok(None);
     }
@@ -259,7 +260,7 @@ pub(super) async fn approve_device_request(
         client_id: Set(model.client_id),
         r#type: Set(device_authorization_type()),
         data: Set(relation_data),
-        expires_at: Set(non_expiring_timestamp()),
+        expires_at: Set(DbTimestamp::NEVER),
         completed_at: Set(None),
         revoked_at: Set(None),
         expired: Set(false),
@@ -281,7 +282,7 @@ pub(super) async fn approve_device_request(
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
-            SimpleExpr::Value(Some(decided_at).into()),
+            SimpleExpr::Value(Some(decided_at.to_db()).into()),
         )
         .filter(ClientAuthorizationColumn::Oid.eq(request_oid))
         .exec(&transaction)
@@ -304,7 +305,7 @@ pub(super) async fn deny_device_request(
     db: &DatabaseConnection,
     request_oid: Uuid,
     user_oid: Uuid,
-    decided_at: DateTime<Utc>,
+    decided_at: Timestamp,
 ) -> Result<bool, DeviceAuthorizationRepositoryError> {
     let transaction = db.begin().await.map_err(query_failed)?;
     let Some(model) =
@@ -315,7 +316,7 @@ pub(super) async fn deny_device_request(
     if model.r#type != device_request_type()
         || model.completed_at.is_some()
         || model.revoked_at.is_some()
-        || model.expires_at.with_timezone(&Utc) <= decided_at
+        || model.expires_at.instant() <= decided_at
     {
         return Ok(false);
     }
@@ -333,7 +334,7 @@ pub(super) async fn deny_device_request(
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
-            SimpleExpr::Value(Some(decided_at).into()),
+            SimpleExpr::Value(Some(decided_at.to_db()).into()),
         )
         .filter(ClientAuthorizationColumn::Oid.eq(request_oid))
         .exec(&transaction)

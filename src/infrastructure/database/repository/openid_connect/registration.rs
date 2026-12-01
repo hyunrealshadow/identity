@@ -1,4 +1,5 @@
 use super::OpenIdConnectClientRepositoryImpl;
+use crate::database::timestamp::{DbTimestamp, ToDb};
 use crate::database::{
     audit, client_authorization_boundary,
     entity::{
@@ -32,13 +33,9 @@ use crate::database::{
         scope::{Column as ScopeColumn, Entity as ScopeEntity},
     },
     repository::localized,
-    repository::{
-        openid_connect_credential::serialize_data as serialize_credential_data,
-        shared::non_expiring_timestamp,
-    },
+    repository::openid_connect_credential::serialize_data as serialize_credential_data,
 };
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use identity_domain::{
     authorization::catalog,
@@ -51,6 +48,7 @@ use identity_domain::{
         OpenIdConnectClientSettings, OpenIdConnectCredentialData,
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, Set, TransactionTrait,
@@ -113,7 +111,7 @@ impl OpenIdConnectClientRepositoryImpl {
         update_auth: Option<(String, Option<String>)>,
     ) -> Result<ClientOid, OpenIdConnectClientRepositoryError> {
         let client_oid = registration.client.oid;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let cors_origins =
             cors_origins_for_client(&registration.metadata.settings, &registration.platforms);
 
@@ -145,7 +143,7 @@ impl OpenIdConnectClientRepositoryImpl {
                                     ClientAuthorizationType::RegistrationAccessToken.to_string(),
                                 ))
                                 .filter(ClientAuthorizationColumn::RevokedAt.is_null())
-                                .filter(ClientAuthorizationColumn::ExpiresAt.gt(now))
+                                .filter(ClientAuthorizationColumn::ExpiresAt.gt(now.to_db()))
                                 .all(txn)
                                 .await?;
                         let valid = rows.iter().any(|row| {
@@ -171,7 +169,9 @@ impl OpenIdConnectClientRepositoryImpl {
                                     ClientOpenIdConnectCredentialColumn::Type.eq("client_secret"),
                                 )
                                 .filter(ClientOpenIdConnectCredentialColumn::RevokedAt.is_null())
-                                .filter(ClientOpenIdConnectCredentialColumn::ExpiresAt.gt(now))
+                                .filter(
+                                    ClientOpenIdConnectCredentialColumn::ExpiresAt.gt(now.to_db()),
+                                )
                                 .all(txn)
                                 .await?;
                             let valid = rows.iter().any(|row| {
@@ -444,10 +444,10 @@ impl OpenIdConnectClientRepositoryImpl {
                     for credential in registration.credentials {
                         let expires_at = match &credential {
                             OpenIdConnectCredentialData::ClientSecret { .. } => {
-                                (now + Duration::days(365)).into()
+                                (now + SignedDuration::from_hours(24 * 365)).into()
                             }
                             OpenIdConnectCredentialData::ClientPublicKey { .. } => {
-                                non_expiring_timestamp()
+                                DbTimestamp::NEVER
                             }
                             OpenIdConnectCredentialData::ClientJsonWebKeySet {
                                 expires_at, ..
@@ -504,7 +504,7 @@ impl OpenIdConnectClientRepositoryImpl {
                                 ClientAuthorizationType::RegistrationAccessToken.to_string()
                             ),
                             data: Set(json!({ "token": registration_access_token })),
-                            expires_at: Set((now + Duration::days(365)).into()),
+                            expires_at: Set((now + SignedDuration::from_hours(24 * 365)).into()),
                             completed_at: Set(None),
                             revoked_at: Set(None),
                             expired: Set(false),
@@ -610,7 +610,7 @@ impl OpenIdConnectClientRegistrationRepository for OpenIdConnectClientRepository
                     .eq(ClientAuthorizationType::RegistrationAccessToken.to_string()),
             )
             .filter(ClientAuthorizationColumn::RevokedAt.is_null())
-            .filter(ClientAuthorizationColumn::ExpiresAt.gt(Utc::now()))
+            .filter(ClientAuthorizationColumn::ExpiresAt.gt(Timestamp::now().to_db()))
             .all(&self.db)
             .await
             .map_err(|e| OpenIdConnectClientRepositoryError::QueryFailed(Box::new(e)))?;

@@ -1,5 +1,5 @@
-use chrono::Utc;
 use identity_domain::openid_connect::ClaimsRequestSection;
+use jiff::Timestamp;
 use serde_json::{json, to_string};
 
 use crate::openid_connect::authorize::tests::fixtures::*;
@@ -15,7 +15,7 @@ fn validate_request_object_claims_rejects_future_issued_at() {
         "redirect_uri": "https://client.example.com/callback",
         "scope": "openid profile",
         "state": "state-123",
-        "iat": Utc::now().timestamp() + 60,
+        "iat": Timestamp::now().as_second() + 60,
     });
 
     let result = AuthorizeService::validate_request_object_claims(
@@ -213,7 +213,7 @@ fn validate_request_object_claims_rejects_expired_request_object() {
         code_challenge_method: None,
     };
     let payload = json!({
-        "exp": Utc::now().timestamp() - 60
+        "exp": Timestamp::now().as_second() - 60
     });
 
     let result = AuthorizeService::validate_request_object_claims(
@@ -251,7 +251,7 @@ fn validate_request_object_claims_rejects_future_not_before() {
         code_challenge_method: None,
     };
     let payload = json!({
-        "nbf": Utc::now().timestamp() + 60
+        "nbf": Timestamp::now().as_second() + 60
     });
 
     let result = AuthorizeService::validate_request_object_claims(

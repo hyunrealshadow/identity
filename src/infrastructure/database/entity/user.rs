@@ -5,6 +5,7 @@ use super::{
     user_client_consent::Entity as UserClientConsentEntity,
     user_credential::Entity as UserCredentialEntity,
 };
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -55,7 +56,7 @@ pub struct Model {
     pub enabled: bool,
     #[sea_orm(default_value = false)]
     pub locked: bool,
-    pub locked_until: Option<DateTimeWithTimeZone>,
+    pub locked_until: Option<DbTimestamp>,
     /// What the next sign-in must complete, as a JSON array of action codes.
     #[sea_orm(
         column_type = "JsonBinary",
@@ -63,8 +64,8 @@ pub struct Model {
     )]
     pub required_actions: Json,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DbTimestamp,
+    pub updated_at: Option<DbTimestamp>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -1,5 +1,5 @@
+use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{InputObject, Object, SimpleObject};
-use chrono::{DateTime, Utc};
 use identity_application::{
     authentication::password::HashOptions,
     authorization::ManagementTarget,
@@ -69,7 +69,7 @@ pub(crate) struct GeneralSettings {
     issuer: Option<String>,
     login_url: Option<String>,
     console_url: Option<String>,
-    initialized_at: Option<DateTime<Utc>>,
+    initialized_at: Option<DateTime>,
 }
 
 impl From<&GeneralSettingsView> for GeneralSettings {
@@ -78,7 +78,7 @@ impl From<&GeneralSettingsView> for GeneralSettings {
             issuer: view.issuer.clone(),
             login_url: view.login_url.clone(),
             console_url: view.console_url.clone(),
-            initialized_at: view.initialized_at,
+            initialized_at: view.initialized_at.map(Into::into),
         }
     }
 }

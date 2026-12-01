@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use chrono::Utc;
 use identity_domain::key::KeyJwk;
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::rotation::KEY_LIFETIME;
@@ -139,7 +139,7 @@ impl AsymmetricKeyService {
             data.certificate = Some(certificate);
         }
 
-        let expires_at = Some(Utc::now() + KEY_LIFETIME);
+        let expires_at = Some(Timestamp::now() + KEY_LIFETIME);
         let key = self
             .repo
             .create(&KeyData::Asymmetric(data.clone()), expires_at)
@@ -158,7 +158,7 @@ impl AsymmetricKeyService {
     pub async fn revoke(&self, oid: Uuid) -> Result<Key, AppError> {
         let key = self
             .repo
-            .revoke_by_oid(oid.into(), Utc::now())
+            .revoke_by_oid(oid.into(), Timestamp::now())
             .await?
             .ok_or(key::error::NotFound)?;
         self.refresh_runtime_key_ring().await?;
@@ -210,7 +210,7 @@ fn validate_certificate_pem(certificate_pem: &str) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::prioritize_current_signing_key;
@@ -232,7 +232,7 @@ mod tests {
                 x5t: None,
                 x5t_s256: None,
             },
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         };
         let previous = Uuid::new_v4();
         let current = Uuid::new_v4();

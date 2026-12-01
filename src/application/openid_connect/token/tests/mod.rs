@@ -5,8 +5,8 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use chrono::{Duration, Utc};
 use identity_domain::{data_protection::KeyRing, key::JwsAlgorithm};
+use jiff::{SignedDuration, Timestamp};
 use josekit::{
     jwk::{
         Jwk, KeyPair,

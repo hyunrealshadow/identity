@@ -3,8 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::Utc;
 use identity_application::setting::runtime::RefreshableSetting;
+use jiff::Timestamp;
 use opentelemetry::{
     KeyValue, global,
     metrics::{Counter, Gauge, Histogram},
@@ -156,7 +156,8 @@ impl SettingsRefresher {
                                 );
                             }
                             consecutive_failures[index] = 0;
-                            let timestamp = u64::try_from(Utc::now().timestamp()).unwrap_or(0);
+                            let timestamp =
+                                u64::try_from(Timestamp::now().as_second()).unwrap_or(0);
                             record_refresh_metrics(
                                 setting.key(),
                                 "success",

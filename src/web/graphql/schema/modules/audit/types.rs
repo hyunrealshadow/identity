@@ -1,5 +1,5 @@
+use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{Context, Enum, ID, Json, Object, Result as GraphqlResult, SimpleObject};
-use chrono::{DateTime, Utc};
 use identity_application::{authorization::ManagementTarget, client::ClientRecord};
 pub(crate) use identity_domain::global_id::kind::AuditEvent as AuditEventGlobalId;
 use identity_domain::{
@@ -108,8 +108,8 @@ impl AuditEventNode {
     }
 
     #[graphql(complexity = 0)]
-    async fn occurred_at(&self) -> DateTime<Utc> {
-        self.event.occurred_at
+    async fn occurred_at(&self) -> DateTime {
+        self.event.occurred_at.into()
     }
 
     #[graphql(complexity = 0)]

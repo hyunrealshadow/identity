@@ -1,5 +1,5 @@
+use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{Enum, ID, InputObject, Object, SimpleObject};
-use chrono::{DateTime, Utc};
 use identity_application::{
     authorization::ManagementTarget,
     key::management::{ManagedKeyFilter, ManagedKeyStatus, ManagedKeyUse, ManagedKeyView},
@@ -113,20 +113,20 @@ impl KeyNode {
         self.view.record.rotated_from.map(key_global_id)
     }
 
-    async fn created_at(&self) -> DateTime<Utc> {
-        self.view.record.created_at
+    async fn created_at(&self) -> DateTime {
+        self.view.record.created_at.into()
     }
 
-    async fn expires_at(&self) -> Option<DateTime<Utc>> {
-        self.view.record.expires_at
+    async fn expires_at(&self) -> Option<DateTime> {
+        self.view.record.expires_at.map(Into::into)
     }
 
-    async fn rotated_at(&self) -> Option<DateTime<Utc>> {
-        self.view.record.rotated_at
+    async fn rotated_at(&self) -> Option<DateTime> {
+        self.view.record.rotated_at.map(Into::into)
     }
 
-    async fn revoked_at(&self) -> Option<DateTime<Utc>> {
-        self.view.record.revoked_at
+    async fn revoked_at(&self) -> Option<DateTime> {
+        self.view.record.revoked_at.map(Into::into)
     }
 }
 

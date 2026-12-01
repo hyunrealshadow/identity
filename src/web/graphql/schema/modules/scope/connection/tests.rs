@@ -2,12 +2,12 @@ use super::*;
 use crate::graphql::schema::{connection::OpaqueCursor, limits::QueryLimits};
 use async_graphql::Value;
 use async_graphql::{EmptyMutation, EmptySubscription, Object, Schema};
-use chrono::Utc;
 use identity_application::error::{
     code::AppErrorCode, codes::graphql_transport::GraphqlTransportErrorCode,
 };
 use identity_application::rbac::{ScopeOid, ScopeRecord};
 use identity_domain::{pagination::Cursor, rbac::LocalizedText};
+use jiff::Timestamp;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -41,7 +41,7 @@ impl Query {
                     built_in: false,
                     enabled: true,
                     version: Uuid::new_v4(),
-                    created_at: Utc::now(),
+                    created_at: Timestamp::now(),
                     updated_at: None,
                 }),
             ));

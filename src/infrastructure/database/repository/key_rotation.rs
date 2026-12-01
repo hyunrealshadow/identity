@@ -1,7 +1,7 @@
+use crate::database::timestamp::ToDb;
 use std::error::Error;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use identity_application::{
     error::{AppError, codes::common},
     key::{
@@ -13,6 +13,7 @@ use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
     key::{JwaSigningAlgorithm, Key, KeyData, KeyOid, KeyType},
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
     QueryFilter, Set, TransactionTrait, sea_query::Expr,
@@ -51,7 +52,7 @@ fn internal(error: impl Error + Send + Sync + 'static) -> AppError {
 
 #[async_trait]
 impl KeyRotationRepository for KeyRotationRepositoryImpl {
-    async fn list_due(&self, now: DateTime<Utc>) -> Result<Vec<Key>, AppError> {
+    async fn list_due(&self, now: Timestamp) -> Result<Vec<Key>, AppError> {
         KeyEntity::find()
             .filter(KeyColumn::Type.is_in([
                 KeyType::Asymmetric.to_string(),
@@ -59,7 +60,7 @@ impl KeyRotationRepository for KeyRotationRepositoryImpl {
             ]))
             .filter(KeyColumn::RevokedAt.is_null())
             .filter(KeyColumn::RotatedAt.is_null())
-            .filter(KeyColumn::CreatedAt.lte(now - KEY_ROTATION_AGE))
+            .filter(KeyColumn::CreatedAt.lte((now - KEY_ROTATION_AGE).to_db()))
             .all(&self.db)
             .await
             .map_err(internal)?
@@ -72,7 +73,7 @@ impl KeyRotationRepository for KeyRotationRepositoryImpl {
         &self,
         previous_oid: KeyOid,
         material: RotationMaterial,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, AppError> {
         let txn = self.db.begin().await.map_err(internal)?;
         txn.execute(&advisory_transaction_lock(KEY_ROTATION_LOCK))
@@ -93,7 +94,7 @@ impl KeyRotationRepository for KeyRotationRepositoryImpl {
             || (previous.r#type == KeyType::Symmetric.to_string() && !material.jwks.is_empty())
             || previous.revoked_at.is_some()
             || previous.rotated_at.is_some()
-            || previous.created_at > now - KEY_ROTATION_AGE
+            || previous.created_at.instant() > now - KEY_ROTATION_AGE
         {
             return Ok(false);
         }
@@ -120,7 +121,7 @@ pub(crate) async fn insert_successor<C: ConnectionTrait>(
     txn: &C,
     previous: &key::Model,
     material: RotationMaterial,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Uuid, DbErr> {
     // The successor signs with the algorithms its predecessor published.
     let published = key_jwk::Entity::find()
@@ -153,11 +154,13 @@ pub(crate) async fn insert_successor<C: ConnectionTrait>(
 
     // Asymmetric predecessors remain available for signature verification.
     // Symmetric predecessors remain loaded for decryption even after expiry.
-    let retiring_expiry = previous.expires_at.min((now + Duration::days(30)).into());
+    let retiring_expiry = previous
+        .expires_at
+        .min((now + SignedDuration::from_hours(24 * 30)).into());
     KeyEntity::update_many()
-        .col_expr(KeyColumn::RotatedAt, Expr::value(Some(now.fixed_offset())))
+        .col_expr(KeyColumn::RotatedAt, Expr::value(Some(now.to_db())))
         .col_expr(KeyColumn::ExpiresAt, Expr::value(retiring_expiry))
-        .col_expr(KeyColumn::UpdatedAt, Expr::value(Some(now.fixed_offset())))
+        .col_expr(KeyColumn::UpdatedAt, Expr::value(Some(now.to_db())))
         .filter(KeyColumn::Id.eq(previous.id))
         .exec(txn)
         .await?;
@@ -171,7 +174,7 @@ pub(crate) async fn insert_key<C: ConnectionTrait>(
     data: KeyData,
     jwks: Vec<GeneratedKeyJwk>,
     rotated_from: Option<Uuid>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Uuid, DbErr> {
     let oid = Uuid::new_v4();
     let data = to_value(data).map_err(|error| DbErr::Custom(error.to_string()))?;

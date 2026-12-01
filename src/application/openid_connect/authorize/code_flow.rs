@@ -5,12 +5,12 @@ use crate::{
     observability::{BusinessEvent, EventValue},
     openid_connect::session::calculate_session_state,
 };
-use chrono::{Duration, Utc};
 use identity_domain::{
     auth::SessionOid,
     client_authorization::{AuthorizationCodeData, ClientAuthorizationData},
     openid_connect::AuthorizationRequestData,
 };
+use jiff::{SignedDuration, Timestamp};
 use url::Url;
 use uuid::Uuid;
 
@@ -86,8 +86,8 @@ impl AuthorizeService {
                         .map(Self::parse_claims_request)
                         .transpose()?,
                 }),
-                Utc::now()
-                    + Duration::seconds(
+                Timestamp::now()
+                    + SignedDuration::from_secs(
                         self.provider_service
                             .openid_connect_settings()
                             .tokens

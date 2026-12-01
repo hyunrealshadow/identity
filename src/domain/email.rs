@@ -2,7 +2,7 @@
 //! is made, and queued in the same transaction, so a stored verification,
 //! invitation or sign-in code always has its email on the way.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// One rendered message to a single recipient. The sender adds a plain-text
@@ -30,7 +30,7 @@ pub struct OutboundEmail {
     pub message: EmailMessage,
     /// When what the message carries stops working; a message still queued
     /// then is dropped instead of sent.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// Where a queued message stands.
@@ -74,12 +74,12 @@ pub struct EmailDeliveryReport {
     pub status: EmailDeliveryStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<EmailDeliveryFailure>,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 impl EmailDeliveryReport {
     #[must_use]
-    pub const fn queued(at: DateTime<Utc>) -> Self {
+    pub const fn queued(at: Timestamp) -> Self {
         Self {
             status: EmailDeliveryStatus::Queued,
             failure: None,
@@ -88,7 +88,7 @@ impl EmailDeliveryReport {
     }
 
     #[must_use]
-    pub const fn delivered(at: DateTime<Utc>) -> Self {
+    pub const fn delivered(at: Timestamp) -> Self {
         Self {
             status: EmailDeliveryStatus::Delivered,
             failure: None,
@@ -97,7 +97,7 @@ impl EmailDeliveryReport {
     }
 
     #[must_use]
-    pub const fn failed(failure: EmailDeliveryFailure, at: DateTime<Utc>) -> Self {
+    pub const fn failed(failure: EmailDeliveryFailure, at: Timestamp) -> Self {
         Self {
             status: EmailDeliveryStatus::Failed,
             failure: Some(failure),

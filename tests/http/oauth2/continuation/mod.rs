@@ -1,4 +1,3 @@
-use chrono::{Duration, Utc};
 use fixtures::{
     ContinueFixture, continue_selected_session_state, continue_selected_session_with_consent_state,
     continue_selected_session_with_fixture, continue_selected_session_with_prompt_state,
@@ -7,6 +6,7 @@ use fixtures::{
 use http::{StatusCode, header};
 use identity_domain::client_authorization::ConsentState;
 use identity_infrastructure::AppState;
+use jiff::{SignedDuration, Timestamp};
 use salvo::{Response, Service, affix_state::inject, test::TestClient};
 use url::Url;
 use uuid::Uuid;

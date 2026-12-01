@@ -17,7 +17,7 @@ async fn discovery_advertises_only_published_signing_algorithms() {
             x5t: None,
             x5t_s256: None,
         },
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     };
     let mut jwk_repo = MockKeyJwkRepository::new();
     jwk_repo
@@ -155,7 +155,7 @@ fn rsa_binding(key_oid: identity_domain::key::KeyOid, algorithm: JwkAlgorithm) -
             x5t: None,
             x5t_s256: None,
         },
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 

@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use chrono::{Duration, Utc};
 use identity_domain::{
     audit::AuditAction,
     email::{EmailMessage, OutboundEmail},
@@ -20,6 +19,7 @@ use identity_domain::{
 use identity_infrastructure::database::repository::{
     email_verification::EmailVerificationRepositoryImpl, user::UserRepositoryImpl,
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -45,7 +45,7 @@ async fn insert_user(db: &DatabaseConnection, email: &str, verified: bool) -> Us
 }
 
 fn request(user: UserOid, email: &str, token: &str) -> EmailVerificationRequest {
-    let now = Utc::now();
+    let now = Timestamp::now();
     EmailVerificationRequest {
         user_oid: user,
         email: email.to_owned(),
@@ -59,10 +59,10 @@ fn request(user: UserOid, email: &str, token: &str) -> EmailVerificationRequest 
                 subject: "Verify".to_owned(),
                 html: format!("link-{token}"),
             },
-            expires_at: now + Duration::hours(24),
+            expires_at: now + SignedDuration::from_hours(24),
         },
         now,
-        expires_at: now + Duration::hours(24),
+        expires_at: now + SignedDuration::from_hours(24),
         delivery: EMAIL_VERIFICATION_DELIVERY,
     }
 }
@@ -188,7 +188,7 @@ async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
             .unwrap();
         assert!(
             repository
-                .pending(user, Utc::now())
+                .pending(user, Timestamp::now())
                 .await
                 .unwrap()
                 .is_some()
@@ -197,14 +197,17 @@ async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
         // An expired link is refused like an unknown one.
         assert_eq!(
             repository
-                .confirm("digest-change", Utc::now() + Duration::days(2))
+                .confirm(
+                    "digest-change",
+                    Timestamp::now() + SignedDuration::from_hours(24 * 2)
+                )
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Invalid
         );
 
         let outcome = repository
-            .confirm("digest-change", Utc::now())
+            .confirm("digest-change", Timestamp::now())
             .await
             .unwrap();
         assert_eq!(
@@ -221,7 +224,7 @@ async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
         assert_ne!(version_before, version_after);
         assert!(
             repository
-                .pending(user, Utc::now())
+                .pending(user, Timestamp::now())
                 .await
                 .unwrap()
                 .is_none()
@@ -249,7 +252,7 @@ async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
         // The link is single-use.
         assert_eq!(
             repository
-                .confirm("digest-change", Utc::now())
+                .confirm("digest-change", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Invalid
@@ -279,7 +282,7 @@ async fn later_changes_void_older_links() {
             .unwrap();
         assert_eq!(
             repository
-                .confirm("digest-older", Utc::now())
+                .confirm("digest-older", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Invalid
@@ -298,7 +301,7 @@ async fn later_changes_void_older_links() {
             .unwrap();
         assert_eq!(
             repository
-                .confirm("digest-newer", Utc::now())
+                .confirm("digest-newer", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Invalid
@@ -316,7 +319,7 @@ async fn later_changes_void_older_links() {
         insert_user(&db, "contested@example.test", false).await;
         assert_eq!(
             repository
-                .confirm("digest-contested", Utc::now())
+                .confirm("digest-contested", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::EmailExists
@@ -342,7 +345,7 @@ async fn concurrent_confirmations_use_a_link_once() {
 
         let attempts = (0..8).map(|_| {
             let repository = Arc::clone(&repository);
-            tokio::spawn(async move { repository.confirm("digest-race", Utc::now()).await })
+            tokio::spawn(async move { repository.confirm("digest-race", Timestamp::now()).await })
         });
         let mut verified = 0;
         for attempt in attempts {
@@ -394,7 +397,9 @@ async fn a_failed_audit_keeps_the_address_and_the_link() {
         ))
         .await
         .unwrap();
-        let result = repository.confirm("digest-rollback", Utc::now()).await;
+        let result = repository
+            .confirm("digest-rollback", Timestamp::now())
+            .await;
         db.execute_unprepared("ALTER TABLE audit DROP CONSTRAINT identity_test_fail_audit")
             .await
             .unwrap();
@@ -406,7 +411,7 @@ async fn a_failed_audit_keeps_the_address_and_the_link() {
         // The link was not consumed and still works.
         assert!(matches!(
             repository
-                .confirm("digest-rollback", Utc::now())
+                .confirm("digest-rollback", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Verified { changed: true, .. }
@@ -434,14 +439,14 @@ async fn canceling_verification_voids_link_without_resetting_rate_limit() {
         assert!(!repository.cancel(user).await.unwrap());
         assert_eq!(
             repository
-                .confirm("digest-first", Utc::now())
+                .confirm("digest-first", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Invalid
         );
         assert!(
             repository
-                .pending(user, Utc::now())
+                .pending(user, Timestamp::now())
                 .await
                 .unwrap()
                 .is_none()

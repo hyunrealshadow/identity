@@ -3,7 +3,6 @@ use crate::openid_connect::tests::fixtures::{
     scope_catalog::TestScopeCatalog,
     sessions::own_sessions,
 };
-use chrono::{Duration, Utc};
 use identity_domain::{
     auth::{
         AMR_PASSWORD, AuthenticationContextClass, LoginStatus, SessionOid,
@@ -14,6 +13,7 @@ use identity_domain::{
     },
     openid_connect::{AuthorizationRequestData, OAuthErrorCode, PromptValue},
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::openid_connect::authorize::{
@@ -65,8 +65,8 @@ fn login(status: LoginStatus) -> Login {
         submitted_identifier: None,
         requested_acr_values: Vec::new(),
         amr: Vec::new(),
-        created_at: Utc::now(),
-        expires_at: Utc::now() + Duration::minutes(5),
+        created_at: Timestamp::now(),
+        expires_at: Timestamp::now() + SignedDuration::from_mins(5),
     }
 }
 
@@ -77,10 +77,10 @@ fn active_session() -> ActiveSession {
         user_name: "Ada".to_owned(),
         user_email: "ada@example.com".to_owned(),
         user_picture: None,
-        last_active_at: Some(Utc::now()),
+        last_active_at: Some(Timestamp::now()),
         expires_at: None,
-        created_at: Utc::now(),
-        authenticated_at: Utc::now(),
+        created_at: Timestamp::now(),
+        authenticated_at: Timestamp::now(),
         acr: Some(AuthenticationContextClass::SingleFactor),
         amr: vec![AMR_PASSWORD.to_owned()],
     }
@@ -102,7 +102,7 @@ fn continue_action_approves_when_consent_is_approved() {
         ContinueAction::Approve {
             session_oid: selected_session.session_oid,
             user_oid: selected_session.user_oid,
-            auth_time: Some(selected_session.authenticated_at.timestamp()),
+            auth_time: Some(selected_session.authenticated_at.as_second()),
             acr: selected_session.acr,
             amr: selected_session.amr.clone(),
         }
@@ -114,8 +114,8 @@ fn max_age_uses_latest_authentication_instead_of_session_creation() {
     let mut request = request();
     request.max_age = Some(60);
     let mut session = active_session();
-    session.created_at = Utc::now() - Duration::hours(12);
-    session.authenticated_at = Utc::now();
+    session.created_at = Timestamp::now() - SignedDuration::from_hours(12);
+    session.authenticated_at = Timestamp::now();
 
     assert!(!selected_session_exceeds_max_age(&request, &session));
 }
@@ -291,10 +291,10 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
                         ..AuthorizationInteractionState::default()
                     },
                 }),
-                expires_at: Utc::now() + Duration::minutes(10),
+                expires_at: Timestamp::now() + SignedDuration::from_mins(10),
                 completed_at: None,
                 revoked_at: None,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             },
         );

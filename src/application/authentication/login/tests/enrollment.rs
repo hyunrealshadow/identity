@@ -84,7 +84,7 @@ impl DataProtector for EncodingProtector {
 }
 
 /// Context, state, expiry and insertion order of a stored challenge.
-type StoredChallenge = (ChallengeContext, serde_json::Value, DateTime<Utc>, u64);
+type StoredChallenge = (ChallengeContext, serde_json::Value, Timestamp, u64);
 
 #[derive(Default)]
 struct MemoryChallenges {
@@ -149,7 +149,7 @@ impl ChallengeRepository for MemoryChallenges {
         let items = self.items.lock().unwrap();
         Ok(items
             .iter()
-            .filter(|(_, item)| item.0 == context && item.2 > Utc::now())
+            .filter(|(_, item)| item.0 == context && item.2 > Timestamp::now())
             .max_by_key(|(_, item)| item.3)
             .map(|(id, item)| AuthenticationChallenge {
                 id: *id,

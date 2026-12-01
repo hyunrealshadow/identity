@@ -234,7 +234,7 @@ impl RbacManagementRepositoryImpl {
         }
         let mut active: client::ActiveModel = client.into();
         active.version = Set(Uuid::new_v4());
-        active.updated_at = Set(Some(chrono::Utc::now().into()));
+        active.updated_at = Set(Some(jiff::Timestamp::now().into()));
         let version = active.update(&txn).await.map_err(storage)?.version;
         append_guarded_audit(
             &txn,

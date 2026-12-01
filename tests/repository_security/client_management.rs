@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{Duration, Utc};
 use identity_application::{
     authorization::ManagementAuthority,
     client::{
@@ -35,6 +34,7 @@ use identity_infrastructure::database::{
     },
     seed,
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -800,7 +800,7 @@ pub(super) async fn administrator(
     ManagementAuthority::new(
         ActorContext::for_user(
             user,
-            HumanAuthenticationContext::aal2(Some(Utc::now())),
+            HumanAuthenticationContext::aal2(Some(Timestamp::now())),
             RequestId::new("client-credential-test").unwrap(),
             None,
         ),
@@ -831,8 +831,8 @@ fn public_key() -> OpenIdConnectCredentialData {
 fn jwks_uri() -> OpenIdConnectCredentialData {
     OpenIdConnectCredentialData::ClientJsonWebKeySet {
         jwks_uri: "https://client.example.test/jwks.json".parse().unwrap(),
-        last_updated: Utc::now(),
-        expires_at: Utc::now() + Duration::hours(1),
+        last_updated: Timestamp::now(),
+        expires_at: Timestamp::now() + SignedDuration::from_hours(1),
         public_keys: Vec::new(),
         jwks: Vec::new(),
     }
@@ -947,7 +947,7 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
                 credential_oid: Uuid::new_v4(),
                 data,
                 hint: None,
-                expires_at: Some(Utc::now() + Duration::days(30)),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24 * 30)),
                 action,
                 authority: authority.clone(),
             }

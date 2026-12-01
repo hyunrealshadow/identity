@@ -1,10 +1,10 @@
-use chrono::Duration;
 use identity_domain::{
     auth::SessionOid,
     client_authorization::ClientAuthorization,
     data_protection::DataProtectionError,
     openid_connect::{ApiScope, ScopeSet},
 };
+use jiff::SignedDuration;
 use serde_json::{Value, from_slice, json};
 
 use super::{RecordingSink, decode_unverified_payload};
@@ -56,7 +56,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_refreshed_id_toke
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -139,7 +139,7 @@ async fn exchange_refresh_token_returns_new_access_token() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -311,7 +311,7 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     };
     let binding = key_jwk_binding(
@@ -362,7 +362,7 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
                 locked: false,
                 locked_until: None,
                 required_actions: Default::default(),
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             },
         }),
@@ -375,9 +375,9 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
             data: OpenIdConnectCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Utc::now() + Duration::days(1),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         }])),
         provider_service: provider_service(),
@@ -405,7 +405,7 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -463,7 +463,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     };
     let binding = key_jwk_binding(
@@ -514,7 +514,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
                 locked: false,
                 locked_until: None,
                 required_actions: Default::default(),
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             },
         }),
@@ -534,9 +534,9 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
             data: OpenIdConnectCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Utc::now() + Duration::days(1),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         }])),
         provider_service: provider_service(),
@@ -565,7 +565,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -688,7 +688,7 @@ async fn refresh_token_stores_none_auth_time_when_code_has_none() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -719,10 +719,10 @@ async fn refresh_token_stores_none_auth_time_when_code_has_none() {
 
 #[tokio::test]
 async fn refresh_token_accepts_expired_temporary_lock_and_rejects_active_or_permanent_lock() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     for (locked_until, should_succeed) in [
-        (Some(now - Duration::seconds(5)), true),
-        (Some(now + Duration::minutes(10)), false),
+        (Some(now - SignedDuration::from_secs(5)), true),
+        (Some(now + SignedDuration::from_mins(10)), false),
         (None, false),
     ] {
         let repo = Arc::new(mock_client_auth_repo());
@@ -749,7 +749,7 @@ async fn refresh_token_accepts_expired_temporary_lock_and_rejects_active_or_perm
                     device_authorization_oid: None,
                     client_authentication_mode: None,
                 }),
-                now + Duration::minutes(10),
+                now + SignedDuration::from_mins(10),
             )
             .await
             .unwrap();
@@ -840,7 +840,7 @@ async fn stored_refresh_token(repo: &MockClientAuthorizationRepository, user_oid
                 device_authorization_oid: None,
                 client_authentication_mode: None,
             }),
-            Utc::now() + Duration::days(1),
+            Timestamp::now() + SignedDuration::from_hours(24),
         )
         .await
         .unwrap();

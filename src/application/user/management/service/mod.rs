@@ -161,7 +161,7 @@ impl UserManagementService {
         validate_reason(&command.reason)?;
         validate_client_mutation_id(command.client_mutation_id.as_deref())?;
         let invitations = self.available_invitations()?;
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let Some(user) = self
             .repository
             .find_user(command.user_oid)
@@ -202,7 +202,7 @@ impl UserManagementService {
                 return Err(user_management::error::InvitationNotPending.into());
             }
             UserInvitationOutcome::TooSoon { available_at } => {
-                let seconds = (available_at - now).num_seconds().max(1);
+                let seconds = (available_at - now).as_secs().max(1);
                 return Err(user_management::error::InvitationResendTooSoon::new(seconds).into());
             }
             // The address changed after the email was written for it.
@@ -500,7 +500,7 @@ impl UserManagementService {
                         email_normalized: &email_normalized,
                         locale: profile.locale.as_ref().and_then(|locale| locale.as_deref()),
                     },
-                    chrono::Utc::now(),
+                    jiff::Timestamp::now(),
                 )?;
                 (None, Some(issue))
             }

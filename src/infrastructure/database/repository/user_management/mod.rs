@@ -5,8 +5,8 @@
 //! inside the same transaction. The write also rotates the core `user.version`
 //! UUID, writes the semantic audit fact and commits all of it together.
 
+use crate::database::timestamp::DbTimestamp;
 use async_trait::async_trait;
-use chrono::Utc;
 use identity_application::{
     authorization::ManagementAuthority,
     user::{
@@ -28,6 +28,7 @@ use identity_domain::{
     pagination::{PageItem, SortKey},
     user::{RequiredAction, User, UserOid, repository::UserRepositoryError},
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
@@ -203,7 +204,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         KeysetRows::from_fetched(&query.window, models).into_page(|model| {
             let cursor = match query.order {
                 ManagementUserOrder::CreatedAtAsc | ManagementUserOrder::CreatedAtDesc => {
-                    SortKey::created_at_id(model.created_at.with_timezone(&Utc), model.id)
+                    SortKey::created_at_id(model.created_at.instant(), model.id)
                 }
                 ManagementUserOrder::UsernameAsc | ManagementUserOrder::UsernameDesc => {
                     SortKey::text_id(model.name_normalized.clone(), model.id)
@@ -276,7 +277,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             return Ok(UserManagementMutationOutcome::EmailExists);
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let user_oid = Uuid::new_v4();
         let mut preferences = json!({});
         if let Some(theme) = command.profile.theme {
@@ -432,7 +433,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             active.preferences = Set(preferences);
         }
         apply_profile(&mut active, &command.profile);
-        active.updated_at = Set(Some(Utc::now().into()));
+        active.updated_at = Set(Some(Timestamp::now().into()));
 
         let updated = match active.update(&txn).await {
             Ok(updated) => updated,
@@ -528,7 +529,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
 
         let mut active: user::ActiveModel = model.clone().into();
         active.enabled = Set(enabled);
-        active.updated_at = Set(Some(Utc::now().into()));
+        active.updated_at = Set(Some(Timestamp::now().into()));
         let mut updated = active.update(&txn).await.map_err(storage)?;
         if enabled {
             updated.version = sync_user_authority_in_txn(&txn, updated.id)
@@ -587,9 +588,9 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         let was_permanently_locked = model.locked && model.locked_until.is_none();
         let mut active: user::ActiveModel = model.clone().into();
         active.locked = Set(false);
-        active.locked_until = Set(Option::<chrono::DateTime<chrono::FixedOffset>>::None);
+        active.locked_until = Set(Option::<DbTimestamp>::None);
         active.failed_attempts = Set(0);
-        active.updated_at = Set(Some(Utc::now().into()));
+        active.updated_at = Set(Some(Timestamp::now().into()));
         let mut updated = active.update(&txn).await.map_err(storage)?;
         updated.version = if was_permanently_locked {
             sync_user_authority_in_txn(&txn, updated.id)
@@ -646,7 +647,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                         user_id: Set(current.user_id),
                         r#type: Set(current.r#type.clone()),
                         data: Set(current.data.clone()),
-                        expires_at: Set(Some(Utc::now().into())),
+                        expires_at: Set(Some(Timestamp::now().into())),
                         created_at: Set(current.created_at),
                         updated_at: Set(current.updated_at),
                         ..Default::default()
@@ -659,7 +660,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                 let mut active: user_credential::ActiveModel = current.into();
                 active.oid = Set(Uuid::new_v4());
                 active.data = Set(data);
-                active.updated_at = Set(Some(Utc::now().into()));
+                active.updated_at = Set(Some(Timestamp::now().into()));
                 active.update(&txn).await.map_err(storage)?;
             }
             None => {
@@ -683,7 +684,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             active.locked = Set(false);
             active.locked_until = Set(None);
         }
-        active.updated_at = Set(Some(Utc::now().into()));
+        active.updated_at = Set(Some(Timestamp::now().into()));
         let mut updated = active.update(&txn).await.map_err(storage)?;
         invalidate_access_in_txn(&txn, command.user_oid, updated.id).await?;
         updated.version = user_version(&txn, updated.id).await.map_err(storage)?;

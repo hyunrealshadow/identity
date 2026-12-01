@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, fmt, str::FromStr};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 #[derive(
@@ -122,11 +122,11 @@ pub struct User {
     pub failed_attempts: i32,
     pub enabled: bool,
     pub locked: bool,
-    pub locked_until: Option<DateTime<Utc>>,
+    pub locked_until: Option<Timestamp>,
     /// What the next sign-in must complete before a session is issued.
     pub required_actions: RequiredActions,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl User {
@@ -141,20 +141,20 @@ impl User {
     /// existing credentials at `now`: true for permanent locks and for active
     /// temporary brute-force lockouts where `locked_until > now`.
     #[must_use]
-    pub fn is_effectively_locked(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_effectively_locked(&self, now: Timestamp) -> bool {
         self.locked && self.locked_until.is_none_or(|until| until > now)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, Utc};
+    use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
 
     use super::{MfaMethod, RequiredActions, User, UserOid};
 
-    fn sample_user(locked: bool, locked_until: Option<chrono::DateTime<Utc>>) -> User {
-        let now = Utc::now();
+    fn sample_user(locked: bool, locked_until: Option<Timestamp>) -> User {
+        let now = Timestamp::now();
         User {
             oid: UserOid(Uuid::new_v4()),
             version: Uuid::new_v4(),
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn permanent_and_effective_lockout_distinguish_expired_temporary_locks() {
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let unlocked = sample_user(false, None);
         assert!(!unlocked.is_permanently_locked());
@@ -206,11 +206,11 @@ mod tests {
         assert!(permanent.is_permanently_locked());
         assert!(permanent.is_effectively_locked(now));
 
-        let active_temporary = sample_user(true, Some(now + Duration::minutes(5)));
+        let active_temporary = sample_user(true, Some(now + SignedDuration::from_mins(5)));
         assert!(!active_temporary.is_permanently_locked());
         assert!(active_temporary.is_effectively_locked(now));
 
-        let expired_temporary = sample_user(true, Some(now - Duration::seconds(1)));
+        let expired_temporary = sample_user(true, Some(now - SignedDuration::from_secs(1)));
         assert!(!expired_temporary.is_permanently_locked());
         assert!(!expired_temporary.is_effectively_locked(now));
 

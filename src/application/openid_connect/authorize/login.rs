@@ -1,12 +1,12 @@
 use super::AuthorizeService;
 use crate::error::codes::auth;
 use crate::error::{AppError, codes::authorize};
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     auth::{AuthenticationContextClass, LoginStatus, SessionOid, model::Login},
     client_authorization::{SelectionSource, StoredAuthorizationRequest},
     openid_connect::OpenIdConnectClient,
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -14,15 +14,16 @@ pub struct ContinueContext {
     pub login: Login,
     pub stored: StoredAuthorizationRequest,
     pub client: OpenIdConnectClient,
-    pub expires_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub expires_at: Timestamp,
+    pub completed_at: Option<Timestamp>,
 }
 
 impl AuthorizeService {
-    fn pending_login_expires_at(&self) -> DateTime<Utc> {
+    fn pending_login_expires_at(&self) -> Timestamp {
         let lifetime = self.provider_service.session_settings().login_lifetime();
-        let duration = Duration::from_std(lifetime).unwrap_or_else(|_| Duration::minutes(5));
-        Utc::now() + duration
+        let duration =
+            SignedDuration::try_from(lifetime).unwrap_or_else(|_| SignedDuration::from_mins(5));
+        Timestamp::now() + duration
     }
 
     pub async fn create_login_flow(
@@ -55,7 +56,7 @@ impl AuthorizeService {
         let context = self
             .load_continue_context_by_login(protected_login_oid)
             .await?;
-        if context.expires_at <= Utc::now() || context.completed_at.is_some() {
+        if context.expires_at <= Timestamp::now() || context.completed_at.is_some() {
             return Err(authorize::error::InteractionUnavailable.into_error());
         }
         if context.stored.interaction.selection_source == Some(SelectionSource::Reauthentication)
@@ -86,7 +87,7 @@ impl AuthorizeService {
         let context = self
             .load_continue_context_by_login(protected_login_oid)
             .await?;
-        if context.expires_at <= Utc::now() || context.completed_at.is_some() {
+        if context.expires_at <= Timestamp::now() || context.completed_at.is_some() {
             return Err(authorize::error::InteractionUnavailable.into_error());
         }
         if context.login.status != LoginStatus::EXPIRED {

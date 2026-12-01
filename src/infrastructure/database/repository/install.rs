@@ -1,11 +1,11 @@
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chrono::Utc;
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
     rbac::{GroupMembershipOid, OWNER_PRESET},
     user::normalization::{normalize_email, normalize_username},
 };
+use jiff::Timestamp;
 use rand::{RngExt, rng};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
@@ -88,7 +88,7 @@ impl InstallRepositoryImpl {
 impl InstallRepository for InstallRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "create_installation"))]
     async fn create_installation(&self, data: InstallationData) -> Result<(), AppError> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let user_oid = data.user_oid;
         let key_oid = data.key_oid;
         let client_oid = data.client_id;
@@ -181,7 +181,7 @@ impl InstallRepository for InstallRepositoryImpl {
             reason: Set("initial_installation".to_owned()),
             enabled: Set(true),
             version: Set(Uuid::new_v4()),
-            created_at: Set(Utc::now().into()),
+            created_at: Set(Timestamp::now().into()),
             ..Default::default()
         }
         .insert(&txn)

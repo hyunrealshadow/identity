@@ -9,7 +9,6 @@ use crate::database::{
     repository::client_authorization_query as query,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_application::error::ErrorContext;
 use identity_domain::{
     auth::SessionOid,
@@ -22,6 +21,7 @@ use identity_domain::{
     },
     openid_connect::ScopeSet,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
     FromQueryResult, QueryFilter, TransactionTrait,
@@ -148,7 +148,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
         &self,
         digest: &str,
         client_oid: Uuid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<PushedAuthorizationRequestData>, ClientAuthorizationRepositoryError> {
         let row = ClientAuthorizationModel::find_by_statement(
             DatabaseBackend::Postgres.build(&query::consume_par(digest, client_oid, now)),
@@ -170,7 +170,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
         &self,
         client_oid: ClientOid,
         data: ClientAuthorizationData,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<ClientAuthorization, ClientAuthorizationRepositoryError> {
         let transaction = self
             .db
@@ -238,7 +238,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
     async fn mark_authorization_request_completed(
         &self,
         oid: Uuid,
-        completed_at: DateTime<Utc>,
+        completed_at: Timestamp,
     ) -> Result<bool, ClientAuthorizationRepositoryError> {
         request_interaction::mark_authorization_request_completed(&self.db, oid, completed_at).await
     }
@@ -246,7 +246,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
     async fn complete_authorization_request_with_existing_session(
         &self,
         oid: Uuid,
-        completed_at: DateTime<Utc>,
+        completed_at: Timestamp,
         user_oid: Uuid,
         client_oid: ClientOid,
     ) -> Result<bool, ClientAuthorizationRepositoryError> {
@@ -264,7 +264,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
         &self,
         oid: Uuid,
         consent_state: ConsentState,
-        decided_at: DateTime<Utc>,
+        decided_at: Timestamp,
     ) -> Result<bool, ClientAuthorizationRepositoryError> {
         consent::record_authorization_request_consent(&self.db, oid, consent_state, decided_at)
             .await
@@ -304,7 +304,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
         &self,
         oid: Uuid,
         type_: ClientAuthorizationType,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, ClientAuthorizationRepositoryError> {
         token_revocation::revoke_if_active(&self.db, oid, type_, now).await
     }
@@ -314,7 +314,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
         refresh_oid: Uuid,
         client_oid: ClientOid,
         issued: Vec<PreparedAuthorizationRecord>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<RefreshRotation, ClientAuthorizationRepositoryError> {
         refresh_rotation::rotate_refresh_token(&self.db, refresh_oid, client_oid, issued, now).await
     }
@@ -323,7 +323,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
         &self,
         refresh_oid: Uuid,
         client_oid: ClientOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<SpentRefreshToken, ClientAuthorizationRepositoryError> {
         refresh_rotation::reject_spent_refresh_token(&self.db, refresh_oid, client_oid, now).await
     }
@@ -332,7 +332,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
         &self,
         access_oid: Uuid,
         client_oid: ClientOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), ClientAuthorizationRepositoryError> {
         token_revocation::revoke_access_token_for_client(&self.db, access_oid, client_oid, now)
             .await
@@ -342,7 +342,7 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
         &self,
         refresh_oid: Uuid,
         client_oid: ClientOid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), ClientAuthorizationRepositoryError> {
         token_revocation::revoke_refresh_grant_for_client(&self.db, refresh_oid, client_oid, now)
             .await

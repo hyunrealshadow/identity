@@ -7,7 +7,6 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use chrono::{DateTime, NaiveDate, Utc};
 use identity_domain::{
     instance_overview::{
         InstanceDailyCount, InstanceOverviewRepository, InstanceOverviewRepositoryError,
@@ -15,6 +14,7 @@ use identity_domain::{
     },
     time_zone::TimeZone,
 };
+use jiff::{Timestamp, civil::Date};
 
 use crate::error::{
     AppError,
@@ -23,7 +23,7 @@ use crate::error::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceDailyCountView {
-    pub date: NaiveDate,
+    pub date: Date,
     pub count: i32,
 }
 
@@ -67,7 +67,7 @@ impl InstanceOverviewService {
     #[tracing::instrument(skip_all, name = "instance_overview.users")]
     pub async fn user_overview(
         &self,
-        generated_at: DateTime<Utc>,
+        generated_at: Timestamp,
         time_zone: &str,
     ) -> Result<InstanceUserOverviewView, AppError> {
         let time_zone = TimeZone::parse(time_zone).map_err(|_| {
@@ -81,7 +81,7 @@ impl InstanceOverviewService {
             .await
             .map_err(AppError::from)?;
 
-        let mut observed: BTreeMap<NaiveDate, i64> = counts
+        let mut observed: BTreeMap<Date, i64> = counts
             .registrations
             .into_iter()
             .map(|InstanceDailyCount { date, count }| (date, count))
@@ -124,7 +124,7 @@ impl InstanceOverviewService {
     #[tracing::instrument(skip_all, name = "instance_overview.sessions")]
     pub async fn session_overview(
         &self,
-        generated_at: DateTime<Utc>,
+        generated_at: Timestamp,
     ) -> Result<InstanceSessionOverviewView, AppError> {
         let counts = self
             .repository
@@ -173,12 +173,12 @@ mod tests {
     use std::{io::Error, sync::Arc};
 
     use async_trait::async_trait;
-    use chrono::{DateTime, NaiveDate, Utc};
     use identity_domain::instance_overview::{
         InstanceClientCounts, InstanceDailyCount, InstanceOverviewRepository,
         InstanceOverviewRepositoryError, InstanceResourceCounts, InstanceSessionCounts,
         InstanceUserCounts, NewUserWindow,
     };
+    use jiff::Timestamp;
 
     use super::InstanceOverviewService;
     use crate::error::kind::ErrorKind;
@@ -213,7 +213,7 @@ mod tests {
 
         async fn session_counts(
             &self,
-            _generated_at: DateTime<Utc>,
+            _generated_at: Timestamp,
         ) -> Result<InstanceSessionCounts, InstanceOverviewRepositoryError> {
             Ok(InstanceSessionCounts {
                 active: 0,
@@ -231,14 +231,12 @@ mod tests {
         }
     }
 
-    fn at(rfc3339: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(rfc3339)
-            .unwrap()
-            .with_timezone(&Utc)
+    fn at(rfc3339: &str) -> Timestamp {
+        rfc3339.parse().unwrap()
     }
 
-    fn day(rfc3339: &str) -> NaiveDate {
-        at(rfc3339).date_naive()
+    fn day(rfc3339: &str) -> jiff::civil::Date {
+        jiff::tz::TimeZone::UTC.to_datetime(at(rfc3339)).date()
     }
 
     #[tokio::test]

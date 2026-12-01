@@ -26,7 +26,6 @@ pub use policy::{CursorPolicy, PageErrorProfile, map_pagination_error};
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use chrono::SubsecRound;
     use serde::{Deserialize, Serialize};
 
     use super::*;
@@ -120,7 +119,8 @@ mod tests {
     #[tokio::test]
     async fn typed_cursors_isolate_kinds_scopes_and_key_validation() {
         let protector = PrefixProtector;
-        let now = chrono::Utc::now().trunc_subsecs(6);
+        let now =
+            jiff::Timestamp::from_microsecond(jiff::Timestamp::now().as_microsecond()).unwrap();
         let client_key = SortKey::created_at_id(now, 42);
         let group_scope = json_filter_fingerprint(&"order:asc");
 
@@ -190,7 +190,8 @@ mod tests {
     #[tokio::test]
     async fn paginate_round_trips_sorted_entries_and_cursor_boundaries() {
         let protector = PrefixProtector;
-        let now = chrono::Utc::now().trunc_subsecs(6);
+        let now =
+            jiff::Timestamp::from_microsecond(jiff::Timestamp::now().as_microsecond()).unwrap();
         let key1 = SortKey::created_at_id(now, 1);
         let key2 = SortKey::created_at_id(now, 2);
 

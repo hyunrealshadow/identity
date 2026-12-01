@@ -105,7 +105,7 @@ async fn lock_resource(
 fn renewed(resource: resource::Model) -> resource::ActiveModel {
     let mut active: resource::ActiveModel = resource.into();
     active.version = Set(Uuid::new_v4());
-    active.updated_at = Set(Some(chrono::Utc::now().into()));
+    active.updated_at = Set(Some(jiff::Timestamp::now().into()));
     active
 }
 

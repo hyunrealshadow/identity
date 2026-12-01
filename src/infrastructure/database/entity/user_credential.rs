@@ -1,6 +1,7 @@
 //! Current SeaORM persistence entity.
 
 use super::user::Entity as UserEntity;
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -18,10 +19,10 @@ pub struct Model {
     pub r#type: String,
     #[sea_orm(column_type = "JsonBinary")]
     pub data: Json,
-    pub expires_at: Option<DateTimeWithTimeZone>,
+    pub expires_at: Option<DbTimestamp>,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DbTimestamp,
+    pub updated_at: Option<DbTimestamp>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

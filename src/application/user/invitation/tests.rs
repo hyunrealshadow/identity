@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{
@@ -74,7 +74,7 @@ impl UserInvitationRepository for OneInvitation {
     async fn find_by_token(
         &self,
         token_digest: &str,
-        _now: DateTime<Utc>,
+        _now: Timestamp,
     ) -> Result<Option<User>, AppError> {
         Ok(
             (token_digest == self.digest && self.accepted.lock().unwrap().is_none())
@@ -86,7 +86,7 @@ impl UserInvitationRepository for OneInvitation {
         &self,
         token_digest: &str,
         password: &Password,
-        _now: DateTime<Utc>,
+        _now: Timestamp,
     ) -> Result<InvitationAcceptance, AppError> {
         let mut accepted = self.accepted.lock().unwrap();
         if token_digest != self.digest || accepted.is_some() {
@@ -135,7 +135,7 @@ fn invited_user() -> User {
         locked: false,
         locked_until: None,
         required_actions: Default::default(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -194,7 +194,7 @@ fn a_new_link_is_emailed_to_its_account_and_only_its_digest_is_kept() {
             ..EmailRuntimeSettings::default()
         },
     };
-    let now = Utc::now();
+    let now = Timestamp::now();
     let issue = delivery
         .issue(
             &Invitee {
@@ -215,7 +215,7 @@ fn a_new_link_is_emailed_to_its_account_and_only_its_digest_is_kept() {
     assert_eq!(issue.email.message.to_address, "Invited@Example.com");
     assert_eq!(issue.recipient_normalized, "invited@example.com");
     assert_eq!(
-        (issue.expires_at - now).to_std().unwrap(),
+        std::time::Duration::try_from(issue.expires_at - now).unwrap(),
         std::time::Duration::from_secs(7 * 24 * 60 * 60)
     );
     assert_eq!(issue.email.expires_at, issue.expires_at);

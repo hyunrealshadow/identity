@@ -1,4 +1,5 @@
 use super::{query_error, query_failed};
+use crate::database::timestamp::ToDb;
 use crate::database::{
     audit,
     client_authorization_boundary::authority_withdrawn,
@@ -13,12 +14,12 @@ use crate::database::{
     query::{advisory_transaction_lock, json_text},
     repository::client_authorization_query as query,
 };
-use chrono::{DateTime, Utc};
 use identity_domain::audit::{AuditAction, AuditActor, AuditFailureReason, AuditRecord};
 use identity_domain::{
     client::model::ClientOid,
     client_authorization::{ClientAuthorizationRepositoryError, ClientAuthorizationType},
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, TransactionTrait,
@@ -174,7 +175,7 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
     db: &DatabaseConnection,
     authorization_code_oid: Uuid,
 ) -> Result<(), ClientAuthorizationRepositoryError> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let transaction = db.begin().await.map_err(query_error(
         "client_authorization.revoke_access_tokens_for_authorization_code",
     ))?;
@@ -228,7 +229,7 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
-            SimpleExpr::Value(now.into()),
+            SimpleExpr::Value(now.to_db().into()),
         )
         // A replay withdraws the code and all descendants, including consumed
         // refresh parents that another exchange may already be processing.
@@ -295,7 +296,7 @@ pub(super) async fn revoke_if_active(
     db: &DatabaseConnection,
     oid: Uuid,
     type_: ClientAuthorizationType,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<bool, ClientAuthorizationRepositoryError> {
     let transaction = db
         .begin()
@@ -304,18 +305,18 @@ pub(super) async fn revoke_if_active(
     let result = ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::RevokedAt,
-            SimpleExpr::Value(Some(now).into()),
+            SimpleExpr::Value(Some(now.to_db()).into()),
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
-            SimpleExpr::Value(Some(now).into()),
+            SimpleExpr::Value(Some(now.to_db()).into()),
         )
         .filter(
             Condition::all()
                 .add(ClientAuthorizationColumn::Oid.eq(oid))
                 .add(ClientAuthorizationColumn::Type.eq(type_.to_string()))
                 .add(ClientAuthorizationColumn::RevokedAt.is_null())
-                .add(ClientAuthorizationColumn::ExpiresAt.gt(now)),
+                .add(ClientAuthorizationColumn::ExpiresAt.gt(now.to_db())),
         )
         .exec(&transaction)
         .await
@@ -336,7 +337,7 @@ pub(super) async fn terminate_replayed_grant(
     root_oid: Uuid,
     data: &Value,
     client_oid: ClientOid,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), ClientAuthorizationRepositoryError> {
     let authorization_code_oid = data["authorization_code_oid"].as_str().unwrap_or("");
     let device_authorization_oid = data["device_authorization_oid"].as_str().unwrap_or("");
@@ -390,7 +391,7 @@ pub(super) async fn revoke_access_token_for_client(
     db: &DatabaseConnection,
     access_oid: Uuid,
     client_oid: ClientOid,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), ClientAuthorizationRepositoryError> {
     let transaction = db.begin().await.map_err(query_error(
         "client_authorization.revoke_access_token_for_client",
@@ -436,7 +437,7 @@ pub(super) async fn revoke_refresh_grant_for_client(
     db: &DatabaseConnection,
     refresh_oid: Uuid,
     client_oid: ClientOid,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), ClientAuthorizationRepositoryError> {
     let transaction = db.begin().await.map_err(query_error(
         "client_authorization.revoke_refresh_grant_for_client",

@@ -1,5 +1,6 @@
 //! Current SeaORM persistence entity.
 
+use crate::database::timestamp::DbTimestamp;
 use sea_orm::entity::prelude::*;
 
 #[sea_orm::compact_model]
@@ -14,8 +15,8 @@ pub struct Model {
     pub key: String,
     #[sea_orm(column_type = "JsonBinary")]
     pub value: Json,
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DbTimestamp,
+    pub updated_at: Option<DbTimestamp>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

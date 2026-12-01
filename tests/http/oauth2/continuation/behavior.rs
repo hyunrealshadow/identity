@@ -255,7 +255,7 @@ pub(super) async fn continue_with_expired_session_and_silent_prompt_returns_logi
     let (state, protected_login_id, _) = continue_selected_session_with_fixture(ContinueFixture {
         prompt: Some("none".to_owned()),
         max_age: Some(60),
-        session_created_at: Some(Utc::now() - Duration::seconds(120)),
+        session_created_at: Some(Timestamp::now() - SignedDuration::from_secs(120)),
         ..ContinueFixture::default()
     })
     .await;

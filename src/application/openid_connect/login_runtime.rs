@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use identity_domain::openid_connect::{LoginRotationPolicy, LoginRuntimeRepository, identifier};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::{
@@ -30,7 +30,7 @@ pub struct OAuthClientRuntimeConfiguration {
     pub client_id: String,
     pub client_secret: String,
     pub generation: i64,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 pub struct LoginRuntimeService {
@@ -56,7 +56,7 @@ impl LoginRuntimeService {
         };
         let Some(config) = self
             .repository
-            .login_runtime_config(client_oid, Utc::now())
+            .login_runtime_config(client_oid, Timestamp::now())
             .await
             .map_err(AppError::internal)?
         else {
@@ -82,7 +82,7 @@ impl LoginRuntimeService {
 
     pub async fn maintain(&self) -> Result<u64, AppError> {
         self.repository
-            .rotate_builtin_if_due(Utc::now(), &self.policy)
+            .rotate_builtin_if_due(Timestamp::now(), &self.policy)
             .await
             .map_err(AppError::internal)
     }
@@ -92,11 +92,11 @@ impl LoginRuntimeService {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use chrono::{DateTime, Duration, Utc};
     use identity_domain::openid_connect::{
         LoginRotationPolicy, LoginRuntimeConfig, LoginRuntimeRepository,
         LoginRuntimeRepositoryError,
     };
+    use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
 
     use super::LoginRuntimeService;
@@ -113,20 +113,20 @@ mod tests {
         async fn login_runtime_config(
             &self,
             client_oid: Uuid,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<Option<LoginRuntimeConfig>, LoginRuntimeRepositoryError> {
             self.config_ids.lock().unwrap().push(client_oid);
             Ok(Some(LoginRuntimeConfig {
                 client_oid,
                 client_secret: "login-secret".to_owned(),
                 generation: 1,
-                secret_expires_at: now + Duration::days(1),
+                secret_expires_at: now + SignedDuration::from_hours(24),
             }))
         }
 
         async fn rotate_builtin_if_due(
             &self,
-            _now: DateTime<Utc>,
+            _now: Timestamp,
             _policy: &LoginRotationPolicy,
         ) -> Result<u64, LoginRuntimeRepositoryError> {
             *self.rotation_count.lock().unwrap() += 1;

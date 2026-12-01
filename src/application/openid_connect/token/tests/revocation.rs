@@ -1,7 +1,7 @@
-use chrono::Duration;
 use identity_domain::client_authorization::{
     AccessTokenData, AccessTokenPrincipal, ClientAuthenticationMode,
 };
+use jiff::SignedDuration;
 
 use crate::{
     error::{code::AppErrorCode, codes::token::TokenErrorCode, kind::ErrorKind},
@@ -59,7 +59,7 @@ async fn refresh_token_revokes_its_grant() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
             }),
-            Utc::now() + Duration::hours(1),
+            Timestamp::now() + SignedDuration::from_hours(1),
         )
         .await
         .unwrap();
@@ -91,7 +91,7 @@ async fn public_flow_disabled_blocks_revocation_of_previously_public_token() {
                 device_authorization_oid: None,
                 client_authentication_mode: Some(ClientAuthenticationMode::Public),
             }),
-            Utc::now() + Duration::hours(1),
+            Timestamp::now() + SignedDuration::from_hours(1),
         )
         .await
         .unwrap();
@@ -125,7 +125,7 @@ async fn disabled_public_method_cannot_revoke_a_confidential_token_without_crede
                 device_authorization_oid: None,
                 client_authentication_mode: Some(ClientAuthenticationMode::Confidential),
             }),
-            Utc::now() + Duration::hours(1),
+            Timestamp::now() + SignedDuration::from_hours(1),
         )
         .await
         .unwrap();
@@ -157,7 +157,7 @@ async fn another_clients_refresh_token_is_rejected() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
             }),
-            Utc::now() + Duration::hours(1),
+            Timestamp::now() + SignedDuration::from_hours(1),
         )
         .await
         .unwrap();
@@ -196,7 +196,7 @@ async fn signed_access_token_revokes_only_its_record() {
                 client_authentication_mode: None,
                 claims: None,
             }),
-            Utc::now() + Duration::hours(1),
+            Timestamp::now() + SignedDuration::from_hours(1),
         )
         .await
         .unwrap();

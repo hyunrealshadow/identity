@@ -1,6 +1,7 @@
 //! Current SeaORM persistence entity.
 
 use super::{client::Entity as ClientEntity, scope::Entity as ScopeEntity};
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -19,7 +20,7 @@ pub struct Model {
     #[sea_orm(default_value = false)]
     pub client_granted: bool,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub created_at: DateTimeWithTimeZone,
+    pub created_at: DbTimestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

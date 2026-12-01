@@ -1,6 +1,5 @@
 use super::{query_error, query_failed};
 use crate::database::entity::client_authorization;
-use chrono::Utc;
 use identity_domain::{
     client::model::ClientOid,
     client_authorization::{
@@ -102,10 +101,10 @@ pub(in super::super) fn to_domain(
         client_oid,
         type_,
         data,
-        expires_at: model.expires_at.with_timezone(&Utc),
-        completed_at: model.completed_at.map(|value| value.with_timezone(&Utc)),
-        revoked_at: model.revoked_at.map(|value| value.with_timezone(&Utc)),
-        created_at: model.created_at.with_timezone(&Utc),
-        updated_at: model.updated_at.map(|value| value.with_timezone(&Utc)),
+        expires_at: model.expires_at.instant(),
+        completed_at: model.completed_at.map(|value| value.instant()),
+        revoked_at: model.revoked_at.map(|value| value.instant()),
+        created_at: model.created_at.instant(),
+        updated_at: model.updated_at.map(|value| value.instant()),
     })
 }

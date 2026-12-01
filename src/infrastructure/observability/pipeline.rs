@@ -6,7 +6,7 @@
 
 use std::{env, error::Error, fmt::Debug, sync::Arc, time::Duration};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use opentelemetry::{
     Context, KeyValue, Value,
     logs::{AnyValue, LogRecord, Severity},
@@ -510,11 +510,8 @@ impl LogExporter for ConsoleLogExporter {
 fn format_record(record: &SdkLogRecord) -> String {
     let timestamp = record
         .timestamp()
-        .map(|time| {
-            DateTime::<Utc>::from(time)
-                .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-                .to_string()
-        })
+        .and_then(|time| Timestamp::try_from(time).ok())
+        .map(|time| format!("{time:.3}"))
         .unwrap_or_else(|| "-".to_owned());
     let severity = record
         .severity_number()
@@ -540,7 +537,8 @@ fn format_record(record: &SdkLogRecord) -> String {
 fn format_json_record(record: &SdkLogRecord) -> String {
     let timestamp = record
         .timestamp()
-        .map(|time| DateTime::<Utc>::from(time).to_rfc3339())
+        .and_then(|time| Timestamp::try_from(time).ok())
+        .map(|time| time.to_string())
         .unwrap_or_else(|| "-".to_owned());
     let level = record
         .severity_number()

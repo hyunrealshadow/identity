@@ -1,5 +1,6 @@
-use chrono::{DateTime, FixedOffset, Utc};
+use crate::database::timestamp::DbTimestamp;
 use identity_domain::{auth::SessionOid, user::UserOid};
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,
     sea_query::{Expr, ExprTrait},
@@ -54,31 +55,14 @@ pub fn page_fetch_limit_u64(limit: usize) -> Result<u64, DbErr> {
         .map_err(|_| DbErr::Custom("page limit exceeds u64::MAX".to_owned()))
 }
 
-/// Sentinel value used to represent "no expiry" in the database,
-/// since nullable timestamp columns would require schema changes.
-pub fn non_expiring_timestamp() -> DateTime<FixedOffset> {
-    DateTime::parse_from_rfc3339("9999-12-31T23:59:59+00:00")
-        .expect("non-expiring timestamp literal should be valid")
+/// Read an expiry column that cannot be null, where "never" is a stored value.
+pub fn decode_nonnullable_expiry(value: DbTimestamp) -> Option<Timestamp> {
+    (value != DbTimestamp::NEVER).then(|| value.instant())
 }
 
-/// Convert a non-nullable database timestamp to `Option<DateTime<Utc>>`,
-/// mapping the sentinel value to `None`.
-/// Used for columns that are NOT nullable in the database schema
-/// but represent optional expiry in the domain model.
-pub fn decode_nonnullable_expiry(value: DateTime<FixedOffset>) -> Option<DateTime<Utc>> {
-    if value == non_expiring_timestamp() {
-        None
-    } else {
-        Some(value.with_timezone(&Utc))
-    }
-}
-
-/// Convert `Option<DateTime<Utc>>` to a non-nullable database timestamp,
-/// encoding `None` as the sentinel "never expires" value.
-/// Used for columns that are NOT nullable in the database schema
-/// but represent optional expiry in the domain model.
-pub fn encode_nonnullable_expiry(value: Option<DateTime<Utc>>) -> DateTime<FixedOffset> {
-    value.map(Into::into).unwrap_or_else(non_expiring_timestamp)
+/// Write an expiry column that cannot be null.
+pub fn encode_nonnullable_expiry(value: Option<Timestamp>) -> DbTimestamp {
+    value.map_or(DbTimestamp::NEVER, Into::into)
 }
 
 /// Lock the actual target API-resource rows in deterministic URI order.

@@ -2,12 +2,12 @@ use std::{io::Error, sync::Arc};
 
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::Utc;
 use hkdf::Hkdf;
 use identity_domain::{
     data_protection::{DataProtectionError, ProtectedPayload, Purpose},
     key::{Key, KeyData, KeyOid},
 };
+use jiff::Timestamp;
 use sha2::Sha256;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -72,7 +72,7 @@ impl DataProtectorImpl {
         let key_ring = self.key_ring_provider.current_value();
         let ring = key_ring.data_protection();
         let key = ring
-            .encrypting_key(Utc::now())
+            .encrypting_key(Timestamp::now())
             .ok_or(DataProtectionError::KeyRingEmpty)?;
         let master_key = decode_master_key(key)?;
         let purpose = Purpose::new(purpose);
@@ -202,7 +202,6 @@ mod tests {
 
     use async_trait::async_trait;
     use base64::{Engine, engine::general_purpose::STANDARD};
-    use chrono::{DateTime, Duration, Utc};
     use identity_domain::{
         data_protection::{DataProtectionError, KeyRing, ProtectedPayload},
         key::{
@@ -210,6 +209,7 @@ mod tests {
             material::{SymmetricKeyAlgorithm, SymmetricKeyData},
         },
     };
+    use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
 
     use super::{DATA_PROTECTION_KEY_SIZE, DataProtectionCipher, DataProtector, DataProtectorImpl};
@@ -287,18 +287,18 @@ mod tests {
     }
 
     fn make_symmetric_key(
-        created: DateTime<Utc>,
-        expires: Option<DateTime<Utc>>,
-        revoked: Option<DateTime<Utc>>,
+        created: Timestamp,
+        expires: Option<Timestamp>,
+        revoked: Option<Timestamp>,
     ) -> Key {
         make_symmetric_key_with_id(Uuid::new_v4(), created, expires, revoked)
     }
 
     fn make_symmetric_key_with_id(
         id: Uuid,
-        created: DateTime<Utc>,
-        expires: Option<DateTime<Utc>>,
-        revoked: Option<DateTime<Utc>>,
+        created: Timestamp,
+        expires: Option<Timestamp>,
+        revoked: Option<Timestamp>,
     ) -> Key {
         let raw_key = STANDARD.encode([0x42u8; 32]);
         Key {
@@ -317,8 +317,8 @@ mod tests {
 
     #[tokio::test]
     async fn protect_unprotect_roundtrip() {
-        let now = Utc::now();
-        let key = make_symmetric_key(now, Some(now + Duration::hours(1)), None);
+        let now = Timestamp::now();
+        let key = make_symmetric_key(now, Some(now + SignedDuration::from_hours(1)), None);
         let provider = Arc::new(MockKeyRingProvider::new(vec![key]));
         let protector = DataProtectorImpl::new(provider, test_cipher());
 
@@ -331,8 +331,8 @@ mod tests {
 
     #[tokio::test]
     async fn protect_many_uses_one_context_and_produces_independent_tokens() {
-        let now = Utc::now();
-        let key = make_symmetric_key(now, Some(now + Duration::hours(1)), None);
+        let now = Timestamp::now();
+        let key = make_symmetric_key(now, Some(now + SignedDuration::from_hours(1)), None);
         let provider = Arc::new(MockKeyRingProvider::new(vec![key]));
         let protector = DataProtectorImpl::new(provider, test_cipher());
         let plaintexts = vec![b"first".to_vec(), b"second".to_vec()];
@@ -363,8 +363,8 @@ mod tests {
 
     #[tokio::test]
     async fn wrong_purpose_fails() {
-        let now = Utc::now();
-        let key = make_symmetric_key(now, Some(now + Duration::hours(1)), None);
+        let now = Timestamp::now();
+        let key = make_symmetric_key(now, Some(now + SignedDuration::from_hours(1)), None);
         let provider = Arc::new(MockKeyRingProvider::new(vec![key]));
         let protector = DataProtectorImpl::new(provider, test_cipher());
 
@@ -380,10 +380,10 @@ mod tests {
 
     #[tokio::test]
     async fn revoked_key_cannot_encrypt() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let key = make_symmetric_key(
-            now - Duration::hours(1),
-            Some(now + Duration::hours(1)),
+            now - SignedDuration::from_hours(1),
+            Some(now + SignedDuration::from_hours(1)),
             Some(now),
         );
         let provider = Arc::new(MockKeyRingProvider::new(vec![key]));
@@ -396,7 +396,7 @@ mod tests {
     #[tokio::test]
     async fn expired_key_cannot_encrypt_but_can_decrypt() {
         // Test that an expired key cannot encrypt but CAN still decrypt data it encrypted earlier
-        let now = Utc::now();
+        let now = Timestamp::now();
         let key_id = Uuid::new_v4();
 
         // Step 1: Create a valid key (no expiry) and encrypt data
@@ -410,8 +410,8 @@ mod tests {
         // Step 2: Same key but expired - should still be able to decrypt
         let expired_key = make_symmetric_key_with_id(
             key_id,
-            now - Duration::hours(2),
-            Some(now - Duration::hours(1)),
+            now - SignedDuration::from_hours(2),
+            Some(now - SignedDuration::from_hours(1)),
             None,
         );
         let expired_provider = Arc::new(MockKeyRingProvider::new(vec![expired_key]));
@@ -431,21 +431,22 @@ mod tests {
 
     #[tokio::test]
     async fn rotated_key_encrypts_new_tokens_and_decrypts_old_tokens() {
-        let now = Utc::now();
-        let previous = make_symmetric_key(now - Duration::days(60), None, None);
+        let now = Timestamp::now();
+        let previous = make_symmetric_key(now - SignedDuration::from_hours(24 * 60), None, None);
         let original = DataProtectorImpl::new(
             Arc::new(MockKeyRingProvider::new(vec![previous.clone()])),
             test_cipher(),
         );
         let old_token = original.protect("refresh-token", b"old").await.unwrap();
 
-        let mut successor = make_symmetric_key(now, Some(now + Duration::days(90)), None);
+        let mut successor =
+            make_symmetric_key(now, Some(now + SignedDuration::from_hours(24 * 90)), None);
         let KeyData::Symmetric(next_data) = &mut successor.data else {
             unreachable!()
         };
         next_data.key = STANDARD.encode([0x24u8; 32]);
         let previous = Key {
-            expires_at: Some(now - Duration::seconds(1)),
+            expires_at: Some(now - SignedDuration::from_secs(1)),
             ..previous
         };
         let rotated = DataProtectorImpl::new(
@@ -469,10 +470,10 @@ mod tests {
 
     #[tokio::test]
     async fn no_active_key_returns_key_ring_empty() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let expired = make_symmetric_key(
-            now - Duration::hours(2),
-            Some(now - Duration::hours(1)),
+            now - SignedDuration::from_hours(2),
+            Some(now - SignedDuration::from_hours(1)),
             None,
         );
         let provider = Arc::new(MockKeyRingProvider::new(vec![expired]));
@@ -484,8 +485,8 @@ mod tests {
 
     #[tokio::test]
     async fn tampered_token_fails() {
-        let now = Utc::now();
-        let key = make_symmetric_key(now, Some(now + Duration::hours(1)), None);
+        let now = Timestamp::now();
+        let key = make_symmetric_key(now, Some(now + SignedDuration::from_hours(1)), None);
         let provider = Arc::new(MockKeyRingProvider::new(vec![key]));
         let protector = DataProtectorImpl::new(provider, test_cipher());
 

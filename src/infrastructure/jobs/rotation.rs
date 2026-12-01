@@ -12,7 +12,6 @@ pub(super) const ROTATION: PeriodicJob = PeriodicJob {
     scheduler: "credential-rotation-scheduler",
     queue: "identity.credential_rotation",
     period_seconds: 3_600,
-    cron: "@hourly",
     run: |state| Box::pin(maintain_rotation(state)),
 };
 

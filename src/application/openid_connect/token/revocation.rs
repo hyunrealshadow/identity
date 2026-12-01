@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::Timestamp;
 use josekit::jwt;
 use uuid::Uuid;
 
@@ -102,7 +102,7 @@ impl TokenService {
                     return Err(token::error::ClientAuthRequired.into_error());
                 }
                 self.client_authorization_repo
-                    .revoke_refresh_grant_for_client(oid, client_oid, Utc::now())
+                    .revoke_refresh_grant_for_client(oid, client_oid, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
                 return Ok(());
@@ -131,7 +131,7 @@ impl TokenService {
                     return Err(token::error::ClientAuthRequired.into_error());
                 }
                 self.client_authorization_repo
-                    .revoke_access_token_for_client(oid, client_oid, Utc::now())
+                    .revoke_access_token_for_client(oid, client_oid, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
             }
@@ -163,7 +163,7 @@ impl TokenService {
                 )
             {
                 self.client_authorization_repo
-                    .revoke_refresh_grant_for_client(oid, client_oid, Utc::now())
+                    .revoke_refresh_grant_for_client(oid, client_oid, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
                 return Ok(());
@@ -186,7 +186,7 @@ impl TokenService {
                 )
             {
                 self.client_authorization_repo
-                    .revoke_access_token_for_client(oid, client_oid, Utc::now())
+                    .revoke_access_token_for_client(oid, client_oid, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
                 return Ok(());

@@ -1,6 +1,5 @@
 //! User-role binding and effective-permission query types.
 
-use chrono::{DateTime, Utc};
 use identity_domain::{
     rbac::{
         GroupMembershipOid, GroupOid, GroupRoleOid, LocalizedText, ResourceOid,
@@ -8,6 +7,7 @@ use identity_domain::{
     },
     user::UserOid,
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::pagination::{Cursor, Page, PageInput, PageItem, VersionedPage, cursor_kind};
@@ -47,7 +47,7 @@ pub struct InheritedUserRoleRecord {
     pub group_role_oid: GroupRoleOid,
     /// When the user obtained the role: the later of joining the group and
     /// the group receiving the role.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// One row of a user's role list: a direct assignment (active or revoked
@@ -133,11 +133,11 @@ pub struct UserRoleRecord {
     pub granted_by_user_oid: Option<UserOid>,
     pub reason: String,
     pub enabled: bool,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
     pub version: Uuid,
     pub user_version: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -227,12 +227,12 @@ pub struct UserRoleMutationResult {
 pub enum AccountRoleGrant {
     Direct {
         role_oid: RoleOid,
-        granted_at: DateTime<Utc>,
+        granted_at: Timestamp,
     },
     Group {
         role_oid: RoleOid,
         group_oid: GroupOid,
-        granted_at: DateTime<Utc>,
+        granted_at: Timestamp,
     },
 }
 
@@ -253,7 +253,7 @@ impl AccountRoleGrant {
     }
 
     #[must_use]
-    pub const fn granted_at(&self) -> DateTime<Utc> {
+    pub const fn granted_at(&self) -> Timestamp {
         match self {
             Self::Direct { granted_at, .. } | Self::Group { granted_at, .. } => *granted_at,
         }

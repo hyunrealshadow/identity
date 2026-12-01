@@ -26,7 +26,6 @@ use crate::{
     error::{RequestMessages, step_up_www_authenticate},
     middleware::{RequestCorrelation, security_headers_middleware},
 };
-use chrono::DateTime;
 use identity_application::{
     audit,
     error::{
@@ -40,6 +39,7 @@ use identity_application::{
     setting::application_origins,
 };
 use identity_domain::auth::AuthenticationContextClass;
+use jiff::Timestamp;
 use observability::RequestObservation;
 use schema::authorization::EffectivePermissionsProvider;
 
@@ -196,7 +196,9 @@ async fn graphql_handler(depot: &mut Depot, req: &mut Request, res: &mut Respons
     };
     let user = match claims.user_oid {
         Some(user_oid) => match state.services().account().find_user(user_oid).await {
-            Ok(Some(user)) if user.enabled && !user.is_effectively_locked(chrono::Utc::now()) => {
+            Ok(Some(user))
+                if user.enabled && !user.is_effectively_locked(jiff::Timestamp::now()) =>
+            {
                 Some(user)
             }
             Ok(_) => {
@@ -238,7 +240,7 @@ async fn graphql_handler(depot: &mut Depot, req: &mut Request, res: &mut Respons
     let actor = if let Some(user_oid) = claims.user_oid {
         let auth_time = claims
             .auth_time
-            .and_then(|time| DateTime::from_timestamp(time, 0));
+            .and_then(|time| Timestamp::from_second(time).ok());
         let authentication = if claims
             .acr
             .is_some_and(|acr| acr.satisfies(AuthenticationContextClass::MultiFactor))

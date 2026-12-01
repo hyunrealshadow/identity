@@ -1,6 +1,7 @@
 //! Current SeaORM persistence entity.
 
 use super::key_jwk::Entity as KeyJwkEntity;
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -15,12 +16,12 @@ pub struct Model {
     pub r#type: String,
     #[sea_orm(column_type = "JsonBinary")]
     pub data: Json,
-    pub expires_at: DateTimeWithTimeZone,
-    pub revoked_at: Option<DateTimeWithTimeZone>,
+    pub expires_at: DbTimestamp,
+    pub revoked_at: Option<DbTimestamp>,
     pub rotated_from_oid: Option<Uuid>,
-    pub rotated_at: Option<DateTimeWithTimeZone>,
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: Option<DateTimeWithTimeZone>,
+    pub rotated_at: Option<DbTimestamp>,
+    pub created_at: DbTimestamp,
+    pub updated_at: Option<DbTimestamp>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

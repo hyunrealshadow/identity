@@ -6,6 +6,7 @@ use super::{
     client_openid_connect_credential::Entity as ClientOpenIdConnectCredentialEntity,
     client_openid_connect_platform::Entity as ClientOpenIdConnectPlatformEntity,
 };
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -68,8 +69,8 @@ pub struct Model {
     #[sea_orm(default_expr = "Expr::cust(\"'{}'::jsonb\")")]
     pub settings: Json,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DbTimestamp,
+    pub updated_at: Option<DbTimestamp>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

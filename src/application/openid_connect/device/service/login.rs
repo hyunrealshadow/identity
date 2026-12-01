@@ -8,11 +8,11 @@ use super::{
     },
 };
 use crate::error::{AppError, codes::device};
-use chrono::Utc;
 use identity_domain::{
     auth::{LoginStatus, SessionOid, model::Login},
     client_authorization::ClientAuthorization,
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
 impl DeviceAuthorizationService {
@@ -30,7 +30,7 @@ impl DeviceAuthorizationService {
     pub async fn begin_verification(&self, user_code: &str) -> Result<(Uuid, Uuid), AppError> {
         let record = self.resolve_verification(user_code).await?;
         let data = request_data(&record)?;
-        if record.expires_at <= Utc::now() {
+        if record.expires_at <= Timestamp::now() {
             return Err(device::error::RequestExpired.into_error());
         }
         if !data.is_pending() || data.claimed_login_oid.is_some() {
@@ -50,7 +50,7 @@ impl DeviceAuthorizationService {
                 login.client_authorization_oid,
                 login.oid,
                 session_oid,
-                Utc::now(),
+                Timestamp::now(),
             )
             .await
             .map_err(device::error::StoreDecisionFailed::map_source())?
@@ -72,7 +72,7 @@ impl DeviceAuthorizationService {
         {
             return Err(device::error::VerificationLoginRequired.into_error());
         }
-        if record.revoked_at.is_some() || record.expires_at <= Utc::now() {
+        if record.revoked_at.is_some() || record.expires_at <= Timestamp::now() {
             return Err(device::error::RequestExpired.into_error());
         }
         Ok(record)
@@ -87,7 +87,7 @@ impl DeviceAuthorizationService {
         Ok(description(
             &client,
             &request_data(&record)?,
-            verification_status(&record, Utc::now()),
+            verification_status(&record, Timestamp::now()),
         ))
     }
 

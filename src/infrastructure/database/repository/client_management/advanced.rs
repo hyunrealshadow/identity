@@ -225,7 +225,7 @@ pub(super) async fn write_advanced(
         |values: &Vec<String>| list(values)
     );
     assign!(initiate_login_uri, initiate_login_uri, string);
-    active.updated_at = Set(Some(chrono::Utc::now().into()));
+    active.updated_at = Set(Some(jiff::Timestamp::now().into()));
     active.update(txn).await.map_err(storage)?;
     Ok(())
 }

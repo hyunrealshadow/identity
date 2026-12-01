@@ -1,9 +1,9 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::Duration;
 use identity_domain::{
     auth::SessionOid,
     openid_connect::{ScopeSet, resource::OAuthResource},
 };
+use jiff::SignedDuration;
 
 use crate::openid_connect::tests::fixtures::scope_catalog::TestScopeCatalog;
 
@@ -225,7 +225,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
                 redirect_uri: "https://client.example.com/callback".to_owned(),
                 redirect_uri_was_supplied: true,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();

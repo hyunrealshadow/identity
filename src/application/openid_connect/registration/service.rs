@@ -1,10 +1,10 @@
 use std::{collections::BTreeSet, sync::Arc};
 
-use chrono::{Duration, Utc};
 use identity_domain::{
     openid_connect::{API_RESOURCE, model::scope},
     rbac::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
 };
+use jiff::{SignedDuration, Timestamp};
 use url::Url;
 use uuid::Uuid;
 
@@ -275,9 +275,10 @@ impl DynamicClientRegistrationService {
         validate_algorithms(&request, &response_types, token_auth_method)?;
         let client_secret =
             auth_method_uses_client_secret(token_auth_method).then(generate_client_secret);
-        let client_secret_expires_at = client_secret
-            .as_ref()
-            .map(|_| (Utc::now() + Duration::days(CLIENT_SECRET_LIFETIME_DAYS)).timestamp());
+        let client_secret_expires_at = client_secret.as_ref().map(|_| {
+            (Timestamp::now() + SignedDuration::from_hours(24 * CLIENT_SECRET_LIFETIME_DAYS))
+                .as_second()
+        });
         let registration_access_token = generate_registration_access_token();
         let assigned_scopes = self.registerable_scopes(request.scope.as_deref()).await?;
         let client_name = request
@@ -317,7 +318,7 @@ impl DynamicClientRegistrationService {
             description: None,
             built_in: false,
             enabled: true,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         };
         let application_type = platform.to_string();
@@ -492,7 +493,7 @@ impl DynamicClientRegistrationService {
             .then(|| registration.assigned_scopes.join(" "));
         registration.client.oid = client_oid;
         registration.client.created_at = existing.client().created_at;
-        registration.client.updated_at = Some(Utc::now());
+        registration.client.updated_at = Some(Timestamp::now());
         let require_par = registration
             .metadata
             .settings
@@ -645,7 +646,7 @@ impl DynamicClientRegistrationService {
             .into_iter()
             .find_map(|credential| match credential.data {
                 OpenIdConnectCredentialData::ClientSecret { secret } => {
-                    Some((secret, credential.expires_at.timestamp()))
+                    Some((secret, credential.expires_at.as_second()))
                 }
                 _ => None,
             }))

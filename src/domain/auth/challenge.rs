@@ -1,7 +1,7 @@
 //! Short-lived verification state, independent of any authentication SDK.
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -76,7 +76,7 @@ pub struct ChallengeContext {
 pub struct AuthenticationChallenge {
     pub id: Uuid,
     pub state: serde_json::Value,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// Interaction target for an outbound delivery challenge.
@@ -105,9 +105,9 @@ pub struct DeliveryPolicy {
 /// What was sent for a challenge so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeliveryCounter {
-    pub sent_at: DateTime<Utc>,
+    pub sent_at: Timestamp,
     pub send_count: i32,
-    pub window_started_at: DateTime<Utc>,
+    pub window_started_at: Timestamp,
 }
 
 /// Whether another send is admitted by a [`DeliveryPolicy`].
@@ -116,32 +116,25 @@ pub enum DeliveryDecision {
     /// Send now; store this counter with the new verifier.
     Admit(DeliveryCounter),
     TooSoon {
-        available_at: DateTime<Utc>,
+        available_at: Timestamp,
     },
     LimitReached,
 }
 
-fn after(at: DateTime<Utc>, span: Duration) -> DateTime<Utc> {
-    chrono::Duration::from_std(span)
-        .ok()
-        .and_then(|span| at.checked_add_signed(span))
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
+fn after(at: Timestamp, span: Duration) -> Timestamp {
+    at.checked_add(span).unwrap_or(Timestamp::MAX)
 }
 
 impl DeliveryPolicy {
     /// When the next send is admitted after the one counted in `counter`.
     #[must_use]
-    pub fn resend_available_at(&self, counter: &DeliveryCounter) -> DateTime<Utc> {
+    pub fn resend_available_at(&self, counter: &DeliveryCounter) -> Timestamp {
         after(counter.sent_at, self.resend_interval)
     }
 
     /// Decide on a send at `now` after the sends counted in `previous`.
     #[must_use]
-    pub fn admit(
-        &self,
-        previous: Option<&DeliveryCounter>,
-        now: DateTime<Utc>,
-    ) -> DeliveryDecision {
+    pub fn admit(&self, previous: Option<&DeliveryCounter>, now: Timestamp) -> DeliveryDecision {
         let Some(previous) = previous else {
             return DeliveryDecision::Admit(DeliveryCounter {
                 sent_at: now,
@@ -182,9 +175,9 @@ impl DeliveryPolicy {
 /// Admission policy and newly generated verifier for an outbound challenge.
 #[derive(Debug, Clone)]
 pub struct DeliveryChallengeRequest {
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
     pub policy: DeliveryPolicy,
-    pub code_expires_at: DateTime<Utc>,
+    pub code_expires_at: Timestamp,
     pub required_login_status: Option<LoginStatus>,
     pub verifier: Option<serde_json::Value>,
     /// Keep any previously stored verifier intact instead of overwriting it
@@ -199,12 +192,12 @@ pub struct DeliveryChallengeRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryChallengeAdmission {
     Admitted {
-        sent_at: DateTime<Utc>,
+        sent_at: Timestamp,
         send_count: i32,
-        resend_available_at: DateTime<Utc>,
+        resend_available_at: Timestamp,
     },
     TooSoon {
-        available_at: DateTime<Utc>,
+        available_at: Timestamp,
     },
     LimitReached,
     InvalidState,
@@ -213,7 +206,7 @@ pub enum DeliveryChallengeAdmission {
 /// Current outbound challenge delivery status for an active interaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeliveryChallengeStatus {
-    pub sent_at: DateTime<Utc>,
+    pub sent_at: Timestamp,
     pub send_count: i32,
 }
 
@@ -221,7 +214,7 @@ pub struct DeliveryChallengeStatus {
 /// kept beside it as a [`DeliveryCounter`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeliveryChallengeState {
-    pub code_expires_at: DateTime<Utc>,
+    pub code_expires_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verifier: Option<serde_json::Value>,
 }
@@ -230,8 +223,8 @@ pub struct DeliveryChallengeState {
 mod tests {
     use super::*;
 
-    fn at(seconds: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(1_800_000_000 + seconds, 0).expect("valid time")
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(1_800_000_000 + seconds).expect("valid time")
     }
 
     const DAILY: DeliveryPolicy = DeliveryPolicy {

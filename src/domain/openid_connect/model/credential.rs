@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use strum::{AsRefStr, Display, EnumIter, IntoEnumIterator};
 use thiserror::Error;
 use url::Url;
@@ -47,8 +47,8 @@ pub enum OpenIdConnectCredentialData {
     },
     ClientJsonWebKeySet {
         jwks_uri: Url,
-        last_updated: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_updated: Timestamp,
+        expires_at: Timestamp,
         public_keys: Vec<String>,
         jwks: Vec<PublicJwk>,
     },
@@ -61,8 +61,8 @@ pub struct OpenIdConnectCredential {
     pub r#type: OpenIdConnectCredentialType,
     pub hint: String,
     pub data: OpenIdConnectCredentialData,
-    pub expires_at: DateTime<Utc>,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub expires_at: Timestamp,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }

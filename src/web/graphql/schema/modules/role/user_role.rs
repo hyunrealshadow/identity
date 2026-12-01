@@ -1,3 +1,4 @@
+use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{
     Context, Enum, Guard, GuardExt, ID, InputObject, Object, Result as GraphqlResult,
     connection::EmptyFields,
@@ -121,8 +122,8 @@ impl UserRoleFacts {
     }
 
     #[graphql(complexity = 0)]
-    async fn revoked_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
-        self.facts.revoked_at
+    async fn revoked_at(&self) -> Option<DateTime> {
+        self.facts.revoked_at.map(Into::into)
     }
 
     #[graphql(complexity = 0)]
@@ -133,13 +134,13 @@ impl UserRoleFacts {
     /// When the user obtained the role. For an inherited role this is the
     /// later of joining the group and the group receiving the role.
     #[graphql(complexity = 0)]
-    async fn created_at(&self) -> chrono::DateTime<chrono::Utc> {
-        self.facts.created_at
+    async fn created_at(&self) -> DateTime {
+        self.facts.created_at.into()
     }
 
     #[graphql(complexity = 0)]
-    async fn updated_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
-        self.facts.updated_at
+    async fn updated_at(&self) -> Option<DateTime> {
+        self.facts.updated_at.map(Into::into)
     }
 
     /// The user who assigned a direct role, when one was recorded and still

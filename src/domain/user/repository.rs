@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use thiserror::Error;
 
 use crate::user::{MfaMethod, User, UserOid, UserTheme};
@@ -86,7 +86,7 @@ pub trait UserRepository: Send + Sync {
         &self,
         user_oid: UserOid,
         lock_threshold: i32,
-        lock_until: DateTime<Utc>,
+        lock_until: Timestamp,
     ) -> Result<i32, UserRepositoryError>;
 
     /// Reset `failed_attempts` to 0 and clear the lock.

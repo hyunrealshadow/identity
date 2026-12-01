@@ -10,7 +10,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use chrono::Utc;
 use identity_domain::{
     authorization::{
         ClientScopeAuthority, ManagementAuthorityRepository, ManagementRepositoryError,
@@ -28,6 +27,7 @@ use identity_domain::{
     },
     user::UserOid,
 };
+use jiff::Timestamp;
 
 /// `(client, resource, scopes, granted to the client itself)`.
 type ClientCeiling = (ClientOid, String, Vec<String>, bool);
@@ -280,7 +280,7 @@ impl RbacAuthorizationRepository for TestRbacRepository {
 /// Build one enabled business resource whose canonical scope rows are exactly
 /// `codes`. These are the only API scopes the resource can own.
 pub(in crate::openid_connect) fn business_resource(uri: &str, codes: &[&str]) -> RbacResourceState {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let resource_oid = ResourceOid::new();
     let permissions = codes
         .iter()
@@ -303,7 +303,7 @@ pub(in crate::openid_connect) fn delegated_user_state(
     resource: &RbacResourceState,
     user: UserOid,
 ) -> RbacAuthorizationState {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let role = Role::new(RoleOid::new(), "Business reader", "", now).expect("test role");
     let binding = UserRole::new(UserRoleOid::new(), user, role.oid, None, "test grant", now)
         .expect("test binding");

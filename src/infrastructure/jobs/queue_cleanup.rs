@@ -4,9 +4,10 @@
 //! runs stay a day, so a restart within their period still finds the run
 //! and does not queue it again. Every instance runs the same delete.
 
+use crate::database::timestamp::{DbTimestamp, ToDb};
 use apalis::prelude::{BoxDynError, Data, WorkerBuilder};
 use apalis_cron::{CronScheduler, Tick};
-use chrono::{DateTime, Duration, FixedOffset, Utc};
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
     Condition, ConnectionTrait, SqlxPostgresConnector,
     sea_query::{DeleteStatement, Expr, ExprTrait, Func, Query},
@@ -17,7 +18,7 @@ use uuid::Uuid;
 
 use super::{
     BackgroundWorkers, MAINTENANCE,
-    periodic::schedule,
+    periodic::Every,
     spawn_until_shutdown,
     tables::{Apalis, Jobs, Workers},
 };
@@ -69,8 +70,8 @@ fn stale_workers() -> DeleteStatement {
         .to_owned()
 }
 
-fn a_day_ago() -> DateTime<FixedOffset> {
-    (Utc::now() - Duration::days(1)).fixed_offset()
+fn a_day_ago() -> DbTimestamp {
+    (Timestamp::now() - SignedDuration::from_hours(24)).to_db()
 }
 
 async fn purge(_: Tick, pool: Data<PgPool>) -> Result<(), BoxDynError> {
@@ -97,7 +98,7 @@ pub(super) fn spawn_cleanup_worker(
     let pool = pool.clone();
     spawn_until_shutdown(state, workers, "job-cleanup", move |signal| {
         WorkerBuilder::new(format!("job-cleanup-{}", Uuid::new_v4()))
-            .backend(CronScheduler::new(schedule("0 */5 * * * *")))
+            .backend(CronScheduler::new(Every::seconds(300)))
             .data(pool.clone())
             .build(purge)
             .run_until(signal)

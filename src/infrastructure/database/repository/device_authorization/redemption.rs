@@ -4,6 +4,7 @@ use super::{
     DeviceAuthorizationRepositoryImpl, device_authorization_type, device_request_type,
     parse_device_request, query_failed, transition_failed,
 };
+use crate::database::timestamp::ToDb;
 use crate::database::{
     entity::{
         client_authorization,
@@ -13,11 +14,11 @@ use crate::database::{
     },
     repository::{authorization_lifecycle, client_authority, shared::lock_resource_rows},
 };
-use chrono::{DateTime, Utc};
 use identity_domain::client_authorization::{
     ClientAuthorizationData, DeviceAuthorizationRepositoryError, DeviceConsumeOutcome,
     PreparedAuthorizationRecord,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QuerySelect, Set, TransactionTrait, sea_query::SimpleExpr,
@@ -28,7 +29,7 @@ async fn insert_record<C: ConnectionTrait>(
     transaction: &C,
     client_id: i64,
     record: &PreparedAuthorizationRecord,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), DeviceAuthorizationRepositoryError> {
     let type_ = record.data.authorization_type();
     let data = DeviceAuthorizationRepositoryImpl::write_data(&record.data)?;
@@ -57,7 +58,7 @@ pub(super) async fn consume_device_request_with_tokens(
     db: &DatabaseConnection,
     request_oid: Uuid,
     records: Vec<PreparedAuthorizationRecord>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<DeviceConsumeOutcome, DeviceAuthorizationRepositoryError> {
     let transaction = db.begin().await.map_err(query_failed)?;
     authorization_lifecycle::lock_authorization_issuance(&transaction)
@@ -99,7 +100,7 @@ pub(super) async fn consume_device_request_with_tokens(
     if model.r#type != device_request_type()
         || model.completed_at.is_some()
         || model.revoked_at.is_some()
-        || model.expires_at.with_timezone(&Utc) <= now
+        || model.expires_at.instant() <= now
     {
         return Ok(DeviceConsumeOutcome::NotRedeemable);
     }
@@ -135,7 +136,7 @@ pub(super) async fn consume_device_request_with_tokens(
     else {
         return Ok(DeviceConsumeOutcome::AuthorizationRevoked);
     };
-    if relation.revoked_at.is_some() || relation.expires_at.with_timezone(&Utc) <= now {
+    if relation.revoked_at.is_some() || relation.expires_at.instant() <= now {
         return Ok(DeviceConsumeOutcome::AuthorizationRevoked);
     }
     request.consume().map_err(transition_failed)?;
@@ -147,11 +148,11 @@ pub(super) async fn consume_device_request_with_tokens(
         )
         .col_expr(
             ClientAuthorizationColumn::CompletedAt,
-            SimpleExpr::Value(Some(now).into()),
+            SimpleExpr::Value(Some(now.to_db()).into()),
         )
         .col_expr(
             ClientAuthorizationColumn::UpdatedAt,
-            SimpleExpr::Value(Some(now).into()),
+            SimpleExpr::Value(Some(now.to_db()).into()),
         )
         .filter(ClientAuthorizationColumn::Oid.eq(request_oid))
         .exec(&transaction)

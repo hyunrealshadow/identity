@@ -228,14 +228,14 @@ pub(crate) async fn enabled_client_id_by_oid<C: ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase};
     use serde_json::json;
 
     use super::*;
 
     fn oidc_model(subject_type: &str, sector_identifier_uri: &str) -> client_openid_connect::Model {
-        let now = Utc::now().into();
+        let now = Timestamp::now().into();
         client_openid_connect::Model {
             id: 1,
             client_id: 10,

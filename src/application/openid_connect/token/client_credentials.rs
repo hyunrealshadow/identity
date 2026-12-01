@@ -1,9 +1,9 @@
-use chrono::{Duration, Utc};
 use identity_domain::{
     client_authorization::{AccessTokenPrincipal, ClientAuthenticationMode},
     openid_connect::{API_RESOURCE, ScopeSet},
     rbac::STANDARD_OIDC_SCOPES,
 };
+use jiff::{SignedDuration, Timestamp};
 
 use super::exchange::issuance_result;
 use crate::{
@@ -170,8 +170,10 @@ impl TokenService {
                     client_authentication_mode: Some(ClientAuthenticationMode::Confidential),
                     claims: None,
                 }),
-                Utc::now()
-                    + Duration::seconds(self.token_lifetimes().access_token_lifetime_seconds),
+                Timestamp::now()
+                    + SignedDuration::from_secs(
+                        self.token_lifetimes().access_token_lifetime_seconds,
+                    ),
             )
             .await
             .map_err(token::error::SignAccessTokenFailed::map_source())?;

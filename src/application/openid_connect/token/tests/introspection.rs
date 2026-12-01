@@ -1,8 +1,8 @@
-use chrono::Duration;
 use identity_domain::{
     auth::SessionOid,
     client_authorization::{AccessTokenData, AccessTokenPrincipal},
 };
+use jiff::SignedDuration;
 use serde_json::json;
 
 use crate::{
@@ -49,7 +49,7 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
                 client_authentication_mode: None,
                 claims: None,
             }),
-            Utc::now() + Duration::hours(1),
+            Timestamp::now() + SignedDuration::from_hours(1),
         )
         .await
         .unwrap();
@@ -114,10 +114,10 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
     header.set_token_type("at+jwt");
     header.set_key_id(&key_id);
     for (claim, value) in [
-        ("exp", Some(json!(Utc::now().timestamp() - 60))),
+        ("exp", Some(json!(Timestamp::now().as_second() - 60))),
         ("exp", None),
-        ("nbf", Some(json!(Utc::now().timestamp() + 3600))),
-        ("iat", Some(json!(Utc::now().timestamp() + 3600))),
+        ("nbf", Some(json!(Timestamp::now().as_second() + 3600))),
+        ("iat", Some(json!(Timestamp::now().as_second() + 3600))),
         ("iss", Some(json!("https://other.example.com"))),
     ] {
         let mut invalid = payload.clone();
@@ -128,9 +128,13 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
             json!({"active": false})
         );
     }
-    repo.revoke_if_active(record.oid, ClientAuthorizationType::AccessToken, Utc::now())
-        .await
-        .unwrap();
+    repo.revoke_if_active(
+        record.oid,
+        ClientAuthorizationType::AccessToken,
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         service.introspect_token(request(token)).await.unwrap(),
         json!({"active": false})
@@ -165,7 +169,7 @@ async fn refresh_token_checks_owner_expiry_revocation_and_unknown_tokens() {
                     device_authorization_oid: None,
                     client_authentication_mode: None,
                 }),
-                Utc::now() + Duration::seconds(if expired { -60 } else { 3600 }),
+                Timestamp::now() + SignedDuration::from_secs(if expired { -60 } else { 3600 }),
             )
             .await
             .unwrap();
@@ -180,7 +184,7 @@ async fn refresh_token_checks_owner_expiry_revocation_and_unknown_tokens() {
             repo.revoke_if_active(
                 record.oid,
                 ClientAuthorizationType::RefreshToken,
-                Utc::now(),
+                Timestamp::now(),
             )
             .await
             .unwrap();
@@ -225,7 +229,7 @@ async fn machine_access_token_introspects_with_the_client_subject() {
                 client_authentication_mode: None,
                 claims: None,
             }),
-            Utc::now() + Duration::hours(1),
+            Timestamp::now() + SignedDuration::from_hours(1),
         )
         .await
         .unwrap();
@@ -288,10 +292,10 @@ async fn introspection_requires_credentials_and_rejects_wrong_secret() {
 
 #[tokio::test]
 async fn introspection_allows_expired_temporary_lock_and_rejects_active_or_permanent_lock() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     for (locked_until, expected_active) in [
-        (Some(now - Duration::seconds(5)), true),
-        (Some(now + Duration::minutes(10)), false),
+        (Some(now - SignedDuration::from_secs(5)), true),
+        (Some(now + SignedDuration::from_mins(10)), false),
         (None, false),
     ] {
         let repo = Arc::new(fixtures::mock_client_auth_repo());
@@ -318,7 +322,7 @@ async fn introspection_allows_expired_temporary_lock_and_rejects_active_or_perma
                     device_authorization_oid: None,
                     client_authentication_mode: None,
                 }),
-                now + Duration::hours(1),
+                now + SignedDuration::from_hours(1),
             )
             .await
             .unwrap();

@@ -7,8 +7,8 @@ use crate::{
     observability::{BusinessEvent, EventValue, error_outcome},
     user::model::CredentialType,
 };
-use chrono::Utc;
 use identity_domain::auth::LoginStatus;
+use jiff::Timestamp;
 use tracing::error;
 use uuid::Uuid;
 
@@ -206,7 +206,7 @@ impl LoginService {
         }
 
         // Check login expiry for all credential types.
-        if login.expires_at <= Utc::now() {
+        if login.expires_at <= Timestamp::now() {
             if let Err(e) = self
                 .login_repo
                 .update_status(login.oid, LoginStatus::EXPIRED, None, None)

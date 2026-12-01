@@ -1,6 +1,6 @@
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -48,7 +48,7 @@ impl From<AuditEventOid> for Uuid {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEvent {
     pub oid: AuditEventOid,
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
     pub category: AuditCategory,
     pub action: AuditAction,
     pub outcome: AuditOutcome,
@@ -75,7 +75,7 @@ pub struct AuditTarget {
 /// Stable keyset tie-breaker for security audit event pagination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuditEventSortKey {
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
     pub id: i64,
 }
 

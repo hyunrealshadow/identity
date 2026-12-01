@@ -217,7 +217,7 @@ impl ClientMutation {
                     client_oid,
                     expected_version: input.expected_version,
                     key: input.key,
-                    expires_at: input.expires_at,
+                    expires_at: input.expires_at.map(Into::into),
                     reason: input.reason,
                     client_mutation_id: input.client_mutation_id,
                 },

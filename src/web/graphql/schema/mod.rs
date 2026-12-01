@@ -10,6 +10,7 @@ mod global_id;
 mod limits;
 pub(crate) mod management_guard;
 mod modules;
+mod scalar;
 
 pub use context::RequestContext;
 

@@ -1,10 +1,11 @@
+use crate::database::timestamp::ToDb;
 use std::collections::HashMap;
 
-use chrono::Utc;
 use identity_application::{
     error::AppError,
     setting::{SettingChanges, SettingSection},
 };
+use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
     sea_query::{Alias, Expr, ExprTrait, OnConflict},
@@ -95,7 +96,7 @@ async fn insert_rows<C>(
 where
     C: ConnectionTrait,
 {
-    let now = Utc::now().fixed_offset();
+    let now = Timestamp::now().to_db();
     let rows = values
         .into_iter()
         .map(|(key, value)| setting::ActiveModel {
@@ -121,8 +122,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use identity_application::setting::{InstallationSettings, SettingChanges};
+    use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase};
     use serde_json::json;
     use uuid::Uuid;
@@ -132,7 +133,7 @@ mod tests {
 
     #[tokio::test]
     async fn reads_a_section_from_separate_dotted_keys() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let row = |id, key: &str, value| setting::Model {
             id,
             oid: Uuid::new_v4(),

@@ -15,7 +15,6 @@ use crate::{
         repository::UserCredentialRepository,
     },
 };
-use chrono::{DateTime, Duration, Utc};
 use identity_domain::{
     audit::AuditFailureReason,
     auth::{
@@ -28,6 +27,7 @@ use identity_domain::{
         repository::{UserRepository, UserRepositoryError},
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use std::sync::Arc;
 use uuid::Uuid;
 mod challenge;
@@ -217,7 +217,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.prepare")]
     pub async fn prepare_challenge(&self, login_oid: Uuid) -> Result<Login, AppError> {
         let mut login = self.get(login_oid).await?;
-        if login.expires_at <= Utc::now() {
+        if login.expires_at <= Timestamp::now() {
             return Ok(login);
         }
         let Some(user_oid) = login.user_oid else {
@@ -378,7 +378,7 @@ impl LoginService {
         };
 
         // Check if user is locked.
-        let now = Utc::now();
+        let now = Timestamp::now();
         if user.locked {
             if user.is_effectively_locked(now) {
                 self.login_repo
@@ -438,7 +438,7 @@ impl LoginService {
             Err(UserRepositoryError::UserNotFound) => None,
             Err(error) => return Err(error.into()),
         };
-        let now = Utc::now();
+        let now = Timestamp::now();
         let rejection = match &user {
             None => Some(AuditFailureReason::UnknownAccount),
             Some(user) if !user.enabled => Some(AuditFailureReason::AccountDisabled),
@@ -551,11 +551,11 @@ impl LoginService {
         self.settings.sign_in.current().max_failed_attempts_limit()
     }
 
-    pub(super) fn failed_attempt_lock_until(&self) -> DateTime<Utc> {
+    pub(super) fn failed_attempt_lock_until(&self) -> Timestamp {
         let sign_in = self.settings.sign_in.current();
-        let lock_duration = Duration::from_std(sign_in.lockout_duration())
-            .unwrap_or_else(|_| Duration::seconds(900));
-        Utc::now() + lock_duration
+        let lock_duration = SignedDuration::try_from(sign_in.lockout_duration())
+            .unwrap_or_else(|_| SignedDuration::from_secs(900));
+        Timestamp::now() + lock_duration
     }
 
     pub(super) fn validate_passkey_login(&self, login: &Login) -> Result<(), AppError> {
@@ -567,7 +567,7 @@ fn validate_passkey_login_with_limit(
     login: &Login,
     max_failed_attempts: i32,
 ) -> Result<(), AppError> {
-    if login.expires_at <= Utc::now() {
+    if login.expires_at <= Timestamp::now() {
         return Err(auth::error::LoginExpired.into());
     }
     // Passkey options would list the account's credentials.
@@ -606,7 +606,7 @@ pub fn preferred_credential_type(
 ) -> Option<CredentialType> {
     use identity_domain::user::MfaMethod;
     let has = |kind| credentials.contains(&kind);
-    if login.user_oid.is_none() || login.expires_at <= Utc::now() {
+    if login.user_oid.is_none() || login.expires_at <= Timestamp::now() {
         return None;
     }
     // A request that prefers `phr` is offered an enrolled passkey first,

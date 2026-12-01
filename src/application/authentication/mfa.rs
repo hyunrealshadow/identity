@@ -1,7 +1,7 @@
 use std::{fmt, sync::Arc};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng};
 use serde::{Deserialize, Serialize};
 use serde_json::{from_slice, to_vec};
@@ -20,7 +20,7 @@ use crate::{
 };
 
 const ENROLLMENT_PURPOSE: &str = "identity.mfa.totp-enrollment.v1";
-const ENROLLMENT_LIFETIME: Duration = Duration::minutes(10);
+const ENROLLMENT_LIFETIME: SignedDuration = SignedDuration::from_mins(10);
 const RECOVERY_CODE_COUNT: usize = 10;
 const RECOVERY_CODE_LENGTH: usize = 8;
 
@@ -61,7 +61,7 @@ pub struct BeginTotpEnrollment {
     pub recovery_codes: Vec<String>,
     pub algorithm: OtpAlgorithm,
     /// The pending enrollment cannot be confirmed after this instant.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 impl fmt::Debug for BeginTotpEnrollment {
@@ -118,7 +118,7 @@ impl fmt::Debug for RegenerateRecoveryCodes {
 #[derive(Serialize, Deserialize)]
 struct PendingTotpEnrollment {
     user_oid: UserOid,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     credential: OtpCredentialData,
     recovery_codes: Vec<String>,
     recovery_credentials: Vec<RecoveryCodeCredentialData>,
@@ -203,7 +203,7 @@ impl MfaService {
         } else {
             (Vec::new(), Vec::new())
         };
-        let expires_at = Utc::now() + ENROLLMENT_LIFETIME;
+        let expires_at = Timestamp::now() + ENROLLMENT_LIFETIME;
         let pending = PendingTotpEnrollment {
             user_oid,
             expires_at,
@@ -262,7 +262,7 @@ impl MfaService {
             .map_err(|_| auth::error::InvalidTotpEnrollment)?;
         let pending: PendingTotpEnrollment =
             from_slice(&plaintext).map_err(|_| auth::error::InvalidTotpEnrollment)?;
-        if pending.user_oid != user_oid || pending.expires_at < Utc::now() {
+        if pending.user_oid != user_oid || pending.expires_at < Timestamp::now() {
             return Err(auth::error::InvalidTotpEnrollment.into());
         }
         Ok(pending)
@@ -804,7 +804,7 @@ mod tests {
             enrollment_token: "sealed-enrollment-token".to_owned(),
             recovery_codes: vec!["CODE-1111".to_owned()],
             algorithm: OtpAlgorithm::Sha256,
-            expires_at: chrono::Utc::now(),
+            expires_at: jiff::Timestamp::now(),
         };
         let confirm = super::ConfirmTotpEnrollment {
             recovery_codes: vec!["CODE-2222".to_owned()],

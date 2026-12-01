@@ -1,6 +1,7 @@
 //! Shared query-building, snapshot and LIKE-escaping helpers for repositories.
 
-use chrono::{DateTime, FixedOffset, Utc};
+use crate::database::timestamp::DbTimestamp;
+use jiff::Timestamp;
 use sea_orm::{
     DatabaseConnection, DatabaseTransaction, DbErr, IsolationLevel, TransactionTrait,
     sea_query::{Expr, extension::postgres::PgExpr},
@@ -32,8 +33,8 @@ pub(crate) fn contains_text(text: impl Into<Expr>, term: &str) -> Expr {
 }
 
 #[must_use]
-pub(crate) fn utc(value: DateTime<FixedOffset>) -> DateTime<Utc> {
-    value.with_timezone(&Utc)
+pub(crate) fn utc(value: DbTimestamp) -> Timestamp {
+    value.instant()
 }
 
 #[cfg(test)]

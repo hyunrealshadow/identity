@@ -4,6 +4,7 @@ use super::{
     client_scope::Entity as ClientScopeEntity,
     user_client_consent::Entity as UserClientConsentEntity,
 };
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -32,8 +33,8 @@ pub struct Model {
     #[sea_orm(default_expr = "Expr::cust(\"gen_random_uuid()\")")]
     pub version: Uuid,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DbTimestamp,
+    pub updated_at: Option<DbTimestamp>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

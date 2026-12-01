@@ -491,7 +491,7 @@ impl Error for InvalidOpenIdConnectClientError {}
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
     use url::Url;
     use uuid::Uuid;
 
@@ -534,7 +534,7 @@ mod tests {
             description: None,
             built_in: false,
             enabled: true,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         };
 
@@ -586,7 +586,7 @@ mod tests {
             description: None,
             built_in: false,
             enabled: true,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         };
 
@@ -686,7 +686,7 @@ mod tests {
                 description: None,
                 built_in: false,
                 enabled: true,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 updated_at: None,
             };
             let metadata = OpenIdConnectClientMetadata {
@@ -739,7 +739,7 @@ mod tests {
             description: None,
             built_in: false,
             enabled: true,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         };
         let metadata = OpenIdConnectClientMetadata {
@@ -799,7 +799,7 @@ mod tests {
             description: None,
             built_in: false,
             enabled: true,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         };
         let metadata = OpenIdConnectClientMetadata {

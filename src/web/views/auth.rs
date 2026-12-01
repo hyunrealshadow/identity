@@ -2,12 +2,12 @@
 //!
 //! All external `id` fields are encrypted login.oid values.
 
-use chrono::{DateTime, Utc};
 use identity_application::{
     authentication::passkey::{PasskeyAssertion, PasskeyOptions},
     user::{CredentialType, OtpAlgorithm},
 };
 use identity_domain::auth::LoginStatus;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 // ─── Common Error Response ───────────────────────────────────────────────────
@@ -88,7 +88,7 @@ pub struct AccountItem {
     pub picture: Option<String>,
     /// Last active timestamp.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_active_at: Option<DateTime<Utc>>,
+    pub last_active_at: Option<Timestamp>,
 }
 
 // ─── Select Existing Account ─────────────────────────────────────────────────
@@ -193,20 +193,20 @@ pub struct LoginStatusResponse {
     /// When another sign-in email may be requested, once one has been sent
     /// for this login.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub email_code_resend_available_at: Option<DateTime<Utc>>,
+    pub email_code_resend_available_at: Option<Timestamp>,
     /// Whether the password step offers to reset a forgotten password by
     /// email. Offered for every identifier while the account is concealed.
     pub password_reset_available: bool,
     /// When another password reset email may be requested, once one has been
     /// sent for this login.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub password_reset_resend_available_at: Option<DateTime<Utc>>,
+    pub password_reset_resend_available_at: Option<Timestamp>,
     /// Whether the identifier step offers creating an account.
     pub registration_available: bool,
     /// When another registration email may be requested, once one has been
     /// sent for this login.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub registration_resend_available_at: Option<DateTime<Utc>>,
+    pub registration_resend_available_at: Option<Timestamp>,
     /// Absolute OP `/oauth2/continue?login_id=X` URI, present only when authenticated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continue_uri: Option<String>,
@@ -268,8 +268,8 @@ pub struct EmailCodeRequest {
 #[derive(Debug, Serialize)]
 pub struct EmailCodeResponse {
     pub status: &'static str,
-    pub expires_at: DateTime<Utc>,
-    pub resend_available_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
+    pub resend_available_at: Timestamp,
 }
 
 /// `POST /api/auth/login/password-change` request.
@@ -424,7 +424,7 @@ pub struct MfaEnrollmentResponse {
     /// user already has recovery codes.
     pub recovery_codes: Vec<String>,
     pub algorithm: OtpAlgorithm,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// `POST /api/auth/login/passkey-enrollment` response: registration options
@@ -454,5 +454,5 @@ pub struct SessionInfo {
     /// Data-protected session.oid, externally named `id`.
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }

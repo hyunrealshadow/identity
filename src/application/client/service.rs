@@ -8,7 +8,6 @@
 use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{Duration, Utc};
 use identity_domain::{
     audit::AuditAction,
     client::model::ClientOid,
@@ -19,6 +18,7 @@ use identity_domain::{
     },
     rbac::{LocalizedMetadata, LocalizedTextError},
 };
+use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt as _, rng};
 use url::Url;
 use uuid::Uuid;
@@ -490,7 +490,7 @@ impl ClientManagementService {
                 &jwks_uri,
             )
             .await?;
-            let now = Utc::now();
+            let now = Timestamp::now();
             self.repository
                 .add_client_credential(AddClientCredentialTransaction {
                     client_oid: command.client_oid,
@@ -499,7 +499,7 @@ impl ClientManagementService {
                     data: OpenIdConnectCredentialData::ClientJsonWebKeySet {
                         jwks_uri,
                         last_updated: now,
-                        expires_at: now + Duration::hours(1),
+                        expires_at: now + SignedDuration::from_hours(1),
                         public_keys: keys
                             .iter()
                             .map(|jwk| serde_json::to_string(jwk).unwrap_or_default())
@@ -779,10 +779,13 @@ pub(crate) fn validate_settings(
     })
 }
 
-fn validate_key_expiry(expires_at: chrono::DateTime<Utc>) -> Result<(), AppError> {
-    let now = Utc::now();
-    let earliest = now + Duration::days(MIN_PUBLIC_KEY_LIFETIME_DAYS) - Duration::minutes(5);
-    let latest = now + Duration::days(MAX_PUBLIC_KEY_LIFETIME_DAYS) + Duration::days(1);
+fn validate_key_expiry(expires_at: Timestamp) -> Result<(), AppError> {
+    let now = Timestamp::now();
+    let earliest = now + SignedDuration::from_hours(24 * MIN_PUBLIC_KEY_LIFETIME_DAYS)
+        - SignedDuration::from_mins(5);
+    let latest = now
+        + SignedDuration::from_hours(24 * MAX_PUBLIC_KEY_LIFETIME_DAYS)
+        + SignedDuration::from_hours(24);
     if expires_at < earliest || expires_at > latest {
         return Err(client::error::InvalidCredentialExpiry::new(
             MIN_PUBLIC_KEY_LIFETIME_DAYS,

@@ -82,7 +82,7 @@ async fn lock_custom_role(
 fn renewed(role: role::Model) -> role::ActiveModel {
     let mut active: role::ActiveModel = role.into();
     active.version = Set(Uuid::new_v4());
-    active.updated_at = Set(Some(chrono::Utc::now().into()));
+    active.updated_at = Set(Some(jiff::Timestamp::now().into()));
     active
 }
 

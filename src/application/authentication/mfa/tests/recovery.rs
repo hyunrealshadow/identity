@@ -4,7 +4,7 @@ use crate::{
     user::credential::PasskeyCredentialData,
 };
 
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 fn fixture() -> (MfaService, Arc<TestCredentialRepo>, UserOid) {
     let repo = Arc::new(TestCredentialRepo::default());
@@ -85,7 +85,8 @@ async fn recovery_enrollment_rejects_expired_or_invalid_tokens() {
             .unwrap(),
     )
     .unwrap();
-    pending["expires_at"] = serde_json::json!((Utc::now() - Duration::minutes(1)).to_rfc3339());
+    pending["expires_at"] =
+        serde_json::json!((Timestamp::now() - SignedDuration::from_mins(1)).to_string());
     let expired = STANDARD.encode(serde_json::to_vec(&pending).unwrap());
     for token in [&*expired, "not a protected payload"] {
         assert_eq!(

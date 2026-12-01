@@ -7,7 +7,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Utc;
 use identity_application::{
     authorization::ManagementAuthority,
     rbac::{
@@ -23,6 +22,7 @@ use identity_domain::{
     rbac::{GroupMembershipOid, GroupOid, GroupRoleOid, LocalizedMetadata, LocalizedTextError},
     user::UserOid,
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, Set, TransactionTrait,
@@ -116,7 +116,7 @@ fn require_custom(group: &user_group::Model) -> Result<(), GroupManagementReposi
 fn renewed(group: user_group::Model) -> user_group::ActiveModel {
     let mut active: user_group::ActiveModel = group.into();
     active.version = Set(Uuid::new_v4());
-    active.updated_at = Set(Some(Utc::now().into()));
+    active.updated_at = Set(Some(Timestamp::now().into()));
     active
 }
 

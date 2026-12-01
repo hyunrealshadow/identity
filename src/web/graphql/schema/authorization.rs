@@ -1,7 +1,6 @@
 use std::{collections::BTreeSet, result::Result as StdResult};
 
 use async_graphql::{Context, Guard, Result};
-use chrono::Utc;
 use identity_application::{
     authorization::ManagementAuthority,
     error::{AppError, StepUpChallenge, codes::graphql},
@@ -11,6 +10,7 @@ use identity_domain::{
     authorization::ManagementScope,
     openid_connect::ApiScope,
 };
+use jiff::Timestamp;
 
 use super::{access::AccessPolicy, context::RequestContext, error::app_error};
 
@@ -137,7 +137,7 @@ impl Default for RecentAuthenticationGuard {
 impl Guard for RecentAuthenticationGuard {
     async fn check(&self, ctx: &Context<'_>) -> Result<()> {
         let request = request_context(ctx)?;
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let session_settings = request.state.services().session_settings().current();
         let max_age = if self.required_acr.is_some_and(|acr| acr.is_multi_factor()) {
             session_settings

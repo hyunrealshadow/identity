@@ -1,8 +1,8 @@
 //! User-role binding persistence and effective-permission projection.
 
+use crate::database::timestamp::DbTimestamp;
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, FixedOffset};
 use identity_application::rbac::{
     AccountPermissionQuery, AccountPermissionRecord, AccountRoleGrant, AccountRoleQuery,
     AssignUserRolesTransaction, AuthorizationSource, EffectiveGroupPermissionSourceRecord,
@@ -69,11 +69,11 @@ struct BindingRow {
     granted_by_user_oid: Option<Uuid>,
     reason: String,
     enabled: bool,
-    revoked_at: Option<DateTime<FixedOffset>>,
+    revoked_at: Option<DbTimestamp>,
     version: Uuid,
     user_version: Uuid,
-    created_at: DateTime<FixedOffset>,
-    updated_at: Option<DateTime<FixedOffset>>,
+    created_at: DbTimestamp,
+    updated_at: Option<DbTimestamp>,
 }
 
 impl BindingRow {
@@ -194,14 +194,14 @@ const GROUP_GRANT: &str = "group";
 struct GrantRow {
     kind: String,
     tie_oid: Uuid,
-    granted_at: DateTime<FixedOffset>,
+    granted_at: DbTimestamp,
     role_oid: Uuid,
     granted_by_user_oid: Option<Uuid>,
     reason: Option<String>,
     enabled: Option<bool>,
-    revoked_at: Option<DateTime<FixedOffset>>,
+    revoked_at: Option<DbTimestamp>,
     version: Option<Uuid>,
-    updated_at: Option<DateTime<FixedOffset>>,
+    updated_at: Option<DbTimestamp>,
     group_oid: Option<Uuid>,
     membership_oid: Option<Uuid>,
 }

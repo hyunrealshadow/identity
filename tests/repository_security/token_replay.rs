@@ -1,5 +1,4 @@
 //! Single-use refresh rotation and once-per-grant replay auditing.
-use chrono::{Duration, Utc};
 use identity_domain::{
     audit::AuditAction,
     auth::{SessionOid, repository::SessionRepository},
@@ -13,6 +12,7 @@ use identity_infrastructure::database::repository::{
     client_authorization::ClientAuthorizationRepositoryImpl,
     device_authorization::DeviceAuthorizationRepositoryImpl, session::SessionRepositoryImpl,
 };
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use std::{sync::Arc, time::Duration as StdDuration};
 use tokio::{task::JoinSet, time};
@@ -49,7 +49,7 @@ async fn grant(db: &DatabaseConnection) -> Grant {
 
 fn successors(grant: &Grant, parent: Uuid) -> (Uuid, Vec<PreparedAuthorizationRecord>) {
     let refresh = Uuid::new_v4();
-    let expires_at = Utc::now() + Duration::hours(1);
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(1);
     let records = vec![
         PreparedAuthorizationRecord {
             oid: Uuid::new_v4(),
@@ -113,7 +113,7 @@ async fn concurrent_refreshes_rotate_once_and_audit_one_replay() {
             let (_, issued) = successors(&grant, grant.refresh);
             let (repo, refresh, client) = (repo.clone(), grant.refresh, grant.client);
             requests.spawn(async move {
-                repo.rotate_refresh_token(refresh, client, issued, Utc::now())
+                repo.rotate_refresh_token(refresh, client, issued, Timestamp::now())
                     .await
                     .unwrap()
             });
@@ -134,7 +134,7 @@ async fn concurrent_refreshes_rotate_once_and_audit_one_replay() {
         assert_eq!(replays(&db, &grant).await, 1);
 
         let again = repo
-            .reject_spent_refresh_token(grant.refresh, grant.client, Utc::now())
+            .reject_spent_refresh_token(grant.refresh, grant.client, Timestamp::now())
             .await
             .unwrap();
         assert_eq!(again, SpentRefreshToken::Ended);
@@ -156,7 +156,7 @@ async fn failed_issuance_leaves_the_refresh_token_unspent() {
             data.rotated_from = Some(Uuid::new_v4().to_string());
         }
         assert!(
-            repo.rotate_refresh_token(grant.refresh, grant.client, issued, Utc::now())
+            repo.rotate_refresh_token(grant.refresh, grant.client, issued, Timestamp::now())
                 .await
                 .is_err()
         );
@@ -164,7 +164,7 @@ async fn failed_issuance_leaves_the_refresh_token_unspent() {
 
         let (_, issued) = successors(&grant, grant.refresh);
         assert_eq!(
-            repo.rotate_refresh_token(grant.refresh, grant.client, issued, Utc::now())
+            repo.rotate_refresh_token(grant.refresh, grant.client, issued, Timestamp::now())
                 .await
                 .unwrap(),
             RefreshRotation::Rotated
@@ -186,7 +186,7 @@ async fn revoked_refresh_tokens_are_rejected_without_a_replay() {
         // Rotated, then withdrawn with the rest of the user's credentials.
         let withdrawn = grant(&db).await;
         let (_, issued) = successors(&withdrawn, withdrawn.refresh);
-        repo.rotate_refresh_token(withdrawn.refresh, withdrawn.client, issued, Utc::now()).await.unwrap();
+        repo.rotate_refresh_token(withdrawn.refresh, withdrawn.client, issued, Timestamp::now()).await.unwrap();
         sql(&db, &format!(
             r#"UPDATE client_authorization SET revoked_at=coalesce(revoked_at,now()),data=data||'{{"_authority_withdrawn":true}}' WHERE data->>'user_oid'='{}'"#,
             withdrawn.user
@@ -194,12 +194,12 @@ async fn revoked_refresh_tokens_are_rejected_without_a_replay() {
         // Rotated, then revoked by its client.
         let signed_out = grant(&db).await;
         let (current, issued) = successors(&signed_out, signed_out.refresh);
-        repo.rotate_refresh_token(signed_out.refresh, signed_out.client, issued, Utc::now()).await.unwrap();
-        repo.revoke_refresh_grant_for_client(current, signed_out.client, Utc::now()).await.unwrap();
+        repo.rotate_refresh_token(signed_out.refresh, signed_out.client, issued, Timestamp::now()).await.unwrap();
+        repo.revoke_refresh_grant_for_client(current, signed_out.client, Timestamp::now()).await.unwrap();
 
         for grant in [unused, withdrawn, signed_out] {
             assert_eq!(
-                repo.reject_spent_refresh_token(grant.refresh, grant.client, Utc::now()).await.unwrap(),
+                repo.reject_spent_refresh_token(grant.refresh, grant.client, Timestamp::now()).await.unwrap(),
                 SpentRefreshToken::Ended
             );
             assert_eq!(replays(&db, &grant).await, 0);
@@ -291,7 +291,7 @@ async fn rotation_waits_for_a_client_writer_without_holding_its_tokens() {
         let (_, issued) = successors(&grant, grant.refresh);
         let (refresh, client) = (grant.refresh, grant.client);
         let rotation = tokio::spawn(async move {
-            repo.rotate_refresh_token(refresh, client, issued, Utc::now())
+            repo.rotate_refresh_token(refresh, client, issued, Timestamp::now())
                 .await
         });
         time::sleep(StdDuration::from_millis(300)).await;
@@ -330,13 +330,13 @@ async fn sign_out_and_device_revocation_end_a_grant_without_a_replay() {
             UPDATE client_authorization SET revoked_at=NULL WHERE oid='{}';
         "#, signed_out.user, signed_out.code)).await;
         let (_, issued) = successors(&signed_out, signed_out.refresh);
-        repo.rotate_refresh_token(signed_out.refresh, signed_out.client, issued, Utc::now()).await.unwrap();
+        repo.rotate_refresh_token(signed_out.refresh, signed_out.client, issued, Timestamp::now()).await.unwrap();
         sql(&db, &format!(
             r#"UPDATE client_authorization SET data=data||'{{"session_oid":"{session}"}}' WHERE data->>'user_oid'='{}'"#,
             signed_out.user
         )).await;
         SessionRepositoryImpl::new(db.clone())
-            .revoke_by_oid(SessionOid(session), Utc::now(), None)
+            .revoke_by_oid(SessionOid(session), Timestamp::now(), None)
             .await
             .unwrap();
         assert_eq!(active(&db, &signed_out).await, 0);
@@ -346,7 +346,7 @@ async fn sign_out_and_device_revocation_end_a_grant_without_a_replay() {
         let device = grant(&db).await;
         let relation = Uuid::new_v4();
         let (_, issued) = successors(&device, device.refresh);
-        repo.rotate_refresh_token(device.refresh, device.client, issued, Utc::now()).await.unwrap();
+        repo.rotate_refresh_token(device.refresh, device.client, issued, Timestamp::now()).await.unwrap();
         sql(&db, &format!(r#"
             INSERT INTO client_authorization (oid,client_id,type,data,expires_at)
               SELECT '{relation}',id,'device_authorization','{{}}',now()+interval '1 day' FROM client WHERE oid='{}';
@@ -354,7 +354,7 @@ async fn sign_out_and_device_revocation_end_a_grant_without_a_replay() {
         "#, device.client, device.user)).await;
         assert!(
             DeviceAuthorizationRepositoryImpl::new(db.clone())
-                .revoke_device_authorization(relation, Utc::now())
+                .revoke_device_authorization(relation, Timestamp::now())
                 .await
                 .unwrap()
         );
@@ -362,7 +362,7 @@ async fn sign_out_and_device_revocation_end_a_grant_without_a_replay() {
 
         for grant in [signed_out, device] {
             assert_eq!(
-                repo.reject_spent_refresh_token(grant.refresh, grant.client, Utc::now()).await.unwrap(),
+                repo.reject_spent_refresh_token(grant.refresh, grant.client, Timestamp::now()).await.unwrap(),
                 SpentRefreshToken::Ended
             );
             assert_eq!(replays(&db, &grant).await, 0);
@@ -378,7 +378,7 @@ async fn a_terminated_grant_is_not_audited_again_for_its_code() {
         let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
         let grant = grant(&db).await;
         let (_, issued) = successors(&grant, grant.refresh);
-        repo.rotate_refresh_token(grant.refresh, grant.client, issued, Utc::now())
+        repo.rotate_refresh_token(grant.refresh, grant.client, issued, Timestamp::now())
             .await
             .unwrap();
         // A replay is still detected while the subject may not be issued tokens.
@@ -392,7 +392,7 @@ async fn a_terminated_grant_is_not_audited_again_for_its_code() {
         .await;
         let (_, issued) = successors(&grant, grant.refresh);
         assert_eq!(
-            repo.rotate_refresh_token(grant.refresh, grant.client, issued, Utc::now())
+            repo.rotate_refresh_token(grant.refresh, grant.client, issued, Timestamp::now())
                 .await
                 .unwrap(),
             RefreshRotation::Rejected(SpentRefreshToken::Replayed)
@@ -417,9 +417,9 @@ async fn a_disabled_client_refuses_its_device_request_without_failing() {
             UPDATE client SET enabled=false WHERE oid='{0}';
         "#, grant.client)).await;
         let devices = DeviceAuthorizationRepositoryImpl::new(db.clone());
-        assert!(!devices.deny_device_request(request, grant.user, Utc::now()).await.unwrap());
+        assert!(!devices.deny_device_request(request, grant.user, Timestamp::now()).await.unwrap());
         assert_eq!(
-            devices.record_device_poll(request, Utc::now()).await.unwrap(),
+            devices.record_device_poll(request, Timestamp::now()).await.unwrap(),
             DevicePollOutcome::NotPollable
         );
     })

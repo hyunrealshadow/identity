@@ -14,7 +14,6 @@ pub(super) const EXPIRATION: PeriodicJob = PeriodicJob {
     scheduler: "authorization-expiration-scheduler",
     queue: "identity.authorization_expiration",
     period_seconds: 300,
-    cron: "0 */5 * * * *",
     run: |state| Box::pin(expire_authorizations(state)),
 };
 

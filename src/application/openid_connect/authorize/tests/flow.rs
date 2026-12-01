@@ -7,7 +7,6 @@ use crate::openid_connect::tests::fixtures::{
 use std::{collections::HashMap, str};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Duration;
 use identity_domain::{
     auth::{AuthenticationContextClass, LoginStatus, model::Login},
     client_authorization::{ConsentState, SelectionSource},
@@ -17,6 +16,7 @@ use identity_domain::{
         model::claim::JwtClaimNames,
     },
 };
+use jiff::SignedDuration;
 use serde_json::{from_value, json};
 use sha2::{Digest, Sha256};
 use url::form_urlencoded::parse;
@@ -97,7 +97,7 @@ fn hybrid_user(user_oid: Uuid) -> User {
         locked: false,
         locked_until: None,
         required_actions: Default::default(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -137,7 +137,7 @@ fn id_token_user(user_oid: Uuid) -> User {
         locked: false,
         locked_until: None,
         required_actions: Default::default(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -162,7 +162,7 @@ fn hybrid_binding(key_oid: KeyOid, binding_oid: Uuid) -> KeyJwk {
             x5t: None,
             x5t_s256: None,
         },
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 
@@ -205,7 +205,7 @@ fn hybrid_key_repos(
         }),
         expires_at: None,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     };
     let binding = hybrid_binding(key_oid, binding_oid);
@@ -317,8 +317,8 @@ async fn restart_login_flow_creates_fresh_login_for_same_authorization() {
         user_oid: Some(Uuid::new_v4()),
         status: LoginStatus::EXPIRED,
         failed_attempts: 0,
-        created_at: Utc::now() - Duration::minutes(6),
-        expires_at: Utc::now() - Duration::minutes(1),
+        created_at: Timestamp::now() - SignedDuration::from_mins(6),
+        expires_at: Timestamp::now() - SignedDuration::from_mins(1),
         acr: None,
         submitted_identifier: None,
         requested_acr_values: vec![AuthenticationContextClass::MultiFactor],
@@ -352,7 +352,7 @@ async fn switch_login_account_resets_the_same_login_for_same_authorization() {
         .await
         .unwrap();
     let old_login_oid = Uuid::new_v4();
-    let original_expires_at = Utc::now() + Duration::minutes(5);
+    let original_expires_at = Timestamp::now() + SignedDuration::from_mins(5);
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: old_login_oid,
         client_oid: request.client_id,
@@ -361,7 +361,7 @@ async fn switch_login_account_resets_the_same_login_for_same_authorization() {
         user_oid: Some(Uuid::new_v4()),
         status: LoginStatus::IDENTIFIER_VERIFIED,
         failed_attempts: 2,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         expires_at: original_expires_at,
         acr: Some(AuthenticationContextClass::SingleFactor),
         submitted_identifier: None,
@@ -438,8 +438,8 @@ async fn switch_login_account_rejects_forced_reauthentication() {
         user_oid: Some(selected_user_oid),
         status: LoginStatus::IDENTIFIER_VERIFIED,
         failed_attempts: 0,
-        created_at: Utc::now(),
-        expires_at: Utc::now() + Duration::minutes(5),
+        created_at: Timestamp::now(),
+        expires_at: Timestamp::now() + SignedDuration::from_mins(5),
         acr: None,
         submitted_identifier: None,
         requested_acr_values: Vec::new(),
@@ -497,8 +497,8 @@ async fn restart_login_flow_preserves_reauthentication_subject_and_session() {
         user_oid: Some(selected_user_oid),
         status: LoginStatus::EXPIRED,
         failed_attempts: 0,
-        created_at: Utc::now() - Duration::minutes(6),
-        expires_at: Utc::now() - Duration::minutes(1),
+        created_at: Timestamp::now() - SignedDuration::from_mins(6),
+        expires_at: Timestamp::now() - SignedDuration::from_mins(1),
         acr: None,
         submitted_identifier: None,
         requested_acr_values: vec![AuthenticationContextClass::MultiFactor],
@@ -543,8 +543,8 @@ async fn restart_login_flow_rejects_a_login_that_is_still_in_progress() {
         user_oid: Some(Uuid::new_v4()),
         status: LoginStatus::IDENTIFIER_VERIFIED.to_owned(),
         failed_attempts: 0,
-        created_at: Utc::now(),
-        expires_at: Utc::now() + Duration::minutes(5),
+        created_at: Timestamp::now(),
+        expires_at: Timestamp::now() + SignedDuration::from_mins(5),
         acr: None,
         submitted_identifier: None,
         requested_acr_values: Vec::new(),
@@ -1265,8 +1265,8 @@ async fn deny_authorization_request_failure_does_not_burn_interaction() {
 mod session_validation_tests {
     use std::sync::Arc;
 
-    use chrono::Utc;
     use identity_domain::auth::{SessionStatus, model::Session};
+    use jiff::Timestamp;
 
     use crate::openid_connect::tests::fixtures::mocks::session::MockSessionRepository;
 
@@ -1292,8 +1292,8 @@ mod session_validation_tests {
             ip_address: None,
             last_active_at: None,
             expires_at: None,
-            revoked_at: Some(Utc::now()),
-            created_at: Utc::now(),
+            revoked_at: Some(Timestamp::now()),
+            created_at: Timestamp::now(),
             acr: None,
             acr_expires_at: None,
             amr: Vec::new(),
@@ -1340,7 +1340,7 @@ async fn sign_implicit_id_token_includes_scope_claims() {
         family_name: Some("Example".to_string()),
         nickname: Some("alice".to_string()),
         profile: Some("users/alice".to_string()),
-        updated_at: Some(Utc::now()),
+        updated_at: Some(Timestamp::now()),
         ..id_token_user(user_oid)
     };
     let issuer = Url::parse("https://identity.example.com").unwrap();
@@ -1357,7 +1357,7 @@ async fn sign_implicit_id_token_includes_scope_claims() {
             client: &client,
             user: &user,
             nonce: Some("nonce-1"),
-            auth_time: Some(Utc::now().timestamp()),
+            auth_time: Some(Timestamp::now().as_second()),
             acr: None,
             amr: &["pwd".to_owned()],
             access_token: None,
@@ -1424,7 +1424,7 @@ async fn sign_implicit_id_token_includes_id_token_essential_claims() {
             client: &implicit_client(),
             user: &user,
             nonce: Some("nonce-1"),
-            auth_time: Some(Utc::now().timestamp()),
+            auth_time: Some(Timestamp::now().as_second()),
             acr: None,
             amr: &["pwd".to_owned()],
             access_token: None,
@@ -1473,7 +1473,7 @@ async fn sign_implicit_id_token_omits_scope_claims_when_access_token_is_returned
             client: &implicit_client(),
             user: &user,
             nonce: Some("nonce-1"),
-            auth_time: Some(Utc::now().timestamp()),
+            auth_time: Some(Timestamp::now().as_second()),
             acr: None,
             amr: &["pwd".to_owned()],
             access_token: Some("access-token"),
@@ -1516,7 +1516,7 @@ async fn sign_implicit_id_token_omits_scope_claims_when_code_is_returned() {
             client: &implicit_client(),
             user: &user,
             nonce: Some("nonce-1"),
-            auth_time: Some(Utc::now().timestamp()),
+            auth_time: Some(Timestamp::now().as_second()),
             acr: None,
             amr: &["pwd".to_owned()],
             access_token: None,

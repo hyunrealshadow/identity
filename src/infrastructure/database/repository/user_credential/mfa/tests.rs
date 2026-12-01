@@ -1,4 +1,5 @@
 use super::*;
+use crate::database::timestamp::ToDb;
 use identity_domain::{authorization::ManagementScope, rbac};
 use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
 use std::collections::BTreeMap;
@@ -8,7 +9,7 @@ fn id_row(id: i64) -> BTreeMap<String, Value> {
 }
 
 fn deleted_passkey_row() -> BTreeMap<String, Value> {
-    let now = chrono::Utc::now().fixed_offset();
+    let now = jiff::Timestamp::now().to_db();
     BTreeMap::from([
         ("id".to_owned(), Value::from(7i64)),
         ("oid".to_owned(), Value::from(Uuid::new_v4())),
@@ -20,12 +21,12 @@ fn deleted_passkey_row() -> BTreeMap<String, Value> {
         ),
         (
             "expires_at".to_owned(),
-            Value::ChronoDateTimeWithTimeZone(None),
+            Option::<crate::database::timestamp::DbTimestamp>::None.into(),
         ),
         ("created_at".to_owned(), Value::from(now)),
         (
             "updated_at".to_owned(),
-            Value::ChronoDateTimeWithTimeZone(None),
+            Option::<crate::database::timestamp::DbTimestamp>::None.into(),
         ),
     ])
 }

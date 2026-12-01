@@ -126,7 +126,7 @@ async fn a_locked_account_is_disclosed_only_after_its_correct_password() {
     let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     let flow = concealed(User {
         locked: true,
-        locked_until: Some(Utc::now() + Duration::minutes(10)),
+        locked_until: Some(Timestamp::now() + SignedDuration::from_mins(10)),
         failed_attempts: max_attempts,
         ..test_user()
     });

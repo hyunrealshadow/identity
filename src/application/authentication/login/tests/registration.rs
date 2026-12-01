@@ -77,7 +77,7 @@ impl RegistrationRepository for MemoryRegistrations {
             .find(|(_, item)| {
                 item.binding == ChallengeBinding::Login(login_oid)
                     && item.purpose == ChallengePurpose::Registration
-                    && item.expires_at > Utc::now()
+                    && item.expires_at > Timestamp::now()
             })
             .map(|(id, item)| AuthenticationChallenge {
                 id: *id,

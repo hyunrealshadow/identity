@@ -3,7 +3,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use chrono::{Duration, Utc};
 use identity_domain::{
     client::model::{Client, ClientOid, ClientProtocol},
     key::PublicJwk,
@@ -16,6 +15,7 @@ use identity_domain::{
     },
     rbac::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
 };
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, from_value, json, to_value};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use url::Url;
@@ -180,7 +180,7 @@ fn registered_client_with_built_in(client_oid: ClientOid, built_in: bool) -> Ope
             description: None,
             built_in,
             enabled: true,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         },
         registered_metadata(),
@@ -209,7 +209,7 @@ fn registered_client_with_auth_method(
             description: None,
             built_in: false,
             enabled: true,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         },
         metadata,
@@ -261,7 +261,7 @@ fn registered_metadata() -> OpenIdConnectClientMetadata {
 fn active_client_secret(
     client_oid: ClientOid,
     secret: &str,
-    expires_at: chrono::DateTime<Utc>,
+    expires_at: Timestamp,
 ) -> OpenIdConnectCredential {
     OpenIdConnectCredential {
         oid: Uuid::new_v4(),
@@ -273,7 +273,7 @@ fn active_client_secret(
         },
         expires_at,
         revoked_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         updated_at: None,
     }
 }
@@ -1238,7 +1238,7 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
             description: None,
             built_in: false,
             enabled: true,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         },
         metadata,
@@ -1271,7 +1271,7 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
             Ok(vec![active_client_secret(
                 oid,
                 "existing-delegated-secret",
-                Utc::now() + Duration::days(30),
+                Timestamp::now() + SignedDuration::from_hours(24 * 30),
             )])
         });
     let service = registration_service_with(registration_settings(true), Arc::new(repo))
@@ -1330,8 +1330,8 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
 #[tokio::test]
 async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchanged() {
     let client_oid = Uuid::new_v4();
-    let expires_at = Utc::now() + Duration::days(30);
-    let expected_expiry = expires_at.timestamp();
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
+    let expected_expiry = expires_at.as_second();
     let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
     repo.expect_find_by_registration_access_token()
         .returning(move |oid, token| {
@@ -1401,8 +1401,8 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
 async fn update_without_current_secret_preserves_active_secret_and_leaves_validation_to_repository()
 {
     let client_oid = Uuid::new_v4();
-    let expires_at = Utc::now() + Duration::days(30);
-    let expected_expiry = expires_at.timestamp();
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
+    let expected_expiry = expires_at.as_second();
     let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
     repo.expect_find_by_registration_access_token()
         .returning(move |oid, _| {
@@ -1455,7 +1455,7 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
     // Wrong current secrets are not validated (or used as credential material)
     // in the service: the repository receives the supplied value for verification
     // while the readable active secret stays in the credential set.
-    let wrong_expires_at = Utc::now() + Duration::days(30);
+    let wrong_expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
     let mut rejecting_repo = MockOpenIdConnectClientRegistrationRepository::new();
     rejecting_repo
         .expect_find_by_registration_access_token()
@@ -1515,8 +1515,8 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
 
 fn jwks_credential(
     jwks_uri: &str,
-    last_updated: chrono::DateTime<Utc>,
-    expires_at: chrono::DateTime<Utc>,
+    last_updated: Timestamp,
+    expires_at: Timestamp,
     kid: &str,
 ) -> OpenIdConnectCredentialData {
     let jwk: PublicJwk = from_value(json!({
@@ -1539,8 +1539,8 @@ fn jwks_credential(
 
 #[test]
 fn unchanged_jwks_uri_and_material_preserve_active_credential_data() {
-    let previous_updated = Utc::now() - Duration::hours(2);
-    let previous_expires = Utc::now() - Duration::hours(1);
+    let previous_updated = Timestamp::now() - SignedDuration::from_hours(2);
+    let previous_expires = Timestamp::now() - SignedDuration::from_hours(1);
     let active = jwks_credential(
         "https://rp.example.com/jwks.json",
         previous_updated,
@@ -1549,8 +1549,8 @@ fn unchanged_jwks_uri_and_material_preserve_active_credential_data() {
     );
     let prepared = jwks_credential(
         "https://rp.example.com/jwks.json",
-        Utc::now(),
-        Utc::now() + Duration::hours(1),
+        Timestamp::now(),
+        Timestamp::now() + SignedDuration::from_hours(1),
         "key-1",
     );
     assert_ne!(prepared, active);
@@ -1571,8 +1571,8 @@ fn unchanged_jwks_uri_and_material_preserve_active_credential_data() {
 
 #[test]
 fn changed_jwks_uri_or_material_keeps_prepared_credentials() {
-    let previous_updated = Utc::now() - Duration::hours(2);
-    let previous_expires = Utc::now() - Duration::hours(1);
+    let previous_updated = Timestamp::now() - SignedDuration::from_hours(2);
+    let previous_expires = Timestamp::now() - SignedDuration::from_hours(1);
     let active = jwks_credential(
         "https://rp.example.com/jwks.json",
         previous_updated,
@@ -1582,8 +1582,8 @@ fn changed_jwks_uri_or_material_keeps_prepared_credentials() {
 
     let changed_keys = jwks_credential(
         "https://rp.example.com/jwks.json",
-        Utc::now(),
-        Utc::now() + Duration::hours(1),
+        Timestamp::now(),
+        Timestamp::now() + SignedDuration::from_hours(1),
         "key-2",
     );
     let selected = choose_effective_jwks(changed_keys.clone(), Some(&active));
@@ -1592,8 +1592,8 @@ fn changed_jwks_uri_or_material_keeps_prepared_credentials() {
 
     let changed_uri = jwks_credential(
         "https://rp.example.com/new-jwks.json",
-        Utc::now(),
-        Utc::now() + Duration::hours(1),
+        Timestamp::now(),
+        Timestamp::now() + SignedDuration::from_hours(1),
         "key-1",
     );
     let selected = choose_effective_jwks(changed_uri.clone(), Some(&active));

@@ -4,6 +4,7 @@ use super::{
     client::Entity as ClientEntity,
     client_openid_connect::{Entity as OidcClientEntity, Relation as ClientOpenIdConnectRelation},
 };
+use crate::database::timestamp::DbTimestamp;
 
 use sea_orm::entity::prelude::*;
 
@@ -21,11 +22,11 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary")]
     pub data: Json,
     pub hint: String,
-    pub expires_at: DateTimeWithTimeZone,
-    pub revoked_at: Option<DateTimeWithTimeZone>,
+    pub expires_at: DbTimestamp,
+    pub revoked_at: Option<DbTimestamp>,
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DbTimestamp,
+    pub updated_at: Option<DbTimestamp>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

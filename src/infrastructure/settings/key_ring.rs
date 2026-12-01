@@ -140,7 +140,6 @@ mod tests {
     };
 
     use async_trait::async_trait;
-    use chrono::{DateTime, Duration, Utc};
     use identity_application::{
         key::runtime::RuntimeKeyRingProvider, openid_connect::provider::SigningAlgorithmDetector,
     };
@@ -150,6 +149,7 @@ mod tests {
         SymmetricKeyAlgorithm, SymmetricKeyData,
         repository::{KeyRepository, KeyRepositoryError},
     };
+    use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
 
     use super::CachedRuntimeKeyRingProvider;
@@ -176,7 +176,7 @@ mod tests {
         async fn create(
             &self,
             _data: &KeyData,
-            _expires_at: Option<DateTime<Utc>>,
+            _expires_at: Option<Timestamp>,
         ) -> Result<Key, KeyRepositoryError> {
             unreachable!()
         }
@@ -192,7 +192,7 @@ mod tests {
         async fn revoke_by_oid(
             &self,
             _oid: KeyOid,
-            _revoked_at: DateTime<Utc>,
+            _revoked_at: Timestamp,
         ) -> Result<Option<Key>, KeyRepositoryError> {
             unreachable!()
         }
@@ -238,7 +238,7 @@ mod tests {
         }
     }
 
-    fn asymmetric_key(created_at: DateTime<Utc>) -> Key {
+    fn asymmetric_key(created_at: Timestamp) -> Key {
         Key {
             oid: KeyOid(Uuid::new_v4()),
             r#type: KeyType::Asymmetric,
@@ -247,14 +247,14 @@ mod tests {
                 private_key: "priv".to_owned(),
                 certificate: None,
             }),
-            expires_at: Some(created_at + Duration::days(30)),
+            expires_at: Some(created_at + SignedDuration::from_hours(24 * 30)),
             revoked_at: None,
             created_at,
             updated_at: None,
         }
     }
 
-    fn symmetric_key(created_at: DateTime<Utc>) -> Key {
+    fn symmetric_key(created_at: Timestamp) -> Key {
         Key {
             oid: KeyOid(Uuid::new_v4()),
             r#type: KeyType::Symmetric,
@@ -262,7 +262,7 @@ mod tests {
                 key: "sym-key".to_owned(),
                 algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
             }),
-            expires_at: Some(created_at + Duration::days(30)),
+            expires_at: Some(created_at + SignedDuration::from_hours(24 * 30)),
             revoked_at: None,
             created_at,
             updated_at: None,
@@ -285,15 +285,15 @@ mod tests {
                 x5t: None,
                 x5t_s256: None,
             },
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         }
     }
 
     #[tokio::test]
     async fn refresh_batches_jwk_lookup_skips_unchanged_and_tracks_binding_changes() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let first_asym = asymmetric_key(now);
-        let second_asym = asymmetric_key(now - Duration::minutes(5));
+        let second_asym = asymmetric_key(now - SignedDuration::from_mins(5));
         let first_binding = jwk_binding(first_asym.oid, JwaSigningAlgorithm::Rs256);
         let second_binding = jwk_binding(second_asym.oid, JwaSigningAlgorithm::Ps256);
 

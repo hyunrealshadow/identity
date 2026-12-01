@@ -4,11 +4,11 @@ use super::super::AuthorizationRequestParams;
 use super::super::AuthorizeService;
 use crate::error::codes::common;
 use crate::error::{AppError, codes::authorize};
-use chrono::Utc;
 use identity_domain::openid_connect::{
     ClaimRequestMap,
     model::{authorization_request::ClaimsRequest, claim::JwtClaimNames},
 };
+use jiff::Timestamp;
 use serde_json::{Value, from_str};
 use url::Url;
 
@@ -220,7 +220,7 @@ impl AuthorizeService {
             }
         }
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         if let Some(exp) = payload
             .get(JwtClaimNames::EXP)
             .and_then(|value| value.as_i64())

@@ -1,11 +1,11 @@
 //! Account-bound Passkey use cases. Cryptographic verification and persistence are ports.
 use std::sync::Arc;
 
-use chrono::{Duration, Utc};
 use identity_domain::auth::challenge::{
     AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengePurpose,
 };
 use identity_domain::global_id::{self, kind};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -381,7 +381,7 @@ fn new_challenge(state: Value) -> AuthenticationChallenge {
     AuthenticationChallenge {
         id: Uuid::new_v4(),
         state,
-        expires_at: Utc::now() + Duration::minutes(5),
+        expires_at: Timestamp::now() + SignedDuration::from_mins(5),
     }
 }
 

@@ -14,12 +14,12 @@
 //!   system-managed client usable;
 //! - the GraphQL resource covers those scopes.
 
-use chrono::{DateTime, Utc};
 use identity_domain::audit::AuditAction;
 use identity_domain::{
     authorization::catalog::{ManagementScope, validate_catalog},
     openid_connect::{ApiScope, model::claim::StandardScopes},
 };
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
     EntityTrait, QueryFilter, Set, TransactionTrait, sea_query::OnConflict,
@@ -271,7 +271,7 @@ pub async fn provision_console_client_in_transaction(
         names: Set(None),
         description: Set(Some("Protected Identity console client".to_owned())),
         built_in: Set(true),
-        created_at: Set(Utc::now().into()),
+        created_at: Set(Timestamp::now().into()),
         updated_at: Set(None),
         ..Default::default()
     }
@@ -291,7 +291,7 @@ async fn configure_console_client(
     validate_catalog().map_err(AppError::internal)?;
     ensure_graphql_resource_coverage(db).await?;
     let graphql_resource_oid = graphql_resource_oid(db).await?;
-    let now = Utc::now();
+    let now = Timestamp::now();
     let scope_names = console_scope_names();
     let scope_ids = ensure_scope_rows(db, &scope_names, graphql_resource_oid).await?;
     let mut material_change =
@@ -342,7 +342,7 @@ async fn ensure_oidc_metadata(
     db: &impl ConnectionTrait,
     client_id: i64,
     redirect_uri: &Url,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<bool, AppError> {
     let settings = json!({
         "skip_consent": true,
@@ -408,7 +408,7 @@ async fn ensure_web_platform(
     db: &impl ConnectionTrait,
     client_id: i64,
     redirect_uri: &Url,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<bool, AppError> {
     let redirect_uris = json!([redirect_uri.as_str()]);
     let existing = ClientOpenIdConnectPlatformEntity::find()

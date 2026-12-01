@@ -1,5 +1,5 @@
+use crate::database::timestamp::{DbTimestamp, ToDb};
 use async_trait::async_trait;
-use chrono::Utc;
 use identity_application::{
     error::{
         AppError,
@@ -17,10 +17,10 @@ use identity_application::{
 };
 use identity_domain::audit::{AuditAction, AuditActor, AuditChanges, AuditField, AuditRecord};
 use identity_domain::authorization::owner::OwnerProtectionError;
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
-    prelude::DateTimeWithTimeZone,
     sea_query::{CaseStatement, Expr, ExprTrait, Func},
 };
 use serde_json::{from_value, to_value};
@@ -113,7 +113,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
             .filter(
                 Condition::any()
                     .add(UserCredentialColumn::ExpiresAt.is_null())
-                    .add(UserCredentialColumn::ExpiresAt.gt(Utc::now())),
+                    .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
             )
             .select_only()
             .columns([
@@ -236,7 +236,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
     async fn password_set_at(
         &self,
         user: UserOid,
-    ) -> Result<Option<chrono::DateTime<Utc>>, UserCredentialRepositoryError> {
+    ) -> Result<Option<Timestamp>, UserCredentialRepositoryError> {
         let fail = |error| UserCredentialRepositoryError::QueryFailed(Box::new(error));
         let set_at = UserCredentialEntity::find()
             .select_only()
@@ -249,7 +249,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
             .filter(UserCredentialColumn::Type.eq("password"))
             .filter(unexpired_credential())
             .order_by_desc(UserCredentialColumn::Id)
-            .into_tuple::<(Option<DateTimeWithTimeZone>, DateTimeWithTimeZone)>()
+            .into_tuple::<(Option<DbTimestamp>, DbTimestamp)>()
             .one(&self.db)
             .await
             .map_err(fail)?;
@@ -275,14 +275,14 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
             )
             .col_expr(
                 UserCredentialColumn::UpdatedAt,
-                Expr::value(Some(Utc::now().fixed_offset())),
+                Expr::value(Some(Timestamp::now().to_db())),
             )
             .filter(UserCredentialColumn::Oid.eq(Uuid::from(credential_oid)))
             .filter(UserCredentialColumn::Type.eq(CredentialType::Otp.as_ref()))
             .filter(
                 Condition::any()
                     .add(UserCredentialColumn::ExpiresAt.is_null())
-                    .add(UserCredentialColumn::ExpiresAt.gt(Utc::now())),
+                    .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
             )
             .filter(
                 Expr::expr(Func::coalesce([
@@ -385,7 +385,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
                     r#type: Set(credential_type.clone()),
                     data: Set(value),
                     expires_at: Set(None),
-                    created_at: Set(Utc::now().into()),
+                    created_at: Set(Timestamp::now().into()),
                     ..Default::default()
                 }
                 .insert(&txn)
@@ -469,7 +469,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
             .filter(
                 Condition::any()
                     .add(UserCredentialColumn::ExpiresAt.is_null())
-                    .add(UserCredentialColumn::ExpiresAt.gt(Utc::now())),
+                    .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
             )
             .one(&txn)
             .await
@@ -494,7 +494,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
             r#type: Set(CredentialType::Otp.to_string()),
             data: Set(otp),
             expires_at: Set(None),
-            created_at: Set(Utc::now().into()),
+            created_at: Set(Timestamp::now().into()),
             ..Default::default()
         }
         .insert(&txn)
@@ -573,7 +573,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
                 r#type: Set(CredentialType::RecoveryCode.to_string()),
                 data: Set(value),
                 expires_at: Set(None),
-                created_at: Set(Utc::now().into()),
+                created_at: Set(Timestamp::now().into()),
                 ..Default::default()
             }
             .insert(&txn)
@@ -610,12 +610,12 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use identity_application::user::{
         CredentialData, CredentialType, OtpAlgorithm, OtpCredentialData, UserCredentialOid,
         UserOid,
         repository::{UserCredentialRepository as _, UserCredentialRepositoryError},
     };
+    use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult};
     use serde_json::json;
     use uuid::Uuid;
@@ -677,7 +677,7 @@ mod tests {
                 r#type: "password".to_owned(),
                 data: json!({"unexpected": true}),
                 expires_at: None,
-                created_at: Utc::now().into(),
+                created_at: Timestamp::now().into(),
                 updated_at: None,
             }]])
             .into_connection();
@@ -743,7 +743,7 @@ impl PasskeyCredentialRepository for UserCredentialRepositoryImpl {
             .filter(
                 Condition::any()
                     .add(UserCredentialColumn::ExpiresAt.is_null())
-                    .add(UserCredentialColumn::ExpiresAt.gt(Utc::now())),
+                    .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
             )
             .limit(MAX_PASSKEYS_PER_USER as u64)
             .into_tuple::<i64>()
@@ -761,7 +761,7 @@ impl PasskeyCredentialRepository for UserCredentialRepositoryImpl {
             r#type: Set(CredentialType::Passkey.to_string()),
             data: Set(to_value(&key.data).map_err(AppError::internal)?),
             expires_at: Set(None),
-            created_at: Set(Utc::now().into()),
+            created_at: Set(Timestamp::now().into()),
             ..Default::default()
         }
         .insert(&txn)
@@ -962,7 +962,7 @@ mod passkey_tests {
                     r#type: "passkey".to_owned(),
                     data: to_value(&key.data).unwrap(),
                     expires_at: None,
-                    created_at: Utc::now().into(),
+                    created_at: Timestamp::now().into(),
                     updated_at: None,
                 }]])
                 .append_query_results([[BTreeMap::from([(

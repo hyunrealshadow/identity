@@ -1,10 +1,10 @@
 use std::{collections::HashMap, sync::Arc};
 
-use chrono::Utc;
 use identity_domain::auth::{
     SessionOid,
     repository::{SessionPage, SessionPageDirection, SessionSortKey},
 };
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
@@ -96,7 +96,7 @@ impl SessionService {
 
         // Filter out expired sessions client-side (DB query already filters by
         // status=active, this just catches rows where expires_at has passed).
-        let now = Utc::now();
+        let now = Timestamp::now();
         views.retain(|v| v.expires_at.is_none_or(|exp| now <= exp));
 
         // Preserve the original cookie order.
@@ -156,7 +156,7 @@ impl SessionService {
     ) -> Result<Session, AppError> {
         let result = self
             .session_repo
-            .revoke_by_oid(session_oid, Utc::now(), client_oid)
+            .revoke_by_oid(session_oid, Timestamp::now(), client_oid)
             .await?
             .ok_or_else(|| session_not_found(session_oid))?;
         self.record_session_revoked(&result);
@@ -299,7 +299,7 @@ fn validate_selectable_session(session: &Session) -> Result<(), AppError> {
     if session.status != SessionStatus::ACTIVE
         || session
             .expires_at
-            .is_some_and(|expires_at| Utc::now() > expires_at)
+            .is_some_and(|expires_at| Timestamp::now() > expires_at)
     {
         return Err(crate::error::codes::auth::error::SessionExpired.into());
     }
@@ -325,7 +325,10 @@ pub(crate) async fn revoke_other_sessions_with(
         .filter(|session| session.revoked_at.is_none())
         .filter(|session| session.status == SessionStatus::ACTIVE)
     {
-        match repo.revoke_by_oid(session.oid, Utc::now(), None).await {
+        match repo
+            .revoke_by_oid(session.oid, Timestamp::now(), None)
+            .await
+        {
             Ok(Some(_)) => outcome.revoked += 1,
             Ok(None) => outcome.failures.push(session_not_found(session.oid)),
             Err(error) => outcome.failures.push(AppError::from(error)),
@@ -339,7 +342,6 @@ mod tests {
     use std::io::Error;
 
     use async_trait::async_trait;
-    use chrono::{DateTime, Utc};
     use identity_domain::auth::{
         AuthenticationContextClass, SessionOid, SessionStatus,
         model::{ActiveSession, Session},
@@ -348,6 +350,7 @@ mod tests {
             SessionRepositoryError, SessionSortKey,
         },
     };
+    use jiff::Timestamp;
     use uuid::Uuid;
 
     use super::{BatchRevocation, SessionService, revoke_other_sessions_with};
@@ -411,10 +414,10 @@ mod tests {
             browser_version: None,
             user_agent: None,
             ip_address: None,
-            last_active_at: Some(Utc::now()),
+            last_active_at: Some(Timestamp::now()),
             expires_at: None,
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             acr: None,
             acr_expires_at: None,
             amr: Vec::new(),
@@ -464,8 +467,8 @@ mod tests {
             _oid: SessionOid,
             _expected_user_oid: Uuid,
             _acr: AuthenticationContextClass,
-            _acr_expires_at: DateTime<Utc>,
-            _expires_at: DateTime<Utc>,
+            _acr_expires_at: Timestamp,
+            _expires_at: Timestamp,
             _amr: &[String],
         ) -> Result<Session, SessionRepositoryError> {
             Err(SessionRepositoryError::ReauthenticateFailed(Box::new(
@@ -483,7 +486,7 @@ mod tests {
         async fn revoke_by_oid(
             &self,
             oid: SessionOid,
-            _revoked_at: DateTime<Utc>,
+            _revoked_at: Timestamp,
             _client_oid: Option<Uuid>,
         ) -> Result<Option<Session>, SessionRepositoryError> {
             if self.failing_oid == Some(oid) {
@@ -587,8 +590,7 @@ mod tests {
         let bob = Uuid::new_v4();
         let session = active_session(SessionOid(Uuid::new_v4()), alice);
         let sort_key = SessionSortKey {
-            last_active_at: chrono::TimeZone::timestamp_micros(&Utc, 1_800_000_000_123_456)
-                .unwrap(),
+            last_active_at: Timestamp::from_microsecond(1_800_000_000_123_456).unwrap(),
             id: 42,
         };
         let repo = Arc::new(StubSessionRepo {
@@ -666,7 +668,7 @@ mod tests {
         let forged_bytes = forge_envelope_bytes(
             &json_filter_fingerprint(&user_oid),
             SessionSortKey {
-                last_active_at: Utc::now(),
+                last_active_at: Timestamp::now(),
                 id: 0,
             },
         );

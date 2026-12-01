@@ -1,12 +1,12 @@
 use std::iter;
 
-use chrono::{Duration, Utc};
 use identity_domain::{
     auth::{AuthenticationContextClass, SessionOid},
     client_authorization::{AccessTokenData, AccessTokenPrincipal, ClientAuthenticationMode},
     key::{KeyJwk, KeyJwkOid, PublicJwk},
     openid_connect::{OAuthProtocolVersion, OpenIdConnectClientSettings, TokenEndpointAuthMethod},
 };
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, from_slice, json};
 
 use super::RecordingSink;
@@ -56,7 +56,7 @@ async fn expired_authorization_code_has_a_distinct_error() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() - Duration::seconds(1),
+            Timestamp::now() - SignedDuration::from_secs(1),
         )
         .await
         .unwrap();
@@ -125,7 +125,7 @@ async fn oauth20_client_may_omit_token_redirect_when_authorization_omitted_it() 
                 redirect_uri_was_supplied: false,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -176,7 +176,7 @@ async fn oidc10_single_redirect_client_may_omit_token_redirect() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -231,7 +231,7 @@ async fn exchange_authorization_code_revokes_code_after_success() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -330,7 +330,7 @@ async fn exchange_authorization_code_without_openid_issues_no_id_token() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -380,12 +380,12 @@ async fn exchange_authorization_code_keeps_email_scope_claims_out_of_id_token() 
                 acr: Some(AuthenticationContextClass::SingleFactor),
                 amr: vec!["pwd".to_owned()],
                 acr_values: Vec::new(),
-                auth_time: Some(Utc::now().timestamp()),
+                auth_time: Some(Timestamp::now().as_second()),
                 redirect_uri: "https://client.example.com/callback".to_string(),
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -441,7 +441,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_code_flow_id_toke
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -520,7 +520,7 @@ async fn scoped_claims_client_omits_claims_outside_granted_scope_in_code_flow_id
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -577,7 +577,7 @@ async fn exchange_authorization_code_rejects_invalid_pkce_verifier() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -633,9 +633,9 @@ async fn exchange_authorization_code_rejects_reused_code() {
             data: OpenIdConnectCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Utc::now() + Duration::days(1),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         }])),
         provider_service: provider_service(),
@@ -663,7 +663,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -769,7 +769,7 @@ async fn exchange_authorization_code_returns_refresh_token_for_offline_access() 
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -840,7 +840,7 @@ async fn exchange_authorization_code_signs_and_validates_supported_default_algs(
                     redirect_uri_was_supplied: true,
                     claims: None,
                 }),
-                Utc::now() + Duration::minutes(10),
+                Timestamp::now() + SignedDuration::from_mins(10),
             )
             .await
             .unwrap();
@@ -917,7 +917,7 @@ async fn claims_request_reaches_userinfo_from_the_record_and_not_the_jwt() {
                 redirect_uri_was_supplied: true,
                 claims: Some(claims_request.clone()),
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -969,7 +969,7 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
             x5t: None,
             x5t_s256: None,
         },
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     };
     let public_key = match &key.data {
         KeyData::Asymmetric(data) => data.public_key.clone(),
@@ -996,9 +996,9 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
             data: OpenIdConnectCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Utc::now() + Duration::days(1),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
             revoked_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             updated_at: None,
         }])),
         provider_service: provider_service(),
@@ -1026,7 +1026,7 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -1116,7 +1116,7 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
                     redirect_uri_was_supplied: true,
                     claims: None,
                 }),
-                Utc::now() + Duration::minutes(10),
+                Timestamp::now() + SignedDuration::from_mins(10),
             )
             .await
             .unwrap();
@@ -1208,7 +1208,7 @@ async fn scoped_user_claims_in_access_token_are_opt_in_for_code_and_refresh() {
                     redirect_uri_was_supplied: true,
                     claims: None,
                 }),
-                Utc::now() + Duration::minutes(10),
+                Timestamp::now() + SignedDuration::from_mins(10),
             )
             .await
             .unwrap();
@@ -1311,7 +1311,7 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
                     client_authentication_mode: Some(ClientAuthenticationMode::Confidential),
                     claims: None,
                 }),
-                Utc::now() + Duration::hours(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
             .await
             .unwrap();
@@ -1429,7 +1429,7 @@ async fn successful_exchange_emits_consumption_and_issuance_events() {
                 redirect_uri_was_supplied: true,
                 claims: None,
             }),
-            Utc::now() + Duration::minutes(10),
+            Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
@@ -1573,7 +1573,7 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
                     redirect_uri_was_supplied: true,
                     claims: None,
                 }),
-                Utc::now() + Duration::minutes(10),
+                Timestamp::now() + SignedDuration::from_mins(10),
             )
             .await
             .unwrap();

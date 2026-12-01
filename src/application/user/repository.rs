@@ -2,8 +2,8 @@ use std::{error::Error as StdError, io::Error as IoError};
 
 use crate::{error::AppError, user::credential::StoredPasskey};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use identity_domain::auth::SessionOid;
+use jiff::Timestamp;
 use serde_json::Error as SerdeJsonError;
 use thiserror::Error;
 use uuid::Uuid;
@@ -136,7 +136,7 @@ pub trait UserCredentialRepository: Send + Sync {
     async fn password_set_at(
         &self,
         user: UserOid,
-    ) -> Result<Option<DateTime<Utc>>, UserCredentialRepositoryError> {
+    ) -> Result<Option<Timestamp>, UserCredentialRepositoryError> {
         let _ = user;
         Ok(None)
     }
