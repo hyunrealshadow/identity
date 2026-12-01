@@ -178,6 +178,8 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
             SELECT gen_random_uuid(),r.id,s.id FROM role r, scope s
             WHERE r.name='Orders role' AND s.code='orders.read'").await;
 
+        let bindings = "SELECT count(*)::bigint AS value FROM group_role";
+        let seeded_bindings = scalar::<i64>(&db, bindings).await;
         let group = groups.create_group(CreateGroupTransaction {
             name: "Team".to_owned(),
             description: String::new(),
@@ -263,7 +265,14 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
         assert!(groups.find_group(group.oid).await.unwrap().is_none());
         assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM user_group WHERE NOT built_in").await, 0);
         assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM group_membership").await, 0);
-        assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM group_role").await, 0);
+        assert_eq!(scalar::<i64>(&db, bindings).await, seeded_bindings);
+        // The audit record is all that tells who lost access through the group.
+        for (field, oid) in [("members", Uuid::from(member)), ("roles", Uuid::from(viewer))] {
+            assert_eq!(scalar::<i64>(&db, &format!(
+                "SELECT count(*)::bigint AS value FROM audit WHERE action='group_delete'
+                 AND changes::text LIKE '%{field}%' AND changes::text LIKE '%{oid}%'"
+            )).await, 1);
+        }
     }).await;
 }
 

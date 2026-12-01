@@ -18,14 +18,14 @@ use identity_application::{
     },
 };
 use identity_domain::{
-    audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
+    audit::{AuditAction, AuditChanges, AuditField, AuditRecord, AuditRef, AuditTargetKind},
     authorization::ManagementScope,
     rbac::{GroupMembershipOid, GroupOid, GroupRoleOid, LocalizedMetadata, LocalizedTextError},
     user::UserOid,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait, Set, TransactionTrait,
     sea_query::{Expr, Func},
 };
 use uuid::Uuid;
@@ -37,7 +37,7 @@ use super::{
     support::{not_found, storage},
 };
 use crate::database::{
-    entity::{group_membership, group_role, user_group},
+    entity::{group_membership, group_role, user, user_group},
     repository::{
         authorization_graph::{
             actor_user_id, bound_role_ids, enabled_role_ids, live_group_role, live_membership,
@@ -318,9 +318,45 @@ impl GroupManagementRepositoryImpl {
                 command.expected_version,
             )
             .await?;
-        // Delete the group's membership and role bindings, then hard-delete the
-        // group row itself. The deletion fact and label are preserved in the
-        // audit journal.
+        // Delete the group's membership and role bindings, then the group row
+        // itself. The audit record keeps its name, members, and roles.
+        let mut changes = AuditChanges::new();
+        let members = user::Entity::find()
+            .select_only()
+            .columns([user::Column::Oid, user::Column::Name])
+            .filter(
+                user::Column::Id.in_subquery(
+                    group_membership::Entity::find()
+                        .select_only()
+                        .column(group_membership::Column::UserId)
+                        .filter(group_membership::Column::GroupId.eq(group.id))
+                        .filter(live_membership())
+                        .into_query(),
+                ),
+            )
+            .order_by_asc(user::Column::Name)
+            .into_tuple::<(Uuid, String)>()
+            .all(&txn)
+            .await
+            .map_err(storage)?
+            .into_iter()
+            .map(|(oid, name)| AuditRef::new(AuditTargetKind::User, oid, name))
+            .collect::<Vec<_>>();
+        changes.delta(AuditField::Members, &[], &members);
+        let role_ids = group_role::Entity::find()
+            .select_only()
+            .column(group_role::Column::RoleId)
+            .filter(group_role::Column::GroupId.eq(group.id))
+            .filter(live_group_role())
+            .into_tuple::<i64>()
+            .all(&txn)
+            .await
+            .map_err(storage)?;
+        changes.delta(
+            AuditField::Roles,
+            &[],
+            &role_refs(&txn, &role_ids).await.map_err(storage)?,
+        );
         group_membership::Entity::delete_many()
             .filter(group_membership::Column::GroupId.eq(group.id))
             .exec(&txn)
@@ -340,7 +376,8 @@ impl GroupManagementRepositoryImpl {
             &txn,
             &command.authority,
             AuditRecord::success(AuditAction::GroupDelete, Uuid::from(command.group_oid))
-                .label(name),
+                .label(name)
+                .changes(changes),
         )
         .await?;
         txn.commit().await.map_err(storage)?;
