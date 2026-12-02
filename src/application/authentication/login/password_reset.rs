@@ -233,8 +233,10 @@ impl LoginService {
 
     /// Replace the password with the reset link `token` of `login`.
     ///
-    /// The new password follows the same policy as a password change. The
-    /// link is used up only when the password is replaced.
+    /// The new password follows the same policy as a password change, and a
+    /// password the policy refuses leaves the link usable. Once the password
+    /// is accepted the link is used up before it is stored, so two submits
+    /// cannot both replace it; a failure while storing it costs the link.
     #[tracing::instrument(skip_all, name = "authentication.password_reset.complete")]
     pub async fn reset_password(
         &self,

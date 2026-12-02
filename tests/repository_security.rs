@@ -716,7 +716,7 @@ async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
                 "#, data(enrolling), data(elsewhere))).await;
 
                 let repo = UserCredentialRepositoryImpl::new(db.clone());
-                let recovery = vec![RecoveryCodeCredentialData { hash: "recovery".to_owned() }];
+                let recovery = vec![RecoveryCodeCredentialData { secret: password("recovery") }];
                 if credential == "totp" {
                     let enabled = repo
                         .enable_totp_if_disabled(

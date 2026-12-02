@@ -138,6 +138,11 @@ the [authentication requirements](authorization.md#authentication-requirements).
 See the [Login guide](../apps/login/README.md#passkeys) for enrollment and
 recovery setup.
 
+Recovery codes are eight characters from a 32-letter alphabet. Each is stored
+under its own salted Argon2id hash (19 MiB, two passes), the password hashing
+scheme NIST SP 800-63B §3.1.2.2 requires for look-up secrets below 112 bits; a
+sign-in verifies the typed code against the stored set on the blocking pool.
+
 ## Session protection
 
 Users can review their sessions and sign out individual devices or all other

@@ -335,7 +335,7 @@ store with the passkey and authenticator-app enrollment challenges.
 | Passkey | WebAuthn registration and assertion; the relying party ID is the host of `app.login_domain` and the origin must match exactly, including the port. Challenges live five minutes, are consumed atomically, and are invalidated by a stage change, identity reset, or session revocation. Requires JavaScript. |
 | Authenticator app (TOTP) | Time-based one-time code. Enrollment starts and confirms inside the interaction, and the algorithm used for new enrollments can be changed afterwards from account security. |
 | Email code or link | First factor only, for a verified address while email sign-in is on; see [email sign-in](#email-sign-in). Works without JavaScript. |
-| Recovery code | One-time code from the enrolled set. Reported as `urn:identity:amr:recovery-code` rather than as `otp`, so a recovery sign-in is distinguishable from a normal TOTP sign-in. |
+| Recovery code | One-time code from the enrolled set, each stored under its own salted Argon2id hash. Reported as `urn:identity:amr:recovery-code` rather than as `otp`, so a recovery sign-in is distinguishable from a normal TOTP sign-in. |
 | Client credentials | No user interaction. The client authenticates itself and receives only its own authority. |
 
 Users may prefer passkeys, then an authenticator app; the preference changes

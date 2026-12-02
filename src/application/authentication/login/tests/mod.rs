@@ -294,6 +294,7 @@ mod password_policy;
 mod password_reset;
 mod priority;
 mod reauthentication;
+mod recovery_code;
 mod registration;
 mod sessions;
 

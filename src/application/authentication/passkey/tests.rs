@@ -198,6 +198,9 @@ impl PasskeyAuthenticator for FakeAuthenticator {
         credential: Value,
         _: &[StoredPasskey],
     ) -> Result<VerifiedPasskey, AppError> {
+        if credential["outage"] == true {
+            return Err(AppError::invariant("passkey.test.outage"));
+        }
         Ok(VerifiedPasskey {
             credential_id: "test-key".into(),
             key: json!({}),
@@ -376,9 +379,9 @@ async fn registration_binds_the_prepared_recovery_batch_to_its_one_time_ceremony
             user,
             session,
             "owner",
-            vec![RecoveryCodeCredentialData {
-                hash: "prepared-batch".to_owned(),
-            }],
+            vec![crate::authentication::mfa::test_hasher::stored(
+                "prepared-batch",
+            )],
         )
         .await
         .unwrap();
@@ -386,9 +389,10 @@ async fn registration_binds_the_prepared_recovery_batch_to_its_one_time_ceremony
         .finish_registration(user, session, options.challenge_id, "Laptop", json!({}))
         .await
         .unwrap();
-    assert_eq!(
-        repo.registration_recovery_codes.lock().unwrap()[0].hash,
-        "prepared-batch"
+    assert!(
+        repo.registration_recovery_codes.lock().unwrap()[0].is_same_stored_code(
+            &crate::authentication::mfa::test_hasher::stored("prepared-batch")
+        )
     );
     assert!(
         service

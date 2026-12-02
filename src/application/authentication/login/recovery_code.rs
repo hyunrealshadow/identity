@@ -2,12 +2,11 @@ use super::{
     ChallengeOutcome, LoginService, SessionContext, can_challenge_second_factor, combine_amr,
 };
 use crate::{
-    authentication::mfa::recovery_code_hash,
+    authentication::mfa::find_recovery_code,
     error::{AppError, codes::auth},
-    user::model::{CredentialData, CredentialType, RecoveryCodeCredentialData},
+    user::model::{CredentialData, CredentialType},
 };
 use identity_domain::auth::{AMR_MFA, AMR_RECOVERY_CODE, LoginFailureReason, model::Login};
-use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 impl LoginService {
@@ -32,22 +31,18 @@ impl LoginService {
             .await?
             .ok_or(auth::error::UserNotFound)?;
         self.ensure_user_can_authenticate(&user).await?;
-        let expected_hash = recovery_code_hash(code);
         let credentials = self
             .credential_repo
             .find_by_user_oid_and_type(user_oid, CredentialType::RecoveryCode)
             .await?;
-        let matched = credentials.into_iter().find(|credential| {
-            let CredentialData::RecoveryCode(RecoveryCodeCredentialData { hash }) =
-                &credential.data
-            else {
-                return false;
-            };
-            bool::from(ConstantTimeEq::ct_eq(
-                hash.as_bytes(),
-                expected_hash.as_bytes(),
-            ))
-        });
+        let candidates = credentials
+            .into_iter()
+            .filter_map(|credential| match credential.data {
+                CredentialData::RecoveryCode(stored) => Some((credential.oid, stored)),
+                _ => None,
+            })
+            .collect();
+        let matched = find_recovery_code(&self.password_hasher, code, candidates).await?;
         let Some(matched) = matched else {
             let login_attempts = self
                 .login_repo
@@ -69,7 +64,7 @@ impl LoginService {
         };
         if !self
             .credential_repo
-            .consume_recovery_code_by_oid(matched.oid)
+            .consume_recovery_code_by_oid(matched)
             .await?
         {
             return Err(auth::error::InvalidOtp.into());

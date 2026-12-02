@@ -1,5 +1,5 @@
 use super::*;
-use crate::authentication::passkey::tests;
+use crate::authentication::passkey::{PasskeyOptions, tests};
 
 #[tokio::test]
 async fn passkey_completes_mfa_without_password_and_protects_password_fallback() {
@@ -67,4 +67,58 @@ async fn has_second_factor_reports_otp_and_passkey_enrollment() {
     let (passkeys, _) = tests::enrolled_passkey(user_oid).await;
     let with_passkey = password_only.with_passkeys(passkeys);
     assert!(with_passkey.has_second_factor(user_oid).await.unwrap());
+}
+
+#[tokio::test]
+async fn only_a_rejected_assertion_counts_as_a_failed_attempt() {
+    let user = test_user();
+    let user_oid = user.oid;
+    let mut login = test_login(user.oid.into(), 0);
+    login.status = LoginStatus::IDENTIFIER_VERIFIED;
+    let login_oid = login.oid;
+    let login_repo = Arc::new(TestLoginRepo {
+        state: Arc::new(Mutex::new(TestLoginRepoState {
+            logins: vec![login],
+            ..Default::default()
+        })),
+    });
+    let (passkeys, _) = tests::enrolled_passkey(user_oid).await;
+    let (mut service, _) = otp_service(Arc::clone(&login_repo), user);
+    service.credential_repo = Arc::new(TestCredentialRepo::new(sign_in_credentials(false)));
+    let service = service.with_passkeys(passkeys);
+    let failed_attempts = || login_repo.state.lock().unwrap().logins[0].failed_attempts;
+    let assertion = |options: &PasskeyOptions, credential: serde_json::Value| {
+        serde_json::json!({
+            "challenge_id": identity_domain::global_id::encode::<
+                identity_domain::global_id::kind::PasskeyChallenge,
+            >(options.challenge_id),
+            "credential": credential,
+        })
+        .to_string()
+    };
+
+    let options = service.passkey_options(login_oid).await.unwrap();
+    let error = service
+        .challenge(
+            login_oid,
+            CredentialType::Passkey,
+            &assertion(&options, serde_json::json!({ "outage": true })),
+            SessionContext::default(),
+        )
+        .await
+        .expect_err("an outage must fail the attempt");
+    assert_eq!(error.kind(), crate::error::kind::ErrorKind::Internal);
+    assert_eq!(failed_attempts(), 0);
+
+    let options = service.passkey_options(login_oid).await.unwrap();
+    service
+        .challenge(
+            login_oid,
+            CredentialType::Passkey,
+            &assertion(&options, serde_json::json!({ "uv": false })),
+            SessionContext::default(),
+        )
+        .await
+        .expect_err("an unverified assertion must be rejected");
+    assert_eq!(failed_attempts(), 1);
 }

@@ -1,7 +1,7 @@
 use super::{ChallengeOutcome, LoginService, SessionContext, combine_amr};
 use crate::{
     authentication::passkey::PasskeyOptions,
-    error::{AppError, codes::auth},
+    error::{AppError, codes::auth, kind::ErrorKind},
 };
 use identity_domain::auth::{
     AMR_MFA, AMR_PASSKEY, AuthenticationContextClass, LoginFailureReason, LoginStatus, model::Login,
@@ -44,6 +44,11 @@ impl LoginService {
             .authenticate(user.oid, login.oid, assertion)
             .await;
         if let Err(error) = result {
+            // Only a rejected assertion is a failed attempt: an outage must
+            // not count toward locking the account.
+            if error.kind() == ErrorKind::Internal {
+                return Err(error);
+            }
             self.login_repo
                 .increment_failed_attempts(login.oid, Some(LoginFailureReason::InvalidCredential))
                 .await?;

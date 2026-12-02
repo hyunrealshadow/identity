@@ -86,3 +86,55 @@ pub struct StoredPasskey {
     #[serde(flatten)]
     pub data: PasskeyCredentialData,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CredentialData, OtpCredentialData, Password, RecoveryCodeCredentialData};
+    use crate::user::{
+        OtpAlgorithm,
+        password::{Argon2Options, Argon2Password, Argon2Variant, Argon2Version},
+    };
+
+    #[test]
+    fn debug_output_never_carries_secret_material() {
+        let credentials = [
+            CredentialData::Otp(OtpCredentialData {
+                secret: "TOTP-SECRET-MATERIAL".to_owned(),
+                digits: 6,
+                period: 30,
+                algorithm: OtpAlgorithm::Sha256,
+                last_used_counter: Some(7),
+            }),
+            CredentialData::Password(Password::Argon2(Argon2Password {
+                hash: "PASSWORD-HASH-MATERIAL".to_owned(),
+                salt: "PASSWORD-SALT-MATERIAL".to_owned(),
+                options: Argon2Options {
+                    variant: Argon2Variant::Argon2id,
+                    version: Argon2Version::Argon2013,
+                    time_cost: 2,
+                    memory_cost: 19_456,
+                    parallelism: 1,
+                },
+            })),
+            CredentialData::RecoveryCode(RecoveryCodeCredentialData {
+                secret: Password::Argon2(Argon2Password {
+                    hash: "RECOVERY-HASH-MATERIAL".to_owned(),
+                    salt: "RECOVERY-SALT-MATERIAL".to_owned(),
+                    options: Argon2Options {
+                        variant: Argon2Variant::Argon2id,
+                        version: Argon2Version::Argon2013,
+                        time_cost: 2,
+                        memory_cost: 19_456,
+                        parallelism: 1,
+                    },
+                }),
+            }),
+        ];
+
+        for credential in credentials {
+            let rendered = format!("{credential:?}");
+            assert!(!rendered.contains("MATERIAL"), "{rendered}");
+            assert!(rendered.contains("[REDACTED]"), "{rendered}");
+        }
+    }
+}

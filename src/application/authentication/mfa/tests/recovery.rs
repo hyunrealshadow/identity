@@ -1,4 +1,5 @@
 use super::*;
+use crate::authentication::mfa::test_hasher::stored;
 use crate::{
     error::{code::AppErrorCode, codes::auth::AuthErrorCode},
     user::credential::PasskeyCredentialData,
@@ -14,6 +15,7 @@ fn fixture() -> (MfaService, Arc<TestCredentialRepo>, UserOid) {
             Arc::new(AlwaysValid),
             Arc::new(TestGenerator),
             Arc::new(TestProtector),
+            Arc::new(SaltedHasher),
         ),
         repo,
         UserOid(Uuid::new_v4()),
@@ -52,7 +54,7 @@ async fn recovery_preparation_is_account_bound_and_does_not_persist_until_mfa_is
         .unwrap();
     assert_eq!(credentials.len(), 10);
     for (code, stored) in enrollment.recovery_codes.iter().zip(credentials) {
-        assert_eq!(recovery_code_hash(code), stored.hash);
+        assert!(recovery_code_matches(code, &stored));
     }
     assert_eq!(
         service
@@ -106,9 +108,7 @@ async fn adding_totp_preserves_recovery_codes_already_used_by_passkeys() {
     add(&repo, passkey());
     add(
         &repo,
-        CredentialData::RecoveryCode(RecoveryCodeCredentialData {
-            hash: "existing-batch".to_owned(),
-        }),
+        CredentialData::RecoveryCode(stored("existing-batch")),
     );
     let prepared = service
         .prepare_recovery_code_enrollment(user)
@@ -138,7 +138,7 @@ async fn adding_totp_preserves_recovery_codes_already_used_by_passkeys() {
         .unwrap();
     assert_eq!(codes.len(), 1);
     assert!(
-        matches!(&codes[0].data, CredentialData::RecoveryCode(code) if code.hash == "existing-batch")
+        matches!(&codes[0].data, CredentialData::RecoveryCode(code) if code.is_same_stored_code(&stored("existing-batch")))
     );
 }
 

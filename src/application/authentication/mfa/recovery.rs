@@ -2,10 +2,26 @@ use super::*;
 
 const RECOVERY_ENROLLMENT_PURPOSE: &str = "identity.mfa.recovery-enrollment.v1";
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RecoveryCodeEnrollment {
     pub recovery_codes: Vec<String>,
     pub enrollment_token: Option<String>,
+}
+
+impl std::fmt::Debug for RecoveryCodeEnrollment {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RecoveryCodeEnrollment")
+            .field(
+                "recovery_codes",
+                &format!("[{} redacted]", self.recovery_codes.len()),
+            )
+            .field(
+                "enrollment_token",
+                &self.enrollment_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -28,7 +44,7 @@ impl MfaService {
                 enrollment_token: None,
             });
         }
-        let (recovery_codes, credentials) = generate_recovery_codes();
+        let (recovery_codes, credentials) = self.generate_recovery_codes().await?;
         let pending = PendingRecoveryCodeEnrollment {
             user_oid,
             expires_at: Timestamp::now() + ENROLLMENT_LIFETIME,

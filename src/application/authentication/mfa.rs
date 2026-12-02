@@ -1,15 +1,16 @@
 use std::{fmt, sync::Arc};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng};
 use serde::{Deserialize, Serialize};
 use serde_json::{from_slice, to_vec};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    authentication::totp::{TotpError, TotpVerifier},
+    authentication::{
+        password::{HashOptions, PasswordHasher, VerifyResult, run_password_hashing},
+        totp::{TotpError, TotpVerifier},
+    },
     data_protection::DataProtector,
     error::{AppError, codes::auth},
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
@@ -129,6 +130,7 @@ pub struct MfaService {
     verifier: Arc<dyn TotpVerifier>,
     generator: Arc<dyn TotpEnrollmentGenerator>,
     data_protector: Arc<dyn DataProtector>,
+    hasher: Arc<dyn PasswordHasher>,
     events: Arc<dyn EventSink>,
 }
 
@@ -139,12 +141,14 @@ impl MfaService {
         verifier: Arc<dyn TotpVerifier>,
         generator: Arc<dyn TotpEnrollmentGenerator>,
         data_protector: Arc<dyn DataProtector>,
+        hasher: Arc<dyn PasswordHasher>,
     ) -> Self {
         Self {
             credential_repo,
             verifier,
             generator,
             data_protector,
+            hasher,
             events: Arc::new(NoopEventSink),
         }
     }
@@ -199,7 +203,7 @@ impl MfaService {
         }
         let generated = self.generator.generate(issuer, account_name)?;
         let (recovery_codes, recovery_credentials) = if status.recovery_codes_remaining == 0 {
-            generate_recovery_codes()
+            self.generate_recovery_codes().await?
         } else {
             (Vec::new(), Vec::new())
         };
@@ -377,7 +381,7 @@ impl MfaService {
         &self,
         user_oid: UserOid,
     ) -> Result<RegenerateRecoveryCodes, AppError> {
-        let (recovery_codes, recovery_credentials) = generate_recovery_codes();
+        let (recovery_codes, recovery_credentials) = self.generate_recovery_codes().await?;
         if !self
             .credential_repo
             .replace_recovery_codes_if_mfa_enabled(user_oid, recovery_credentials)
@@ -390,17 +394,67 @@ impl MfaService {
     }
 }
 
-pub fn recovery_code_hash(code: &str) -> String {
-    let normalized: String = code
-        .chars()
+/// Argon2id parameters for recovery codes: the OWASP minimum for Argon2id.
+/// Lighter than passwords, because a sign-in may verify against every stored
+/// code, but still a salted, memory-hard password hashing scheme.
+const RECOVERY_CODE_HASH: HashOptions = HashOptions::argon2id(2, 19 * 1024, 1);
+
+/// Case, dashes and whitespace a user may type around a recovery code.
+fn normalize_recovery_code(code: &str) -> String {
+    code.chars()
         .filter(|character| *character != '-' && !character.is_whitespace())
         .map(|character| character.to_ascii_uppercase())
-        .collect();
-    URL_SAFE_NO_PAD.encode(Sha256::digest(normalized.as_bytes()))
+        .collect()
 }
 
-fn generate_recovery_codes() -> (Vec<String>, Vec<RecoveryCodeCredentialData>) {
-    let codes = (0..RECOVERY_CODE_COUNT)
+/// The stored form of each code, each under its own random salt. Hashing
+/// runs on the blocking pool.
+pub(crate) async fn hash_recovery_codes(
+    hasher: &Arc<dyn PasswordHasher>,
+    codes: &[String],
+) -> Result<Vec<RecoveryCodeCredentialData>, AppError> {
+    let hasher = Arc::clone(hasher);
+    let codes = codes
+        .iter()
+        .map(|code| normalize_recovery_code(code))
+        .collect::<Vec<_>>();
+    run_password_hashing(move || {
+        codes
+            .iter()
+            .map(|code| {
+                hasher
+                    .hash(code, &RECOVERY_CODE_HASH)
+                    .map(|secret| RecoveryCodeCredentialData { secret })
+            })
+            .collect()
+    })
+    .await
+}
+
+/// The first candidate whose stored code is `code` as typed (case, dashes
+/// and whitespace ignored). Verification runs on the blocking pool; a stored
+/// code that cannot be verified never matches.
+pub(crate) async fn find_recovery_code<T: Send + 'static>(
+    hasher: &Arc<dyn PasswordHasher>,
+    code: &str,
+    candidates: Vec<(T, RecoveryCodeCredentialData)>,
+) -> Result<Option<T>, AppError> {
+    let hasher = Arc::clone(hasher);
+    let code = normalize_recovery_code(code);
+    run_password_hashing(move || {
+        Ok(candidates.into_iter().find_map(|(key, stored)| {
+            matches!(
+                hasher.verify(&code, &stored.secret, &RECOVERY_CODE_HASH),
+                Ok(VerifyResult::Success | VerifyResult::NeedsRehash)
+            )
+            .then_some(key)
+        }))
+    })
+    .await
+}
+
+fn new_recovery_codes() -> Vec<String> {
+    (0..RECOVERY_CODE_COUNT)
         .map(|_| {
             const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
             let mut bytes = [0u8; RECOVERY_CODE_LENGTH];
@@ -411,14 +465,88 @@ fn generate_recovery_codes() -> (Vec<String>, Vec<RecoveryCodeCredentialData>) {
                 .collect::<String>();
             format!("{}-{}", &encoded[0..4], &encoded[4..8])
         })
-        .collect::<Vec<_>>();
-    let credentials = codes
-        .iter()
-        .map(|code| RecoveryCodeCredentialData {
-            hash: recovery_code_hash(code),
-        })
-        .collect();
-    (codes, credentials)
+        .collect()
+}
+
+impl MfaService {
+    /// A fresh batch of recovery codes, with the stored form of each.
+    pub(crate) async fn generate_recovery_codes(
+        &self,
+    ) -> Result<(Vec<String>, Vec<RecoveryCodeCredentialData>), AppError> {
+        let codes = new_recovery_codes();
+        let credentials = hash_recovery_codes(&self.hasher, &codes).await?;
+        Ok((codes, credentials))
+    }
+}
+
+/// A cheap salted stand-in for Argon2 in unit tests: the stored hash is the
+/// salt and the code, so tests can tell batches apart without running the KDF.
+#[cfg(test)]
+pub(crate) mod test_hasher {
+    use super::{
+        HashOptions, PasswordHasher, RecoveryCodeCredentialData, VerifyResult,
+        normalize_recovery_code,
+    };
+    use crate::{
+        authentication::password::PasswordHashError,
+        user::model::{Argon2Password, Password},
+    };
+
+    pub(crate) struct SaltedHasher;
+
+    impl PasswordHasher for SaltedHasher {
+        fn hash(
+            &self,
+            password: &str,
+            options: &HashOptions,
+        ) -> Result<Password, PasswordHashError> {
+            let HashOptions::Argon2(options) = options;
+            let salt = uuid::Uuid::new_v4().simple().to_string();
+            Ok(Password::Argon2(Argon2Password {
+                hash: format!("{salt}:{password}"),
+                salt,
+                options: options.clone(),
+            }))
+        }
+
+        fn verify(
+            &self,
+            password: &str,
+            stored: &Password,
+            _options: &HashOptions,
+        ) -> Result<VerifyResult, PasswordHashError> {
+            let Password::Argon2(stored) = stored;
+            Ok(if stored.hash == format!("{}:{password}", stored.salt) {
+                VerifyResult::Success
+            } else {
+                VerifyResult::Failure
+            })
+        }
+    }
+
+    /// A stored code fixture identified by `label`.
+    pub(crate) fn stored(label: &str) -> RecoveryCodeCredentialData {
+        let HashOptions::Argon2(options) = super::RECOVERY_CODE_HASH;
+        RecoveryCodeCredentialData {
+            secret: Password::Argon2(Argon2Password {
+                hash: label.to_owned(),
+                salt: "test-salt".to_owned(),
+                options,
+            }),
+        }
+    }
+
+    /// Whether `stored` came from `code` under [`SaltedHasher`].
+    pub(crate) fn recovery_code_matches(code: &str, stored: &RecoveryCodeCredentialData) -> bool {
+        matches!(
+            SaltedHasher.verify(
+                &normalize_recovery_code(code),
+                &stored.secret,
+                &super::RECOVERY_CODE_HASH
+            ),
+            Ok(VerifyResult::Success)
+        )
+    }
 }
 
 #[cfg(test)]
@@ -432,9 +560,11 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        GeneratedTotpEnrollment, MfaService, TotpEnrollmentGenerator, generate_recovery_codes,
-        recovery_code_hash,
+        GeneratedTotpEnrollment, MfaService, TotpEnrollmentGenerator, find_recovery_code,
+        hash_recovery_codes, new_recovery_codes,
+        test_hasher::{SaltedHasher, recovery_code_matches},
     };
+    use crate::authentication::password::PasswordHasher;
     use crate::{
         authentication::totp::{TotpError, TotpVerifier},
         data_protection::DataProtector,
@@ -445,20 +575,50 @@ mod tests {
         },
     };
 
-    #[test]
-    fn recovery_code_hash_ignores_case_and_separators() {
-        assert_eq!(
-            recovery_code_hash("abcd-efgh"),
-            recovery_code_hash("ABCDEFGH")
+    fn salted() -> Arc<dyn PasswordHasher> {
+        Arc::new(SaltedHasher)
+    }
+
+    #[tokio::test]
+    async fn recovery_code_matching_ignores_case_and_separators() {
+        let hasher = salted();
+        let stored = hash_recovery_codes(&hasher, &["ABCD-EFGH".to_owned()])
+            .await
+            .unwrap();
+        let candidates = || vec![((), stored[0].clone())];
+
+        for typed in ["abcd efgh", "ABCDEFGH", "ABCD-EFGH"] {
+            assert!(
+                find_recovery_code(&hasher, typed, candidates())
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert!(
+            find_recovery_code(&hasher, "ABCD-EFGJ", candidates())
+                .await
+                .unwrap()
+                .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn the_same_code_is_stored_differently_each_time() {
+        let hasher = salted();
+        let codes = ["ABCD-EFGH".to_owned(), "ABCD-EFGH".to_owned()];
+        let stored = hash_recovery_codes(&hasher, &codes).await.unwrap();
+
+        assert!(!stored[0].is_same_stored_code(&stored[1]));
+        assert!(recovery_code_matches("ABCD-EFGH", &stored[0]));
+        assert!(recovery_code_matches("ABCD-EFGH", &stored[1]));
     }
 
     #[test]
     fn generated_recovery_codes_have_eight_characters() {
-        let (codes, credentials) = generate_recovery_codes();
+        let codes = new_recovery_codes();
 
         assert_eq!(codes.len(), 10);
-        assert_eq!(credentials.len(), codes.len());
         assert!(codes.iter().all(|code| {
             code.len() == 9
                 && code.as_bytes()[4] == b'-'
@@ -687,6 +847,7 @@ mod tests {
             Arc::new(AlwaysValid),
             Arc::new(TestGenerator),
             Arc::new(TestProtector),
+            Arc::new(SaltedHasher),
         );
         let user_oid = UserOid(Uuid::new_v4());
         let enrollment = service
@@ -714,9 +875,14 @@ mod tests {
             &credential.data,
             CredentialData::Otp(data) if data.last_used_counter == Some(42)
         )));
-        assert!(stored.iter().all(|credential| match &credential.data {
-            CredentialData::RecoveryCode(data) => !enrollment.recovery_codes.contains(&data.hash),
-            _ => true,
+        assert!(stored.iter().all(|credential| {
+            match &credential.data {
+                CredentialData::RecoveryCode(data) => enrollment
+                    .recovery_codes
+                    .iter()
+                    .any(|code| recovery_code_matches(code, data)),
+                _ => true,
+            }
         }));
     }
 
@@ -728,6 +894,7 @@ mod tests {
             Arc::new(AlwaysValid),
             Arc::new(TestGenerator),
             Arc::new(TestProtector),
+            Arc::new(SaltedHasher),
         );
         let user_oid = UserOid(Uuid::new_v4());
         let enrollment = service
@@ -759,6 +926,7 @@ mod tests {
             Arc::new(AlwaysValid),
             Arc::new(TestGenerator),
             Arc::new(TestProtector),
+            Arc::new(SaltedHasher),
         );
         let user_oid = UserOid(Uuid::new_v4());
         let enrollment = service
@@ -790,7 +958,7 @@ mod tests {
                 CredentialData::RecoveryCode(data) => enrollment
                     .recovery_codes
                     .iter()
-                    .all(|code| data.hash != recovery_code_hash(code)),
+                    .all(|code| !recovery_code_matches(code, data)),
                 _ => true,
             }
         }));

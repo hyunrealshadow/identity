@@ -176,6 +176,7 @@ fn enrollment_service(user: User, login: Login) -> (LoginService, Arc<TestCreden
         Arc::new(CodeVerifier),
         Arc::new(RandomSecretGenerator),
         Arc::new(EncodingProtector),
+        Arc::new(crate::authentication::mfa::test_hasher::SaltedHasher),
     ));
     let service = service.with_mfa_enrollment(LoginMfaEnrollmentDependencies {
         mfa,
@@ -260,25 +261,24 @@ async fn enrollment_resumes_the_same_secret_and_completes_aal2() {
         panic!("the enrolled credential must be TOTP")
     };
     assert_eq!(otp.secret, first.secret);
-    let mut enrolled_codes = credentials
+    let enrolled_codes = credentials
         .find_by_user_oid_and_type(UserUserOid(Uuid::nil()), CredentialType::RecoveryCode)
         .await
         .unwrap()
         .into_iter()
         .filter_map(|credential| match credential.data {
-            CredentialData::RecoveryCode(code) => Some(code.hash),
+            CredentialData::RecoveryCode(code) => Some(code),
             _ => None,
         })
         .collect::<Vec<_>>();
-    let mut shown_codes = first
-        .recovery_codes
-        .iter()
-        .map(|code| crate::authentication::mfa::recovery_code_hash(code))
-        .collect::<Vec<_>>();
-    enrolled_codes.sort();
-    shown_codes.sort();
-    assert_eq!(
-        enrolled_codes, shown_codes,
+    assert_eq!(enrolled_codes.len(), first.recovery_codes.len());
+    assert!(
+        first
+            .recovery_codes
+            .iter()
+            .all(|code| enrolled_codes.iter().any(|stored| {
+                crate::authentication::mfa::test_hasher::recovery_code_matches(code, stored)
+            })),
         "the recovery codes saved before confirmation are the ones enrolled"
     );
 }

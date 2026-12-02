@@ -205,9 +205,12 @@ impl UserCredentialRepository for TestCredentialRepo {
 
     async fn consume_recovery_code_by_oid(
         &self,
-        _credential_oid: UserCredentialOid,
+        credential_oid: UserCredentialOid,
     ) -> Result<bool, UserCredentialRepositoryError> {
-        Ok(true)
+        let mut credentials = self.credentials.lock().unwrap();
+        let before = credentials.len();
+        credentials.retain(|credential| credential.oid != credential_oid);
+        Ok(credentials.len() < before)
     }
 }
 

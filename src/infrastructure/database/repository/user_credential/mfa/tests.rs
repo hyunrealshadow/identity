@@ -4,6 +4,29 @@ use identity_domain::{authorization::ManagementScope, rbac};
 use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
 use std::collections::BTreeMap;
 
+fn recovery_code(hash: &str) -> RecoveryCodeCredentialData {
+    use identity_application::user::model::{
+        Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password,
+    };
+    RecoveryCodeCredentialData {
+        secret: Password::Argon2(Argon2Password {
+            hash: hash.to_owned(),
+            salt: "test-salt".to_owned(),
+            options: Argon2Options {
+                variant: Argon2Variant::Argon2id,
+                version: Argon2Version::Argon2013,
+                time_cost: 2,
+                memory_cost: 19_456,
+                parallelism: 1,
+            },
+        }),
+    }
+}
+
+fn recovery_code_row(hash: &str) -> Value {
+    Value::from(serde_json::to_value(recovery_code(hash)).unwrap())
+}
+
 fn id_row(id: i64) -> BTreeMap<String, Value> {
     BTreeMap::from([("id".to_owned(), id.into())])
 }
@@ -178,7 +201,7 @@ async fn adding_mfa_keeps_surviving_codes_without_restoring_consumed_codes() {
     let db = MockDatabase::new(DatabaseBackend::Postgres)
         .append_query_results([[BTreeMap::from([(
             "data".to_owned(),
-            Value::from(serde_json::json!({"hash":"surviving"})),
+            recovery_code_row("surviving"),
         )])]])
         .into_connection();
     let txn = db.begin().await.unwrap();
@@ -186,12 +209,8 @@ async fn adding_mfa_keeps_surviving_codes_without_restoring_consumed_codes() {
         &txn,
         1,
         &[
-            RecoveryCodeCredentialData {
-                hash: "surviving".to_owned(),
-            },
-            RecoveryCodeCredentialData {
-                hash: "already-consumed".to_owned(),
-            },
+            recovery_code("surviving"),
+            recovery_code("already-consumed"),
         ],
     )
     .await
@@ -208,12 +227,7 @@ async fn adding_mfa_keeps_surviving_codes_without_restoring_consumed_codes() {
 async fn missing_or_competing_recovery_enrollment_cannot_enable_a_new_mfa_method() {
     for existing in [None, Some("different-batch")] {
         let rows = existing
-            .map(|hash| {
-                BTreeMap::from([(
-                    "data".to_owned(),
-                    Value::from(serde_json::json!({"hash":hash})),
-                )])
-            })
+            .map(|hash| BTreeMap::from([("data".to_owned(), recovery_code_row(hash))]))
             .into_iter()
             .collect::<Vec<_>>();
         let db = MockDatabase::new(DatabaseBackend::Postgres)
@@ -221,9 +235,7 @@ async fn missing_or_competing_recovery_enrollment_cannot_enable_a_new_mfa_method
             .into_connection();
         let txn = db.begin().await.unwrap();
         let prepared = existing
-            .map(|_| RecoveryCodeCredentialData {
-                hash: "pending-batch".to_owned(),
-            })
+            .map(|_| recovery_code("pending-batch"))
             .into_iter()
             .collect::<Vec<_>>();
         assert!(matches!(

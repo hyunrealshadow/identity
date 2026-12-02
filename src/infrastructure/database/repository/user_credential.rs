@@ -953,7 +953,18 @@ mod passkey_tests {
                 ])
                 .append_query_results([[BTreeMap::from([(
                     "data".to_owned(),
-                    Value::from(json!({"hash":"existing"})),
+                    Value::from(json!({"secret": {
+                        "algorithm": "argon2",
+                        "hash": "existing",
+                        "salt": "test-salt",
+                        "options": {
+                            "variant": "id",
+                            "version": "1.3",
+                            "time_cost": 2,
+                            "memory_cost": 19456,
+                            "parallelism": 1,
+                        },
+                    }})),
                 )])]])
                 .append_query_results([[user_credential::Model {
                     id: 42,

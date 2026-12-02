@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,11 +27,22 @@ pub struct Argon2Options {
     pub parallelism: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Argon2Password {
     pub hash: String,
     pub salt: String,
     pub options: Argon2Options,
+}
+
+impl fmt::Debug for Argon2Password {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Argon2Password")
+            .field("hash", &"[REDACTED]")
+            .field("salt", &"[REDACTED]")
+            .field("options", &self.options)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

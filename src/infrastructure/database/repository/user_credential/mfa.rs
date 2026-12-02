@@ -55,7 +55,7 @@ pub(super) async fn install_recovery_codes(
         if !prepared.is_empty()
             && existing
                 .iter()
-                .any(|stored| !prepared.iter().any(|code| code.hash == stored.hash))
+                .any(|stored| !prepared.iter().any(|code| code.is_same_stored_code(stored)))
         {
             return Err(UserCredentialRepositoryError::InvalidMfaEnrollment);
         }

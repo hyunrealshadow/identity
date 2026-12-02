@@ -186,6 +186,7 @@ pub fn build_services(
             totp.clone(),
             totp.clone(),
             data_protector.clone(),
+            password_hasher.clone(),
         )
         .with_events(Arc::clone(&events)),
     );
