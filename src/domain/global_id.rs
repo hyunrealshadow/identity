@@ -2,7 +2,7 @@
 //!
 //! Every object identifier that leaves the service — GraphQL `ID`s and the
 //! OAuth/OIDC `client_id`, public `sub`, `jti` and `kid` values — is a
-//! Global ID (`sid` stays a data-protected session handle): the
+//! Global ID, as is the OpenID Connect `sid`: the
 //! unpadded base64url encoding of `<TypeName>:` followed by the 16 raw UUID
 //! bytes. Persistence, events and internal caches keep the plain UUID.
 //!

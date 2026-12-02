@@ -65,7 +65,6 @@ fn authorize_code_to_oauth(code: AuthorizeErrorCode) -> OAuthErrorCode {
         | AuthorizeErrorCode::StoredRedirectUriInvalid
         | AuthorizeErrorCode::SerializeCodeFailed
         | AuthorizeErrorCode::StoreCodeFailed
-        | AuthorizeErrorCode::StoredSessionIdInvalid
         | AuthorizeErrorCode::EncryptionKeyNotFound
         | AuthorizeErrorCode::EncryptionFailed => OAuthErrorCode::ServerError,
         AuthorizeErrorCode::ClientIdInvalid

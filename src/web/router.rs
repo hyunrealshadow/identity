@@ -114,8 +114,7 @@ pub fn internal_router(
         .push(install::status_routes())
         .push(install::routes())
         .push(email_verification::routes())
-        .push(invitation::routes())
-        .push(workload_runtime::login_session_routes());
+        .push(invitation::routes());
     if config.observability.self_metrics.enable {
         login = login.push(
             Router::with_path(internal_relative_route(

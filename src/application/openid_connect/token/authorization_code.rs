@@ -149,9 +149,8 @@ impl TokenService {
         }
         // Report the most preferred requested class the live session meets.
         let session_acr = reported_acr(session_acr, &data.acr_values);
-        let protected_session_id = self
-            .protected_session_id(data.session_oid, data.protected_session_id.as_deref())
-            .await?;
+        let protected_session_id =
+            identity_domain::openid_connect::identifier::session_id(data.session_oid);
 
         validate_code_redirect_uri(
             params.redirect_uri.as_deref(),

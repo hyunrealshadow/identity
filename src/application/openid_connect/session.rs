@@ -1,8 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
-pub const OIDC_SID_PROTECTION_PURPOSE: &str = "oidc-sid";
-
 /// Derive an opaque OP browser-state token from a protected OP session cookie
 /// value without exposing the cookie credential itself.
 #[must_use]

@@ -585,19 +585,50 @@ async fn frontchannel_logout_preserves_post_logout_redirect_uri() {
     );
 }
 
+fn session_repo_with(session_oid: SessionOid, user_oid: Uuid) -> Arc<MockSessionRepository> {
+    let session = Session {
+        oid: session_oid,
+        user_oid,
+        status: SessionStatus::Active,
+        device_name: None,
+        device_type: None,
+        os_name: None,
+        os_version: None,
+        browser_name: None,
+        browser_version: None,
+        user_agent: None,
+        ip_address: None,
+        last_active_at: None,
+        expires_at: None,
+        revoked_at: None,
+        created_at: Timestamp::now(),
+        acr: None,
+        acr_expires_at: None,
+        amr: Vec::new(),
+    };
+    let mut session_repo = MockSessionRepository::new();
+    session_repo
+        .expect_find_by_oid()
+        .returning(move |oid| Ok((oid == session_oid).then(|| session.clone())));
+    Arc::new(session_repo)
+}
+
 #[tokio::test]
-async fn builds_backchannel_logout_token_with_protected_sid() {
+async fn builds_backchannel_logout_token_with_sid_and_subject() {
     let client_oid = Uuid::new_v4();
     let session_oid = SessionOid(Uuid::new_v4());
+    let user_oid = Uuid::new_v4();
+    let sid = identity_domain::openid_connect::identifier::session_id(session_oid);
     let (service, signing) = service_with_clients_and_signing(vec![test_client(
         client_oid,
         None,
         None,
         Some("https://rp.example.com/backchannel_logout"),
     )]);
+    let service = service.with_session_repo(session_repo_with(session_oid, user_oid));
 
     let notifications = service
-        .backchannel_logout_notifications(Some(session_oid), Some("protected-session"))
+        .backchannel_logout_notifications(Some(session_oid), Some(&sid))
         .await
         .unwrap();
 
@@ -607,12 +638,6 @@ async fn builds_backchannel_logout_token_with_protected_sid() {
         notifications[0].logout_uri.as_str(),
         "https://rp.example.com/backchannel_logout"
     );
-    assert!(
-        !notifications[0]
-            .logout_token
-            .contains(&session_oid.0.to_string())
-    );
-
     let payload = jwt::decode_with_verifier(
         &notifications[0].logout_token,
         &*RS256
@@ -638,7 +663,11 @@ async fn builds_backchannel_logout_token_with_protected_sid() {
     );
     assert_eq!(
         payload.claim("sid").and_then(|value| value.as_str()),
-        Some("protected-session")
+        Some(sid.as_str())
+    );
+    assert_eq!(
+        payload.subject(),
+        Some(identity_domain::openid_connect::identifier::user_subject(user_oid).as_str())
     );
     assert!(payload.claim("iat").is_some());
     assert!(payload.claim("jti").is_some());
@@ -682,31 +711,7 @@ async fn backchannel_logout_uses_subject_when_sid_is_unavailable_and_client_allo
     let expected_client_oid = client_without_sid.client().oid;
     let (service, signing) =
         service_with_clients_and_signing(vec![client_without_sid, client_requiring_sid]);
-    let session = Session {
-        oid: session_oid,
-        user_oid,
-        status: SessionStatus::Active,
-        device_name: None,
-        device_type: None,
-        os_name: None,
-        os_version: None,
-        browser_name: None,
-        browser_version: None,
-        user_agent: None,
-        ip_address: None,
-        last_active_at: None,
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        acr: None,
-        acr_expires_at: None,
-        amr: Vec::new(),
-    };
-    let mut session_repo = MockSessionRepository::new();
-    session_repo
-        .expect_find_by_oid()
-        .returning(move |oid| Ok((oid == session_oid).then(|| session.clone())));
-    let service = service.with_session_repo(Arc::new(session_repo));
+    let service = service.with_session_repo(session_repo_with(session_oid, user_oid));
 
     let notifications = service
         .backchannel_logout_notifications(Some(session_oid), None)
@@ -895,6 +900,7 @@ async fn rp_initiated_logout_aborts_before_backchannel_delivery_when_session_rev
         notifications: Mutex::new(Vec::new()),
     });
     let mut session_repo = MockSessionRepository::new();
+    session_repo.expect_find_by_oid().returning(|_| Ok(None));
     session_repo
         .expect_revoke_by_oid()
         .times(1)

@@ -1,31 +1,8 @@
-use identity_domain::{auth::SessionOid, openid_connect::ClientAssertionType};
+use identity_domain::openid_connect::ClientAssertionType;
 
-use crate::{
-    error::{codes::token, kind::ErrorKind},
-    openid_connect::session::OIDC_SID_PROTECTION_PURPOSE,
-};
+use crate::error::{codes::token, kind::ErrorKind};
 
 use super::*;
-
-impl TokenService {
-    pub(super) async fn protected_session_id(
-        &self,
-        session_oid: SessionOid,
-        existing: Option<&str>,
-    ) -> Result<String, AppError> {
-        if let Some(existing) = existing {
-            return Ok(existing.to_string());
-        }
-
-        self.data_protector
-            .protect(
-                OIDC_SID_PROTECTION_PURPOSE,
-                Uuid::from(session_oid).as_bytes(),
-            )
-            .await
-            .map_err(token::error::DeserializeCodeFailed::map_source())
-    }
-}
 
 pub(crate) fn resolve_client_id(
     client_id: Option<String>,

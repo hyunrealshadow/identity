@@ -161,22 +161,11 @@ describe('expired account token', () => {
     mocks.flow.data.mode = 'renew'
     mocks.flow.data.popup = true
     mocks.flow.data.return_to = '/account/profile'
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
-      const url =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url
-      if (url.endsWith('/internal/login/session-handle')) {
-        return Response.json({ session_id: 'protected-session' })
-      }
-      return Response.json({
-        access_token: 'renewed-token',
-        id_token: token({ sub: subject, sid: 'oidc-sid-token' }),
-        expires_in: 3600,
-      })
-    }))
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      access_token: 'renewed-token',
+      id_token: token({ sub: subject, sid: 'oidc-sid-token' }),
+      expires_in: 3600,
+    })))
     return finishAuthorization(new Request(
       'https://identity.example/callback?code=authorization-code&state=expected-state',
     ))
@@ -185,7 +174,7 @@ describe('expired account token', () => {
   it('is replaced for the same account, leaving any elevation in place', async () => {
     const response = await finishRenewal('user')
     await expect(response.text()).resolves.toContain('"result":"success"')
-    expect(response.headers.get('set-cookie')).toContain('protected-session')
+    expect(response.headers.get('set-cookie')).toBeNull()
     const stored = mocks.authorization.update.mock.calls[0][0]
     expect(stored).toMatchObject({ access_token: 'renewed-token' })
     expect(stored).not.toHaveProperty('elevated_access_token')
@@ -587,38 +576,13 @@ describe('popup reauthentication callback', () => {
   })
 })
 
-describe('login transport sync after a silent authorization', () => {
+describe('login transport cookie on OAuth callback', () => {
   const token = (claims: Record<string, unknown>) =>
     `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`
-
-  const configuredCookie = (sessions: Array<string>) =>
-    `identity.sessions=${encodeURIComponent(JSON.stringify(sessions))}`
-
-  const signedIn = (idToken: string, sessionHandle = 'protected-session-handle') =>
-    vi.fn(async (input: unknown) => {
-      const url = String(input)
-      if (url.endsWith('/internal/login/session-handle')) {
-        return new Response(JSON.stringify({ session_id: sessionHandle }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        })
-      }
-      return new Response(JSON.stringify({
-        access_token: 'access-token',
-        id_token: idToken,
-        expires_in: 3600,
-      }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    })
 
   beforeEach(() => {
     vi.clearAllMocks()
     vi.unstubAllGlobals()
-    process.env.IDENTITY_WORKLOAD_TOKEN = 'login-test-workload-token-0123456789'
-    process.env.IDENTITY_INTERNAL_API_URL = 'http://identity-internal:5151'
-    process.env.IDENTITY_INTERNAL_API_ALLOW_HTTP = 'true'
     mocks.getRequestHeader.mockReturnValue(undefined)
     mocks.flow.data.mode = 'signin'
     mocks.flow.data.return_to = '/device?user_code=WDJB-MJHT'
@@ -627,90 +591,19 @@ describe('login transport sync after a silent authorization', () => {
   })
 
   afterEach(() => {
-    delete process.env.IDENTITY_WORKLOAD_TOKEN
-    delete process.env.IDENTITY_INTERNAL_API_URL
-    delete process.env.IDENTITY_INTERNAL_API_ALLOW_HTTP
     vi.unstubAllGlobals()
   })
 
-  it('exchanges the token sid for a login session handle instead of storing raw sid', async () => {
-    vi.stubGlobal('fetch', signedIn(token({ sid: 'oidc-sid-token' }), 'protected-session'))
-
-    const response = await finishAuthorization(
-      new Request(
-        'https://identity.example/callback?code=authorization-code&state=expected-state',
-      ),
-    )
-
-    // Without this cookie a browser whose provider session answered silently
-    // would return with tokens but no session the interactions can present.
-    const cookie = response.headers.get('set-cookie') ?? ''
-    expect(cookie).toContain(configuredCookie(['protected-session']))
-    expect(cookie).not.toContain('oidc-sid-token')
-    expect(cookie).toContain('HttpOnly')
-    expect(cookie).toContain('Secure')
-    expect(cookie).toContain('SameSite=Lax')
-  })
-
-  it('appends the session after the ones the browser already presents', async () => {
-    mocks.getRequestHeader.mockImplementation((name: string) =>
-      name === 'cookie' ? configuredCookie(['older-session']) : undefined,
-    )
-    vi.stubGlobal('fetch', signedIn(token({ sid: 'oidc-sid-token' }), 'protected-session'))
-
-    const response = await finishAuthorization(
-      new Request(
-        'https://identity.example/callback?code=authorization-code&state=expected-state',
-      ),
-    )
-
-    // The order belongs to the backend (`sessions` from the API decides which
-    // entry acts), so recording a session must not reorder the list.
-    expect(response.headers.get('set-cookie')).toContain(
-      configuredCookie(['older-session', 'protected-session']),
-    )
-  })
-
-  it('does not rewrite the cookie when the session is already known', async () => {
-    mocks.getRequestHeader.mockImplementation((name: string) =>
-      name === 'cookie'
-        ? configuredCookie(['older-session', 'protected-session'])
-        : undefined,
-    )
-    vi.stubGlobal('fetch', signedIn(token({ sid: 'oidc-sid-token' }), 'protected-session'))
-
-    const response = await finishAuthorization(
-      new Request(
-        'https://identity.example/callback?code=authorization-code&state=expected-state',
-      ),
-    )
-
-    expect(response.headers.get('set-cookie')).toBeNull()
-  })
-
-  it('does not rewrite the cookie when the authorization adds no session', async () => {
-    vi.stubGlobal('fetch', signedIn(token({ sub: 'user' })))
-
-    const response = await finishAuthorization(
-      new Request(
-        'https://identity.example/callback?code=authorization-code&state=expected-state',
-      ),
-    )
-
-    expect(response.headers.get('set-cookie')).toBeNull()
-  })
-
-  it('does not touch the login transport for a reauthentication', async () => {
-    mocks.flow.data.mode = 'reauth'
-    mocks.authorization.data = { access_token: token({ sub: 'user' }) }
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
-      access_token: 'elevated-token',
-      id_token: token({ sid: 'protected-session', sub: 'user' }),
+  it('does not call session-handle or write identity.sessions on silent authorization', async () => {
+    const fetchMock = vi.fn(async (_input: unknown) => new Response(JSON.stringify({
+      access_token: 'access-token',
+      id_token: token({ sid: 'oidc-sid-token' }),
       expires_in: 3600,
     }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
-    })))
+    }))
+    vi.stubGlobal('fetch', fetchMock)
 
     const response = await finishAuthorization(
       new Request(
@@ -718,6 +611,8 @@ describe('login transport sync after a silent authorization', () => {
       ),
     )
 
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain('/internal/login/session-handle')
     expect(response.headers.get('set-cookie')).toBeNull()
   })
 })

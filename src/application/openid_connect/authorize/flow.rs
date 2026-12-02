@@ -172,7 +172,7 @@ impl AuthorizeService {
         // the client sees the most preferred class it asked for that is met.
         let acr = reported_acr(acr, request.acr_values.as_deref().unwrap_or_default());
         let request = self.clip_rbac_for_approval(&request, user_oid).await?;
-        let oidc_sid = self.encrypt_session_id(session_oid).await?;
+        let oidc_sid = identity_domain::openid_connect::identifier::session_id(session_oid);
         let op_browser_state = op_browser_state
             .unwrap_or_else(|| crate::openid_connect::session::op_browser_state_token(&oidc_sid));
 

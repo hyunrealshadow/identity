@@ -58,22 +58,22 @@ fn logout_template_does_not_interpolate_redirect_uri_into_script() {
 }
 
 #[tokio::test]
-async fn session_cookie_and_oidc_sid_purposes_are_isolated() {
+async fn oidc_sid_names_the_session_but_is_not_its_cookie_credential() {
     use identity_domain::auth::SessionOid;
     use identity_web::controllers::shared::{
-        protect_oidc_sid, protect_session_id, unprotect_oidc_sid, unprotect_session_id,
+        parse_oidc_sid, protect_session_id, unprotect_session_id,
     };
 
     let (ctx, _, _) = crate::oauth2::consent::fixtures::consent_test_state().await;
     let oid = SessionOid(uuid::Uuid::new_v4());
     let cookie_handle = protect_session_id(&ctx, oid).await.unwrap();
-    let oidc_sid = protect_oidc_sid(&ctx, oid).await.unwrap();
+    let oidc_sid = identity_domain::openid_connect::identifier::session_id(oid);
 
     assert!(unprotect_session_id(&ctx, &oidc_sid).await.is_err());
-    assert!(unprotect_oidc_sid(&ctx, &cookie_handle).await.is_err());
+    assert_eq!(parse_oidc_sid(&cookie_handle), None);
     assert_eq!(
         unprotect_session_id(&ctx, &cookie_handle).await.unwrap(),
         oid
     );
-    assert_eq!(unprotect_oidc_sid(&ctx, &oidc_sid).await.unwrap(), oid);
+    assert_eq!(parse_oidc_sid(&oidc_sid), Some(oid));
 }

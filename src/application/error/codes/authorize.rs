@@ -157,8 +157,6 @@ define_error_codes! {
         RequestObjectEncryptionUnsupported = 23061 { kind: Validation },
         /// Authorization request interaction state was already updated or completed.
         AuthzInteractionConflict = 23062 { kind: Validation },
-        /// Stored data-protected session ID could not be decrypted or parsed.
-        StoredSessionIdInvalid = 23063 { kind: Internal },
         /// Client has no encryption key configured.
         EncryptionKeyNotFound = 23064 { kind: Internal },
         /// JWE encryption of the token failed.

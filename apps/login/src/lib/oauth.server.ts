@@ -23,7 +23,6 @@ import {
   storeAccountFlash,
 } from './oauth-session.server'
 import { emitEvent, fetchWithSpan, withSpan } from './observability.server'
-import { identityInternalJson, providerSessionCookie } from './identity.server'
 import { loadApplicationUrl, loadOAuthClient } from './runtime-config.server'
 import {
   backchannelIdentityApiUrl,
@@ -542,45 +541,7 @@ async function finishAuthorizationInner(request: Request): Promise<CallbackOutco
         result: 'success',
       })
     : redirect(new URL(returnTo, loadApplicationUrl()))
-  // The callback is the only sign-in path that never touches the login
-  // transport. Exchange the token `sid` for a transport session handle via
-  // the authenticated Login internal API so the browser has a session for
-  // interactions (device verification, consent) without exposing the cookie
-  // credential in OIDC tokens.
-  const sid = mode === 'reauth' ? undefined : providerSessionId(tokens)
-  const sessionId = sid ? await resolveProviderSessionHandle(sid) : undefined
-  const sessionCookie = sessionId ? providerSessionCookie(sessionId) : undefined
-  if (sessionCookie) response.headers.append('set-cookie', sessionCookie)
   return { response, outcome: 'success' }
-}
-
-async function resolveProviderSessionHandle(sid: string): Promise<string | undefined> {
-  try {
-    const response = await identityInternalJson<{ session_id?: string }>(
-      '/internal/login/session-handle',
-      {
-        method: 'POST',
-        body: { sid },
-      },
-    )
-    return typeof response.session_id === 'string' && response.session_id.length > 0
-      ? response.session_id
-      : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * Provider session the authorization belongs to, taken from the `sid` claim.
- */
-function providerSessionId(tokens: TokenResponse) {
-  return sidClaim(tokens.id_token) ?? sidClaim(tokens.access_token)
-}
-
-function sidClaim(token: string | undefined) {
-  const sid = tokenClaims(token)?.sid
-  return typeof sid === 'string' && sid.length > 0 ? sid : undefined
 }
 
 export function tokenSubject(token: string | undefined) {

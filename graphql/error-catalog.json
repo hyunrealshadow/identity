@@ -3276,16 +3276,6 @@
     "module": "openid_connect.authorize"
   },
   {
-    "code": 23063,
-    "group": "AuthorizeErrorCode",
-    "name": "StoredSessionIdInvalid",
-    "kind": "internal",
-    "fluentKey": "E23063",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "openid_connect.authorize"
-  },
-  {
     "code": 23064,
     "group": "AuthorizeErrorCode",
     "name": "EncryptionKeyNotFound",

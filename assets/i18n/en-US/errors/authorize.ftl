@@ -62,7 +62,6 @@ E23059 = The user associated with the implicit authorization was not found.
 E23060 = The id_token_hint issuer is invalid.
 E23061 = Encrypted request objects are not supported.
 E23062 = The authorization interaction is no longer pending.
-E23063 = An unexpected error occurred due to an invalid stored session_id.
 E23064 = No encryption key is available for this client.
 E23065 = Failed to encrypt the response.
 E23066 = Unsupported response_mode: { $response_mode }.

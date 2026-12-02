@@ -222,16 +222,9 @@ impl TokenService {
         let (session_acr, session_amr) = self.refresh_authentication(&refresh_data, now).await?;
         // Report the most preferred originally requested class still met.
         let session_acr = reported_acr(session_acr, &refresh_data.acr_values);
-        let protected_session_id = match refresh_data.session_oid {
-            Some(session_oid) => Some(
-                self.protected_session_id(
-                    session_oid,
-                    refresh_data.protected_session_id.as_deref(),
-                )
-                .await?,
-            ),
-            None => None,
-        };
+        let protected_session_id = refresh_data
+            .session_oid
+            .map(identity_domain::openid_connect::identifier::session_id);
         if identity_domain::openid_connect::identifier::client_id(authenticated_client_oid)
             != client_id
         {

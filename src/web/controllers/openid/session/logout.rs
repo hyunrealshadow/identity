@@ -19,8 +19,8 @@ use crate::{
         },
         shared::{
             ActiveSessionEntry, SessionCookieEntry, build_session_cookie_from_protected_ids,
-            generate_csp_nonce, load_op_active_session_entries, parse_op_session_cookie,
-            protect_oidc_sid, session_cookie_max_age_secs, unprotect_oidc_sid,
+            generate_csp_nonce, load_op_active_session_entries, parse_oidc_sid,
+            parse_op_session_cookie, session_cookie_max_age_secs,
         },
     },
     views::openid::{FrontChannelNotificationView, LogoutPageData},
@@ -251,7 +251,7 @@ async fn load_session(depot: &mut Depot, req: &mut Request) -> WebResult<()> {
                 .id_token_hint_session_id(raw)
                 .await?;
             let session_oid = match sid {
-                Some(sid) => unprotect_oidc_sid(&ctx, &sid).await.ok(),
+                Some(sid) => parse_oidc_sid(&sid),
                 None => None,
             };
             LogoutTarget::Hinted(session_oid)
@@ -267,10 +267,9 @@ async fn load_session(depot: &mut Depot, req: &mut Request) -> WebResult<()> {
 
     let mut request: RpInitiatedLogoutRequest = params.into();
     request.session_oid = session_to_revoke.as_ref().map(|(oid, _)| *oid);
-    request.protected_session_id = match session_to_revoke.as_ref() {
-        Some((oid, _)) => Some(protect_oidc_sid(&ctx, *oid).await?),
-        None => None,
-    };
+    request.protected_session_id = session_to_revoke
+        .as_ref()
+        .map(|(oid, _)| identity_domain::openid_connect::identifier::session_id(*oid));
 
     depot.insert_typed(LogoutContext {
         request,

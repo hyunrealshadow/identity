@@ -111,26 +111,6 @@ async fn console_workload_fetches_only_its_public_configuration() {
         .send(&service)
         .await;
     assert_eq!(response.status_code, Some(StatusCode::NOT_FOUND));
-
-    let console_forbidden = TestClient::post("http://localhost/internal/login/session-handle")
-        .add_header("Authorization", format!("Bearer {CONSOLE_TOKEN}"), true)
-        .raw_json(r#"{"sid":"invalid"}"#)
-        .send(&service)
-        .await;
-    assert_eq!(console_forbidden.status_code, Some(StatusCode::FORBIDDEN));
-
-    let unauth = TestClient::post("http://localhost/internal/login/session-handle")
-        .raw_json(r#"{"sid":"invalid"}"#)
-        .send(&service)
-        .await;
-    assert_eq!(unauth.status_code, Some(StatusCode::UNAUTHORIZED));
-
-    let bad_sid = TestClient::post("http://localhost/internal/login/session-handle")
-        .add_header("Authorization", format!("Bearer {LOGIN_TOKEN}"), true)
-        .raw_json(r#"{"sid":"invalid"}"#)
-        .send(&service)
-        .await;
-    assert_eq!(bad_sid.status_code, Some(StatusCode::UNAUTHORIZED));
 }
 
 #[tokio::test]

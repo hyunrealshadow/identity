@@ -22,7 +22,6 @@ use crate::{
             AppError,
             codes::{authorize_http, common},
         },
-        openid_connect::session::OIDC_SID_PROTECTION_PURPOSE,
     },
     controllers::response::redirect_to_response,
     domain::auth::model::{ActiveSession, SessionOid},
@@ -41,7 +40,7 @@ const API_CSRF_CLOCK_SKEW_SECS: i64 = 60;
 const CONTINUE_HANDOFF_PURPOSE: &str = "continue-handoff";
 const CONTINUE_HANDOFF_TTL_SECS: i64 = 120;
 const CONTINUE_HANDOFF_CLOCK_SKEW_SECS: i64 = 30;
-const SESSION_ID_PROTECTION_PURPOSE: &str = "session-id";
+const SESSION_ID_PROTECTION_PURPOSE: &str = "Session:cookie";
 
 #[derive(Debug, Clone)]
 pub struct ActiveSessionEntry {
@@ -137,27 +136,12 @@ pub async fn unprotect_session_id(
     Ok(SessionOid(uuid))
 }
 
-pub async fn protect_oidc_sid(ctx: &AppState, session_oid: SessionOid) -> Result<String, AppError> {
-    ctx.services()
-        .data_protector()
-        .protect(
-            OIDC_SID_PROTECTION_PURPOSE,
-            Uuid::from(session_oid).as_bytes(),
-        )
-        .await
-        .map_err(common::error::InvalidRequest::map_source())
-}
-
-pub async fn unprotect_oidc_sid(ctx: &AppState, sid: &str) -> Result<SessionOid, AppError> {
-    let bytes = ctx
-        .services()
-        .data_protector()
-        .unprotect(OIDC_SID_PROTECTION_PURPOSE, sid)
-        .await
-        .map_err(common::error::InvalidRequest::map_source())?;
-
-    let uuid = Uuid::from_slice(&bytes).map_err(common::error::InvalidRequest::map_source())?;
-    Ok(SessionOid(uuid))
+/// The session an OpenID Connect `sid` names. A `sid` is the session's Global
+/// ID; it identifies the session and proves nothing on its own.
+pub fn parse_oidc_sid(sid: &str) -> Option<SessionOid> {
+    identity_domain::openid_connect::identifier::parse_session_id(sid)
+        .ok()
+        .map(SessionOid)
 }
 
 /// Resolve data-protected session IDs, dropping any that cannot be read.

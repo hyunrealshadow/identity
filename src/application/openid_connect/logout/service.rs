@@ -395,15 +395,14 @@ impl LogoutService {
             return Ok(Vec::new());
         };
 
-        let user_oid = if protected_session_id.is_none() {
-            self.session_repo
-                .find_by_oid(session_oid)
-                .await
-                .map_err(AppError::internal)?
-                .map(|session| session.user_oid)
-        } else {
-            None
-        };
+        // `sub` accompanies `sid` whenever the session's user is known, so a
+        // relying party can still match a session it tracked by subject.
+        let user_oid = self
+            .session_repo
+            .find_by_oid(session_oid)
+            .await
+            .map_err(AppError::internal)?
+            .map(|session| session.user_oid);
         if protected_session_id.is_none() && user_oid.is_none() {
             return Ok(Vec::new());
         }

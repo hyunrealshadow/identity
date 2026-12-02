@@ -157,7 +157,6 @@ export const AuthorizeErrorCode = {
   IdTokenHintIssuerInvalid: 23060,
   RequestObjectEncryptionUnsupported: 23061,
   AuthzInteractionConflict: 23062,
-  StoredSessionIdInvalid: 23063,
   EncryptionKeyNotFound: 23064,
   EncryptionFailed: 23065,
   ResponseModeInvalid: 23066,

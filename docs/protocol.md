@@ -31,8 +31,10 @@ Object identifiers leave the service as Global IDs: unpadded base64url of
 `client_id`, a public `sub` (`User`, or `Client` for machine tokens), access
 and logout token `jti` values, JWK `kid` values (`KeyJwk`), and Passkey
 challenge IDs all use this form; raw UUIDs are rejected. Pairwise subjects
-remain unlinkable hashes. `sid` is not a Global ID: it is a purpose-bound,
-data-protected session handle that browsers also present as a credential.
+remain unlinkable hashes. `sid` is the session's Global ID (`Session`): every ID
+token, logout token and front-channel logout request for one OP session carries
+the same value, so relying parties can match them. It names the session and is
+never the session cookie credential.
 Storage, internal records, and telemetry keep plain UUIDs; conversion happens
 only at the service boundary.
 

@@ -156,22 +156,6 @@ function storeSessionIds(sessions: Array<string>) {
   setResponseHeader('set-cookie', sessionCookieValue(sessions))
 }
 
-/**
- * `Set-Cookie` value that adds the provider session behind an authorization to
- * the login transport, or `undefined` when the browser already presents it.
- *
- * Append only an unknown session, preserving existing order; this does not
- * select an account or change the session bound to an existing interaction.
- */
-export function providerSessionCookie(
-  protectedSessionId: string,
-): string | undefined {
-  const current = requestSessionIds()
-  if (current.includes(protectedSessionId)) return undefined
-
-  return sessionCookieValue([...current, protectedSessionId])
-}
-
 function responseSessionIds(value: unknown): Array<string> | undefined {
   if (!value || typeof value !== 'object' || !('sessions' in value)) return
   const sessions = value.sessions
