@@ -82,6 +82,8 @@ export function loginPasswordChangeDestination(
 
 export const loginMfaSetupPath = '/login/mfa-setup'
 export const loginPasskeySetupPath = '/login/passkey-setup'
+/** Where the user chooses which second factor to add. */
+export const loginMfaMethodPath = '/login/mfa-method'
 
 /**
  * The enrollment step of a `phr` sign-in whose account has no usable passkey:
@@ -99,13 +101,25 @@ export function loginPasskeySetupDestination(
   return `${loginPasskeySetupPath}?${search}`
 }
 
-/** The enrollment page for the credential the sign-in asks the user to add. */
+/** The page where the user chooses which second factor to add. */
+export function loginMfaMethodDestination(loginId: string, uiLocales?: string) {
+  const search = new URLSearchParams({ login_id: loginId })
+  if (uiLocales) search.set('ui_locales', uiLocales)
+  return `${loginMfaMethodPath}?${search}`
+}
+
+/**
+ * The enrollment page for the credentials the sign-in lets the user add: the
+ * choice when there are several, otherwise the only one's setup.
+ */
 export function loginEnrollmentDestination(
   loginId: string,
-  enrollmentMethod: string | undefined,
+  enrollmentMethods: ReadonlyArray<string> | undefined,
   uiLocales?: string,
 ) {
-  return enrollmentMethod === 'passkey'
+  const methods = enrollmentMethods ?? []
+  if (methods.length > 1) return loginMfaMethodDestination(loginId, uiLocales)
+  return methods[0] === 'passkey'
     ? loginPasskeySetupDestination(loginId, uiLocales)
     : loginMfaSetupDestination(loginId, uiLocales)
 }

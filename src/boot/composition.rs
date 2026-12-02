@@ -45,6 +45,7 @@ use identity_application::{
     user::{
         invitation::{InvitationDelivery, InvitationService},
         management::{UserInvitations, UserManagementService},
+        security_notification::SecurityNotifier,
     },
 };
 use identity_domain::{
@@ -162,6 +163,16 @@ pub fn build_services(
     let email_renderer: Arc<dyn identity_application::email::EmailTemplateRenderer> =
         Arc::new(identity_infrastructure::email::TeraEmailTemplateRenderer);
     let email_queue = identity_infrastructure::email::EmailQueue::new(data_protector.clone());
+    let security_notifier = Arc::new(SecurityNotifier {
+        users: user_repo.clone(),
+        renderer: Arc::clone(&email_renderer),
+        app: settings.setting(),
+        email: settings.email_settings(),
+        outbox: Arc::new(identity_infrastructure::email::EmailOutbox::new(
+            db.clone(),
+            email_queue.clone(),
+        )),
+    });
 
     let events = sink();
     let authorization = Arc::new(AuthorizationRepositoryImpl::new(db.clone()));
@@ -177,7 +188,8 @@ pub fn build_services(
                 settings.setting::<AppSettings>(),
             )),
         )
-        .with_events(Arc::clone(&events)),
+        .with_events(Arc::clone(&events))
+        .with_notifier(Arc::clone(&security_notifier)),
     );
 
     let mfa = Arc::new(
@@ -188,7 +200,8 @@ pub fn build_services(
             data_protector.clone(),
             password_hasher.clone(),
         )
-        .with_events(Arc::clone(&events)),
+        .with_events(Arc::clone(&events))
+        .with_notifier(Arc::clone(&security_notifier)),
     );
 
     let rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository> =
@@ -282,6 +295,7 @@ pub fn build_services(
             protector: data_protector.clone(),
         })
         .with_registration(Arc::new(RegistrationRepositoryImpl::new(db.clone())))
+        .with_notifier(Arc::clone(&security_notifier))
         .with_events(Arc::clone(&events)),
         session: SessionService::new(session_repo.clone())
             .with_data_protector(data_protector.clone())
@@ -366,6 +380,7 @@ pub fn build_services(
             },
             repository: invitation_repo.clone(),
         })
+        .with_notifier(Arc::clone(&security_notifier))
         .with_events(Arc::clone(&events)),
         invitation: InvitationService::new(
             invitation_repo.clone(),

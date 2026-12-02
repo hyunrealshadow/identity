@@ -84,7 +84,7 @@ const loadPasskeySetupPage = createServerFn({ method: 'GET' })
       }
       if (
         status.status !== 'mfa_enrollment_required' ||
-        status.enrollment_method !== 'passkey'
+        !status.enrollment_methods?.includes('passkey')
       ) {
         // The interaction moved on, or asks for another credential: continue
         // wherever it now stands.

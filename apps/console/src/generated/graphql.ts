@@ -511,6 +511,11 @@ export type EmailTemplateKind =
   | 'PASSWORD_RESET'
   /** The link that continues creating an account from the sign-in flow. */
   | 'REGISTRATION'
+  /**
+   * A notice that the account's password or authenticators changed, or
+   * that a recovery code was used.
+   */
+  | 'SECURITY_NOTIFICATION'
   /** The one-time code and sign-in link of email sign-in. */
   | 'SIGN_IN_CODE'
   /** The link with which an invited user sets their first password. */
@@ -538,6 +543,16 @@ export type EmailTemplatePreviewScenario =
   | 'REGISTRATION_EXISTING_ACCOUNT'
   /** Registration link when the email address is not yet registered. */
   | 'REGISTRATION_NEW_ACCOUNT'
+  /** A passkey or authenticator app was added to the account. */
+  | 'SECURITY_NOTIFICATION_AUTHENTICATOR_ADDED'
+  /** A passkey or authenticator app was removed from the account. */
+  | 'SECURITY_NOTIFICATION_AUTHENTICATOR_REMOVED'
+  /** The account's password was changed or reset. */
+  | 'SECURITY_NOTIFICATION_PASSWORD_CHANGED'
+  /** The account's recovery codes were replaced. */
+  | 'SECURITY_NOTIFICATION_RECOVERY_CODES_REGENERATED'
+  /** A recovery code signed in to the account. */
+  | 'SECURITY_NOTIFICATION_RECOVERY_CODE_USED'
   /** Sign-in code requested directly without an application name. */
   | 'SIGN_IN_CODE_WITHOUT_APPLICATION'
   /** Sign-in code requested through an OAuth/OIDC client application. */

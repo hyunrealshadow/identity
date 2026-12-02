@@ -1,4 +1,7 @@
-use super::{ChallengeOutcome, LoginService, SessionContext, requires_phishing_resistance};
+use super::{
+    ChallengeOutcome, LoginService, SessionContext, requires_phishing_resistance,
+    requires_second_factor,
+};
 use crate::{
     error::{AppError, codes::auth},
     setting::SessionSettings,
@@ -14,16 +17,23 @@ use tracing::error;
 use uuid::Uuid;
 
 impl LoginService {
-    /// Finish a verified second factor short of `phr`. A `phr` request then
-    /// asks the user to register a passkey on this device and authenticate
-    /// with it; any other request completes at the multi-factor class.
+    /// Finish a verified second factor short of `phr` at `acr`: multi-factor
+    /// after a password, single-factor after an emailed code. A `phr` request
+    /// then asks the user to register a passkey on this device and
+    /// authenticate with it; any other request completes at `acr`.
     pub(super) async fn complete_second_factor(
         &self,
         login: Login,
         user_oid: Uuid,
         ctx: SessionContext,
+        acr: AuthenticationContextClass,
         amr: &[String],
     ) -> Result<ChallengeOutcome, AppError> {
+        // The interaction never offers a single factor to a multi-factor
+        // request, so reaching here with one is a state the request forbids.
+        if requires_second_factor(&login) && !acr.is_multi_factor() {
+            return Err(auth::error::InvalidLoginState.into());
+        }
         if requires_phishing_resistance(&login) {
             self.login_repo
                 .update_status(login.oid, LoginStatus::MFA_ENROLLMENT_REQUIRED, None, None)
@@ -33,14 +43,8 @@ impl LoginService {
             }
             return Ok(ChallengeOutcome::MfaEnrollmentRequired { login });
         }
-        self.complete_authentication(
-            login,
-            user_oid,
-            ctx,
-            AuthenticationContextClass::MultiFactor,
-            amr,
-        )
-        .await
+        self.complete_authentication(login, user_oid, ctx, acr, amr)
+            .await
     }
 
     /// Establish `acr` on a new or bound session and mark the login

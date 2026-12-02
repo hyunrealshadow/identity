@@ -33,6 +33,7 @@ import { Route as HealthReadyRouteImport } from './routes/health.ready'
 import { Route as InvitationAcceptedRouteImport } from './routes/invitation_.accepted'
 import { Route as LoginMethodRouteImport } from './routes/login.$method'
 import { Route as LoginChangePasswordRouteImport } from './routes/login.change-password'
+import { Route as LoginMfaMethodRouteImport } from './routes/login.mfa-method'
 import { Route as LoginMfaSetupRouteImport } from './routes/login.mfa-setup'
 import { Route as LoginPasskeySetupRouteImport } from './routes/login.passkey-setup'
 import { Route as LoginRegisterRouteImport } from './routes/login.register'
@@ -160,6 +161,11 @@ const LoginChangePasswordRoute = LoginChangePasswordRouteImport.update({
   path: '/change-password',
   getParentRoute: () => LoginRoute,
 } as any)
+const LoginMfaMethodRoute = LoginMfaMethodRouteImport.update({
+  id: '/mfa-method',
+  path: '/mfa-method',
+  getParentRoute: () => LoginRoute,
+} as any)
 const LoginMfaSetupRoute = LoginMfaSetupRouteImport.update({
   id: '/mfa-setup',
   path: '/mfa-setup',
@@ -215,6 +221,7 @@ export interface FileRoutesByFullPath {
   '/invitation/accepted': typeof InvitationAcceptedRoute
   '/login/$method': typeof LoginMethodRoute
   '/login/change-password': typeof LoginChangePasswordRoute
+  '/login/mfa-method': typeof LoginMfaMethodRoute
   '/login/mfa-setup': typeof LoginMfaSetupRoute
   '/login/passkey-setup': typeof LoginPasskeySetupRoute
   '/login/register': typeof LoginRegisterRoute
@@ -246,6 +253,7 @@ export interface FileRoutesByTo {
   '/invitation/accepted': typeof InvitationAcceptedRoute
   '/login/$method': typeof LoginMethodRoute
   '/login/change-password': typeof LoginChangePasswordRoute
+  '/login/mfa-method': typeof LoginMfaMethodRoute
   '/login/mfa-setup': typeof LoginMfaSetupRoute
   '/login/passkey-setup': typeof LoginPasskeySetupRoute
   '/login/register': typeof LoginRegisterRoute
@@ -279,6 +287,7 @@ export interface FileRoutesById {
   '/invitation_/accepted': typeof InvitationAcceptedRoute
   '/login/$method': typeof LoginMethodRoute
   '/login/change-password': typeof LoginChangePasswordRoute
+  '/login/mfa-method': typeof LoginMfaMethodRoute
   '/login/mfa-setup': typeof LoginMfaSetupRoute
   '/login/passkey-setup': typeof LoginPasskeySetupRoute
   '/login/register': typeof LoginRegisterRoute
@@ -313,6 +322,7 @@ export interface FileRouteTypes {
     | '/invitation/accepted'
     | '/login/$method'
     | '/login/change-password'
+    | '/login/mfa-method'
     | '/login/mfa-setup'
     | '/login/passkey-setup'
     | '/login/register'
@@ -344,6 +354,7 @@ export interface FileRouteTypes {
     | '/invitation/accepted'
     | '/login/$method'
     | '/login/change-password'
+    | '/login/mfa-method'
     | '/login/mfa-setup'
     | '/login/passkey-setup'
     | '/login/register'
@@ -376,6 +387,7 @@ export interface FileRouteTypes {
     | '/invitation_/accepted'
     | '/login/$method'
     | '/login/change-password'
+    | '/login/mfa-method'
     | '/login/mfa-setup'
     | '/login/passkey-setup'
     | '/login/register'
@@ -576,6 +588,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginChangePasswordRouteImport
       parentRoute: typeof LoginRoute
     }
+    '/login/mfa-method': {
+      id: '/login/mfa-method'
+      path: '/mfa-method'
+      fullPath: '/login/mfa-method'
+      preLoaderRoute: typeof LoginMfaMethodRouteImport
+      parentRoute: typeof LoginRoute
+    }
     '/login/mfa-setup': {
       id: '/login/mfa-setup'
       path: '/mfa-setup'
@@ -646,6 +665,7 @@ const AccountRouteRouteWithChildren = AccountRouteRoute._addFileChildren(
 interface LoginRouteChildren {
   LoginMethodRoute: typeof LoginMethodRoute
   LoginChangePasswordRoute: typeof LoginChangePasswordRoute
+  LoginMfaMethodRoute: typeof LoginMfaMethodRoute
   LoginMfaSetupRoute: typeof LoginMfaSetupRoute
   LoginPasskeySetupRoute: typeof LoginPasskeySetupRoute
   LoginRegisterRoute: typeof LoginRegisterRoute
@@ -655,6 +675,7 @@ interface LoginRouteChildren {
 const LoginRouteChildren: LoginRouteChildren = {
   LoginMethodRoute: LoginMethodRoute,
   LoginChangePasswordRoute: LoginChangePasswordRoute,
+  LoginMfaMethodRoute: LoginMfaMethodRoute,
   LoginMfaSetupRoute: LoginMfaSetupRoute,
   LoginPasskeySetupRoute: LoginPasskeySetupRoute,
   LoginRegisterRoute: LoginRegisterRoute,

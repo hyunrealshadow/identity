@@ -1,3 +1,6 @@
+/** A credential a sign-in may ask the user to add. */
+export type EnrollmentMethod = 'otp' | 'passkey'
+
 export interface BusinessErrorResponse {
   error: {
     code: number
@@ -99,8 +102,9 @@ export interface LoginStatusResponse {
   requires_reauthentication: boolean
   login_hint?: string
   challenge_uri?: string
-  /** Credential to add while `status` is `mfa_enrollment_required`. */
-  enrollment_method?: 'otp' | 'passkey'
+  /** Credentials that may be added while `status` is
+      `mfa_enrollment_required`, most recommended first. */
+  enrollment_methods?: Array<EnrollmentMethod>
   ui_locales?: Array<string>
   /** When another sign-in email may be requested, once one was sent for this login. */
   email_code_resend_available_at?: string
@@ -172,7 +176,7 @@ export interface ChallengeResponse {
   preferred_credential_type?: string
   /** `password_change_required` leads to the change through `continue_uri`. */
   status: 'authenticated' | 'mfa_required' | 'mfa_enrollment_required' | 'password_change_required'
-  enrollment_method?: 'otp' | 'passkey'
+  enrollment_methods?: Array<EnrollmentMethod>
   continue_uri?: string
   sessions?: Array<string>
 }

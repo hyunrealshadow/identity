@@ -58,6 +58,15 @@ impl TotpVerifier for AlwaysInvalidTotp {
     }
 }
 
+/// Accepts any one-time code, so a test can complete a second factor.
+struct AcceptingTotp;
+
+impl TotpVerifier for AcceptingTotp {
+    fn verify(&self, _otp_data: &OtpCredentialData, _code: &str) -> Result<Option<u64>, TotpError> {
+        Ok(Some(1))
+    }
+}
+
 struct StubPasswordHasher;
 
 struct TestSignInHasher;

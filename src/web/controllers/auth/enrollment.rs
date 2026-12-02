@@ -173,7 +173,7 @@ pub(super) async fn confirm_passkey_enrollment(
         ChallengeResponse {
             preferred_credential_type: Some(CredentialType::Passkey),
             status: LoginStatus::MfaRequired,
-            enrollment_method: None,
+            enrollment_methods: Vec::new(),
             session: None,
             acr: None,
             continue_uri: None,

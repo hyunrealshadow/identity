@@ -57,10 +57,10 @@ pub fn link_matches(token: &str, expected: &str) -> bool {
         && bool::from(link_digest(token).as_bytes().ct_eq(expected.as_bytes()))
 }
 
-/// The address of the Login page `route` up to where a link token is
-/// appended, or `None` while the Login address is not configured.
+/// The address of the Login page `route`, or `None` while the Login address
+/// is not configured.
 #[must_use]
-pub fn login_link_prefix(app: &AppSettings, route: &str) -> Option<String> {
+pub fn login_page_url(app: &AppSettings, route: &str) -> Option<String> {
     let login_domain = app
         .login_domain
         .as_deref()
@@ -71,11 +71,18 @@ pub fn login_link_prefix(app: &AppSettings, route: &str) -> Option<String> {
     } else {
         format!("{login_domain}/")
     };
-    let url = url::Url::parse(&base)
+    url::Url::parse(&base)
         .and_then(|base| base.join(route))
-        .ok()?;
+        .ok()
+        .map(String::from)
+}
+
+/// The address of the Login page `route` up to where a link token is
+/// appended, or `None` while the Login address is not configured.
+#[must_use]
+pub fn login_link_prefix(app: &AppSettings, route: &str) -> Option<String> {
     // The token is base64url, so it needs no further encoding.
-    Some(format!("{url}?token="))
+    login_page_url(app, route).map(|url| format!("{url}?token="))
 }
 
 #[cfg(test)]

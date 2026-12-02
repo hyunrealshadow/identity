@@ -88,6 +88,9 @@ impl EditableSettingGroup {
                 "email_template.user_invitation"
             }
             Self::EmailTemplate(EmailTemplateKind::Registration) => "email_template.registration",
+            Self::EmailTemplate(EmailTemplateKind::SecurityNotification) => {
+                "email_template.security_notification"
+            }
         }
     }
 
@@ -890,9 +893,9 @@ mod tests {
         let authority = test_authority();
 
         let bad_cases = [
-            (7, 5, 15, "password_min_length"),
-            (12, 2, 15, "max_failed_attempts"),
-            (12, 5, 1_441, "lockout_duration_minutes"),
+            (14, 5, 15, "password_min_length"),
+            (15, 2, 15, "max_failed_attempts"),
+            (15, 5, 1_441, "lockout_duration_minutes"),
         ];
         for (min_length, max_attempts, lockout_minutes, field) in bad_cases {
             let err = service

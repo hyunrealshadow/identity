@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="{{ locale }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>账号安全提醒</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei',sans-serif;color:#18181b;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:32px 16px;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;">
+<tr><td style="padding:32px 32px 8px;">
+<p style="margin:0 0 16px;font-size:15px;line-height:24px;">{{ user.name }}，你好：</p>
+<p style="margin:0 0 16px;font-size:15px;line-height:24px;">{% if event == "password_changed" %}你的账号密码已更改。{% elif event == "authenticator_added" %}{% if method == "passkey" %}你的账号添加了一个新的通行密钥，现在可以用它登录。{% else %}你的账号添加了身份验证器应用，现在可以用它的验证码登录。{% endif %}{% elif event == "authenticator_removed" %}{% if method == "passkey" %}你的账号移除了一个通行密钥，它已不能再用于登录。{% else %}你的账号移除了身份验证器应用，它的验证码已不能再用于登录。{% endif %}{% elif event == "recovery_code_used" %}有人使用恢复码登录了你的账号。每个恢复码只能使用一次。{% else %}你的账号已生成新的恢复码，之前的恢复码已失效。{% endif %}</p>
+<p style="margin:0 0 24px;font-size:13px;line-height:20px;color:#52525b;">时间：{{ occurred_at }}</p>
+{% if account_link %}<p style="margin:0 0 24px;text-align:center;"><a href="{{ account_link }}" style="display:inline-block;padding:10px 20px;background:#18181b;color:#ffffff;border-radius:8px;font-size:14px;font-weight:600;text-decoration:none;">查看账号安全</a></p>
+{% endif %}<p style="margin:0 0 24px;font-size:13px;line-height:20px;color:#52525b;">如果这是你本人的操作，无需处理。如果不是，请立即修改密码并检查登录方式，或联系管理员。</p>
+</td></tr>
+{% if account_link %}<tr><td style="padding:16px 32px 24px;border-top:1px solid #e4e4e7;font-size:12px;line-height:18px;color:#71717a;word-break:break-all;">如果按钮无法使用，请打开此链接：<br><a href="{{ account_link }}" style="color:#52525b;">{{ account_link }}</a></td></tr>
+{% endif %}</table>
+</td></tr>
+</table>
+</body>
+</html>

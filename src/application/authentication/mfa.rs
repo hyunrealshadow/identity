@@ -17,6 +17,7 @@ use crate::{
     user::{
         CredentialType, OtpAlgorithm, OtpCredentialData, RecoveryCodeCredentialData, UserOid,
         repository::UserCredentialRepository,
+        security_notification::{SecurityEvent, SecurityNotifier, notify},
     },
 };
 
@@ -132,6 +133,7 @@ pub struct MfaService {
     data_protector: Arc<dyn DataProtector>,
     hasher: Arc<dyn PasswordHasher>,
     events: Arc<dyn EventSink>,
+    notifier: Option<Arc<SecurityNotifier>>,
 }
 
 impl MfaService {
@@ -150,7 +152,16 @@ impl MfaService {
             data_protector,
             hasher,
             events: Arc::new(NoopEventSink),
+            notifier: None,
         }
+    }
+
+    /// Email the account a notice of each authenticator or recovery-code
+    /// change.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<SecurityNotifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
     }
 
     /// Attach the key event and audit sink.
@@ -329,6 +340,12 @@ impl MfaService {
             return Err(auth::error::TotpAlreadyEnabled.into());
         }
         self.record_mfa_change("mfa.enrollment.confirmed", user_oid, "success");
+        notify(
+            self.notifier.as_ref(),
+            user_oid,
+            SecurityEvent::AuthenticatorAdded(CredentialType::Otp),
+        )
+        .await;
         Ok(ConfirmTotpEnrollment { recovery_codes })
     }
 
@@ -373,6 +390,12 @@ impl MfaService {
             return Err(auth::error::TotpNotEnabled.into());
         }
         self.record_mfa_change("mfa.disabled", user_oid, "success");
+        notify(
+            self.notifier.as_ref(),
+            user_oid,
+            SecurityEvent::AuthenticatorRemoved(CredentialType::Otp),
+        )
+        .await;
         Ok(())
     }
 
@@ -390,6 +413,12 @@ impl MfaService {
             return Err(auth::error::MfaNotEnabled.into());
         }
         self.record_mfa_change("mfa.recovery_codes.regenerated", user_oid, "success");
+        notify(
+            self.notifier.as_ref(),
+            user_oid,
+            SecurityEvent::RecoveryCodesRegenerated,
+        )
+        .await;
         Ok(RegenerateRecoveryCodes { recovery_codes })
     }
 }

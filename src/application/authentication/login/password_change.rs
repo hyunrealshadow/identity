@@ -12,6 +12,7 @@ use crate::{
         Password, RequiredAction, UserCredentialOid, UserOid,
         model::{CredentialData, CredentialType},
         repository::{PasswordReplacement, PasswordReplacementKind},
+        security_notification::{SecurityEvent, notify},
     },
 };
 use identity_domain::auth::{AuthenticationContextClass, LoginStatus, SessionOid};
@@ -134,7 +135,7 @@ impl LoginService {
         prepared: &PreparedPassword,
         kind: PasswordReplacementKind,
     ) -> Result<u32, AppError> {
-        Ok(self
+        let revoked = self
             .credential_repo
             .replace_password(
                 user_oid,
@@ -143,7 +144,14 @@ impl LoginService {
                 &prepared.password,
                 prepared.replacement(kind),
             )
-            .await?)
+            .await?;
+        notify(
+            self.notifier.as_ref(),
+            user_oid,
+            SecurityEvent::PasswordChanged,
+        )
+        .await;
+        Ok(revoked)
     }
 
     /// Whether the account must replace its password before a sign-in

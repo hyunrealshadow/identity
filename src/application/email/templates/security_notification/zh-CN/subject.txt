@@ -1,0 +1,1 @@
+{% if event == "password_changed" %}你的密码已更改{% elif event == "authenticator_added" %}{% if method == "passkey" %}你的账号添加了通行密钥{% else %}你的账号添加了身份验证器{% endif %}{% elif event == "authenticator_removed" %}{% if method == "passkey" %}你的账号移除了通行密钥{% else %}你的账号移除了身份验证器{% endif %}{% elif event == "recovery_code_used" %}有人使用恢复码登录了你的账号{% else %}你的恢复码已重新生成{% endif %}

@@ -1,11 +1,12 @@
 use super::{
-    ChallengeOutcome, LoginService, SessionContext, can_challenge_second_factor, combine_amr,
+    ChallengeOutcome, LoginService, SessionContext, can_challenge_second_factor,
+    second_factor_completion,
 };
 use crate::{
     error::{AppError, codes::auth},
     user::model::{CredentialData, CredentialType, OtpCredentialData},
 };
-use identity_domain::auth::{AMR_MFA, AMR_OTP, LoginFailureReason, LoginStatus, model::Login};
+use identity_domain::auth::{AMR_OTP, LoginFailureReason, LoginStatus, model::Login};
 use tracing::error;
 use uuid::Uuid;
 
@@ -91,8 +92,8 @@ impl LoginService {
 
         self.user_repo.reset_failed_attempts(user.oid).await?;
         // A bound session from forced reauthentication is upgraded in place.
-        let amr = combine_amr(&login, &[AMR_OTP, AMR_MFA], true);
-        self.complete_second_factor(login, user.oid.into(), ctx, &amr)
+        let (amr, acr) = second_factor_completion(&login, AMR_OTP);
+        self.complete_second_factor(login, user.oid.into(), ctx, acr, &amr)
             .await
     }
 

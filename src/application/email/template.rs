@@ -53,6 +53,9 @@ pub enum EmailTemplateKind {
     /// The link that continues creating an account from the sign-in flow, or
     /// a notice that the address already has an account.
     Registration,
+    /// A notice that the account's password or authenticators changed, or
+    /// that a recovery code was used.
+    SecurityNotification,
 }
 
 /// Sample branch rendered when previewing or test-sending a template that has
@@ -66,6 +69,11 @@ pub enum EmailTemplatePreviewScenario {
     EmailVerificationCurrentAddress,
     RegistrationNewAccount,
     RegistrationExistingAccount,
+    SecurityNotificationPasswordChanged,
+    SecurityNotificationAuthenticatorAdded,
+    SecurityNotificationAuthenticatorRemoved,
+    SecurityNotificationRecoveryCodeUsed,
+    SecurityNotificationRecoveryCodesRegenerated,
 }
 
 impl EmailTemplatePreviewScenario {
@@ -82,6 +90,13 @@ impl EmailTemplatePreviewScenario {
             Self::RegistrationNewAccount | Self::RegistrationExistingAccount => {
                 EmailTemplateKind::Registration
             }
+            Self::SecurityNotificationPasswordChanged
+            | Self::SecurityNotificationAuthenticatorAdded
+            | Self::SecurityNotificationAuthenticatorRemoved
+            | Self::SecurityNotificationRecoveryCodeUsed
+            | Self::SecurityNotificationRecoveryCodesRegenerated => {
+                EmailTemplateKind::SecurityNotification
+            }
         }
     }
 }
@@ -95,6 +110,7 @@ impl EmailTemplateKind {
             Self::PasswordReset => "password_reset",
             Self::UserInvitation => "user_invitation",
             Self::Registration => "registration",
+            Self::SecurityNotification => "security_notification",
         }
     }
 
@@ -141,6 +157,15 @@ impl EmailTemplateKind {
                 "expires_in_minutes",
                 "locale",
             ],
+            Self::SecurityNotification => &[
+                "event",
+                "method",
+                "occurred_at",
+                "account_link",
+                "user.name",
+                "user.email",
+                "locale",
+            ],
         }
     }
 
@@ -160,6 +185,13 @@ impl EmailTemplateKind {
             Self::Registration => &[
                 EmailTemplatePreviewScenario::RegistrationNewAccount,
                 EmailTemplatePreviewScenario::RegistrationExistingAccount,
+            ],
+            Self::SecurityNotification => &[
+                EmailTemplatePreviewScenario::SecurityNotificationPasswordChanged,
+                EmailTemplatePreviewScenario::SecurityNotificationAuthenticatorAdded,
+                EmailTemplatePreviewScenario::SecurityNotificationAuthenticatorRemoved,
+                EmailTemplatePreviewScenario::SecurityNotificationRecoveryCodeUsed,
+                EmailTemplatePreviewScenario::SecurityNotificationRecoveryCodesRegenerated,
             ],
             Self::PasswordReset | Self::UserInvitation => &[],
         }
@@ -218,6 +250,21 @@ impl EmailTemplateKind {
                 "expires_in_minutes": 15,
                 "locale": locale,
             }),
+            Self::SecurityNotification => json!({
+                "event": "authenticator_added",
+                "method": "passkey",
+                "occurred_at": if chinese {
+                    "2026-03-01 09:30 (Asia/Shanghai)"
+                } else {
+                    "2026-03-01 09:30 (America/New_York)"
+                },
+                "account_link": "https://login.example.com/account/security",
+                "user": {
+                    "name": if chinese { "张三" } else { "Alex Doe" },
+                    "email": "alex@example.com",
+                },
+                "locale": locale,
+            }),
         }
     }
 
@@ -239,7 +286,8 @@ impl EmailTemplateKind {
         match scenario {
             EmailTemplatePreviewScenario::SignInCodeWithApplication
             | EmailTemplatePreviewScenario::EmailVerificationChangeAddress
-            | EmailTemplatePreviewScenario::RegistrationNewAccount => {}
+            | EmailTemplatePreviewScenario::RegistrationNewAccount
+            | EmailTemplatePreviewScenario::SecurityNotificationAuthenticatorAdded => {}
             EmailTemplatePreviewScenario::SignInCodeWithoutApplication => {
                 if let Some(obj) = context.as_object_mut() {
                     obj.insert("application".to_owned(), Value::Null);
@@ -260,6 +308,27 @@ impl EmailTemplateKind {
                     obj.insert("link".to_owned(), Value::Null);
                 }
             }
+            EmailTemplatePreviewScenario::SecurityNotificationPasswordChanged
+            | EmailTemplatePreviewScenario::SecurityNotificationAuthenticatorRemoved
+            | EmailTemplatePreviewScenario::SecurityNotificationRecoveryCodeUsed
+            | EmailTemplatePreviewScenario::SecurityNotificationRecoveryCodesRegenerated => {
+                let (event, method) = match scenario {
+                    EmailTemplatePreviewScenario::SecurityNotificationPasswordChanged => {
+                        ("password_changed", Value::Null)
+                    }
+                    EmailTemplatePreviewScenario::SecurityNotificationAuthenticatorRemoved => {
+                        ("authenticator_removed", Value::from("otp"))
+                    }
+                    EmailTemplatePreviewScenario::SecurityNotificationRecoveryCodeUsed => {
+                        ("recovery_code_used", Value::Null)
+                    }
+                    _ => ("recovery_codes_regenerated", Value::Null),
+                };
+                if let Some(obj) = context.as_object_mut() {
+                    obj.insert("event".to_owned(), Value::from(event));
+                    obj.insert("method".to_owned(), method);
+                }
+            }
         }
         Some(context)
     }
@@ -273,10 +342,19 @@ impl EmailTemplateKind {
         if scenarios.is_empty() {
             return vec![self.sample_context(locale)];
         }
-        scenarios
+        let mut contexts: Vec<Value> = scenarios
             .iter()
             .filter_map(|scenario| self.preview_context(locale, Some(*scenario)))
-            .collect()
+            .collect();
+        if self == Self::SecurityNotification {
+            // Sent without a link while the Login address is not configured.
+            let mut unlinked = self.sample_context(locale);
+            if let Some(obj) = unlinked.as_object_mut() {
+                obj.insert("account_link".to_owned(), Value::Null);
+            }
+            contexts.push(unlinked);
+        }
+        contexts
     }
 }
 
@@ -438,6 +516,19 @@ pub fn built_in_template(kind: EmailTemplateKind) -> EmailTemplate {
                 content(
                     include_str!("templates/registration/zh-CN/subject.txt"),
                     include_str!("templates/registration/zh-CN/body.html"),
+                ),
+            )]),
+        },
+        EmailTemplateKind::SecurityNotification => EmailTemplate {
+            default: content(
+                include_str!("templates/security_notification/en-US/subject.txt"),
+                include_str!("templates/security_notification/en-US/body.html"),
+            ),
+            translations: BTreeMap::from([(
+                "zh-CN".to_owned(),
+                content(
+                    include_str!("templates/security_notification/zh-CN/subject.txt"),
+                    include_str!("templates/security_notification/zh-CN/body.html"),
                 ),
             )]),
         },

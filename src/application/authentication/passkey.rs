@@ -16,9 +16,10 @@ use crate::{
     error::AppError,
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
     user::{
-        RecoveryCodeCredentialData, UserOid,
+        CredentialType, RecoveryCodeCredentialData, UserOid,
         credential::{MAX_PASSKEYS_PER_USER, PasskeyCredentialData},
         repository::PasskeyCredentialRepository,
+        security_notification::{SecurityEvent, SecurityNotifier, notify},
     },
 };
 
@@ -90,6 +91,7 @@ pub struct PasskeyService {
     challenges: Arc<dyn ChallengeRepository>,
     authenticator: Arc<dyn PasskeyAuthenticator>,
     events: Arc<dyn EventSink>,
+    notifier: Option<Arc<SecurityNotifier>>,
 }
 
 impl PasskeyService {
@@ -103,12 +105,20 @@ impl PasskeyService {
             challenges,
             authenticator,
             events: Arc::new(NoopEventSink),
+            notifier: None,
         }
     }
 
     #[must_use]
     pub fn with_events(mut self, events: Arc<dyn EventSink>) -> Self {
         self.events = events;
+        self
+    }
+
+    /// Email the account a notice when a passkey is added or removed.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<SecurityNotifier>) -> Self {
+        self.notifier = Some(notifier);
         self
     }
 
@@ -274,6 +284,12 @@ impl PasskeyService {
             )
             .await?;
         self.record_change(user, "passkey_registered");
+        notify(
+            self.notifier.as_ref(),
+            user,
+            SecurityEvent::AuthenticatorAdded(CredentialType::Passkey),
+        )
+        .await;
         Ok(())
     }
 
@@ -354,6 +370,12 @@ impl PasskeyService {
         let deleted = self.credentials.delete(user, id).await?;
         if deleted {
             self.record_change(user, "passkey_deleted");
+            notify(
+                self.notifier.as_ref(),
+                user,
+                SecurityEvent::AuthenticatorRemoved(CredentialType::Passkey),
+            )
+            .await;
         }
         Ok(deleted)
     }

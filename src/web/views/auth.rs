@@ -184,10 +184,11 @@ pub struct LoginStatusResponse {
     /// authorization server owns this policy decision; the UI only follows it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub challenge_uri: Option<String>,
-    /// Credential the user must add in the `mfa_enrollment_required` phase:
-    /// `otp`, or `passkey` when the request requires `phr`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enrollment_method: Option<CredentialType>,
+    /// Credentials the user may add in the `mfa_enrollment_required` phase,
+    /// most recommended first: `passkey` and `otp`, or only `passkey` when
+    /// the request requires `phr`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enrollment_methods: Vec<CredentialType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ui_locales: Option<Vec<String>>,
     /// When another sign-in email may be requested, once one has been sent
@@ -371,10 +372,10 @@ pub struct ChallengeResponse {
     /// `"authenticated"`, `"mfa_required"`, `"mfa_enrollment_required"` or
     /// `"password_change_required"` (then `continue_uri` leads to the change).
     pub status: LoginStatus,
-    /// Credential to enroll; present only when `status ==
-    /// "mfa_enrollment_required"`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enrollment_method: Option<CredentialType>,
+    /// Credentials that may be enrolled, most recommended first; present
+    /// only when `status == "mfa_enrollment_required"`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enrollment_methods: Vec<CredentialType>,
     /// Present only when `status == "authenticated"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionInfo>,

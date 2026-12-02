@@ -567,7 +567,7 @@ async fn a_concealed_unknown_identifier_is_answered_like_a_real_account() {
     let mut flow = email_flow(user, false, login);
     flow.service.settings = settings(true, true);
     assert_eq!(
-        flow.service.concealed_credential_types(),
+        flow.service.concealed_credential_types(&flow.login()),
         vec![CredentialType::Password, CredentialType::EmailOtp]
     );
 
@@ -616,4 +616,82 @@ async fn an_expired_email_code_is_rejected_even_while_the_login_is_alive() {
         flow.verify(&code).await.unwrap_err(),
         AuthErrorCode::InvalidOtp,
     );
+}
+
+/// Email is not an authenticator (NIST SP 800-63B-4 §3.1.3.1): a one-time
+/// code after an emailed one proves a single factor, not two.
+#[tokio::test]
+async fn an_emailed_code_and_a_one_time_code_prove_a_single_factor() {
+    let user = test_user();
+    let mut flow = email_flow(user.clone(), true, identified(&user));
+    flow.service.totp_verifier = Arc::new(AcceptingTotp);
+    flow.send().await.unwrap();
+    let code = flow.last_message().subject;
+    assert!(matches!(
+        flow.verify(&code).await.unwrap(),
+        ChallengeOutcome::MfaRequired { .. }
+    ));
+
+    let outcome = flow
+        .service
+        .challenge(
+            flow.login_oid,
+            CredentialType::Otp,
+            "000000",
+            SessionContext::default(),
+        )
+        .await
+        .unwrap();
+
+    let ChallengeOutcome::Authenticated { session, .. } = outcome else {
+        panic!("the one-time code completes the sign-in, got {outcome:?}");
+    };
+    assert_eq!(session.acr, Some(AuthenticationContextClass::SingleFactor));
+    assert_eq!(
+        session.amr,
+        vec![
+            AMR_EMAIL.to_owned(),
+            identity_domain::auth::AMR_OTP.to_owned()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_multi_factor_request_never_begins_with_an_emailed_code() {
+    for conceal in [false, true] {
+        let user = test_user();
+        let login = Login {
+            requested_acr_values: vec![AuthenticationContextClass::MultiFactor],
+            ..identified(&user)
+        };
+        let mut flow = email_flow(user.clone(), true, login);
+        flow.service.settings = settings(true, conceal);
+
+        assert_eq!(
+            challenge_credential_types(
+                &flow.login(),
+                &[
+                    CredentialType::Password,
+                    CredentialType::Passkey,
+                    CredentialType::EmailOtp
+                ]
+            ),
+            vec![CredentialType::Password, CredentialType::Passkey]
+        );
+        assert_eq!(
+            flow.service.concealed_credential_types(&flow.login()),
+            vec![CredentialType::Password]
+        );
+        assert_error_code(
+            flow.send().await.expect_err("no code is sent"),
+            AuthErrorCode::CredentialTypeUnsupported,
+        );
+        assert_error_code(
+            flow.verify("123456")
+                .await
+                .expect_err("no code is accepted"),
+            AuthErrorCode::CredentialTypeUnsupported,
+        );
+        assert!(flow.sender.sent.lock().unwrap().is_empty());
+    }
 }

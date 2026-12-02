@@ -204,6 +204,7 @@ const templateSlugs: Record<EmailTemplateKind, string> = {
   PASSWORD_RESET: 'password-reset',
   USER_INVITATION: 'user-invitation',
   REGISTRATION: 'registration',
+  SECURITY_NOTIFICATION: 'security-notification',
 }
 
 export function emailTemplateSlug(kind: EmailTemplateKind) {
@@ -240,6 +241,10 @@ export const emailTemplateLabels: Record<
     title: 'settingsEmailTemplateRegistration',
     description: 'settingsEmailTemplateRegistrationHint',
   },
+  SECURITY_NOTIFICATION: {
+    title: 'settingsEmailTemplateSecurityNotification',
+    description: 'settingsEmailTemplateSecurityNotificationHint',
+  },
 }
 
 export const emailTemplatePreviewScenarioLabels: Record<EmailTemplatePreviewScenario, MessageKey> = {
@@ -249,6 +254,12 @@ export const emailTemplatePreviewScenarioLabels: Record<EmailTemplatePreviewScen
   EMAIL_VERIFICATION_CURRENT_ADDRESS: 'settingsEmailScenarioEmailVerificationCurrentAddress',
   REGISTRATION_NEW_ACCOUNT: 'settingsEmailScenarioRegistrationNewAccount',
   REGISTRATION_EXISTING_ACCOUNT: 'settingsEmailScenarioRegistrationExistingAccount',
+  SECURITY_NOTIFICATION_PASSWORD_CHANGED: 'settingsEmailScenarioSecurityNotificationPasswordChanged',
+  SECURITY_NOTIFICATION_AUTHENTICATOR_ADDED: 'settingsEmailScenarioSecurityNotificationAuthenticatorAdded',
+  SECURITY_NOTIFICATION_AUTHENTICATOR_REMOVED: 'settingsEmailScenarioSecurityNotificationAuthenticatorRemoved',
+  SECURITY_NOTIFICATION_RECOVERY_CODE_USED: 'settingsEmailScenarioSecurityNotificationRecoveryCodeUsed',
+  SECURITY_NOTIFICATION_RECOVERY_CODES_REGENERATED:
+    'settingsEmailScenarioSecurityNotificationRecoveryCodesRegenerated',
 }
 
 export interface EmailTemplateContentDraft {

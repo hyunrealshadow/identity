@@ -69,7 +69,7 @@ Created ─▶ IdentifierVerified ─▶ MfaRequired ─▶ Authenticated
 | `Created` | Interaction opened, no identifier accepted yet | Identifier submission |
 | `IdentifierVerified` | User identified (or, while account existence is concealed, any identifier entered), first factor not yet accepted | Password, passkey, email code or link |
 | `MfaRequired` | First factor accepted, a second factor is still required | OTP, recovery code, passkey |
-| `MfaEnrollmentRequired` | The verified factors fall short of the requested class and the user has no credential that meets it | `aal2`: authenticator enrollment, then a completed session. `phr`: passkey registration, then a passkey challenge (an existing passkey may also be used) |
+| `MfaEnrollmentRequired` | The verified factors fall short of the requested class and the user has no credential that meets it | `aal2`: the user chooses a passkey or an authenticator app (only the app when passkeys are unavailable); an app completes the session, a passkey is registered and then used. `phr`: passkey registration, then a passkey challenge (an existing passkey may also be used) |
 | `PasswordChangeRequired` | Every requested factor is verified, but the account must replace its password first: its required actions include `change_password`, or the password is older than the password lifetime | A new password, then a completed session |
 | `Authenticated` | Session established and bound to the interaction | Continue to consent or the protocol |
 | `Expired` | Interaction lifetime elapsed | Restart only |
@@ -137,11 +137,13 @@ address use a one-time code or link sent to it instead of its password. It can
 be turned on only while email delivery is configured, and is not offered while
 delivery is off.
 
-- It is a first factor: offered only at `IdentifierVerified`, never in
-  `MfaRequired`. An account with an authenticator app or passkey still
-  completes that second factor, and a request for `aal2` still enrolls one.
-  The session records `urn:identity:amr:email` (RFC 8176 registers no email
-  value), and a following second factor keeps it in place of `pwd`.
+- It is a first factor for `aal1` only: offered at `IdentifierVerified`, never
+  in `MfaRequired`. An email address is not an authenticator (NIST SP 800-63B
+  §3.1.3.1), so a request that requires `aal2` or `phr` neither offers nor
+  accepts it, and an account with an authenticator app or passkey that signs
+  in by email and then completes that factor still holds `aal1`. The session
+  records `urn:identity:amr:email` (RFC 8176 registers no email value) in
+  place of `pwd`.
 - One email carries a 6-digit code and a single-use link to
   `{login_domain}/login/email?login_id=…&token=…`. Both expire after 10 minutes
   and sending extends the interaction to at least that long. Opening the link
@@ -331,11 +333,11 @@ store with the passkey and authenticator-app enrollment challenges.
 
 | Method | Requirements and behaviour |
 | --- | --- |
-| Password | 12–1024 characters, checked against the configured policy and breach check. Five failed attempts lock the account; an administrator unlock is required when the lock is permanent. |
+| Password | 15–1024 characters (the configured minimum is never below 15, the NIST SP 800-63B minimum for a password that may sign in alone), checked against the configured policy and breach check. Five failed attempts lock the account; an administrator unlock is required when the lock is permanent. |
 | Passkey | WebAuthn registration and assertion; the relying party ID is the host of `app.login_domain` and the origin must match exactly, including the port. Challenges live five minutes, are consumed atomically, and are invalidated by a stage change, identity reset, or session revocation. Requires JavaScript. |
 | Authenticator app (TOTP) | Time-based one-time code. Enrollment starts and confirms inside the interaction, and the algorithm used for new enrollments can be changed afterwards from account security. |
-| Email code or link | First factor only, for a verified address while email sign-in is on; see [email sign-in](#email-sign-in). Works without JavaScript. |
-| Recovery code | One-time code from the enrolled set, each stored under its own salted Argon2id hash. Reported as `urn:identity:amr:recovery-code` rather than as `otp`, so a recovery sign-in is distinguishable from a normal TOTP sign-in. |
+| Email code or link | First factor for `aal1` only, for a verified address while email sign-in is on; see [email sign-in](#email-sign-in). Works without JavaScript. |
+| Recovery code | One-time code from the enrolled set, each stored under its own salted Argon2id hash. Reported as `urn:identity:amr:recovery-code` rather than as `otp`, so a recovery sign-in is distinguishable from a normal TOTP sign-in. Using one emails the account a [security notice](security.md#security-notifications). |
 | Client credentials | No user interaction. The client authenticates itself and receives only its own authority. |
 
 Users may prefer passkeys, then an authenticator app; the preference changes
@@ -354,7 +356,7 @@ classes are defined once, by `AuthenticationContextClass` in
 | ACR | Meaning | Established by |
 | --- | --- | --- |
 | `aal1` | One factor | Password |
-| `aal2` | Two distinct factors | Password plus a one-time or recovery code, or a passkey |
+| `aal2` | Two distinct factors | Password plus a one-time or recovery code, or a passkey. An emailed code never counts |
 | `phr` | Phishing resistant | A user-verified passkey |
 
 `phr` is the OpenID EAP ACR Values name registered in the IANA LoA registry.
@@ -395,7 +397,10 @@ A forced reauthentication upgrades the bound session in place, so the user
 keeps one session while the newer assurance and timestamp apply. For that bound
 session the second-factor stage may be the only step requested, but a one-time
 code never replaces the password stage for an interaction that is not already
-bound to a session.
+bound to a session. The bound interaction starts from the session's own `amr`:
+a step-up to `aal2` skips the password stage only when that session was
+established with a password, so an email-only session must still present its
+password, and nothing is reported that was not verified.
 
 When the API needs a stronger level than the request currently presents,
 [authorization.md](authorization.md#authentication-requirements) defines the

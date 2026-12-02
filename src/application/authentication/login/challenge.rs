@@ -27,10 +27,13 @@ impl LoginService {
     ///
     /// # OTP flow
     /// The login must enter `mfa_required` after its first factor is established
-    /// by a password or an existing session. Up to the configured maximum failed attempts of invalid codes are allowed
-    /// per login flow; further attempts return [`AuthErrorCode::TooManyAttempts`]
-    /// and invalidate the login. Creates or refreshes the bound session with
-    /// `acr = AuthenticationContextClass::MultiFactor` and an internal expiry on success.
+    /// by a password, an emailed code, or an existing session. Up to the
+    /// configured maximum failed attempts of invalid codes are allowed per login
+    /// flow; further attempts return [`AuthErrorCode::TooManyAttempts`] and
+    /// invalidate the login. Creates or refreshes the bound session on success:
+    /// at `AuthenticationContextClass::MultiFactor` with an internal expiry when
+    /// the first factor was a password, otherwise at `SingleFactor`, because an
+    /// emailed code is not an authenticator.
     #[tracing::instrument(skip_all, name = "authentication.challenge")]
     pub async fn challenge(
         &self,
@@ -198,7 +201,11 @@ impl LoginService {
         // account; any other method is refused alike so the refusal reveals
         // nothing.
         let concealed = login.concealed_identifier().is_some();
-        if concealed && !self.concealed_credential_types().contains(&credential_type) {
+        if concealed
+            && !self
+                .concealed_credential_types(&login)
+                .contains(&credential_type)
+        {
             return Err(auth::error::InvalidLoginState.into());
         }
         if login.user_oid.is_none() && !concealed {

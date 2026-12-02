@@ -28,6 +28,7 @@ use super::{
         self, LoginEmailDependencies, LoginEmailDraft, LoginEmailKind, LoginEmailRecipient,
         LoginEmailSent, challenge_context, live_verifier,
     },
+    requires_second_factor,
 };
 use crate::{
     email::{EmailTemplateKind, LinkToken, link_matches},
@@ -131,6 +132,9 @@ impl LoginService {
         if login.status != LoginStatus::IDENTIFIER_VERIFIED {
             return Err(auth::error::InvalidLoginState.into());
         }
+        if !email_may_begin(&login) {
+            return Err(unsupported());
+        }
         let Some(dependencies) = self
             .email
             .clone()
@@ -217,6 +221,9 @@ impl LoginService {
     ) -> Result<ChallengeOutcome, AppError> {
         if login.status != LoginStatus::IDENTIFIER_VERIFIED {
             return Err(auth::error::InvalidLoginState.into());
+        }
+        if !email_may_begin(&login) {
+            return Err(unsupported());
         }
         let Some(dependencies) = self
             .email
@@ -308,6 +315,14 @@ impl LoginService {
         }
         auth::error::InvalidOtp.into()
     }
+}
+
+/// Whether an emailed code may be the first factor of `login`. It cannot
+/// begin a multi-factor authentication: email is not an authenticator (NIST
+/// SP 800-63B-4 §3.1.3.1), so such a request asks for a password or a
+/// passkey instead.
+fn email_may_begin(login: &Login) -> bool {
+    !requires_second_factor(login)
 }
 
 fn unsupported() -> AppError {

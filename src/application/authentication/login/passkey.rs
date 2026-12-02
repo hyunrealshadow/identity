@@ -66,7 +66,7 @@ impl LoginService {
         // its own; a preceding password is recorded but adds no class.
         let mut amr = vec![AMR_PASSKEY.to_owned(), AMR_MFA.to_owned()];
         if login.status == LoginStatus::MFA_REQUIRED {
-            for method in combine_amr(&login, &[], true) {
+            for method in combine_amr(&login, &[]) {
                 if !amr.contains(&method) {
                     amr.push(method);
                 }

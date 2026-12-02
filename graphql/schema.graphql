@@ -1500,6 +1500,11 @@ enum EmailTemplateKind {
 	The link that continues creating an account from the sign-in flow.
 	"""
 	REGISTRATION
+	"""
+	A notice that the account's password or authenticators changed, or
+	that a recovery code was used.
+	"""
+	SECURITY_NOTIFICATION
 }
 
 """
@@ -1552,6 +1557,26 @@ enum EmailTemplatePreviewScenario {
 	Existing-account notice when the email address already has an account.
 	"""
 	REGISTRATION_EXISTING_ACCOUNT
+	"""
+	The account's password was changed or reset.
+	"""
+	SECURITY_NOTIFICATION_PASSWORD_CHANGED
+	"""
+	A passkey or authenticator app was added to the account.
+	"""
+	SECURITY_NOTIFICATION_AUTHENTICATOR_ADDED
+	"""
+	A passkey or authenticator app was removed from the account.
+	"""
+	SECURITY_NOTIFICATION_AUTHENTICATOR_REMOVED
+	"""
+	A recovery code signed in to the account.
+	"""
+	SECURITY_NOTIFICATION_RECOVERY_CODE_USED
+	"""
+	The account's recovery codes were replaced.
+	"""
+	SECURITY_NOTIFICATION_RECOVERY_CODES_REGENERATED
 }
 
 type EmailTemplateTranslation {

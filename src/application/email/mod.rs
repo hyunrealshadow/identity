@@ -9,7 +9,9 @@ pub mod template;
 pub use compose::{EmailRecipient, render_templated_email};
 pub use delivery::{EmailDeliveryError, EmailMessage, EmailSender};
 pub use identity_domain::email::OutboundEmail;
-pub use link::{LinkToken, link_digest, link_matches, login_link_prefix, plausible_link_token};
+pub use link::{
+    LinkToken, link_digest, link_matches, login_link_prefix, login_page_url, plausible_link_token,
+};
 pub use template::{
     EmailTemplate, EmailTemplateContent, EmailTemplateKind, EmailTemplatePart,
     EmailTemplatePreviewScenario, EmailTemplateRenderError, EmailTemplateRenderer, EmailTemplates,

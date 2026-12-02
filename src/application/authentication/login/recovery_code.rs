@@ -1,12 +1,16 @@
 use super::{
-    ChallengeOutcome, LoginService, SessionContext, can_challenge_second_factor, combine_amr,
+    ChallengeOutcome, LoginService, SessionContext, can_challenge_second_factor,
+    second_factor_completion,
 };
 use crate::{
     authentication::mfa::find_recovery_code,
     error::{AppError, codes::auth},
-    user::model::{CredentialData, CredentialType},
+    user::{
+        model::{CredentialData, CredentialType},
+        security_notification::{SecurityEvent, notify},
+    },
 };
-use identity_domain::auth::{AMR_MFA, AMR_RECOVERY_CODE, LoginFailureReason, model::Login};
+use identity_domain::auth::{AMR_RECOVERY_CODE, LoginFailureReason, model::Login};
 use uuid::Uuid;
 
 impl LoginService {
@@ -70,8 +74,14 @@ impl LoginService {
             return Err(auth::error::InvalidOtp.into());
         }
         self.user_repo.reset_failed_attempts(user_oid).await?;
-        let amr = combine_amr(&login, &[AMR_RECOVERY_CODE, AMR_MFA], true);
-        self.complete_second_factor(login, Uuid::from(user_oid), ctx, &amr)
+        notify(
+            self.notifier.as_ref(),
+            user_oid,
+            SecurityEvent::RecoveryCodeUsed,
+        )
+        .await;
+        let (amr, acr) = second_factor_completion(&login, AMR_RECOVERY_CODE);
+        self.complete_second_factor(login, Uuid::from(user_oid), ctx, acr, &amr)
             .await
     }
 }

@@ -13,7 +13,9 @@ pub const ARGON2_PARALLELISM_RANGE: SettingRange = SettingRange::new(1, 16);
 pub const PASSWORD_MAX_AGE_DAYS_RANGE: SettingRange = SettingRange::new(0, 3_650);
 /// Recent passwords a new one may not repeat; `0` turns the check off.
 pub const PASSWORD_HISTORY_COUNT_RANGE: SettingRange = SettingRange::new(0, 24);
-pub const PASSWORD_MIN_LENGTH_RANGE: SettingRange = SettingRange::new(8, 128);
+/// A password may sign in alone (aal1), so NIST SP 800-63B §3.1.1.2 sets the
+/// floor at 15 characters, the minimum for a single-factor password.
+pub const PASSWORD_MIN_LENGTH_RANGE: SettingRange = SettingRange::new(15, 128);
 
 /// Instance-wide password policy and hashing parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +40,7 @@ impl Default for PasswordSettings {
             breached_check_enabled: true,
             max_age_days: 0,
             history_count: 0,
-            min_length: 12,
+            min_length: 15,
         }
     }
 }
@@ -80,7 +82,7 @@ mod tests {
         assert!(settings.breached_check_enabled);
         assert_eq!(settings.max_age_days, 0);
         assert_eq!(settings.history_count, 0);
-        assert_eq!(settings.min_length, 12);
+        assert_eq!(settings.min_length, 15);
     }
 
     #[test]
@@ -106,7 +108,7 @@ mod tests {
                 ),
                 ("auth.password.history_count".to_owned(), json!(0)),
                 ("auth.password.max_age_days".to_owned(), json!(0)),
-                ("auth.password.min_length".to_owned(), json!(12)),
+                ("auth.password.min_length".to_owned(), json!(15)),
             ]
         );
     }

@@ -427,8 +427,8 @@ async fn phr_without_a_passkey_registers_one_then_signs_in_with_it() {
     ));
     let current = service.get(login.oid).await.unwrap();
     assert_eq!(
-        super::super::enrollment_method(&current),
-        CredentialType::Passkey
+        service.enrollment_methods(&current),
+        vec![CredentialType::Passkey]
     );
     assert_error_code(
         service
@@ -564,5 +564,75 @@ fn a_phr_preference_offers_a_passkey_first_without_requiring_it() {
             identity_domain::user::MfaMethod::Otp,
         ),
         Some(CredentialType::Otp)
+    );
+}
+
+#[tokio::test]
+async fn an_aal2_login_lets_the_user_add_a_passkey_instead_of_an_authenticator_app() {
+    let user = test_user();
+    let login = aal2_login(&user);
+    let (passkeys, sign) = crate::authentication::passkey::tests::passkeys_without_keys();
+    let (service, _) = enrollment_service(user, login.clone());
+    let service = service.with_passkeys(passkeys);
+
+    assert!(matches!(
+        sign_in_with_password(&service, login.oid).await,
+        ChallengeOutcome::MfaEnrollmentRequired { .. }
+    ));
+    let current = service.get(login.oid).await.unwrap();
+    assert_eq!(
+        service.enrollment_methods(&current),
+        vec![CredentialType::Passkey, CredentialType::Otp],
+        "the phishing-resistant choice is offered first"
+    );
+
+    let enrollment = service.passkey_enrollment(login.oid).await.unwrap();
+    service
+        .confirm_passkey_enrollment(
+            login.oid,
+            enrollment.options.challenge_id,
+            "Laptop",
+            serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+    let options = service.passkey_options(login.oid).await.unwrap();
+    let outcome = service
+        .challenge(
+            login.oid,
+            CredentialType::Passkey,
+            &sign(&options),
+            SessionContext::default(),
+        )
+        .await
+        .unwrap();
+    let ChallengeOutcome::Authenticated { session, .. } = outcome else {
+        panic!("the new passkey completes the aal2 login");
+    };
+    assert!(
+        session
+            .acr
+            .is_some_and(|acr| acr.satisfies(AuthenticationContextClass::MultiFactor))
+    );
+}
+
+#[tokio::test]
+async fn without_passkey_support_an_aal2_login_offers_only_an_authenticator_app() {
+    let user = test_user();
+    let login = aal2_login(&user);
+    let (service, _) = enrollment_service(user, login.clone());
+
+    sign_in_with_password(&service, login.oid).await;
+    let current = service.get(login.oid).await.unwrap();
+    assert_eq!(
+        service.enrollment_methods(&current),
+        vec![CredentialType::Otp]
+    );
+    assert_error_code(
+        service
+            .passkey_enrollment(login.oid)
+            .await
+            .expect_err("passkeys are not configured"),
+        AuthErrorCode::CredentialTypeUnsupported,
     );
 }

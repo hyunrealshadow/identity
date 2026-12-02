@@ -89,7 +89,7 @@ export async function submitLoginMethod(request: Request, method: string) {
     if (result.status === 'mfa_enrollment_required') {
       return navigationResponse(
         request,
-        loginEnrollmentDestination(loginId, result.enrollment_method, uiLocales),
+        loginEnrollmentDestination(loginId, result.enrollment_methods, uiLocales),
       )
     }
 

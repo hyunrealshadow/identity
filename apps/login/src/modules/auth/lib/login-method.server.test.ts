@@ -44,9 +44,30 @@ it('navigates to the preferred MFA path after password verification', async () =
 })
 
 it('sends an AAL2 sign-in without a second factor to authenticator setup', async () => {
-  vi.mocked(identityJson).mockResolvedValue({ status: 'mfa_enrollment_required' })
+  vi.mocked(identityJson).mockResolvedValue({
+    status: 'mfa_enrollment_required',
+    enrollment_methods: ['otp'],
+  })
   const response = await submit('password', { credential: 'password' })
   expect(response.headers.get('location')).toBe('/login/mfa-setup?login_id=login&ui_locales=zh-CN')
+})
+
+it('lets an AAL2 sign-in choose which second factor to add', async () => {
+  vi.mocked(identityJson).mockResolvedValue({
+    status: 'mfa_enrollment_required',
+    enrollment_methods: ['passkey', 'otp'],
+  })
+  const response = await submit('password', { credential: 'password' })
+  expect(response.headers.get('location')).toBe('/login/mfa-method?login_id=login&ui_locales=zh-CN')
+})
+
+it('sends a phr sign-in straight to passkey setup', async () => {
+  vi.mocked(identityJson).mockResolvedValue({
+    status: 'mfa_enrollment_required',
+    enrollment_methods: ['passkey'],
+  })
+  const response = await submit('password', { credential: 'password' })
+  expect(response.headers.get('location')).toBe('/login/passkey-setup?login_id=login&ui_locales=zh-CN')
 })
 
 it('keeps the current method when an expired login needs restarting', async () => {

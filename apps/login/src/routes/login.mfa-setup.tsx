@@ -97,18 +97,18 @@ const loadMfaSetupPage = createServerFn({ method: 'GET' })
       }
       if (
         status.status !== 'mfa_enrollment_required' ||
-        status.enrollment_method === 'passkey'
+        !status.enrollment_methods?.includes('otp')
       ) {
         // The interaction moved on (completed elsewhere, or a factor was
-        // enrolled meanwhile) or asks for a passkey: continue wherever it now
-        // stands.
+        // enrolled meanwhile) or asks only for a passkey: continue wherever
+        // it now stands.
         const search = new URLSearchParams({ login_id: loginId })
         if (uiLocales) search.set('ui_locales', uiLocales)
         return {
           ...page,
           redirectTo:
             status.continue_uri ??
-            (status.enrollment_method === 'passkey'
+            (status.status === 'mfa_enrollment_required'
               ? status.challenge_uri
               : undefined) ??
             (status.status === 'mfa_required' && status.preferred_credential_type

@@ -540,3 +540,62 @@ impl ChildCode for AppError {
             .map(|field| field.code())
     }
 }
+
+#[tokio::test]
+async fn an_administrator_password_reset_emails_the_user_and_a_refused_one_does_not() {
+    use crate::{
+        authentication::mfa::test_hasher::SaltedHasher,
+        user::security_notification::test_support::{notifier, user},
+    };
+
+    let account = user(true);
+    let (notices, outbox) = notifier(account.clone(), true);
+    let service = UserManagementService::new(
+        Arc::new(StubRepository {
+            outcome: Some(UserManagementMutationOutcome::Success(Box::new(
+                account.clone(),
+            ))),
+        }),
+        Arc::new(SaltedHasher),
+        Arc::new(NeverBreached),
+        Setting::<PasswordSettings>::default(),
+        Setting::<EmailPolicySettings>::default(),
+        Arc::new(TestProtector),
+    )
+    .with_notifier(Arc::new(notices));
+    let auth = authority();
+    let command = |user_oid| model::UserStateCommand {
+        user_oid,
+        expected_version: Uuid::new_v4(),
+        reason: String::new(),
+        client_mutation_id: None,
+    };
+
+    service
+        .reset_user_password(&auth, command(account.oid))
+        .await
+        .unwrap();
+    {
+        let queued = outbox.0.lock().unwrap();
+        assert_eq!(queued.len(), 1);
+        assert!(queued[0].message.html.contains("password_changed"));
+    }
+
+    let ActorPrincipal::User {
+        user_oid: self_oid, ..
+    } = auth.actor.principal
+    else {
+        panic!("expected user actor");
+    };
+    assert!(
+        service
+            .reset_user_password(&auth, command(self_oid))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        outbox.0.lock().unwrap().len(),
+        1,
+        "a refused reset sends nothing"
+    );
+}

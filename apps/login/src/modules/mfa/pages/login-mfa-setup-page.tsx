@@ -11,6 +11,7 @@ import { ArrowLeft, Check, ChevronDown, CircleAlert, Copy, ExternalLink } from '
 import { useState } from 'react'
 
 import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { EnrollmentMethodSwitch } from '#/modules/mfa/components/enrollment-method-switch'
 import { AuthShell } from '#/components/auth-shell'
 import { ErrorAlert } from '#/components/form-alert'
 import { ProgressiveForm } from '#/components/progressive-form'
@@ -344,6 +345,15 @@ export function MfaSetupPageView({
             {t('mfaSetupBackToScan')}
           </Link>
         </>
+      ) : null}
+
+      {!data.restartRequired ? (
+        <EnrollmentMethodSwitch
+          status={data.status}
+          loginId={data.loginId}
+          uiLocales={data.uiLocales || undefined}
+          locale={data.locale}
+        />
       ) : null}
 
       {!data.restartRequired && canSwitchAccount && data.loginId ? (

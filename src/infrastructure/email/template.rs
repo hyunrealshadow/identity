@@ -150,6 +150,30 @@ mod tests {
             }
         }
 
+        let notice = EmailTemplateKind::SecurityNotification;
+        let template = built_in_template(notice);
+        for (content, locale) in [
+            (&template.default, "en"),
+            (&template.translations["zh-CN"], "zh-CN"),
+        ] {
+            let subjects = notice
+                .preview_scenarios()
+                .iter()
+                .map(|scenario| {
+                    let context = notice.preview_context(locale, Some(*scenario)).unwrap();
+                    TeraEmailTemplateRenderer
+                        .render(content, &context)
+                        .unwrap()
+                        .subject
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(
+                subjects.len(),
+                notice.preview_scenarios().len(),
+                "{subjects:?}"
+            );
+        }
+
         let sign_in = built_in_template(EmailTemplateKind::SignInCode);
         let with_app_en = TeraEmailTemplateRenderer
             .render(

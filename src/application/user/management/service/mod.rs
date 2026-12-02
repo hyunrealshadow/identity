@@ -54,6 +54,7 @@ use crate::{
                 UserManagementRepository, UserManagementRepositoryError, UserStateTransaction,
             },
         },
+        security_notification::{SecurityEvent, SecurityNotifier, notify},
     },
 };
 
@@ -72,6 +73,7 @@ pub struct UserManagementService {
     data_protector: Arc<dyn DataProtector>,
     invitations: Option<UserInvitations>,
     events: Arc<dyn EventSink>,
+    notifier: Option<Arc<SecurityNotifier>>,
 }
 
 /// What sending invitations needs.
@@ -100,7 +102,15 @@ impl UserManagementService {
             data_protector,
             invitations: None,
             events: Arc::new(NoopEventSink),
+            notifier: None,
         }
+    }
+
+    /// Email the user a notice when an administrator resets their password.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<SecurityNotifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
     }
 
     /// Let administrators invite users by email.
@@ -360,6 +370,14 @@ impl UserManagementService {
             "user.management.reset_password",
             result.as_ref().map(|result| &result.user),
         );
+        if result.is_ok() {
+            notify(
+                self.notifier.as_ref(),
+                command.user_oid,
+                SecurityEvent::PasswordChanged,
+            )
+            .await;
+        }
         result
     }
 

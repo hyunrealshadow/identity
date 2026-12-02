@@ -58,7 +58,7 @@ pub(super) async fn challenge(
                 ChallengeResponse {
                     preferred_credential_type: next_method,
                     status: LoginStatus::MfaRequired,
-                    enrollment_method: None,
+                    enrollment_methods: Vec::new(),
                     session: None,
                     acr: None,
                     continue_uri: None,
@@ -73,7 +73,7 @@ pub(super) async fn challenge(
                 ChallengeResponse {
                     preferred_credential_type: None,
                     status: LoginStatus::MfaEnrollmentRequired,
-                    enrollment_method: Some(login::enrollment_method(&pending)),
+                    enrollment_methods: ctx.services().login().enrollment_methods(&pending),
                     session: None,
                     acr: None,
                     continue_uri: None,
@@ -111,7 +111,7 @@ pub(super) fn render_password_change_required(login_id: &str, res: &mut Response
         ChallengeResponse {
             preferred_credential_type: None,
             status: LoginStatus::PasswordChangeRequired,
-            enrollment_method: None,
+            enrollment_methods: Vec::new(),
             session: None,
             acr: None,
             continue_uri: Some(login_password_change_uri(login_id, None)),
@@ -206,7 +206,7 @@ pub(super) async fn render_authenticated(
         ChallengeResponse {
             preferred_credential_type: None,
             status: LoginStatus::Authenticated,
-            enrollment_method: None,
+            enrollment_methods: Vec::new(),
             session: Some(SessionInfo {
                 id: selected.protected_session_id.clone(),
                 expires_at: session.expires_at,

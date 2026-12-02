@@ -245,7 +245,7 @@ impl LoginService {
         amr: &str,
         ctx: SessionContext,
     ) -> Result<ChallengeOutcome, AppError> {
-        let recorded_amr = combine_amr(&login, &[amr], false);
+        let recorded_amr = combine_amr(&login, &[amr]);
         self.login_repo.record_amr(login.oid, &recorded_amr).await?;
         login.amr = recorded_amr;
         // Check if the user has an OTP credential.

@@ -13,6 +13,7 @@ use crate::{
         UserOid,
         model::{CredentialType, User},
         repository::UserCredentialRepository,
+        security_notification::SecurityNotifier,
     },
 };
 use identity_domain::{
@@ -103,7 +104,7 @@ pub enum ChallengeOutcome {
     MfaRequired { login: Login },
     /// The established factors fall short of the requested class and the
     /// user has no credential that meets it; authentication completes only by
-    /// enrolling one (see [`enrollment_method`]).
+    /// enrolling one (see [`LoginService::enrollment_methods`]).
     MfaEnrollmentRequired { login: Login },
     /// Every factor is verified, but the account must replace its password
     /// before a session is issued (see
@@ -135,6 +136,7 @@ pub struct LoginService {
     email: Option<LoginEmailDependencies>,
     registration: Option<Arc<dyn RegistrationRepository>>,
     breach_checker: Arc<dyn BreachedPasswordChecker>,
+    notifier: Option<Arc<SecurityNotifier>>,
 }
 
 impl LoginService {
@@ -167,7 +169,16 @@ impl LoginService {
             email: None,
             registration: None,
             events: Arc::new(NoopEventSink),
+            notifier: None,
         }
+    }
+
+    /// Email the account a notice when its password changes or a recovery
+    /// code signs it in.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<SecurityNotifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
     }
 
     /// Attach the key event and audit sink.
@@ -241,10 +252,12 @@ impl LoginService {
                     .iter()
                     .any(|kind| matches!(kind, CredentialType::Otp | CredentialType::Passkey))
         } else {
-            // An existing session establishes the first factor. Without any
-            // second factor, a multi-factor request asks for the password so
-            // a missing factor can be enrolled after it.
+            // An existing session establishes the first factor. A
+            // multi-factor request accepts it only when it was a password;
+            // otherwise, and without any second factor, the password is asked
+            // for so a second factor can follow (or be enrolled after) it.
             credentials.iter().any(|kind| kind.is_second_factor())
+                && (!requires_second_factor(&login) || has_combinable_first_factor(&login))
         };
         if has_second_factor {
             self.login_repo
@@ -459,7 +472,7 @@ impl LoginService {
             .await?;
         Ok(IdentifierResult {
             preferred_credential_type: Some(CredentialType::Password),
-            credential_types: self.concealed_credential_types(),
+            credential_types: self.concealed_credential_types(&login),
             login,
             user: None,
         })
@@ -471,9 +484,9 @@ impl LoginService {
     /// exists: the same for every identifier, since offering the account's
     /// own methods would reveal it.
     #[must_use]
-    pub fn concealed_credential_types(&self) -> Vec<CredentialType> {
+    pub fn concealed_credential_types(&self, login: &Login) -> Vec<CredentialType> {
         let mut types = vec![CredentialType::Password];
-        if self.email_sign_in_available() {
+        if self.email_sign_in_available() && !requires_second_factor(login) {
             types.push(CredentialType::EmailOtp);
         }
         types
@@ -481,6 +494,36 @@ impl LoginService {
 }
 
 /// Whether the login requires a multi-factor class.
+/// Whether the first factor already satisfied on `login` is one a second
+/// factor can combine with into multi-factor authentication. Only a password
+/// is: an emailed code or link is not an authenticator (NIST SP 800-63B-4
+/// §3.1.3.1), so a code that follows it proves a single factor.
+fn has_combinable_first_factor(login: &Login) -> bool {
+    login
+        .amr
+        .iter()
+        .any(|method| method == identity_domain::auth::AMR_PASSWORD)
+}
+
+/// The methods and class a second factor of kind `method` establishes after
+/// the first factor recorded on `login`.
+fn second_factor_completion(
+    login: &Login,
+    method: &str,
+) -> (Vec<String>, AuthenticationContextClass) {
+    if has_combinable_first_factor(login) {
+        (
+            combine_amr(login, &[method, identity_domain::auth::AMR_MFA]),
+            AuthenticationContextClass::MultiFactor,
+        )
+    } else {
+        (
+            combine_amr(login, &[method]),
+            AuthenticationContextClass::SingleFactor,
+        )
+    }
+}
+
 fn requires_second_factor(login: &Login) -> bool {
     login
         .required_acr()
@@ -494,13 +537,23 @@ fn requires_phishing_resistance(login: &Login) -> bool {
     login.required_acr() == Some(AuthenticationContextClass::PhishingResistant)
 }
 
-/// The credential an enrollment-phase login asks the user to add.
-#[must_use]
-pub fn enrollment_method(login: &Login) -> CredentialType {
-    if requires_phishing_resistance(login) {
-        CredentialType::Passkey
-    } else {
-        CredentialType::Otp
+impl LoginService {
+    /// The credentials an enrollment-phase login lets the user add, most
+    /// recommended first. A `phr` request accepts only a passkey. Otherwise
+    /// the user chooses: a passkey is offered first because it is phishing
+    /// resistant (NIST SP 800-63B-4 §2.2.2 asks verifiers to encourage it),
+    /// then an authenticator app.
+    #[must_use]
+    pub fn enrollment_methods(&self, login: &Login) -> Vec<CredentialType> {
+        if requires_phishing_resistance(login) {
+            return vec![CredentialType::Passkey];
+        }
+        let mut methods = Vec::with_capacity(2);
+        if self.passkeys.is_some() {
+            methods.push(CredentialType::Passkey);
+        }
+        methods.push(CredentialType::Otp);
+        methods
     }
 }
 
@@ -518,10 +571,12 @@ pub fn challenge_credential_types(
         .iter()
         .copied()
         .filter(|kind| match login.status {
-            LoginStatus::IDENTIFIER_VERIFIED => matches!(
-                kind,
-                CredentialType::Password | CredentialType::Passkey | CredentialType::EmailOtp
-            ),
+            // An emailed code cannot begin a multi-factor authentication.
+            LoginStatus::IDENTIFIER_VERIFIED => match kind {
+                CredentialType::Password | CredentialType::Passkey => true,
+                CredentialType::EmailOtp => !requires_second_factor(login),
+                _ => false,
+            },
             LoginStatus::MFA_REQUIRED => kind.is_second_factor(),
             _ => false,
         })
@@ -529,15 +584,10 @@ pub fn challenge_credential_types(
 }
 
 /// Combine the authentication methods already satisfied on `login` with
-/// `additional`, preserving order without duplicates. When completing a
-/// second-factor flow whose first factor was not recorded on `login`, fall
-/// back to `pwd`.
-fn combine_amr(login: &Login, additional: &[&str], expect_first_factor: bool) -> Vec<String> {
-    let mut amr = if login.amr.is_empty() && expect_first_factor {
-        vec![identity_domain::auth::AMR_PASSWORD.to_owned()]
-    } else {
-        login.amr.clone()
-    };
+/// `additional`, preserving order without duplicates. A login bound to an
+/// existing session starts from that session's methods.
+fn combine_amr(login: &Login, additional: &[&str]) -> Vec<String> {
+    let mut amr = login.amr.clone();
     for method in additional {
         if !amr.iter().any(|existing| existing == method) {
             amr.push((*method).to_owned());

@@ -74,6 +74,9 @@ pub(crate) enum EmailTemplateKind {
     UserInvitation,
     /// The link that continues creating an account from the sign-in flow.
     Registration,
+    /// A notice that the account's password or authenticators changed, or
+    /// that a recovery code was used.
+    SecurityNotification,
 }
 
 /// Conditional sample scenario rendered when previewing or test-sending an
@@ -93,6 +96,16 @@ pub(crate) enum EmailTemplatePreviewScenario {
     RegistrationNewAccount,
     /// Existing-account notice when the email address already has an account.
     RegistrationExistingAccount,
+    /// The account's password was changed or reset.
+    SecurityNotificationPasswordChanged,
+    /// A passkey or authenticator app was added to the account.
+    SecurityNotificationAuthenticatorAdded,
+    /// A passkey or authenticator app was removed from the account.
+    SecurityNotificationAuthenticatorRemoved,
+    /// A recovery code signed in to the account.
+    SecurityNotificationRecoveryCodeUsed,
+    /// The account's recovery codes were replaced.
+    SecurityNotificationRecoveryCodesRegenerated,
 }
 
 pub(crate) struct EmailSettings {

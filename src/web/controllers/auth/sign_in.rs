@@ -57,7 +57,7 @@ pub(super) async fn login_status(
     let (user, credential_types, mfa_preference) = match login.user_oid {
         _ if concealed_identifier.is_some() => (
             None,
-            ctx.services().login().concealed_credential_types(),
+            ctx.services().login().concealed_credential_types(&login),
             Default::default(),
         ),
         Some(user_oid) => {
@@ -168,12 +168,19 @@ pub(super) async fn login_status(
     let preferred_credential_type =
         login::preferred_credential_type(&login, &credential_types, mfa_preference);
     let credential_types = login::challenge_credential_types(&login, &credential_types);
-    let enrollment_method = (login.status == LoginStatus::MFA_ENROLLMENT_REQUIRED)
-        .then(|| login::enrollment_method(&login));
+    let enrollment_methods = if login.status == LoginStatus::MFA_ENROLLMENT_REQUIRED {
+        ctx.services().login().enrollment_methods(&login)
+    } else {
+        Vec::new()
+    };
     let challenge_uri = if login.status == LoginStatus::PASSWORD_CHANGE_REQUIRED {
         Some(login_password_change_uri(&id, ui_locales.as_deref()))
-    } else if let Some(method) = enrollment_method.filter(|_| user.is_some()) {
-        Some(login_enrollment_uri(&id, method, ui_locales.as_deref()))
+    } else if !enrollment_methods.is_empty() && user.is_some() {
+        Some(login_enrollment_uri(
+            &id,
+            &enrollment_methods,
+            ui_locales.as_deref(),
+        ))
     } else if user.is_some()
         && (stored_request_has_prompt(Some(&prompt), PromptValue::Login)
             || requires_reauthentication)
@@ -207,7 +214,7 @@ pub(super) async fn login_status(
             requires_reauthentication,
             login_hint,
             challenge_uri,
-            enrollment_method,
+            enrollment_methods,
             ui_locales,
             email_code_resend_available_at,
             password_reset_available,
@@ -222,12 +229,14 @@ pub(super) async fn login_status(
 
 pub(super) fn login_enrollment_uri(
     login_id: &str,
-    method: CredentialType,
+    methods: &[CredentialType],
     ui_locales: Option<&[String]>,
 ) -> String {
-    let page = match method {
-        CredentialType::Passkey => "passkey-setup",
-        _ => "mfa-setup",
+    // With a choice, the user picks the credential first.
+    let page = match methods {
+        [CredentialType::Passkey] => "passkey-setup",
+        [_] => "mfa-setup",
+        _ => "mfa-method",
     };
     let mut query = Serializer::new(String::new());
     query.append_pair("login_id", login_id);
@@ -535,4 +544,31 @@ fn login_link_prefix(
     }
     // The token is base64url, so it needs no further encoding.
     Ok(format!("{url}&token="))
+}
+
+#[cfg(test)]
+mod tests {
+    use identity_application::user::CredentialType;
+
+    use super::login_enrollment_uri;
+
+    #[test]
+    fn enrollment_leads_to_the_only_method_or_to_the_choice() {
+        assert_eq!(
+            login_enrollment_uri("abc", &[CredentialType::Passkey], None),
+            "/login/passkey-setup?login_id=abc"
+        );
+        assert_eq!(
+            login_enrollment_uri("abc", &[CredentialType::Otp], None),
+            "/login/mfa-setup?login_id=abc"
+        );
+        assert_eq!(
+            login_enrollment_uri(
+                "abc",
+                &[CredentialType::Passkey, CredentialType::Otp],
+                Some(&["zh-CN".to_owned(), "en".to_owned()]),
+            ),
+            "/login/mfa-method?login_id=abc&ui_locales=zh-CN+en"
+        );
+    }
 }

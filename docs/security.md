@@ -21,7 +21,9 @@ permissions, delegation, and credential authority, lives in the
 ## Password policy
 
 New passwords, including the initial administrator's password, must contain
-12–1024 characters. Weak passwords, passwords resembling account identifiers,
+15–1024 characters. `auth.password.min_length` (Console: *Minimum password
+length*, 15–128, default 15) may raise the minimum but never lower it below 15,
+the NIST SP 800-63B §3.1.1.2 minimum for a password that may sign in alone. Weak passwords, passwords resembling account identifiers,
 and, when the breach check is enabled, known breached passwords are rejected.
 Passwords are stored as salted hashes.
 
@@ -142,6 +144,21 @@ Recovery codes are eight characters from a 32-letter alphabet. Each is stored
 under its own salted Argon2id hash (19 MiB, two passes), the password hashing
 scheme NIST SP 800-63B §3.1.2.2 requires for look-up secrets below 112 bits; a
 sign-in verifies the typed code against the stored set on the blocking pool.
+
+### Security notifications
+
+The account's verified address is emailed a notice when its password is
+changed or reset (also by an administrator's reset), a passkey or authenticator app is added or removed, a
+recovery code signs it in, or its recovery codes are replaced, as NIST SP
+800-63B §4.1.2.1, §4.2 and §4.6 require. The notice names the event and when
+it happened, in the account's time zone, and links to account security when
+the Login address is configured. Its template is *Security notice*
+(`security_notification`), localized like the others.
+
+A notice is queued after the change commits and never decides it: while email
+delivery is off, or when the address is not verified, none is sent, and a
+notice that cannot be composed or queued is logged as a warning while the
+change stands.
 
 ## Session protection
 

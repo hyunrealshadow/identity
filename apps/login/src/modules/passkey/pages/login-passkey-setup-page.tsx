@@ -5,6 +5,7 @@ import { ArrowLeft, CircleAlert, Fingerprint } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { EnrollmentMethodSwitch } from '#/modules/mfa/components/enrollment-method-switch'
 import { AuthShell } from '#/components/auth-shell'
 import { ErrorAlert } from '#/components/form-alert'
 import { ProgressiveForm } from '#/components/progressive-form'
@@ -71,6 +72,9 @@ export function PasskeySetupPageView({
   const registration = useRef<AbortController | null>(null)
   const pathname = loginPasskeySetupPath
   const canSwitchAccount = !data.status?.requires_reauthentication
+  // The user picked a passkey among other methods, rather than the sign-in
+  // requiring one.
+  const chosen = (data.status?.enrollment_methods?.length ?? 0) > 1
 
   useEffect(() => {
     setSupported(passkeysSupported())
@@ -147,10 +151,10 @@ export function PasskeySetupPageView({
           : data.restartRequired
             ? data.error || t('challengeExpiredDescription')
             : screen === 'recovery'
-              ? t('passkeySetupRecoveryDescription')
+              ? t(chosen ? 'passkeySetupChosenRecoveryDescription' : 'passkeySetupRecoveryDescription')
               : screen === 'signIn'
                 ? t('passkeySetupSignInDescription')
-                : t('passkeySetupLoginDescription')
+                : t(chosen ? 'passkeySetupChosenDescription' : 'passkeySetupLoginDescription')
       }
     >
       <LoginClient client={data.status?.client} locale={data.locale} />
@@ -262,6 +266,15 @@ export function PasskeySetupPageView({
           locale={data.locale}
           uiLocales={data.uiLocales || undefined}
           primary
+        />
+      ) : null}
+
+      {!data.restartRequired ? (
+        <EnrollmentMethodSwitch
+          status={data.status}
+          loginId={data.loginId}
+          uiLocales={data.uiLocales || undefined}
+          locale={data.locale}
         />
       ) : null}
 

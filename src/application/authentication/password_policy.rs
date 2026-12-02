@@ -9,7 +9,8 @@ use crate::{
 use async_trait::async_trait;
 use tracing::Span;
 
-pub const MIN_PASSWORD_CHARACTERS: usize = 12;
+/// The single-factor password minimum of NIST SP 800-63B §3.1.1.2.
+pub const MIN_PASSWORD_CHARACTERS: usize = 15;
 pub const MAX_PASSWORD_CHARACTERS: usize = 1024;
 
 #[async_trait]
@@ -194,7 +195,7 @@ mod tests {
     #[test]
     fn counts_unicode_characters_and_accepts_whitespace() {
         assert!(validate("安全密码", &[]).is_err());
-        assert!(validate("春夏秋冬天地玄黄宇宙洪荒", &[]).is_ok());
+        assert!(validate("春夏秋冬天地玄黄宇宙洪荒日月盈", &[]).is_ok());
         assert!(validate(" a varied pass phrase ", &[]).is_ok());
         assert!(validate(&"界".repeat(1025), &[]).is_err());
     }

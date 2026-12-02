@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="{{ locale }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Security notice</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei',sans-serif;color:#18181b;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:32px 16px;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;">
+<tr><td style="padding:32px 32px 8px;">
+<p style="margin:0 0 16px;font-size:15px;line-height:24px;">Hi {{ user.name }},</p>
+<p style="margin:0 0 16px;font-size:15px;line-height:24px;">{% if event == "password_changed" %}The password of your account was changed.{% elif event == "authenticator_added" %}{% if method == "passkey" %}A new passkey was added to your account. It can now be used to sign in.{% else %}An authenticator app was added to your account. Its codes can now be used to sign in.{% endif %}{% elif event == "authenticator_removed" %}{% if method == "passkey" %}A passkey was removed from your account. It can no longer be used to sign in.{% else %}The authenticator app was removed from your account. Its codes can no longer be used to sign in.{% endif %}{% elif event == "recovery_code_used" %}A recovery code was used to sign in to your account. Each code works only once.{% else %}New recovery codes were created for your account. The previous codes no longer work.{% endif %}</p>
+<p style="margin:0 0 24px;font-size:13px;line-height:20px;color:#52525b;">When: {{ occurred_at }}</p>
+{% if account_link %}<p style="margin:0 0 24px;text-align:center;"><a href="{{ account_link }}" style="display:inline-block;padding:10px 20px;background:#18181b;color:#ffffff;border-radius:8px;font-size:14px;font-weight:600;text-decoration:none;">Review account security</a></p>
+{% endif %}<p style="margin:0 0 24px;font-size:13px;line-height:20px;color:#52525b;">If this was you, you don't need to do anything. If it wasn't, change your password and review your sign-in methods right away, or contact your administrator.</p>
+</td></tr>
+{% if account_link %}<tr><td style="padding:16px 32px 24px;border-top:1px solid #e4e4e7;font-size:12px;line-height:18px;color:#71717a;word-break:break-all;">If the button doesn't work, open this link:<br><a href="{{ account_link }}" style="color:#52525b;">{{ account_link }}</a></td></tr>
+{% endif %}</table>
+</td></tr>
+</table>
+</body>
+</html>

@@ -523,8 +523,11 @@ impl LoginRepository for LoginRepositoryImpl {
             .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?
             .ok_or(LoginRepositoryError::SessionNotFound)?;
 
+        // The bound session already satisfied its methods: a step-up starts
+        // from them instead of assuming which first factor it used.
         let result = LoginEntity::update_many()
             .col_expr(LoginColumn::SessionId, Expr::value(Some(session.id)))
+            .col_expr(LoginColumn::Amr, Expr::value(session.amr))
             .col_expr(
                 LoginColumn::UpdatedAt,
                 Expr::value(Some(Timestamp::now().to_db())),

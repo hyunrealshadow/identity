@@ -228,7 +228,8 @@ pub trait LoginRepository: Send + Sync {
         user_oid: Option<Uuid>,
     ) -> Result<Login, LoginRepositoryError>;
 
-    /// Bind the session selected for this login interaction.
+    /// Bind the session selected for this login interaction. The login
+    /// starts from the methods (`amr`) that session already satisfied.
     async fn bind_session(
         &self,
         login_oid: Uuid,

@@ -2,8 +2,9 @@
 //!
 //! When the authorization request requires a multi-factor class and the user
 //! verified a password but has no second factor, the interaction enters
-//! `mfa_enrollment_required`. The only way forward is to enroll a TOTP
-//! authenticator; confirming it with a valid code is the second factor that
+//! `mfa_enrollment_required`. The user chooses what to add: a passkey, which
+//! is registered on this device and then asserted (establishing `phr`), or a
+//! TOTP authenticator, whose first valid code is the second factor that
 //! completes multi-factor authentication.
 //!
 //! A `phr` request enters the same phase after a second factor other than a
@@ -11,7 +12,7 @@
 //! passkey on this device and then authenticates with it. The pending enrollment is bound to the
 //! login record so a reload or a rejected code resumes the same secret.
 
-use super::{ChallengeOutcome, LoginService, SessionContext, combine_amr, enrollment_method};
+use super::{ChallengeOutcome, LoginService, SessionContext, second_factor_completion};
 use crate::{
     authentication::{
         challenge::ChallengeRepository,
@@ -25,7 +26,7 @@ use crate::{
     user::model::{CredentialType, OtpAlgorithm, User},
 };
 use identity_domain::auth::{
-    AMR_MFA, AMR_OTP, AuthenticationContextClass, LoginFailureReason, LoginStatus,
+    AMR_OTP, LoginFailureReason, LoginStatus,
     challenge::{
         AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
         ChallengePurpose,
@@ -74,12 +75,25 @@ impl std::fmt::Debug for LoginTotpEnrollment {
     }
 }
 
-/// What the sign-in page presents for passkey registration in a `phr`
-/// interaction.
+/// What the sign-in page presents for passkey registration in the
+/// enrollment phase.
 pub struct LoginPasskeyEnrollment {
     pub options: PasskeyOptions,
     /// Shown before registration; empty when the user already has codes.
     pub recovery_codes: Vec<String>,
+}
+
+impl std::fmt::Debug for LoginPasskeyEnrollment {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LoginPasskeyEnrollment")
+            .field("challenge_id", &self.options.challenge_id)
+            .field(
+                "recovery_codes",
+                &format!("[{} redacted]", self.recovery_codes.len()),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl LoginService {
@@ -203,19 +217,14 @@ impl LoginService {
 
         // The authenticator is now enrolled. If completing the session fails,
         // the next attempt is routed to an ordinary OTP challenge.
-        let amr = combine_amr(&login, &[AMR_OTP, AMR_MFA], true);
-        self.complete_authentication(
-            login,
-            user.oid.into(),
-            ctx,
-            AuthenticationContextClass::MultiFactor,
-            &amr,
-        )
-        .await
+        let (amr, acr) = second_factor_completion(&login, AMR_OTP);
+        self.complete_authentication(login, user.oid.into(), ctx, acr, &amr)
+            .await
     }
 
-    /// Prepare passkey registration for a `phr` interaction whose user
-    /// verified a second factor other than a passkey. Recovery codes are
+    /// Prepare passkey registration in the enrollment phase: chosen by the
+    /// user of a multi-factor interaction, or required by a `phr` one whose
+    /// user verified a second factor other than a passkey. Recovery codes are
     /// generated for a user without any and stored with the new passkey.
     #[tracing::instrument(skip_all, name = "authentication.passkey_enrollment.prepare")]
     pub async fn passkey_enrollment(
@@ -299,7 +308,7 @@ impl LoginService {
             return Err(auth::error::LoginExpired.into());
         }
         if login.status != LoginStatus::MFA_ENROLLMENT_REQUIRED
-            || enrollment_method(&login) != method
+            || !self.enrollment_methods(&login).contains(&method)
         {
             return Err(auth::error::InvalidLoginState.into());
         }
