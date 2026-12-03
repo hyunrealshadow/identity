@@ -1,19 +1,19 @@
 # OIDC conformance summary
 
-<!-- oidc-conformance: run_id=47053239798 run_attempt=2 -->
+<!-- oidc-conformance: run_id=47053239798 run_attempt=3 -->
 
 This file is generated from the latest completed report publication. It records the run below, including failures and incomplete plans.
 
-- CI run: [Run 47053239798, attempt 2](https://github.com/hyunrealshadow/identity/actions/runs/47053239798/attempts/2)
+- CI run: [Run 47053239798, attempt 3](https://github.com/hyunrealshadow/identity/actions/runs/47053239798/attempts/3)
 - Workflow: [Latest CI runs](https://github.com/hyunrealshadow/identity/actions/workflows/oidc-conformance.yml)
 - Source commit: [37a2cea9dc981c697476dc17e415f8271f51a64c](https://github.com/hyunrealshadow/identity/commit/37a2cea9dc981c697476dc17e415f8271f51a64c)
 - Branch: `main`
 - Preparation: **success**
-- Plan jobs: **failure**
+- Plan jobs: **success**
 
-Plans: **43** expected; **41** completed; **0** failed; **2** incomplete; **0** without a report.
+Plans: **43** expected; **43** completed; **0** failed; **0** incomplete; **0** without a report.
 
-Recorded module results: **322** passed, **2** failed, **7** warnings, **62** skipped, **114** requiring review.
+Recorded module results: **397** passed, **0** failed, **7** warnings, **80** skipped, **128** requiring review.
 
 ## Plan results
 
@@ -27,11 +27,11 @@ Recorded module results: **322** passed, **2** failed, **7** warnings, **62** sk
 | dynamic-code-id-token-token | code id_token token | COMPLETED | 14 | 0 | 1 | 1 | 6 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=CtGnl1rFNIzTE&public=true) |
 | basic | — | COMPLETED | 25 | 0 | 0 | 7 | 3 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=yuEIiCyZtlBNn&public=true) |
 | implicit | — | COMPLETED | 34 | 0 | 0 | 12 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=A3Y2CA26cpQS6&public=true) |
-| hybrid | — | INCOMPLETE | 28 | 1 | 0 | 8 | 4 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=Sg6cDYvBwdrZS&public=true) |
+| hybrid | — | COMPLETED | 66 | 0 | 0 | 19 | 11 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=6qodpHyXustsC&public=true) |
 | config | — | COMPLETED | 0 | 0 | 1 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=1UO68ecohykDG&public=true) |
 | formpost-basic | — | COMPLETED | 25 | 0 | 0 | 7 | 3 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=4A8SMMjvhPj3C&public=true) |
 | formpost-implicit | — | COMPLETED | 34 | 0 | 0 | 12 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=cYlKpTcsenUYu&public=true) |
-| formpost-hybrid | — | INCOMPLETE | 29 | 1 | 0 | 12 | 4 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=d8MW0XbTyo77y&public=true) |
+| formpost-hybrid | — | COMPLETED | 66 | 0 | 0 | 19 | 11 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=hyAP17Ke2fwIi&public=true) |
 | third-party-init-code | code | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=2HBwytoaR6ygg&public=true) |
 | third-party-init-id-token | id_token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=kA24zxUSsgDER&public=true) |
 | third-party-init-id-token-token | id_token token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=wNAExwdFe9Ec1&public=true) |
