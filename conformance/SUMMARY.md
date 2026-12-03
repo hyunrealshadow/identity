@@ -1,10 +1,10 @@
 # OIDC conformance summary
 
-<!-- oidc-conformance: run_id=47015688680 run_attempt=1 -->
+<!-- oidc-conformance: run_id=47015688680 run_attempt=2 -->
 
 This file is generated from the latest completed report publication. It records the run below, including failures and incomplete plans.
 
-- CI run: [Run 47015688680, attempt 1](https://github.com/hyunrealshadow/identity/actions/runs/47015688680/attempts/1)
+- CI run: [Run 47015688680, attempt 2](https://github.com/hyunrealshadow/identity/actions/runs/47015688680/attempts/2)
 - Workflow: [Latest CI runs](https://github.com/hyunrealshadow/identity/actions/workflows/oidc-conformance.yml)
 - Source commit: [c7217624baf33e52ddea03c33c38a56ddcf02610](https://github.com/hyunrealshadow/identity/commit/c7217624baf33e52ddea03c33c38a56ddcf02610)
 - Branch: `main`
