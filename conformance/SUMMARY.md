@@ -1,26 +1,26 @@
 # OIDC conformance summary
 
-<!-- oidc-conformance: run_id=47049048585 run_attempt=1 -->
+<!-- oidc-conformance: run_id=47049124822 run_attempt=1 -->
 
 This file is generated from the latest completed report publication. It records the run below, including failures and incomplete plans.
 
-- CI run: [Run 47049048585, attempt 1](https://github.com/hyunrealshadow/identity/actions/runs/47049048585/attempts/1)
+- CI run: [Run 47049124822, attempt 1](https://github.com/hyunrealshadow/identity/actions/runs/47049124822/attempts/1)
 - Workflow: [Latest CI runs](https://github.com/hyunrealshadow/identity/actions/workflows/oidc-conformance.yml)
-- Source commit: [1009e57f7275ee7eba8a2c44294d6f69cc77a420](https://github.com/hyunrealshadow/identity/commit/1009e57f7275ee7eba8a2c44294d6f69cc77a420)
+- Source commit: [d77cc8e386d9b49a15f10a113e8cb7142f563987](https://github.com/hyunrealshadow/identity/commit/d77cc8e386d9b49a15f10a113e8cb7142f563987)
 - Branch: `main`
-- Preparation: **cancelled**
-- Plan jobs: **cancelled**
+- Preparation: **success**
+- Plan jobs: **failure**
 
-Plans: **43** expected; **0** completed; **0** failed; **0** incomplete; **43** without a report.
+Plans: **43** expected; **0** completed; **0** failed; **2** incomplete; **41** without a report.
 
-Recorded module results: **0** passed, **0** failed, **0** warnings, **0** skipped, **0** requiring review.
+Recorded module results: **4** passed, **2** failed, **0** warnings, **0** skipped, **0** requiring review.
 
 ## Plan results
 
 | Plan | Response type | Status | Passed | Failed | Warnings | Skipped | UI review | Official results |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| dynamic-code | code | NO_REPORT | — | — | — | — | — | — |
-| dynamic-id-token | id_token | NO_REPORT | — | — | — | — | — | — |
+| dynamic-code | code | INCOMPLETE | 3 | 1 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=Klwqm2rScZ93a&public=true) |
+| dynamic-id-token | id_token | INCOMPLETE | 1 | 1 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=iKeSoW7FOY484&public=true) |
 | dynamic-id-token-token | id_token token | NO_REPORT | — | — | — | — | — | — |
 | dynamic-code-id-token | code id_token | NO_REPORT | — | — | — | — | — | — |
 | dynamic-code-token | code token | NO_REPORT | — | — | — | — | — | — |
