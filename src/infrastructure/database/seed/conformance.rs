@@ -13,7 +13,9 @@ use std::env;
 use async_trait::async_trait;
 use identity_application::{
     auth::password::{HashOptions, PasswordHasher},
-    setting::{DynamicRegistrationSettings, OpenIdConnectSettings, SettingChanges},
+    setting::{
+        DynamicRegistrationSettings, OpenIdConnectSettings, PasswordSettings, SettingChanges,
+    },
     user::password::{Argon2Options, Argon2Variant, Argon2Version},
 };
 use identity_domain::openid_connect::{
@@ -281,15 +283,24 @@ pub async fn run(db: &DatabaseConnection) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Enable dynamic registration; browser interactions use the installed login application.
+/// Enable dynamic registration and disable external breached-password lookups
+/// so conformance environments without outbound HIBP access can auto-install.
 fn conformance_settings() -> Result<SettingChanges, AppError> {
-    Ok(SettingChanges::default().set_section_field(
-        &OpenIdConnectSettings {
-            dynamic_registration: DynamicRegistrationSettings { enabled: true },
-            ..OpenIdConnectSettings::default()
-        },
-        "dynamic_registration.enabled",
-    )?)
+    Ok(SettingChanges::default()
+        .set_section_field(
+            &OpenIdConnectSettings {
+                dynamic_registration: DynamicRegistrationSettings { enabled: true },
+                ..OpenIdConnectSettings::default()
+            },
+            "dynamic_registration.enabled",
+        )?
+        .set_section_field(
+            &PasswordSettings {
+                breached_check_enabled: false,
+                ..PasswordSettings::default()
+            },
+            "breached_check_enabled",
+        )?)
 }
 
 fn conformance_client_specs() -> &'static [ConformanceClientSpec] {
@@ -795,10 +806,30 @@ async fn assign_all_built_in_oidc_scopes(
 
 #[cfg(test)]
 mod tests {
+    use identity_application::setting::{
+        OpenIdConnectSettings, PasswordSettings, SettingsSnapshot,
+    };
+
     use super::{
         conformance_client_specs, conformance_oidc_metadata_values,
-        conformance_post_logout_redirect_uris, map_conformance_suite_uri,
+        conformance_post_logout_redirect_uris, conformance_settings, map_conformance_suite_uri,
     };
+
+    #[test]
+    fn conformance_settings_enable_dynamic_registration_and_disable_breached_password_lookup() {
+        let snapshot = SettingsSnapshot::default().with_changes(&conformance_settings().unwrap());
+        assert!(
+            snapshot
+                .section::<OpenIdConnectSettings>()
+                .dynamic_registration
+                .enabled
+        );
+        assert!(
+            !snapshot
+                .section::<PasswordSettings>()
+                .breached_check_enabled
+        );
+    }
 
     #[test]
     fn hosted_callbacks_use_the_official_origin_and_unique_alias() {

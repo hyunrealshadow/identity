@@ -6,7 +6,15 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import run
-from plans import PLANS, get_plan, ci_cases, RESPONSE_TYPES, RESPONSE_TYPE_PROFILES, conformance_case_id
+from plans import (
+    PLANS,
+    RESPONSE_TYPES,
+    RESPONSE_TYPE_PROFILES,
+    ci_cases,
+    client_global_id,
+    conformance_case_id,
+    get_plan,
+)
 from scripts.runner import TestResult
 DEFAULT_VARIANT = {
     "server_metadata": "discovery",
@@ -65,7 +73,7 @@ class PlanVariantTests(unittest.TestCase):
         )
         self.assertEqual(
             get_plan("frontchannel")["client"]["client_id"],
-            "00000011-0000-0000-0000-000000000001",
+            client_global_id("00000011-0000-0000-0000-000000000001"),
         )
         self.assertNotEqual(
             get_plan("frontchannel")["client"]["client_id"],
@@ -202,6 +210,12 @@ class PlanFileTests(unittest.TestCase):
                     self.assertNotEqual(plan["client2"]["client_id"], plan["client_secret_post"]["client_id"])
 
 
+    def test_client_global_id_matches_identity_global_id_encoding(self):
+        self.assertEqual(
+            client_global_id("00000001-0000-0000-0000-000000000001"),
+            "Q2xpZW50OgAAAAEAAAAAAAAAAAAAAAE",
+        )
+
     def test_public_discovery_origin_does_not_change_default_plan(self):
         plan = get_plan("basic", "https://issuer.example.com/")
         self.assertEqual(
@@ -211,7 +225,7 @@ class PlanFileTests(unittest.TestCase):
         plan["client"]["client_id"] = "changed"
         original = get_plan("basic")
         self.assertEqual(original["server"]["discoveryUrl"], "https://identity:5150/.well-known/openid-configuration")
-        self.assertEqual(original["client"]["client_id"], "00000001-0000-0000-0000-000000000001")
+        self.assertEqual(original["client"]["client_id"], client_global_id("00000001-0000-0000-0000-000000000001"))
 
     def test_formpost_implicit_plan_exists_with_expected_defaults(self):
         plan = get_plan("formpost-implicit")
@@ -221,7 +235,7 @@ class PlanFileTests(unittest.TestCase):
             plan["server"]["discoveryUrl"],
             "https://identity:5150/.well-known/openid-configuration",
         )
-        self.assertEqual(plan["client"]["client_id"], "00000003-0000-0000-0000-000000000001")
+        self.assertEqual(plan["client"]["client_id"], client_global_id("00000003-0000-0000-0000-000000000001"))
 
     def test_formpost_hybrid_plan_exists_with_expected_defaults(self):
         plan = get_plan("formpost-hybrid")
@@ -231,7 +245,7 @@ class PlanFileTests(unittest.TestCase):
             plan["server"]["discoveryUrl"],
             "https://identity:5150/.well-known/openid-configuration",
         )
-        self.assertEqual(plan["client"]["client_id"], "00000005-0000-0000-0000-000000000001")
+        self.assertEqual(plan["client"]["client_id"], client_global_id("00000005-0000-0000-0000-000000000001"))
 
     def test_rp_init_logout_plan_exists_with_expected_defaults(self):
         plan = get_plan("rp-init-logout")
@@ -241,7 +255,7 @@ class PlanFileTests(unittest.TestCase):
             plan["server"]["discoveryUrl"],
             "https://identity:5150/.well-known/openid-configuration",
         )
-        self.assertEqual(plan["client"]["client_id"], "00000012-0000-0000-0000-000000000001")
+        self.assertEqual(plan["client"]["client_id"], client_global_id("00000012-0000-0000-0000-000000000001"))
         self.assertEqual(
             plan["client"]["client_secret"],
             "conformance-all-flows-secret-at-least-32-bytes",
@@ -255,7 +269,7 @@ class PlanFileTests(unittest.TestCase):
             plan["server"]["discoveryUrl"],
             "https://identity:5150/.well-known/openid-configuration",
         )
-        self.assertEqual(plan["client"]["client_id"], "00000012-0000-0000-0000-000000000001")
+        self.assertEqual(plan["client"]["client_id"], client_global_id("00000012-0000-0000-0000-000000000001"))
         self.assertEqual(
             plan["client"]["client_secret"],
             "conformance-all-flows-secret-at-least-32-bytes",
@@ -269,7 +283,7 @@ class PlanFileTests(unittest.TestCase):
             plan["server"]["discoveryUrl"],
             "https://identity:5150/.well-known/openid-configuration",
         )
-        self.assertEqual(plan["client"]["client_id"], "00000010-0000-0000-0000-000000000001")
+        self.assertEqual(plan["client"]["client_id"], client_global_id("00000010-0000-0000-0000-000000000001"))
         self.assertEqual(
             plan["client"]["client_secret"],
             "conformance-backchannel-secret",
@@ -283,7 +297,7 @@ class PlanFileTests(unittest.TestCase):
             plan["server"]["discoveryUrl"],
             "https://identity:5150/.well-known/openid-configuration",
         )
-        self.assertEqual(plan["client"]["client_id"], "00000012-0000-0000-0000-000000000001")
+        self.assertEqual(plan["client"]["client_id"], client_global_id("00000012-0000-0000-0000-000000000001"))
         self.assertEqual(
             plan["client"]["client_secret"],
             "conformance-all-flows-secret-at-least-32-bytes",

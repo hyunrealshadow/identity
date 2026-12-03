@@ -1,9 +1,17 @@
 """Conformance test plan configurations."""
 
+import base64
 from copy import deepcopy
 import os
+import uuid
 
 DISCOVERY_URL = "https://identity:5150/.well-known/openid-configuration"
+
+
+def client_global_id(oid: str) -> str:
+    """Encode a client UUID as the OAuth/OIDC Client Global ID."""
+    raw = b"Client:" + uuid.UUID(oid).bytes
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 RESPONSE_TYPES = (
     "code",
     "id_token",
@@ -34,15 +42,15 @@ PLANS = {
         "description": "Identity server Basic OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000001-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000001-0000-0000-0000-000000000001"),
             "client_secret": "conformance-basic-secret-at-least-32-bytes",
         },
         "client2": {
-            "client_id": "00000007-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000007-0000-0000-0000-000000000001"),
             "client_secret": "conformance-basic-secondary-secret",
         },
         "client_secret_post": {
-            "client_id": "00000002-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000002-0000-0000-0000-000000000001"),
             "client_secret": "conformance-secret-2",
         },
     },
@@ -51,15 +59,15 @@ PLANS = {
         "description": "Identity server Implicit OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000003-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000003-0000-0000-0000-000000000001"),
             "client_secret": "conformance-implicit-secret",
         },
         "client2": {
-            "client_id": "00000008-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000008-0000-0000-0000-000000000001"),
             "client_secret": "conformance-implicit-secondary-secret",
         },
         "client_secret_post": {
-            "client_id": "00000004-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000004-0000-0000-0000-000000000001"),
             "client_secret": "conformance-implicit-secret-2",
         },
     },
@@ -68,15 +76,15 @@ PLANS = {
         "description": "Identity server Hybrid OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000005-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000005-0000-0000-0000-000000000001"),
             "client_secret": "conformance-hybrid-secret",
         },
         "client2": {
-            "client_id": "00000009-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000009-0000-0000-0000-000000000001"),
             "client_secret": "conformance-hybrid-secondary-secret",
         },
         "client_secret_post": {
-            "client_id": "00000006-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000006-0000-0000-0000-000000000001"),
             "client_secret": "conformance-hybrid-secret-2",
         },
     },
@@ -85,15 +93,15 @@ PLANS = {
         "description": "Identity server Config OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000001-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000001-0000-0000-0000-000000000001"),
             "client_secret": "conformance-basic-secret-at-least-32-bytes",
         },
         "client2": {
-            "client_id": "00000007-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000007-0000-0000-0000-000000000001"),
             "client_secret": "conformance-basic-secondary-secret",
         },
         "client_secret_post": {
-            "client_id": "00000002-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000002-0000-0000-0000-000000000001"),
             "client_secret": "conformance-secret-2",
         },
     },
@@ -102,15 +110,15 @@ PLANS = {
         "description": "Identity server Form Post Basic OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000001-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000001-0000-0000-0000-000000000001"),
             "client_secret": "conformance-basic-secret-at-least-32-bytes",
         },
         "client2": {
-            "client_id": "00000007-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000007-0000-0000-0000-000000000001"),
             "client_secret": "conformance-basic-secondary-secret",
         },
         "client_secret_post": {
-            "client_id": "00000002-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000002-0000-0000-0000-000000000001"),
             "client_secret": "conformance-secret-2",
         },
     },
@@ -119,15 +127,15 @@ PLANS = {
         "description": "Identity server Form Post Implicit OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000003-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000003-0000-0000-0000-000000000001"),
             "client_secret": "conformance-implicit-secret",
         },
         "client2": {
-            "client_id": "00000008-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000008-0000-0000-0000-000000000001"),
             "client_secret": "conformance-implicit-secondary-secret",
         },
         "client_secret_post": {
-            "client_id": "00000004-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000004-0000-0000-0000-000000000001"),
             "client_secret": "conformance-implicit-secret-2",
         },
     },
@@ -136,15 +144,15 @@ PLANS = {
         "description": "Identity server Form Post Hybrid OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000005-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000005-0000-0000-0000-000000000001"),
             "client_secret": "conformance-hybrid-secret",
         },
         "client2": {
-            "client_id": "00000009-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000009-0000-0000-0000-000000000001"),
             "client_secret": "conformance-hybrid-secondary-secret",
         },
         "client_secret_post": {
-            "client_id": "00000006-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000006-0000-0000-0000-000000000001"),
             "client_secret": "conformance-hybrid-secret-2",
         },
     },
@@ -153,7 +161,7 @@ PLANS = {
         "description": "Identity server 3rd Party-Init OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000012-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000012-0000-0000-0000-000000000001"),
             "client_secret": "conformance-all-flows-secret-at-least-32-bytes",
         },
     },
@@ -162,7 +170,7 @@ PLANS = {
         "description": "Identity server RP-Initiated Logout OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000012-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000012-0000-0000-0000-000000000001"),
             "client_secret": "conformance-all-flows-secret-at-least-32-bytes",
         },
     },
@@ -171,7 +179,7 @@ PLANS = {
         "description": "Identity server Session Management OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000012-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000012-0000-0000-0000-000000000001"),
             "client_secret": "conformance-all-flows-secret-at-least-32-bytes",
         },
     },
@@ -180,7 +188,7 @@ PLANS = {
         "description": "Identity server Back-Channel Logout OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000010-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000010-0000-0000-0000-000000000001"),
             "client_secret": "conformance-backchannel-secret",
         },
     },
@@ -189,7 +197,7 @@ PLANS = {
         "description": "Identity server Front-Channel Logout OP conformance",
         "server": {"discoveryUrl": DISCOVERY_URL},
         "client": {
-            "client_id": "00000011-0000-0000-0000-000000000001",
+            "client_id": client_global_id("00000011-0000-0000-0000-000000000001"),
             "client_secret": "conformance-frontchannel-secret",
         },
     },
@@ -225,5 +233,5 @@ def ci_cases() -> list[dict]:
 
 __all__ = [
     "PLANS", "get_plan", "DISCOVERY_URL", "RESPONSE_TYPES", "RESPONSE_TYPE_PROFILES",
-    "ci_cases", "conformance_case_id",
+    "ci_cases", "client_global_id", "conformance_case_id",
 ]
