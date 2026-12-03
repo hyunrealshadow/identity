@@ -15,6 +15,8 @@ TEST_ACCOUNTS = (
 
 
 class BrowserAuthHandler:
+    IDENTITY_PROTOCOL_PREFIXES = ("/oauth2/", "/openid/")
+
     def __init__(self, identity_url: str, login_url: str | None = None):
         self.identity_url = identity_url.rstrip("/")
         self.login_url = (
@@ -54,12 +56,30 @@ class BrowserAuthHandler:
         if "select_account" in query.get("prompt", [""])[0].split():
             self.account_index = 1 - self.account_index
 
+    def _is_identity_protocol_url(self, parsed) -> bool:
+        identity_origin = urlparse(self.identity_url)
+        if (parsed.scheme, parsed.netloc) not in {
+            (identity_origin.scheme, identity_origin.netloc),
+            ("https", "identity:5150"),
+        }:
+            return False
+        path = parsed.path
+        base_path = identity_origin.path.rstrip("/")
+        if base_path and path.startswith(base_path):
+            path = path[len(base_path) :] or "/"
+        return any(
+            path == prefix.rstrip("/") or path.startswith(prefix)
+            for prefix in self.IDENTITY_PROTOCOL_PREFIXES
+        )
+
     def _drive_interactions(self, page) -> None:
         """Submit the real Login application's forms, including their CSRF fields."""
         login_origin = urlparse(self.login_url)
         for _ in range(12):
             current = urlparse(page.url)
             if (current.scheme, current.netloc) != (login_origin.scheme, login_origin.netloc):
+                return
+            if self._is_identity_protocol_url(current):
                 return
             path = current.path.rstrip("/")
             if path not in ("/login", "/login/password", "/consent"):

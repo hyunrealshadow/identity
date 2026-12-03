@@ -157,6 +157,25 @@ class BrowserAuthHandlerTests(unittest.TestCase):
         self.assertEqual(handler.account_index, 0)
         handler._drive_interactions(FakePage(url="https://foreign.example.com/login"))
 
+    def test_same_origin_protocol_endpoints_do_not_require_login_interaction(self):
+        origin = "https://op.example.ts.net"
+        handler = BrowserAuthHandler(origin, origin)
+        for url in (
+            f"{origin}/oauth2/authorize?response_type=code&client_id=c",
+            f"{origin}/oauth2/continue?flow=123",
+            f"{origin}/openid/logout?id_token_hint=abc",
+        ):
+            with self.subTest(url=url):
+                handler._drive_interactions(FakePage(url=url))
+
+    def test_same_origin_unknown_login_path_still_raises(self):
+        origin = "https://op.example.ts.net"
+        handler = BrowserAuthHandler(origin, origin)
+        for path in ("/account", "/oauth2-evil"):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(RuntimeError, "Unsupported login interaction"):
+                    handler._drive_interactions(FakePage(url=f"{origin}{path}"))
+
     def test_submit_post_form_builds_browser_post_for_non_conformance_urls(self):
         handler = BrowserAuthHandler("https://localhost:5150")
         page = FakePage()
