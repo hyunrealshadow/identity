@@ -57,28 +57,29 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("https://github.example/owner/identity/actions/runs/123/attempts/2", summary)
         self.assertIn("https://github.example/owner/identity/commit/abc123", summary)
         self.assertIn("<!-- oidc-conformance: run_id=123 run_attempt=2 -->", summary)
-        self.assertIn("| basic | — | COMPLETED | 1 | 0 | 1 | 1 | 1 |", summary)
-        self.assertIn("does not establish OpenID certification", summary)
+        self.assertIn("| `basic` | — | Completed | 1 | 0 | 1 | 1 | 1 |", summary)
+        self.assertIn("[View](https://suite.example/plan-detail.html?plan=one&public=true)", summary)
+        self.assertIn("do not constitute formal OpenID certification", summary)
 
     def test_failed_and_incomplete_reports_cannot_become_completed(self):
         for outcomes, statuses, expected, status in [
-            (("FAILED",), None, None, "FAILED"),
-            (("PASSED",), None, 2, "INCOMPLETE"),
-            (("PASSED",), ["RUNNING"], None, "INCOMPLETE"),
-            (("MANUAL_REVIEW_REQUIRED",), ["MANUAL_REVIEW_REQUIRED"], None, "INCOMPLETE"),
-            ((), None, 0, "INCOMPLETE"),
+            (("FAILED",), None, None, "Failed"),
+            (("PASSED",), None, 2, "Incomplete"),
+            (("PASSED",), ["RUNNING"], None, "Incomplete"),
+            (("MANUAL_REVIEW_REQUIRED",), ["MANUAL_REVIEW_REQUIRED"], None, "Incomplete"),
+            ((), None, 0, "Incomplete"),
         ]:
             with self.subTest(outcomes=outcomes, statuses=statuses, expected=expected):
                 self.report(outcomes=outcomes, statuses=statuses, expected=expected)
-                self.assertIn(f"| basic | — | {status} |", self.summary())
+                self.assertIn(f"| `basic` | — | {status} |", self.summary())
 
     def test_missing_report_keeps_official_plan_link(self):
         directory = self.root / "oidc-conformance-basic-123"
         directory.mkdir()
         (directory / "plan-url.txt").write_text("https://suite.example/plan-detail.html?plan=partial\n")
         summary = self.summary()
-        self.assertIn("| basic | — | NO_REPORT | — | — | — | — | — |", summary)
-        self.assertIn("[Plan](https://suite.example/plan-detail.html?plan=partial)", summary)
+        self.assertIn("| `basic` | — | Missing | — | — | — | — | — |", summary)
+        self.assertIn("[View](https://suite.example/plan-detail.html?plan=partial)", summary)
 
     def test_corrupt_report_is_incomplete_and_does_not_hide_other_cases(self):
         self.environment["PROFILES"] = json.dumps(["basic", "hybrid"])
@@ -86,8 +87,8 @@ class SummaryTests(unittest.TestCase):
         (directory / "results.json").write_text("{invalid", encoding="utf-8")
         (directory / "plan-url.txt").write_text("https://suite.example/plan-detail.html?plan=broken")
         summary = self.summary()
-        self.assertIn("| basic | — | INCOMPLETE |", summary)
-        self.assertIn("| hybrid | — | NO_REPORT |", summary)
+        self.assertIn("| `basic` | — | Incomplete |", summary)
+        self.assertIn("| `hybrid` | — | Missing |", summary)
         self.assertIn("plan=broken", summary)
 
     def test_response_type_cases_do_not_overwrite_each_other(self):
@@ -95,8 +96,8 @@ class SummaryTests(unittest.TestCase):
         self.report("dynamic-code", profile="dynamic", response_type="code")
         self.report("dynamic-id-token", outcomes=("FAILED",), profile="dynamic", response_type="id_token")
         summary = self.summary()
-        self.assertIn("| dynamic-code | code | COMPLETED |", summary)
-        self.assertIn("| dynamic-id-token | id_token | FAILED |", summary)
+        self.assertIn("| `dynamic-code` | `code` | Completed |", summary)
+        self.assertIn("| `dynamic-id-token` | `id_token` | Failed |", summary)
 
     def test_rerun_uses_numeric_latest_attempt_even_when_report_is_missing(self):
         directory = self.report()
@@ -106,8 +107,8 @@ class SummaryTests(unittest.TestCase):
         (latest / "plan-url.txt").write_text("https://suite.example/plan-detail.html?plan=attempt10")
         self.environment["GITHUB_RUN_ATTEMPT"] = "10"
         summary = self.summary()
-        self.assertIn("| basic | — | NO_REPORT |", summary)
-        self.assertNotIn("| COMPLETED |", summary)
+        self.assertIn("| `basic` | — | Missing |", summary)
+        self.assertNotIn("| `basic` | — | Completed |", summary)
         self.assertIn("plan=attempt10", summary)
 
     def test_rerun_reuses_previous_success_but_corrupt_latest_report_replaces_it(self):
@@ -119,31 +120,34 @@ class SummaryTests(unittest.TestCase):
         (latest / "results.json").write_text("{broken", encoding="utf-8")
         self.environment["GITHUB_RUN_ATTEMPT"] = "3"
         summary = self.summary()
-        self.assertIn("| basic | — | COMPLETED |", summary)
-        self.assertIn("| hybrid | — | INCOMPLETE |", summary)
+        self.assertIn("| `basic` | — | Completed |", summary)
+        self.assertIn("| `hybrid` | — | Incomplete |", summary)
 
     def test_prepare_failure_lists_every_expected_case(self):
         self.environment.pop("PROFILES")
         self.environment["PREPARE_RESULT"] = "failure"
         self.environment["PLAN_JOBS_RESULT"] = "skipped"
         summary = self.summary()
-        self.assertEqual(summary.count("| NO_REPORT |"), len(ci_cases()))
-        self.assertIn("Preparation: **failure**", summary)
-        self.assertIn("Plan jobs: **skipped**", summary)
-        self.assertIn("| dynamic-id-token-token | id_token token | NO_REPORT |", summary)
+        missing_rows = sum(
+            line.startswith("| `") and " | Missing | " in line
+            for line in summary.splitlines()
+        )
+        self.assertEqual(missing_rows, len(ci_cases()))
+        self.assertIn("Setup **failure** · Plans **skipped**", summary)
+        self.assertIn("| `dynamic-id-token-token` | `id_token token` | Missing |", summary)
 
     def test_invalid_counts_and_unsafe_links_are_not_reported_as_success(self):
         self.report(summary={"PASSED": -1}, plan_url="javascript:alert(1)")
         summary = self.summary()
-        self.assertIn("| basic | — | INCOMPLETE | 1 | 0 |", summary)
+        self.assertIn("| `basic` | — | Incomplete | 1 | 0 |", summary)
         self.assertNotIn("javascript:", summary)
 
     def test_contradictory_summary_preserves_actual_failure_and_is_incomplete(self):
         self.report(outcomes=("FAILED",), summary={"PASSED": 1})
         summary = self.summary()
-        self.assertIn("| basic | — | INCOMPLETE | 0 | 1 |", summary)
-        self.assertNotIn("| COMPLETED |", summary)
-        self.assertIn("**0** passed, **1** failed", summary)
+        self.assertIn("| `basic` | — | Incomplete | 0 | 1 |", summary)
+        self.assertNotIn("| `basic` | — | Completed |", summary)
+        self.assertIn("| **1** | **0** | **1** | **0** | **0** | **0** |", summary)
 
     def test_cli_writes_standalone_and_step_summary(self):
         self.report()
@@ -157,7 +161,7 @@ class SummaryTests(unittest.TestCase):
             env=environment, check=True, capture_output=True, text=True,
         )
         standalone = output.read_text(encoding="utf-8")
-        self.assertTrue(standalone.startswith("# OIDC conformance summary\n"))
+        self.assertTrue(standalone.startswith("# OpenID Connect Conformance Report\n"))
         self.assertEqual(step_summary.read_text(encoding="utf-8"), "Earlier step\n" + standalone)
 
 

@@ -11,10 +11,20 @@ from plans import ci_cases
 
 
 RESULT_COUNTS = ("PASSED", "FAILED", "WARNING", "SKIPPED", "REVIEW", "MANUAL_REVIEW_REQUIRED")
+STATUS_LABELS = {
+    "COMPLETED": "Completed",
+    "FAILED": "Failed",
+    "INCOMPLETE": "Incomplete",
+    "NO_REPORT": "Missing",
+}
 
 
 def _cell(value):
     return str(value).replace("\r", "").replace("\n", " ").replace("|", "\\|")
+
+
+def _code(value):
+    return f"`{_cell(value).replace('`', chr(39))}`"
 
 
 def _link(label, url):
@@ -88,7 +98,8 @@ def _row(case, evidence):
             plan_url = (directory / "plan-url.txt").read_text(encoding="utf-8").strip()
         except (OSError, UnicodeError):
             pass
-    response_type = (report.get("response_type") if report else None) or case.get("response_type") or "—"
+    raw_response_type = (report.get("response_type") if report else None) or case.get("response_type") or ""
+    response_type = _code(raw_response_type) if raw_response_type else "—"
     counts = None
     status = "INCOMPLETE" if error else "NO_REPORT"
     if report is not None:
@@ -129,7 +140,13 @@ def _row(case, evidence):
         status = ("FAILED" if counts["FAILED"] else "COMPLETED") if complete else "INCOMPLETE"
     values = [counts[key] if counts is not None else "—" for key in RESULT_COUNTS[:4]]
     values.append(counts["REVIEW"] + counts["MANUAL_REVIEW_REQUIRED"] if counts is not None else "—")
-    cells = [case["id"], response_type, status, *values, _link("Plan", plan_url)]
+    cells = [
+        _code(case["id"]),
+        response_type,
+        STATUS_LABELS[status],
+        *values,
+        _link("View", plan_url),
+    ]
     return "| " + " | ".join(_cell(value) for value in cells) + " |", status, counts
 
 
@@ -145,41 +162,52 @@ def generate_summary(reports_dir=Path("reports"), environment=None):
     base = f"{server}/{repository}"
     run_url = f"{base}/actions/runs/{run_id}/attempts/{attempt}"
     sha = environment.get("GITHUB_SHA", "")
+    commit_link = _link(_code(sha[:8]), base + "/commit/" + quote(sha, safe="")) if sha else "—"
+    branch = _code(environment.get("GITHUB_REF_NAME", "unknown"))
+    prepare_result = _cell(environment.get("PREPARE_RESULT", "unknown"))
+    plan_jobs_result = _cell(environment.get("PLAN_JOBS_RESULT", "unknown"))
     rows = [_row(case, reports.get(case["id"])) for case in cases]
     states = Counter(status for _, status, _ in rows)
     totals = Counter()
     for _, _, counts in rows:
         if counts:
             totals.update(counts)
+    total_review = totals["REVIEW"] + totals["MANUAL_REVIEW_REQUIRED"]
+    total_modules = (
+        totals["PASSED"] + totals["FAILED"] + totals["WARNING"] + totals["SKIPPED"] + total_review
+    )
     lines = [
-        "# OIDC conformance summary",
+        "# OpenID Connect Conformance Report",
         "",
         f"<!-- oidc-conformance: run_id={run_id} run_attempt={attempt} -->",
         "",
-        "This file is generated from the latest completed report publication. It records the run below, including failures and incomplete plans.",
+        "Automated results from the OpenID Foundation Conformance Suite.",
         "",
-        f"- CI run: {_link(f'Run {run_id}, attempt {attempt}', run_url)}",
-        f"- Workflow: {_link('Latest CI runs', base + '/actions/workflows/oidc-conformance.yml')}",
-        f"- Source commit: {_link(sha, base + '/commit/' + quote(sha, safe='')) if sha else '—'}",
-        f"- Branch: `{_cell(environment.get('GITHUB_REF_NAME', 'unknown')).replace('`', chr(39))}`",
-        f"- Preparation: **{_cell(environment.get('PREPARE_RESULT', 'unknown'))}**",
-        f"- Plan jobs: **{_cell(environment.get('PLAN_JOBS_RESULT', 'unknown'))}**",
+        f"- **Run:** {_link(f'#{run_id} (attempt {attempt})', run_url)} · {_link('Workflow history', base + '/actions/workflows/oidc-conformance.yml')}",
+        f"- **Commit:** {commit_link} ({branch})",
+        f"- **Jobs:** Setup **{prepare_result}** · Plans **{plan_jobs_result}**",
         "",
-        f"Plans: **{len(cases)}** expected; **{states['COMPLETED']}** completed; **{states['FAILED']}** failed; **{states['INCOMPLETE']}** incomplete; **{states['NO_REPORT']}** without a report.",
+        "## Overview",
         "",
-        f"Recorded module results: **{totals['PASSED']}** passed, **{totals['FAILED']}** failed, **{totals['WARNING']}** warnings, **{totals['SKIPPED']}** skipped, **{totals['REVIEW'] + totals['MANUAL_REVIEW_REQUIRED']}** requiring review.",
+        "| Plans | Completed | Failed | Incomplete | Missing |",
+        "| ---: | ---: | ---: | ---: | ---: |",
+        f"| **{len(cases)}** | **{states['COMPLETED']}** | **{states['FAILED']}** | **{states['INCOMPLETE']}** | **{states['NO_REPORT']}** |",
         "",
-        "## Plan results",
+        "| Modules | Passed | Failed | Warnings | Skipped | Review |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: |",
+        f"| **{total_modules}** | **{totals['PASSED']}** | **{totals['FAILED']}** | **{totals['WARNING']}** | **{totals['SKIPPED']}** | **{total_review}** |",
         "",
-        "| Plan | Response type | Status | Passed | Failed | Warnings | Skipped | UI review | Official results |",
+        "## Plan Results",
+        "",
+        "| Plan | Response Type | Status | Passed | Failed | Warnings | Skipped | Review | Report |",
         "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
         *[row for row, _, _ in rows],
         "",
-        "`COMPLETED` means all expected modules finished; warnings, skips, and review outcomes still require inspection. `INCOMPLETE` includes interrupted, invalid, or internally inconsistent reports. Module counts are recomputed from individual results where available. Missing evidence is never treated as a pass.",
+        "## Notes",
         "",
-        "For each plan, this report uses the latest available evidence from this run. Rerunning failed jobs can reuse successful plans from earlier attempts; a newer plan attempt replaces its earlier evidence even when its report is missing or invalid.",
-        "",
-        "Results apply to the source commit, build features, client configuration, and deployment tested by this CI run. This report does not establish OpenID certification.",
+        "- **Status:** `Completed` means every module in the plan finished with zero failures (warnings, skips, and review items still warrant inspection); `Incomplete` marks interrupted or invalid reports; `Missing` means no report was produced.",
+        "- **Review:** Counts modules awaiting manual screenshot or UI verification (`REVIEW` or `MANUAL_REVIEW_REQUIRED`) in the conformance suite.",
+        "- **Scope:** Results reflect the commit and CI deployment above and do not constitute formal OpenID certification.",
         "",
     ]
     return "\n".join(lines)
