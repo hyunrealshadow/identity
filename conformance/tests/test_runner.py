@@ -31,11 +31,22 @@ class TestRunnerSummaryTests(unittest.TestCase):
 
 
 class FakeClient:
-    def __init__(self, modules, info_sequences, browser_urls=None, start_run_ids=None):
+    def __init__(
+        self,
+        modules,
+        info_sequences,
+        browser_urls=None,
+        start_run_ids=None,
+        test_logs=None,
+    ):
         self.modules = modules
         self.info_sequences = {run_id: list(sequence) for run_id, sequence in info_sequences.items()}
         self.browser_urls = browser_urls or {}
-        self.start_run_ids = start_run_ids or {}
+        self.start_run_ids = {
+            name: list(value) if isinstance(value, list) else value
+            for name, value in (start_run_ids or {}).items()
+        }
+        self.test_logs = test_logs or {}
         self.started_tests = []
         self.events = []
         self.pending_screenshots = {}
@@ -83,8 +94,15 @@ class FakeClient:
         self.uploads.append((_run_id, _upload_id, _image_data))
         return True
 
+    def get_test_logs(self, run_id):
+        return self.test_logs.get(run_id, [])
+
     def start_test(self, plan_id, test_name, variant):
-        run_id = self.start_run_ids[test_name]
+        run_id_or_list = self.start_run_ids[test_name]
+        if isinstance(run_id_or_list, list):
+            run_id = run_id_or_list.pop(0)
+        else:
+            run_id = run_id_or_list
         self.started_tests.append((plan_id, test_name, variant, run_id))
         return run_id
 
@@ -385,6 +403,130 @@ class TestRunnerResumeTests(unittest.TestCase):
             verify=False,
             timeout=30,
         )
+
+    @patch("scripts.runner.time.sleep", return_value=None)
+    def test_run_single_test_retries_transient_tls_handshake_interruption(self, _sleep):
+        client = FakeClient(
+            modules=[TestModule("oidcc-max-age-10000", {}, [], "")],
+            info_sequences={
+                "run-1": [TestInfo("run-1", "INTERRUPTED", None)],
+                "run-2": [TestInfo("run-2", "FINISHED", "PASSED")],
+            },
+            start_run_ids={"oidcc-max-age-10000": ["run-1", "run-2"]},
+            test_logs={
+                "run-1": [
+                    {
+                        "src": "GetDynamicServerConfiguration",
+                        "result": "FAILURE",
+                        "error_class": "org.springframework.web.client.ResourceAccessException",
+                        "cause_class": "javax.net.ssl.SSLHandshakeException",
+                        "cause": "Remote host terminated the handshake",
+                    },
+                    {"src": "oidcc-max-age-10000", "result": "INTERRUPTED"},
+                ]
+            },
+        )
+        runner = TestRunner(client, FakeBrowserAuth(), timeout_per_test=5, poll_interval=1)
+
+        result = runner.run_single_test("plan-1", "oidcc-max-age-10000", {})
+
+        self.assertEqual(result.status, "FINISHED")
+        self.assertEqual(result.result, "PASSED")
+        self.assertEqual(result.run_id, "run-2")
+        self.assertEqual(
+            client.started_tests,
+            [
+                ("plan-1", "oidcc-max-age-10000", {}, "run-1"),
+                ("plan-1", "oidcc-max-age-10000", {}, "run-2"),
+            ],
+        )
+
+    @patch("scripts.runner.time.sleep", return_value=None)
+    def test_run_single_test_does_not_retry_certificate_verification_interruption(self, _sleep):
+        client = FakeClient(
+            modules=[TestModule("oidcc-max-age-10000", {}, [], "")],
+            info_sequences={"run-1": [TestInfo("run-1", "INTERRUPTED", None)]},
+            start_run_ids={"oidcc-max-age-10000": ["run-1"]},
+            test_logs={
+                "run-1": [
+                    {
+                        "src": "GetDynamicServerConfiguration",
+                        "result": "FAILURE",
+                        "error_class": "org.springframework.web.client.ResourceAccessException",
+                        "cause_class": "javax.net.ssl.SSLHandshakeException",
+                        "cause": "PKIX path building failed: unable to find valid certification path",
+                    }
+                ]
+            },
+        )
+        runner = TestRunner(client, FakeBrowserAuth(), timeout_per_test=5, poll_interval=1)
+
+        result = runner.run_single_test("plan-1", "oidcc-max-age-10000", {})
+
+        self.assertEqual(result.status, "INTERRUPTED")
+        self.assertEqual(len(client.started_tests), 1)
+
+    @patch("scripts.runner.time.sleep", return_value=None)
+    def test_run_single_test_does_not_retry_non_transport_interruption(self, _sleep):
+        client = FakeClient(
+            modules=[TestModule("oidcc-server", {}, [], "")],
+            info_sequences={"run-1": [TestInfo("run-1", "INTERRUPTED", None)]},
+            start_run_ids={"oidcc-server": ["run-1"]},
+            test_logs={
+                "run-1": [
+                    {
+                        "src": "ValidateDiscovery",
+                        "result": "FAILURE",
+                        "msg": "issuer mismatch",
+                    }
+                ]
+            },
+        )
+        runner = TestRunner(client, FakeBrowserAuth(), timeout_per_test=5, poll_interval=1)
+
+        result = runner.run_single_test("plan-1", "oidcc-server", {})
+
+        self.assertEqual(result.status, "INTERRUPTED")
+        self.assertEqual(len(client.started_tests), 1)
+
+    @patch("scripts.runner.time.sleep", return_value=None)
+    def test_run_single_test_stops_after_max_transient_retries(self, _sleep):
+        transient_log = [
+            {
+                "src": "GetDynamicServerConfiguration",
+                "result": "FAILURE",
+                "error_class": "org.springframework.web.client.ResourceAccessException",
+                "cause_class": "javax.net.ssl.SSLHandshakeException",
+                "cause": "Remote host terminated the handshake",
+            }
+        ]
+        client = FakeClient(
+            modules=[TestModule("oidcc-max-age-10000", {}, [], "")],
+            info_sequences={
+                "run-1": [TestInfo("run-1", "INTERRUPTED", None)],
+                "run-2": [TestInfo("run-2", "INTERRUPTED", None)],
+                "run-3": [TestInfo("run-3", "INTERRUPTED", None)],
+            },
+            start_run_ids={"oidcc-max-age-10000": ["run-1", "run-2", "run-3"]},
+            test_logs={
+                "run-1": transient_log,
+                "run-2": transient_log,
+                "run-3": transient_log,
+            },
+        )
+        runner = TestRunner(
+            client,
+            FakeBrowserAuth(),
+            timeout_per_test=5,
+            poll_interval=1,
+            max_transient_retries=2,
+        )
+
+        result = runner.run_single_test("plan-1", "oidcc-max-age-10000", {})
+
+        self.assertEqual(result.status, "INTERRUPTED")
+        self.assertEqual(result.run_id, "run-3")
+        self.assertEqual(len(client.started_tests), 3)
 
 
 if __name__ == "__main__":

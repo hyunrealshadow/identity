@@ -40,6 +40,21 @@ STOP_PLAN_STATUSES = {
     "MANUAL_REVIEW_REQUIRED",
 }
 
+TRANSIENT_TRANSPORT_ERROR_CLASSES = {
+    "org.springframework.web.client.ResourceAccessException",
+    "javax.net.ssl.SSLHandshakeException",
+    "javax.net.ssl.SSLException",
+    "java.net.SocketException",
+    "java.net.SocketTimeoutException",
+    "java.net.ConnectException",
+    "java.net.UnknownHostException",
+    "java.io.EOFException",
+    "org.apache.hc.core5.http.NoHttpResponseException",
+    "org.apache.hc.client5.http.HttpHostConnectException",
+}
+
+NON_TRANSIENT_TLS_MARKERS = ("pkix", "certificate", "certpath")
+
 
 class TestRunner:
     def __init__(
@@ -49,6 +64,7 @@ class TestRunner:
         timeout_per_test: int = 60,
         poll_interval: int = 2,
         internal_identity_url: str | None = None,
+        max_transient_retries: int = 2,
     ):
         self.client = client
         self.browser_auth = browser_auth
@@ -57,6 +73,7 @@ class TestRunner:
         self.internal_identity_url = internal_identity_url or os.environ.get(
             "CONFORMANCE_INTERNAL_IDENTITY_URL"
         )
+        self.max_transient_retries = max_transient_retries
         self.ui_review_required = False
 
     def _rotate_keys(self) -> bool:
@@ -107,26 +124,38 @@ class TestRunner:
         except Exception:
             return False
 
-    def run_single_test(self, plan_id: str, test_name: str, variant: dict) -> TestResult:
-        modules = self.client.get_modules(plan_id)
-        run_id = None
+    def _transient_interruption_reason(self, run_id: str) -> str | None:
+        get_logs = getattr(self.client, "get_test_logs", None)
+        if not callable(get_logs):
+            return None
+        try:
+            entries = get_logs(run_id) or []
+        except Exception:
+            return None
 
-        for m in modules:
-            if m.test_module == test_name and self._same_variant(m.variant, variant):
-                if m.instances:
-                    run_id = self.client.select_preferred_instance(m.instances)
-                    info = self.client.get_test_info(run_id)
-                    if info.status == "INTERRUPTED":
-                        run_id = None
-                    elif not self._is_active_status(info.status):
-                        return TestResult(
-                            test_name=test_name,
-                            status=info.status,
-                            result=info.result,
-                            run_id=run_id,
-                        )
-                break
+        for entry in reversed(entries):
+            error_class = entry.get("error_class")
+            cause_class = entry.get("cause_class")
+            if (
+                error_class not in TRANSIENT_TRANSPORT_ERROR_CLASSES
+                and cause_class not in TRANSIENT_TRANSPORT_ERROR_CLASSES
+            ):
+                continue
+            detail_parts = [
+                str(entry.get(key) or "") for key in ("cause", "error", "msg")
+            ]
+            detail_lower = " ".join(detail_parts).lower()
+            if any(marker in detail_lower for marker in NON_TRANSIENT_TLS_MARKERS):
+                return None
+            summary = next((part for part in detail_parts if part), "transport error")
+            klass = cause_class or error_class or "TransportError"
+            return f"{klass}: {summary}"
 
+        return None
+
+    def _run_single_attempt(
+        self, plan_id: str, test_name: str, variant: dict, run_id: str | None
+    ) -> TestResult:
         self.browser_auth.reset_session()
         self.ui_review_required = False
         if run_id is None:
@@ -231,6 +260,42 @@ class TestRunner:
                         )
 
         return TestResult(test_name=test_name, status="TIMEOUT", result=None, run_id=run_id)
+
+    def run_single_test(self, plan_id: str, test_name: str, variant: dict) -> TestResult:
+        modules = self.client.get_modules(plan_id)
+        run_id = None
+
+        for m in modules:
+            if m.test_module == test_name and self._same_variant(m.variant, variant):
+                if m.instances:
+                    run_id = self.client.select_preferred_instance(m.instances)
+                    info = self.client.get_test_info(run_id)
+                    if info.status == "INTERRUPTED":
+                        run_id = None
+                    elif not self._is_active_status(info.status):
+                        return TestResult(
+                            test_name=test_name,
+                            status=info.status,
+                            result=info.result,
+                            run_id=run_id,
+                        )
+                break
+
+        for attempt in range(self.max_transient_retries + 1):
+            result = self._run_single_attempt(plan_id, test_name, variant, run_id)
+            if result.status == "INTERRUPTED" and attempt < self.max_transient_retries:
+                reason = self._transient_interruption_reason(result.run_id)
+                if reason is not None:
+                    print(
+                        f"    [retry] transient transport error on {result.run_id} ({reason}); "
+                        f"retrying ({attempt + 1}/{self.max_transient_retries})..."
+                    )
+                    time.sleep(3 * (attempt + 1))
+                    run_id = None
+                    continue
+            return result
+
+        return result
 
     def run_all_tests(self, plan_id: str) -> list[TestResult]:
         modules = self.client.get_modules(plan_id)
