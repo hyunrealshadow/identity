@@ -178,6 +178,17 @@ async fn metadata_route_publishes_oauth_endpoints_and_omits_unset_fields() {
             .ends_with("/oauth2/revoke")
     );
     assert_eq!(
+        json["scopes_supported"],
+        json_json!([
+            "openid",
+            "profile",
+            "email",
+            "address",
+            "phone",
+            "offline_access"
+        ])
+    );
+    assert_eq!(
         json["code_challenge_methods_supported"],
         json_json!(["S256"])
     );

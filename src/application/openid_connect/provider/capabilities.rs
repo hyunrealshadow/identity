@@ -6,12 +6,14 @@ use identity_domain::{
     key::{JwaEncryptionAlgorithm, JwaSigningAlgorithm, JweContentEncryption, JwsAlgorithm},
     openid_connect::{
         ClaimType, Display, GrantType, ResponseMode, ResponseType, SubjectType,
-        TokenEndpointAuthMethod, model::claim::JwtClaimNames,
+        TokenEndpointAuthMethod,
+        model::claim::{JwtClaimNames, StandardScopes},
     },
 };
 
 #[derive(Debug, Clone)]
 pub struct OpenIdProviderCapabilities {
+    pub scopes_supported: Vec<String>,
     pub response_types_supported: Vec<ResponseType>,
     pub response_modes_supported: Vec<ResponseMode>,
     pub grant_types_supported: Vec<GrantType>,
@@ -42,6 +44,10 @@ pub struct OpenIdProviderCapabilities {
 impl Default for OpenIdProviderCapabilities {
     fn default() -> Self {
         Self {
+            scopes_supported: StandardScopes::ALL
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect(),
             response_types_supported: vec![
                 ResponseType::Code,
                 ResponseType::IdToken,

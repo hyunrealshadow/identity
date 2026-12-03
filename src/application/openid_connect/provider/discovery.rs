@@ -73,6 +73,7 @@ impl OpenIdProviderService {
             device_authorization_endpoint: Some(endpoint_url(&issuer, "/oauth2/device")?),
             jwks_uri: endpoint_url(&issuer, "/.well-known/keys")?,
             registration_endpoint: self.registration_endpoint(&issuer)?,
+            scopes_supported: non_empty(self.capabilities.scopes_supported.clone()),
             response_types_supported: to_string_values(&self.capabilities.response_types_supported),
             response_modes_supported: non_empty(to_string_values(
                 &self.capabilities.response_modes_supported,

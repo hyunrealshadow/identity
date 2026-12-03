@@ -82,6 +82,22 @@ async fn assembles_discovery_document_from_issuer_and_capabilities() {
     assert!(metadata.op_policy_uri.is_none());
     assert!(metadata.op_tos_uri.is_none());
     assert_eq!(
+        metadata.scopes_supported,
+        Some(
+            vec![
+                "openid",
+                "profile",
+                "email",
+                "address",
+                "phone",
+                "offline_access",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+        )
+    );
+    assert_eq!(
         metadata.response_types_supported,
         vec![
             "code",

@@ -97,6 +97,7 @@ fn authorization_server_document(oidc: OpenIdProviderMetadata) -> Value {
         "introspection_endpoint_auth_methods_supported": oidc.introspection_endpoint_auth_methods_supported,
         "introspection_endpoint_auth_signing_alg_values_supported": oidc.introspection_endpoint_auth_signing_alg_values_supported,
         "registration_endpoint": oidc.registration_endpoint,
+        "scopes_supported": oidc.scopes_supported,
         "device_authorization_endpoint": oidc.device_authorization_endpoint,
         "code_challenge_methods_supported": oidc.code_challenge_methods_supported,
         "service_documentation": oidc.service_documentation,

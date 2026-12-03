@@ -89,4 +89,12 @@ impl StandardScopes {
     pub const ADDRESS: &'static str = "address";
     pub const PHONE: &'static str = "phone";
     pub const OFFLINE_ACCESS: &'static str = "offline_access";
+    pub const ALL: &'static [&'static str] = &[
+        Self::OPENID,
+        Self::PROFILE,
+        Self::EMAIL,
+        Self::ADDRESS,
+        Self::PHONE,
+        Self::OFFLINE_ACCESS,
+    ];
 }
