@@ -1,19 +1,19 @@
 # OIDC conformance summary
 
-<!-- oidc-conformance: run_id=47053239798 run_attempt=1 -->
+<!-- oidc-conformance: run_id=47053239798 run_attempt=2 -->
 
 This file is generated from the latest completed report publication. It records the run below, including failures and incomplete plans.
 
-- CI run: [Run 47053239798, attempt 1](https://github.com/hyunrealshadow/identity/actions/runs/47053239798/attempts/1)
+- CI run: [Run 47053239798, attempt 2](https://github.com/hyunrealshadow/identity/actions/runs/47053239798/attempts/2)
 - Workflow: [Latest CI runs](https://github.com/hyunrealshadow/identity/actions/workflows/oidc-conformance.yml)
 - Source commit: [37a2cea9dc981c697476dc17e415f8271f51a64c](https://github.com/hyunrealshadow/identity/commit/37a2cea9dc981c697476dc17e415f8271f51a64c)
 - Branch: `main`
 - Preparation: **success**
 - Plan jobs: **failure**
 
-Plans: **43** expected; **34** completed; **0** failed; **9** incomplete; **0** without a report.
+Plans: **43** expected; **41** completed; **0** failed; **2** incomplete; **0** without a report.
 
-Recorded module results: **232** passed, **9** failed, **7** warnings, **40** skipped, **97** requiring review.
+Recorded module results: **322** passed, **2** failed, **7** warnings, **62** skipped, **114** requiring review.
 
 ## Plan results
 
@@ -25,13 +25,13 @@ Recorded module results: **232** passed, **9** failed, **7** warnings, **40** sk
 | dynamic-code-id-token | code id_token | COMPLETED | 14 | 0 | 1 | 1 | 6 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=SKuvJkYFahF1k&public=true) |
 | dynamic-code-token | code token | COMPLETED | 15 | 0 | 1 | 1 | 6 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=xEcNghy1P6BCC&public=true) |
 | dynamic-code-id-token-token | code id_token token | COMPLETED | 14 | 0 | 1 | 1 | 6 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=CtGnl1rFNIzTE&public=true) |
-| basic | — | INCOMPLETE | 10 | 1 | 0 | 6 | 2 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=pcFv4xD4UT8ff&public=true) |
+| basic | — | COMPLETED | 25 | 0 | 0 | 7 | 3 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=yuEIiCyZtlBNn&public=true) |
 | implicit | — | COMPLETED | 34 | 0 | 0 | 12 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=A3Y2CA26cpQS6&public=true) |
-| hybrid | — | INCOMPLETE | 37 | 1 | 0 | 12 | 6 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=9ZZBa09UUF4JT&public=true) |
+| hybrid | — | INCOMPLETE | 28 | 1 | 0 | 8 | 4 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=Sg6cDYvBwdrZS&public=true) |
 | config | — | COMPLETED | 0 | 0 | 1 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=1UO68ecohykDG&public=true) |
-| formpost-basic | — | INCOMPLETE | 6 | 1 | 0 | 6 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=mc760izpthJtL&public=true) |
-| formpost-implicit | — | INCOMPLETE | 1 | 1 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=7nn7PngUicbca&public=true) |
-| formpost-hybrid | — | INCOMPLETE | 0 | 1 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=Fl3Ohgq1AvZPV&public=true) |
+| formpost-basic | — | COMPLETED | 25 | 0 | 0 | 7 | 3 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=4A8SMMjvhPj3C&public=true) |
+| formpost-implicit | — | COMPLETED | 34 | 0 | 0 | 12 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=cYlKpTcsenUYu&public=true) |
+| formpost-hybrid | — | INCOMPLETE | 29 | 1 | 0 | 12 | 4 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=d8MW0XbTyo77y&public=true) |
 | third-party-init-code | code | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=2HBwytoaR6ygg&public=true) |
 | third-party-init-id-token | id_token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=kA24zxUSsgDER&public=true) |
 | third-party-init-id-token-token | id_token token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=wNAExwdFe9Ec1&public=true) |
@@ -41,15 +41,15 @@ Recorded module results: **232** passed, **9** failed, **7** warnings, **40** sk
 | rp-init-logout-code | code | COMPLETED | 3 | 0 | 0 | 0 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=L47WNJn73djNL&public=true) |
 | rp-init-logout-id-token | id_token | COMPLETED | 3 | 0 | 0 | 0 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=mYWM78PiQaQhT&public=true) |
 | rp-init-logout-id-token-token | id_token token | COMPLETED | 3 | 0 | 0 | 0 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=a6xqeatHoyKki&public=true) |
-| rp-init-logout-code-id-token | code id_token | INCOMPLETE | 3 | 1 | 0 | 0 | 5 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=WqyPqJoADuN2K&public=true) |
+| rp-init-logout-code-id-token | code id_token | COMPLETED | 3 | 0 | 0 | 0 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=NGheDzdR0lOAY&public=true) |
 | rp-init-logout-code-token | code token | COMPLETED | 3 | 0 | 0 | 0 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=p01UjFIcPGkVa&public=true) |
 | rp-init-logout-code-id-token-token | code id_token token | COMPLETED | 3 | 0 | 0 | 0 | 8 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=XQguxIYxh3yEA&public=true) |
 | session-code | code | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=DqZW5Xian9Bpl&public=true) |
 | session-id-token | id_token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=nMdDbJGIGLrs2&public=true) |
-| session-id-token-token | id_token token | INCOMPLETE | 1 | 1 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=EauQ276p3rK45&public=true) |
-| session-code-id-token | code id_token | INCOMPLETE | 1 | 1 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=wXFHiy3ZzAWuu&public=true) |
+| session-id-token-token | id_token token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=k0EBNEiThHHLI&public=true) |
+| session-code-id-token | code id_token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=CWxzZc6q2ALs0&public=true) |
 | session-code-token | code token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=4bvKP53XOSSm5&public=true) |
-| session-code-id-token-token | code id_token token | INCOMPLETE | 1 | 1 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=ITLwsqM7aapFU&public=true) |
+| session-code-id-token-token | code id_token token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=7qIgwm4EbZM87&public=true) |
 | backchannel-code | code | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=mgqHoyfVLOIQJ&public=true) |
 | backchannel-id-token | id_token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=jXHZTuJy7Vflt&public=true) |
 | backchannel-id-token-token | id_token token | COMPLETED | 2 | 0 | 0 | 0 | 0 | [Plan](https://www.certification.openid.net/plan-detail.html?plan=yKNbpNMYFiDNf&public=true) |
