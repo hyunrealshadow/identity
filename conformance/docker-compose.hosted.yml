@@ -77,6 +77,9 @@ services:
     profiles: [test-runner]
     init: true
     shm_size: 1gb
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     environment:
       IDENTITY_URL: ${IDENTITY_URL:-https://identity:5150}
       CONFORMANCE_INTERNAL_IDENTITY_URL: https://identity:5150

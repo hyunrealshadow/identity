@@ -153,6 +153,7 @@ jobs:
           tags: ${{ env.TS_TAG }}
           hostname: ${{ env.TS_HOSTNAME }}
           statedir: ${{ runner.temp }}/tailscale-state
+          args: --accept-dns=false
 
       - name: Resolve public Tailscale hostname and ensure TLS certificate
         id: ts-public
@@ -186,7 +187,9 @@ jobs:
           docker compose up -d --no-build --wait --wait-timeout 240 db identity login proxy
 
       - name: Expose proxy through Tailscale Funnel
-        run: sudo tailscale funnel --bg --https=443 http://127.0.0.1:8080
+        run: |
+          sudo tailscale funnel --bg --https=443 http://127.0.0.1:8080
+          sudo tailscale funnel status
 
       - name: Check public endpoints through Tailscale Funnel
         env:
