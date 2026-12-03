@@ -1,3 +1,4 @@
+import os
 import time
 from typing import Optional
 from dataclasses import dataclass
@@ -47,11 +48,15 @@ class TestRunner:
         browser_auth: BrowserAuthHandler,
         timeout_per_test: int = 60,
         poll_interval: int = 2,
+        internal_identity_url: str | None = None,
     ):
         self.client = client
         self.browser_auth = browser_auth
         self.timeout_per_test = timeout_per_test
         self.poll_interval = poll_interval
+        self.internal_identity_url = internal_identity_url or os.environ.get(
+            "CONFORMANCE_INTERNAL_IDENTITY_URL"
+        )
         self.ui_review_required = False
 
     def _rotate_keys(self) -> bool:
@@ -59,7 +64,10 @@ class TestRunner:
         urllib3.disable_warnings()
         try:
             import requests
-            url = f"{self.browser_auth.identity_url}/conformance/rotate-keys"
+            base_url = (
+                self.internal_identity_url or self.browser_auth.identity_url
+            ).rstrip("/")
+            url = f"{base_url}/conformance/rotate-keys"
             resp = requests.post(url, verify=False, timeout=30)
             if resp.status_code == 200:
                 print("    [rotate-keys] new key generated")

@@ -354,6 +354,38 @@ class TestRunnerResumeTests(unittest.TestCase):
         self.assertEqual(browser_auth.handled_urls, [(logout_url, "GET")])
         self.assertEqual(client.uploads, [(run_id, "shot-1", "fresh-screenshot")])
 
+    def test_rotate_keys_prefers_internal_identity_url_when_configured(self):
+        browser_auth = FakeBrowserAuth()
+        browser_auth.identity_url = "https://public.ts.net"
+        runner = TestRunner(
+            None,
+            browser_auth,
+            internal_identity_url="https://identity:5150/",
+        )
+        with patch("requests.post") as post:
+            post.return_value.status_code = 200
+            self.assertTrue(runner._rotate_keys())
+        post.assert_called_once_with(
+            "https://identity:5150/conformance/rotate-keys",
+            verify=False,
+            timeout=30,
+        )
+
+    def test_rotate_keys_falls_back_to_public_identity_url(self):
+        browser_auth = FakeBrowserAuth()
+        browser_auth.identity_url = "https://public.ts.net/"
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CONFORMANCE_INTERNAL_IDENTITY_URL", None)
+            runner = TestRunner(None, browser_auth)
+        with patch("requests.post") as post:
+            post.return_value.status_code = 200
+            self.assertTrue(runner._rotate_keys())
+        post.assert_called_once_with(
+            "https://public.ts.net/conformance/rotate-keys",
+            verify=False,
+            timeout=30,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

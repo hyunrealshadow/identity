@@ -75,8 +75,10 @@ uv run python run_single.py --plan-id <ID> --test oidcc-server
 | `CONFORMANCE_API_TOKEN` | Unset | Account API token for the hosted suite; supplied through GitHub Secrets |
 | `CONFORMANCE_ALIAS` | Profile default | Unique alias shared by the plan and seeded callbacks |
 | `CONFORMANCE_SUITE_URL` | Local suite origin | Seeded callback/logout origin inside identity |
-| `LOGIN_URL` | `https://localhost:3000` | Standard Login application origin; CI allocates a separate Quick Tunnel |
+| `LOGIN_URL` | `https://localhost:3000` | Standard Login application origin; CI shares the Tailscale Funnel origin behind Nginx |
 | `IDENTITY_URL` | `https://localhost:5150` for browser, `https://identity:5150` for suite discovery | When set, supplies both origins; `--discovery-origin` overrides the suite origin independently |
+| `TS_OAUTH_CLIENT_ID` | Unset | Tailscale OAuth client ID for `tag:ci-conformance`; supplied through GitHub Secrets in hosted CI |
+| `TS_OAUTH_SECRET` | Unset | Tailscale OAuth client secret (`devices:core` + `auth_keys` scopes); also derives the AES-256-CBC key for cached certificates |
 | `PROFILE` | `basic` | Test profile to create (`basic`, `implicit`, `hybrid`, `config`, `formpost-basic`, `formpost-implicit`, `formpost-hybrid`, `third-party-init`, `rp-init-logout`, `session`, `backchannel`, `dynamic`, or `frontchannel`) |
 | `CONFIG_PATH` | `conformance/plans/<profile>.json` | Config file path |
 | `CLIENT_REGISTRATION` | `static_client` | Registration variant: `static_client` or `dynamic_client`; overridden by `--client-registration` |
@@ -85,7 +87,7 @@ uv run python run_single.py --plan-id <ID> --test oidcc-server
 
 ## CI Integration
 
-### GitHub Actions through Cloudflare Quick Tunnel
+### GitHub Actions through Tailscale Funnel
 
 The `OIDC conformance test` workflow is manually triggered
 and connects to the **hosted** suite at https://www.certification.openid.net.
@@ -143,12 +145,25 @@ Management use a separate all-response-types test client; Third Party Initiated
 Login dynamically registers its own clients with `initiate_login_uri`.
 The Basic clients retain their code-only permissions.
 
-Cloudflare supplies separate temporary `https://<random>.trycloudflare.com` hostnames for identity and Login.
-No personal domain, Cloudflare account or tunnel token is needed. The workflow
-allocates both hostnames first, then installs identity with its public issuer and the Login origin.
-The suite uses the public origin for discovery, authorization and token requests.
-The connector forwards to `https://identity:5150` on the Compose network and
-allows the generated origin certificate; the public HTTPS certificate is verified.
+Tailscale Funnel exposes a single fixed `https://identity-conformance.<tailnet>.ts.net`
+origin (`IDENTITY_URL` and `LOGIN_URL`) over HTTPS on port 443, forwarding to a local
+Nginx reverse proxy (`conformance/proxy/nginx.conf`) in `docker-compose.hosted.yml`.
+Nginx routes provider endpoints (`/oauth2`, `/openid`, `/.well-known/`, `/api/auth`,
+`/static/`, `/graphql`) to `https://identity:5150` and all other UI routes (`/`) to
+`https://login:3000`, while `/conformance/rotate-keys` stays internal to the Compose
+network (`CONFORMANCE_INTERNAL_IDENTITY_URL=https://identity:5150`).
+
+Before dispatching the workflow, enable MagicDNS, HTTPS Certificates, and Funnel
+for `tag:ci-conformance` in your Tailscale admin console (isolating `tag:ci-conformance`
+in your ACLs so CI nodes cannot reach private tailnet devices), create an OAuth client
+for `tag:ci-conformance` with `devices:core` and `auth_keys` write scopes, and save
+`TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` in GitHub Secrets alongside
+`CONFORMANCE_API_TOKEN`. Each job cleans up any stale `identity-conformance*` device,
+caches encrypted Let's Encrypt certificates in `$RUNNER_TEMP/ts-certs.enc` (keyed by
+month and derived from `TS_OAUTH_SECRET`) so the 43 matrix jobs share one certificate
+without hitting Let's Encrypt duplicate-certificate rate limits, and tears down the
+Funnel and ephemeral node on exit.
+
 Python Playwright fills the standard identifier and password forms, selects
 accounts and approves consent through the Login application's regular routes.
 Login uses the standard authenticated internal API, session and CSRF transports.
@@ -165,8 +180,8 @@ environments and dedicated test credentials. Publication does not request certif
 Job summaries and `plan-url.txt` artifacts link to the public official plan after
 successful publication. Plans remain
 on the official platform after the runner removes its environment. The temporary
-issuer stops serving when cleanup closes the tunnel, so those plans cannot be
-rerun against that issuer after the job ends. Quick Tunnels have no uptime guarantee.
+issuer stops serving when cleanup resets the Funnel and logs out the node, so
+those plans cannot be rerun against that issuer after the job ends.
 
 The Foundation's [FAPI RP guidance](https://www.openid.net/certification/fapi-rp-conformance-testing-certification-submission-overview-for-open-banking-brazil/)
 asks that the hosted platform not be used for automated build testing. This
