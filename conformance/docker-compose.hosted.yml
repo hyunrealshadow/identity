@@ -108,6 +108,18 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:-}
+    depends_on:
+      proxy:
+        condition: service_healthy
 
 volumes:
   identity_tls:

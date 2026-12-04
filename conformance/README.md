@@ -75,10 +75,13 @@ uv run python run_single.py --plan-id <ID> --test oidcc-server
 | `CONFORMANCE_API_TOKEN` | Unset | Account API token for the hosted suite; supplied through GitHub Secrets |
 | `CONFORMANCE_ALIAS` | Profile default | Unique alias shared by the plan and seeded callbacks |
 | `CONFORMANCE_SUITE_URL` | Local suite origin | Seeded callback/logout origin inside identity |
-| `LOGIN_URL` | `https://localhost:3000` | Standard Login application origin; CI shares the Tailscale Funnel origin behind Nginx |
+| `LOGIN_URL` | `https://localhost:3000` | Standard Login application origin; CI shares the ephemeral Cloudflare Tunnel origin behind Nginx |
 | `IDENTITY_URL` | `https://localhost:5150` for browser, `https://identity:5150` for suite discovery | When set, supplies both origins; `--discovery-origin` overrides the suite origin independently |
-| `TS_OAUTH_CLIENT_ID` | Unset | Tailscale OAuth client ID for `tag:ci-conformance`; supplied through GitHub Secrets in hosted CI |
-| `TS_OAUTH_SECRET` | Unset | Tailscale OAuth client secret (`devices:core` + `auth_keys` scopes); also derives the AES-256-CBC key for cached certificates |
+| `CF_API_TOKEN` | Unset | Cloudflare API token (`Cloudflare Tunnel: Edit` + `Zone DNS: Edit`); supplied through GitHub Secrets in hosted CI |
+| `CF_ACCOUNT_ID` | Unset | Cloudflare account ID owning the ephemeral tunnels; supplied through GitHub Secrets |
+| `CF_ZONE_ID` | Unset | Cloudflare DNS zone ID for `CF_DOMAIN`; supplied through GitHub Secrets |
+| `CF_DOMAIN` | Unset | Base domain covered by Universal SSL (e.g. `example.com`); each workflow run creates `<prefix>-<hex>.<CF_DOMAIN>` |
+| `CF_SUBDOMAIN_PREFIX` | `identity-conformance` | Optional GitHub Variable prefix for ephemeral per-run subdomains |
 | `PROFILE` | `basic` | Test profile to create (`basic`, `implicit`, `hybrid`, `config`, `formpost-basic`, `formpost-implicit`, `formpost-hybrid`, `third-party-init`, `rp-init-logout`, `session`, `backchannel`, `dynamic`, or `frontchannel`) |
 | `CONFIG_PATH` | `conformance/plans/<profile>.json` | Config file path |
 | `CLIENT_REGISTRATION` | `static_client` | Registration variant: `static_client` or `dynamic_client`; overridden by `--client-registration` |
@@ -87,11 +90,11 @@ uv run python run_single.py --plan-id <ID> --test oidcc-server
 
 ## CI Integration
 
-### GitHub Actions through Tailscale Funnel
+### GitHub Actions through Cloudflare Tunnel
 
 The `OIDC conformance test` workflow is manually triggered
 and connects to the **hosted** suite at https://www.certification.openid.net.
-It starts PostgreSQL, identity, the standard Login application and two Quick Tunnels on the runner;
+It starts PostgreSQL, identity, the standard Login application, Nginx, and a per-job ephemeral Cloudflare Named Tunnel on the runner;
 the suite itself and its database run on the official platform.
 
 Before running it:
@@ -145,24 +148,27 @@ Management use a separate all-response-types test client; Third Party Initiated
 Login dynamically registers its own clients with `initiate_login_uri`.
 The Basic clients retain their code-only permissions.
 
-Tailscale Funnel exposes a single fixed `https://identity-conformance.<tailnet>.ts.net`
-origin (`IDENTITY_URL` and `LOGIN_URL`) over HTTPS on port 443, forwarding to a local
-Nginx reverse proxy (`conformance/proxy/nginx.conf`) in `docker-compose.hosted.yml`.
+Each workflow run provisions one isolated ephemeral Cloudflare Named Tunnel and proxied
+CNAME record in `prepare` (`https://<prefix>-<12-hex>.<CF_DOMAIN>`, sharing one origin
+for `IDENTITY_URL` and `LOGIN_URL` over HTTPS on port 443), shared sequentially across
+all 43 matrix jobs (`max-parallel: 1`) and forwarding to a local Nginx reverse proxy
+(`conformance/proxy/nginx.conf`) in `docker-compose.hosted.yml`.
 Nginx routes provider endpoints (`/oauth2`, `/openid`, `/.well-known/`, `/api/auth`,
 `/static/`, `/graphql`) to `https://identity:5150` and all other UI routes (`/`) to
 `https://login:3000`, while `/conformance/rotate-keys` stays internal to the Compose
-network (`CONFORMANCE_INTERNAL_IDENTITY_URL=https://identity:5150`).
+network (`CONFORMANCE_INTERNAL_IDENTITY_URL=https://identity:5150`), and Playwright
+browser traffic inside the runner resolves directly to `proxy` over the Compose network.
 
-Before dispatching the workflow, enable MagicDNS, HTTPS Certificates, and Funnel
-for `tag:ci-conformance` in your Tailscale admin console (isolating `tag:ci-conformance`
-in your ACLs so CI nodes cannot reach private tailnet devices), create an OAuth client
-for `tag:ci-conformance` with `devices:core` and `auth_keys` write scopes, and save
-`TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` in GitHub Secrets alongside
-`CONFORMANCE_API_TOKEN`. Each job cleans up any stale `identity-conformance*` device,
-caches encrypted Let's Encrypt certificates in `$RUNNER_TEMP/ts-certs.enc` (keyed by
-month and derived from `TS_OAUTH_SECRET`) so the 43 matrix jobs share one certificate
-without hitting Let's Encrypt duplicate-certificate rate limits, and tears down the
-Funnel and ephemeral node on exit.
+Before dispatching the workflow, add your domain to Cloudflare with Universal SSL enabled
+(use the zone apex or a domain covered by `*.<CF_DOMAIN>` so single-label random
+subdomains work without extra edge certificates), create an API token with
+`Account: Cloudflare Tunnel: Edit` and `Zone: DNS: Edit` permissions for that zone, and
+save `CF_API_TOKEN`, `CF_ACCOUNT_ID`, `CF_ZONE_ID`, and `CF_DOMAIN` in GitHub Secrets
+alongside `CONFORMANCE_API_TOKEN`. Each plan job tears down its `cloudflared` container on
+exit (and `ensure` recreates the run tunnel automatically if failed jobs are rerun), the
+final `summary` job destroys the DNS record and tunnel, and `prepare` cleans up any stale
+`identity-conformance-<12-hex>` CI resources older than 6 hours without touching unrelated tunnels or DNS
+records.
 
 Python Playwright fills the standard identifier and password forms, selects
 accounts and approves consent through the Login application's regular routes.
@@ -179,8 +185,7 @@ configuration, keys, secrets and logs public, so this workflow uses only disposa
 environments and dedicated test credentials. Publication does not request certification.
 Job summaries and `plan-url.txt` artifacts link to the public official plan after
 successful publication. Plans remain
-on the official platform after the runner removes its environment. The temporary
-issuer stops serving when cleanup resets the Funnel and logs out the node, so
+on the official platform after the runner removes its environment. The temporary issuer stops serving when cleanup destroys the ephemeral tunnel and DNS record, so
 those plans cannot be rerun against that issuer after the job ends.
 
 The Foundation's [FAPI RP guidance](https://www.openid.net/certification/fapi-rp-conformance-testing-certification-submission-overview-for-open-banking-brazil/)

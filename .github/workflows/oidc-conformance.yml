@@ -6,14 +6,10 @@ on:
 permissions:
   contents: read
 
-# Each job reuses a single ephemeral Tailscale hostname behind max-parallel: 1.
+# Each workflow run provisions one ephemeral Cloudflare Named Tunnel behind max-parallel: 1.
 concurrency:
   group: oidc-conformance-${{ github.ref }}
   cancel-in-progress: false
-
-env:
-  TS_HOSTNAME: identity-conformance
-  TS_TAG: tag:ci-conformance
 
 jobs:
   prepare:
@@ -29,7 +25,8 @@ jobs:
     outputs:
       profiles: ${{ steps.profiles.outputs.profiles }}
       matrix: ${{ steps.profiles.outputs.matrix }}
-      cert-cache-key: ${{ steps.profiles.outputs.cert-cache-key }}
+      tunnel-name: ${{ steps.cf-tunnel.outputs.tunnel-name }}
+      public-url: ${{ steps.cf-tunnel.outputs.public-url }}
       image: ${{ env.CONFORMANCE_IMAGE }}
       login-image: ${{ env.CONFORMANCE_LOGIN_IMAGE }}
       runner-image: ${{ env.CONFORMANCE_RUNNER_IMAGE }}
@@ -40,11 +37,33 @@ jobs:
       - name: Check CI scripts and summary generation
         run: python -m unittest discover -s conformance/tests -p 'test_ci_*.py'
 
-      - name: Validate Tailscale OAuth credentials
+      - name: Validate Cloudflare Tunnel credentials
         env:
-          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python conformance/ci_tailscale.py validate-oauth
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_DOMAIN: ${{ secrets.CF_DOMAIN }}
+          CF_SUBDOMAIN_PREFIX: ${{ vars.CF_SUBDOMAIN_PREFIX || 'identity-conformance' }}
+        run: python conformance/ci_cloudflare.py validate
+
+      - name: Clean up stale ephemeral Cloudflare tunnels
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_DOMAIN: ${{ secrets.CF_DOMAIN }}
+          CF_SUBDOMAIN_PREFIX: ${{ vars.CF_SUBDOMAIN_PREFIX || 'identity-conformance' }}
+        run: python conformance/ci_cloudflare.py cleanup-stale --max-age-hours 6
+
+      - name: Create ephemeral Cloudflare Tunnel for this run
+        id: cf-tunnel
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_DOMAIN: ${{ secrets.CF_DOMAIN }}
+          CF_SUBDOMAIN_PREFIX: ${{ vars.CF_SUBDOMAIN_PREFIX || 'identity-conformance' }}
+        run: python conformance/ci_cloudflare.py create --service-url http://proxy:80 --github-output "$GITHUB_OUTPUT"
 
       - name: Validate official account token
         env:
@@ -62,16 +81,13 @@ jobs:
         id: profiles
         run: |
           python - <<'PY'
-          import datetime, json, os, sys
+          import json, os, sys
           sys.path.insert(0, 'conformance')
           from plans import ci_cases
           cases = ci_cases()
-          month = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m')
-          hostname = os.environ['TS_HOSTNAME']
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('profiles=' + json.dumps([case['id'] for case in cases]) + '\n')
               output.write('matrix=' + json.dumps({'include': cases}) + '\n')
-              output.write(f'cert-cache-key=ts-certs-v1-{hostname}-{month}\n')
           PY
 
       - name: Build shared conformance images
@@ -126,74 +142,30 @@ jobs:
           docker image inspect "$CONFORMANCE_RUNNER_IMAGE" > /dev/null
           mkdir -p conformance/results
 
-      - name: Restore encrypted Tailscale certificate cache
-        id: ts-cert-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}/ts-certs.enc
-          key: ${{ needs.prepare.outputs.cert-cache-key }}
-
-      - name: Decrypt cached Tailscale certificates
-        if: steps.ts-cert-cache.outputs.cache-hit == 'true'
+      - name: Attach to run Cloudflare Tunnel
         env:
-          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: sudo -E python3 conformance/ci_tailscale.py restore-certs --input "$RUNNER_TEMP/ts-certs.enc" --certs-dir "$RUNNER_TEMP/tailscale-state/certs"
-
-      - name: Remove stale Tailscale CI devices
-        env:
-          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 conformance/ci_tailscale.py cleanup-stale-devices --hostname "$TS_HOSTNAME" --tag "$TS_TAG"
-
-      - name: Connect Tailscale
-        uses: tailscale/github-action@v4
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: ${{ env.TS_TAG }}
-          hostname: ${{ env.TS_HOSTNAME }}
-          statedir: ${{ runner.temp }}/tailscale-state
-          args: --accept-dns=false
-
-      - name: Resolve public Tailscale hostname and ensure TLS certificate
-        id: ts-public
-        env:
-          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_DOMAIN: ${{ secrets.CF_DOMAIN }}
+          CF_SUBDOMAIN_PREFIX: ${{ vars.CF_SUBDOMAIN_PREFIX || 'identity-conformance' }}
         run: |
-          public_url=$(python3 conformance/ci_tailscale.py public-url --hostname "$TS_HOSTNAME")
-          fqdn="${public_url#https://}"
-          echo "IDENTITY_URL=$public_url" >> "$GITHUB_ENV"
-          echo "LOGIN_URL=$public_url" >> "$GITHUB_ENV"
-          echo "$public_url" > conformance/results/tunnel-url.txt
-          echo "$public_url" > conformance/results/login-url.txt
-          echo "Public Funnel URL: $public_url" >> "$GITHUB_STEP_SUMMARY"
-          if ! sudo test -f "$RUNNER_TEMP/tailscale-state/certs/${fqdn}.crt"; then
-            sudo tailscale cert --cert-file "$RUNNER_TEMP/probe.crt" --key-file "$RUNNER_TEMP/probe.key" "$fqdn"
-            rm -f "$RUNNER_TEMP/probe.crt" "$RUNNER_TEMP/probe.key"
-            sudo -E python3 conformance/ci_tailscale.py pack-certs --certs-dir "$RUNNER_TEMP/tailscale-state/certs" --output "$RUNNER_TEMP/ts-certs.enc"
-            sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/ts-certs.enc"
-            echo "save-certs=true" >> "$GITHUB_OUTPUT"
-          fi
+          python3 conformance/ci_cloudflare.py ensure \
+            --name "${{ needs.prepare.outputs.tunnel-name }}" \
+            --service-url http://proxy:80 \
+            --clear-connections \
+            --github-env "$GITHUB_ENV" \
+            --url-file conformance/results/tunnel-url.txt \
+            --url-file conformance/results/login-url.txt
+          echo "Public Tunnel URL: $(cat conformance/results/tunnel-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Save encrypted Tailscale certificate cache
-        if: steps.ts-public.outputs.save-certs == 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}/ts-certs.enc
-          key: ${{ needs.prepare.outputs.cert-cache-key }}
-
-      - name: Start identity with the public issuer
+      - name: Start identity, proxy, and Cloudflare Tunnel
         run: |
-          docker compose up -d --no-build --wait --wait-timeout 240 db identity login proxy
+          docker compose --profile tunnel up -d --no-build --wait --wait-timeout 240 db identity login proxy
+          docker compose --profile tunnel up -d --no-build tunnel
+          sleep 3
 
-      - name: Expose proxy through Tailscale Funnel
-        run: |
-          sudo tailscale funnel reset || true
-          sudo tailscale serve reset || true
-          sudo tailscale funnel --bg --https=443 http://127.0.0.1:8080
-          sudo tailscale funnel status
-
-      - name: Check public endpoints through Tailscale Funnel
+      - name: Check public endpoints through Cloudflare Tunnel
         env:
           CONFORMANCE_API_TOKEN: ${{ secrets.CONFORMANCE_API_TOKEN }}
         run: |
@@ -230,12 +202,7 @@ jobs:
         if: always()
         run: |
           mkdir -p conformance/results
-          docker compose logs --no-color > conformance/results/services.log 2>&1 || true
-          {
-            sudo tailscale status || true
-            sudo tailscale funnel status || true
-            sudo journalctl -u tailscaled -n 100 --no-pager || true
-          } > conformance/results/tailscale.log 2>&1 || true
+          docker compose --profile tunnel logs --no-color > conformance/results/services.log 2>&1 || true
           python - <<'PY'
           import json, os
           from pathlib import Path
@@ -256,13 +223,10 @@ jobs:
                   summary.write('No complete report; inspect the service and runner logs.\n')
           PY
 
-      - name: Close Tailscale Funnel and remove test database
+      - name: Stop containers and remove test database
         if: always()
         run: |
-          sudo tailscale funnel reset || true
-          sudo tailscale logout || true
-          sudo rm -rf "$RUNNER_TEMP/tailscale-state" "$RUNNER_TEMP/ts-certs.enc" || true
-          docker compose down --volumes --remove-orphans --timeout 20
+          docker compose --profile tunnel down --volumes --remove-orphans --timeout 20
 
       - name: Upload conformance evidence
         if: always()
@@ -282,6 +246,16 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+
+      - name: Destroy run Cloudflare Tunnel
+        if: ${{ always() && needs.prepare.outputs.tunnel-name != '' }}
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_DOMAIN: ${{ secrets.CF_DOMAIN }}
+          CF_SUBDOMAIN_PREFIX: ${{ vars.CF_SUBDOMAIN_PREFIX || 'identity-conformance' }}
+        run: python conformance/ci_cloudflare.py destroy --name "${{ needs.prepare.outputs.tunnel-name }}" || true
 
       - name: Download all plan reports
         uses: actions/download-artifact@v7
