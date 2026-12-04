@@ -528,6 +528,46 @@ class TestRunnerResumeTests(unittest.TestCase):
         self.assertEqual(result.run_id, "run-3")
         self.assertEqual(len(client.started_tests), 3)
 
+    @patch("scripts.runner.time.sleep", return_value=None)
+    def test_run_single_test_probes_public_issuer_before_transient_retry(self, _sleep):
+        client = FakeClient(
+            modules=[TestModule("oidcc-login-hint", {}, [], "")],
+            info_sequences={
+                "run-1": [TestInfo("run-1", "INTERRUPTED", None)],
+                "run-2": [TestInfo("run-2", "FINISHED", "PASSED")],
+            },
+            start_run_ids={"oidcc-login-hint": ["run-1", "run-2"]},
+            test_logs={
+                "run-1": [
+                    {
+                        "src": "GetDynamicServerConfiguration",
+                        "result": "FAILURE",
+                        "error_class": "org.springframework.web.client.ResourceAccessException",
+                        "cause_class": "javax.net.ssl.SSLHandshakeException",
+                        "cause": "Remote host terminated the handshake",
+                    }
+                ]
+            },
+        )
+        browser = FakeBrowserAuth()
+        browser.identity_url = "https://identity-conformance.tail0637d.ts.net"
+        runner = TestRunner(client, browser, timeout_per_test=5, poll_interval=1)
+
+        with patch("requests.get") as get:
+            get.side_effect = [
+                RuntimeError("handshake terminated"),
+                type("Resp", (), {"status_code": 200})(),
+            ]
+            result = runner.run_single_test("plan-1", "oidcc-login-hint", {})
+
+        self.assertEqual(result.status, "FINISHED")
+        self.assertEqual(result.result, "PASSED")
+        self.assertEqual(get.call_count, 2)
+        get.assert_called_with(
+            "https://identity-conformance.tail0637d.ts.net/.well-known/openid-configuration",
+            timeout=10,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

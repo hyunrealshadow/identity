@@ -54,6 +54,7 @@ TRANSIENT_TRANSPORT_ERROR_CLASSES = {
 }
 
 NON_TRANSIENT_TLS_MARKERS = ("pkix", "certificate", "certpath")
+TRANSIENT_RETRY_DELAYS = (5, 10, 20, 30)
 
 
 class TestRunner:
@@ -64,7 +65,7 @@ class TestRunner:
         timeout_per_test: int = 60,
         poll_interval: int = 2,
         internal_identity_url: str | None = None,
-        max_transient_retries: int = 2,
+        max_transient_retries: int = 4,
     ):
         self.client = client
         self.browser_auth = browser_auth
@@ -152,6 +153,30 @@ class TestRunner:
             return f"{klass}: {summary}"
 
         return None
+
+    def _wait_for_public_issuer(self, max_wait: int = 15) -> bool:
+        identity_url = getattr(self.browser_auth, "identity_url", None)
+        if not isinstance(identity_url, str) or not identity_url.strip():
+            return True
+        if "identity:5150" in identity_url or "localhost" in identity_url:
+            return True
+        try:
+            import requests
+        except ImportError:
+            return True
+
+        probe_url = identity_url.rstrip("/") + "/.well-known/openid-configuration"
+        deadline = time.monotonic() + max_wait
+        while True:
+            try:
+                resp = requests.get(probe_url, timeout=10)
+                if resp.status_code == 200:
+                    return True
+            except Exception:
+                pass
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(3)
 
     def _run_single_attempt(
         self, plan_id: str, test_name: str, variant: dict, run_id: str | None
@@ -286,11 +311,13 @@ class TestRunner:
             if result.status == "INTERRUPTED" and attempt < self.max_transient_retries:
                 reason = self._transient_interruption_reason(result.run_id)
                 if reason is not None:
+                    delay = TRANSIENT_RETRY_DELAYS[min(attempt, len(TRANSIENT_RETRY_DELAYS) - 1)]
                     print(
                         f"    [retry] transient transport error on {result.run_id} ({reason}); "
-                        f"retrying ({attempt + 1}/{self.max_transient_retries})..."
+                        f"waiting {delay}s and retrying ({attempt + 1}/{self.max_transient_retries})..."
                     )
-                    time.sleep(3 * (attempt + 1))
+                    time.sleep(delay)
+                    self._wait_for_public_issuer()
                     run_id = None
                     continue
             return result

@@ -102,9 +102,29 @@ class BrowserAuthHandlerTests(unittest.TestCase):
     def test_browser_launch_args_resolve_docker_identity_on_host(self):
         handler = BrowserAuthHandler("https://localhost:5150")
 
-        self.assertIn(
-            "--host-resolver-rules=MAP identity 127.0.0.1,MAP host.docker.internal 127.0.0.1",
+        self.assertEqual(
             handler._chromium_launch_args(),
+            ["--host-resolver-rules=MAP identity 127.0.0.1,MAP host.docker.internal 127.0.0.1"],
+        )
+
+    def test_browser_launch_args_map_public_host_to_local_proxy_when_configured(self):
+        from unittest.mock import patch
+
+        handler = BrowserAuthHandler(
+            "https://identity-conformance.tail0637d.ts.net",
+            "https://identity-conformance.tail0637d.ts.net",
+            browser_proxy_host="proxy",
+        )
+        with patch("scripts.browser_auth.socket.gethostbyname", return_value="172.18.0.5") as resolve:
+            args = handler._chromium_launch_args()
+
+        resolve.assert_called_once_with("proxy")
+        self.assertEqual(
+            args,
+            [
+                "--host-resolver-rules=MAP identity 127.0.0.1,MAP host.docker.internal 127.0.0.1,"
+                "MAP identity-conformance.tail0637d.ts.net 172.18.0.5"
+            ],
         )
 
     def test_localize_url_keeps_docker_identity_origin_for_browser_cookie_scope(self):

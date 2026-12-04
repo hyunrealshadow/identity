@@ -3,6 +3,7 @@ import html
 import json
 import os
 from pathlib import Path
+import socket
 from uuid import uuid4
 from urllib.parse import parse_qs, parse_qsl, urlparse
 
@@ -17,11 +18,21 @@ TEST_ACCOUNTS = (
 class BrowserAuthHandler:
     IDENTITY_PROTOCOL_PREFIXES = ("/oauth2/", "/openid/")
 
-    def __init__(self, identity_url: str, login_url: str | None = None):
+    def __init__(
+        self,
+        identity_url: str,
+        login_url: str | None = None,
+        browser_proxy_host: str | None = None,
+    ):
         self.identity_url = identity_url.rstrip("/")
         self.login_url = (
             login_url or os.environ.get("LOGIN_URL", "https://localhost:3000")
         ).rstrip("/")
+        self.browser_proxy_host = (
+            browser_proxy_host
+            if browser_proxy_host is not None
+            else os.environ.get("CONFORMANCE_BROWSER_PROXY_HOST")
+        )
         self.last_screenshot: str | None = None
         self.browser_storage_state: dict | None = None
         self.login_prompt_screenshot: str | None = None
@@ -133,9 +144,27 @@ class BrowserAuthHandler:
         return url
 
     def _chromium_launch_args(self) -> list[str]:
-        return [
-            "--host-resolver-rules=MAP identity 127.0.0.1,MAP host.docker.internal 127.0.0.1"
+        rules = [
+            "MAP identity 127.0.0.1",
+            "MAP host.docker.internal 127.0.0.1",
         ]
+        proxy_host = (self.browser_proxy_host or "").strip()
+        if proxy_host:
+            try:
+                target = socket.gethostbyname(proxy_host)
+            except OSError:
+                target = proxy_host
+            seen: set[str] = set()
+            for raw_url in (self.identity_url, self.login_url):
+                host = urlparse(raw_url).hostname
+                if (
+                    host
+                    and host not in seen
+                    and host not in {"localhost", "127.0.0.1", "identity", "host.docker.internal"}
+                ):
+                    seen.add(host)
+                    rules.append(f"MAP {host} {target}")
+        return [f"--host-resolver-rules={','.join(rules)}"]
 
     def _submit_post_form(self, page, url: str, body: str) -> None:
         fields = []

@@ -188,6 +188,8 @@ jobs:
 
       - name: Expose proxy through Tailscale Funnel
         run: |
+          sudo tailscale funnel reset || true
+          sudo tailscale serve reset || true
           sudo tailscale funnel --bg --https=443 http://127.0.0.1:8080
           sudo tailscale funnel status
 
@@ -229,6 +231,11 @@ jobs:
         run: |
           mkdir -p conformance/results
           docker compose logs --no-color > conformance/results/services.log 2>&1 || true
+          {
+            sudo tailscale status || true
+            sudo tailscale funnel status || true
+            sudo journalctl -u tailscaled -n 100 --no-pager || true
+          } > conformance/results/tailscale.log 2>&1 || true
           python - <<'PY'
           import json, os
           from pathlib import Path
