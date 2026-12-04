@@ -211,6 +211,34 @@ class BrowserAuthHandlerTests(unittest.TestCase):
         self.assertIn('name="client_id" value="client-123"', page.content())
         self.assertEqual(page.wait_calls, [("load", 30000)])
 
+    def test_session_verify_and_result_url_helpers(self):
+        self.assertTrue(
+            BrowserAuthHandler._is_session_verify_url(
+                "https://www.certification.openid.net/test/a/alias/session_verify"
+            )
+        )
+        self.assertTrue(
+            BrowserAuthHandler._is_session_verify_url(
+                "https://www.certification.openid.net/test/a/alias/second_session_verify/"
+            )
+        )
+        self.assertFalse(
+            BrowserAuthHandler._is_session_verify_url("https://issuer.example.com/oauth2/authorize")
+        )
+        self.assertTrue(
+            BrowserAuthHandler._is_session_result_url(
+                "https://www.certification.openid.net/test/a/alias/session_result?res=unchanged"
+            )
+        )
+        self.assertTrue(
+            BrowserAuthHandler._is_session_result_url(
+                "https://www.certification.openid.net/test/a/alias/second_session_result"
+            )
+        )
+        self.assertFalse(
+            BrowserAuthHandler._is_session_result_url("https://issuer.example.com/openid/check_session")
+        )
+
 
 class FakePage:
     def __init__(self, url="", content=""):

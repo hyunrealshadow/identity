@@ -83,7 +83,6 @@ services:
     environment:
       IDENTITY_URL: ${IDENTITY_URL:-https://identity:5150}
       CONFORMANCE_INTERNAL_IDENTITY_URL: https://identity:5150
-      CONFORMANCE_BROWSER_PROXY_HOST: proxy
       LOGIN_URL: ${LOGIN_URL:-https://localhost:3000}
       SUITE_URL: https://www.certification.openid.net
       CONFORMANCE_API_TOKEN: ${CONFORMANCE_API_TOKEN:-}
@@ -95,7 +94,6 @@ services:
     image: nginx:1.27-alpine
     volumes:
       - ./proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - identity_tls:/run/identity-tls:ro
     ports:
       - "127.0.0.1:8080:80"
     depends_on:

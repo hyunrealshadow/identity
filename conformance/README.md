@@ -156,8 +156,7 @@ all 43 matrix jobs (`max-parallel: 1`) and forwarding to a local Nginx reverse p
 Nginx routes provider endpoints (`/oauth2`, `/openid`, `/.well-known/`, `/api/auth`,
 `/static/`, `/graphql`) to `https://identity:5150` and all other UI routes (`/`) to
 `https://login:3000`, while `/conformance/rotate-keys` stays internal to the Compose
-network (`CONFORMANCE_INTERNAL_IDENTITY_URL=https://identity:5150`), and Playwright
-browser traffic inside the runner resolves directly to `proxy` over the Compose network.
+network (`CONFORMANCE_INTERNAL_IDENTITY_URL=https://identity:5150`).
 
 Before dispatching the workflow, add your domain to Cloudflare with Universal SSL enabled
 (use the zone apex or a domain covered by `*.<CF_DOMAIN>` so single-label random

@@ -189,6 +189,16 @@ class BrowserAuthHandler:
         return f"data:image/png;base64,{base64.b64encode(image).decode()}"
 
     @staticmethod
+    def _is_session_verify_url(url: str) -> bool:
+        path = urlparse(url).path.rstrip("/")
+        return path.endswith("/session_verify") or path.endswith("/second_session_verify")
+
+    @staticmethod
+    def _is_session_result_url(url: str) -> bool:
+        path = urlparse(url).path.rstrip("/")
+        return path.endswith("/session_result") or path.endswith("/second_session_result")
+
+    @staticmethod
     def _assert_page_loaded(page, response=None) -> None:
         if response is not None and response.status >= 500:
             raise RuntimeError(
@@ -253,14 +263,23 @@ class BrowserAuthHandler:
                     context.tracing.start(screenshots=True, snapshots=True, sources=True)
                 page = context.new_page()
                 page.on("pageerror", lambda error: print(f"    [browser] page error: {error}", flush=True))
+                page.on(
+                    "console",
+                    lambda msg: print(f"    [browser] console.{msg.type}: {msg.text}", flush=True)
+                    if msg.type == "error"
+                    else None,
+                )
                 page.on("requestfailed", lambda request: print(
                     f"    [browser] request failed: {request.method} {urlparse(request.url).path}: {request.failure}",
                     flush=True,
                 ))
                 page.on("request", self._observe_authorization)
                 navigation_response = [None]
+                session_result_received = [False]
 
                 def observe_response(response):
+                    if self._is_session_result_url(response.url):
+                        session_result_received[0] = True
                     if response.request.is_navigation_request() and response.frame == page.main_frame:
                         navigation_response[0] = response
 
@@ -285,7 +304,14 @@ class BrowserAuthHandler:
                 except PlaywrightTimeoutError:
                     pass
 
-                page.wait_for_timeout(2_000)
+                if self._is_session_verify_url(page.url) or self._is_session_verify_url(local_url):
+                    for _ in range(50):
+                        if session_result_received[0]:
+                            break
+                        page.wait_for_timeout(200)
+                    page.wait_for_timeout(500)
+                else:
+                    page.wait_for_timeout(2_000)
                 self.last_screenshot = self._screenshot_data_url(page)
                 final_response = navigation_response[0]
                 self._assert_page_loaded(page, final_response)
