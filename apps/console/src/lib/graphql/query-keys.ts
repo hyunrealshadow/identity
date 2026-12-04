@@ -55,6 +55,18 @@ export const consoleQueryKeys = {
     operationNameOf(document),
     variables,
   ],
+  /** One locale-independent read (for example account preferences that drive `locale`). */
+  sessionRead: <TVariables>(
+    sessionVersion: number,
+    document: AnyDocument,
+    variables: TVariables | null,
+  ): ConsoleQueryKey<TVariables> => [
+    'console',
+    sessionVersion,
+    'session',
+    operationNameOf(document),
+    variables,
+  ],
 }
 
 /** The operation segment of a console key, if the key is one. */

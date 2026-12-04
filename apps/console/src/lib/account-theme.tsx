@@ -25,10 +25,16 @@ export function themeFromAccount(value: string | null | undefined): ThemePrefere
  */
 export function AccountThemeSync() {
   const { status, sessionVersion } = useAuth()
-  const { locale, applyAccountLocale, applyAccountTimeZone } = useLocale()
+  const { applyAccountLocale, applyAccountTimeZone } = useLocale()
   const request = useGraphQL()
   const query = useQuery({
-    queryKey: consoleQueryKeys.read(sessionVersion, locale, ConsoleAccountThemeDocument, {}),
+    // Account preferences are locale-independent and drive `locale`, so keying
+    // by `locale` would bounce back to a stale entry when `locale` changes.
+    queryKey: consoleQueryKeys.sessionRead(
+      sessionVersion,
+      ConsoleAccountThemeDocument,
+      {},
+    ),
     enabled: status === 'authenticated',
     // The account center is a separate tab: pick up a preference changed there
     // when the operator returns to this one, without polling.

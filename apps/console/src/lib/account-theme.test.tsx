@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AccountThemeSync, themeFromAccount } from '#/lib/account-theme'
 import { useLocale } from '#/lib/i18n'
@@ -69,6 +69,14 @@ function LocaleStateProbe() {
 }
 
 describe('account theme', () => {
+  beforeEach(() => {
+    mocks.account.current = { id: 'acc-1', theme: null, locale: null, zoneInfo: null }
+    mocks.failure.current = null
+    mocks.requests.current = 0
+    document.documentElement.classList.remove('dark')
+    delete document.documentElement.dataset.themePreference
+  })
+
   it('maps only real preferences and treats everything else as the system', () => {
     expect(themeFromAccount('light')).toBe('light')
     expect(themeFromAccount('dark')).toBe('dark')
@@ -120,6 +128,8 @@ describe('account theme', () => {
     )
 
     await waitFor(() => expect(screen.getByTestId('locale-state').textContent).toBe('zh-CN|Asia/Tokyo'))
+    expect(isDark()).toBe(false)
+    expect(mocks.requests.current).toBe(1)
 
     mocks.account.current = {
       id: 'acc-1',
@@ -134,7 +144,8 @@ describe('account theme', () => {
     await waitFor(() =>
       expect(screen.getByTestId('locale-state').textContent).toBe('en-US|Europe/Paris'),
     )
-    expect(isDark()).toBe(true)
+    await waitFor(() => expect(isDark()).toBe(true))
+    expect(mocks.requests.current).toBe(2)
   })
 
   it('keeps the current theme when the account read fails', async () => {
