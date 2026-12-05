@@ -149,9 +149,13 @@ const messages = {
   clientsSavedToast: 'Client saved',
   clientsSavedCommitted: 'The changes were saved.',
   clientsSavedWithdrawn:
-    'The settings changed what the client may obtain, so tokens it was already issued were withdrawn.',
+    'The settings changed identity or authentication boundaries, so issued tokens were withdrawn.',
+  clientsSavedPendingWithdrawn:
+    'The settings tightened request or redirect rules, so pending authorization flows were cancelled while existing tokens stayed active.',
   clientsSettingsWithdrawNote:
-    'Saving protocol changes withdraws tokens this client has already issued.',
+    'Saving identity or authentication boundary changes withdraws tokens this client has already issued.',
+  clientsSettingsWithdrawPendingNote:
+    'Saving these rule changes cancels pending authorization flows; existing access and refresh tokens remain active.',
   clientsLifecycleTitle: 'Danger zone',
   clientsEnable: 'Enable',
   clientsDisable: 'Disable',

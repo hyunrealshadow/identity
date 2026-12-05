@@ -27,6 +27,10 @@ import {
   type ClientSettingsDraft,
   type ClientSettingsField,
 } from '../lib/client-form'
+import {
+  predictClientWithdrawal,
+  type ClientWithdrawal,
+} from '../lib/client-withdrawal'
 import { useClientMutations } from './client-mutations'
 
 export interface ClientEditorErrors {
@@ -37,27 +41,6 @@ export interface ClientEditorErrors {
 }
 
 const noErrors: ClientEditorErrors = { settings: {}, advanced: {}, text: {} }
-
-/**
- * Advanced fields that bound what the client may obtain. They mirror the
- * server's client boundary, so a change withdraws issued tokens; links,
- * response signing and encryption preferences do not.
- */
-const BOUNDARY_FIELDS: ReadonlySet<ClientAdvancedField> = new Set([
-  'frontchannelLogoutUri',
-  'frontchannelLogoutSessionRequired',
-  'backchannelLogoutUri',
-  'backchannelLogoutSessionRequired',
-  'subjectType',
-  'defaultMaxAge',
-  'requireAuthTime',
-  'defaultAcrValues',
-  'requestObjectSigningAlgs',
-  'requestObjectEncryptionAlgs',
-  'requestObjectEncryptionEncs',
-  'requestUris',
-  'tokenEndpointAuthSigningAlgs',
-])
 
 interface MutationResultLike {
   errors: RbacFeedbackState['errors']
@@ -125,7 +108,9 @@ export function useClientEditor(client: ConsoleClient) {
   const original = useMemo(
     () => ({
       settings: JSON.stringify(settingsInput(settingsDraftFromClient(client))),
+      settingsDraft: settingsDraftFromClient(client),
       advanced: advancedInput(advancedDraftFromClient(client.advancedSettings)),
+      advancedDraft: advancedDraftFromClient(client.advancedSettings),
     }),
     [client],
   )
@@ -137,15 +122,13 @@ export function useClientEditor(client: ConsoleClient) {
   const advancedChanged = changedAdvanced.length > 0
   const textChanged = hasLocalizedDraftChanges(client, text)
   const dirty = settingsChanged || advancedChanged || textChanged
-  /** Whether saving changes what the client may obtain, withdrawing its tokens. */
-  const withdraws =
-    settingsChanged ||
-    changedAdvanced.some(
-      (field) =>
-        BOUNDARY_FIELDS.has(field) ||
-        // Moving a pairwise sector moves every user's `sub`.
-        (field === 'sectorIdentifierUri' && advanced.subjectType === 'PAIRWISE'),
-    )
+  /** Predicted backend withdrawal tier for the pending changes. */
+  const withdrawal: ClientWithdrawal = predictClientWithdrawal(
+    original.settingsDraft,
+    settings,
+    original.advancedDraft,
+    advanced,
+  )
 
   function touched() {
     setFeedback(null)
@@ -188,8 +171,14 @@ export function useClientEditor(client: ConsoleClient) {
         setFeedback(mutationFeedback(result, 'missing_update_client_payload'))
         return false
       }
+      const toastDescription: MessageKey =
+        withdrawal === 'all'
+          ? 'clientsSavedWithdrawn'
+          : withdrawal === 'pending_flows'
+            ? 'clientsSavedPendingWithdrawn'
+            : 'clientsSavedCommitted'
       toast.success(t('clientsSavedToast'), {
-        description: t(withdraws ? 'clientsSavedWithdrawn' : 'clientsSavedCommitted'),
+        description: t(toastDescription),
       })
       return true
     } catch {
@@ -225,7 +214,7 @@ export function useClientEditor(client: ConsoleClient) {
     feedback,
     pending,
     dirty,
-    withdraws,
+    withdrawal,
     save,
   }
 }

@@ -7,7 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use identity_domain::client::model::ClientOid;
+use identity_domain::{
+    client::model::ClientOid, openid_connect::model::client::OpenIdConnectClientSettings,
+};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, RelationTrait,
@@ -62,6 +64,26 @@ pub(crate) fn authority_withdrawn() -> Expr {
     )
 }
 
+const PENDING_FLOW_TYPES: [&str; 5] = [
+    "pushed_authorization_request",
+    "authorization_request",
+    "authorization_code",
+    "device_authorization_request",
+    "device_authorization",
+];
+
+/// Scope of authorization artifacts to permanently withdraw after a client
+/// lifecycle or configuration change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ClientWithdrawal {
+    /// No artifacts are affected (e.g. display text, additive redirect URIs, logout settings).
+    None,
+    /// Only in-flight authorization flows are cancelled; issued access and refresh tokens remain valid.
+    PendingFlows,
+    /// All issued authorization artifacts (except registration access tokens) are withdrawn.
+    All,
+}
+
 /// Permanently withdraw every authorization artifact owned by one client.
 ///
 /// `revoked_at` is coalesced rather than replaced so consumed/expired artifacts
@@ -90,8 +112,46 @@ pub(crate) async fn withdraw_client_authorizations<C: ConnectionTrait>(
     .await
 }
 
-/// Security settings of a client that its issued credentials rely on. A change
-/// withdraws them; display text, scopes and additional credentials do not.
+/// Permanently withdraw only pending authorization-flow artifacts owned by one
+/// client, leaving already-issued access and refresh tokens intact.
+#[tracing::instrument(
+    skip_all,
+    name = "db.query",
+    fields(
+        db.system = "postgresql",
+        db.operation = "withdraw_client_pending_authorization_artifacts"
+    )
+)]
+pub(crate) async fn withdraw_client_pending_authorizations<C: ConnectionTrait>(
+    db: &C,
+    client_id: i64,
+) -> Result<(), DbErr> {
+    withdraw_artifacts(
+        db,
+        Condition::all()
+            .add(client_authorization::Column::ClientId.eq(client_id))
+            .add(client_authorization::Column::Type.is_in(PENDING_FLOW_TYPES)),
+    )
+    .await
+}
+
+/// Apply the computed [`ClientWithdrawal`] tier for `client_id`.
+pub(crate) async fn apply_client_withdrawal<C: ConnectionTrait>(
+    db: &C,
+    client_id: i64,
+    withdrawal: ClientWithdrawal,
+) -> Result<(), DbErr> {
+    match withdrawal {
+        ClientWithdrawal::None => Ok(()),
+        ClientWithdrawal::PendingFlows => {
+            withdraw_client_pending_authorizations(db, client_id).await
+        }
+        ClientWithdrawal::All => withdraw_client_authorizations(db, client_id).await,
+    }
+}
+
+/// Security settings of a client that its pending flows or issued credentials
+/// rely on.
 #[derive(PartialEq)]
 pub(crate) struct ClientBoundary {
     settings: Option<client_openid_connect::Model>,
@@ -99,12 +159,154 @@ pub(crate) struct ClientBoundary {
     credentials: BTreeSet<Uuid>,
 }
 
+fn json_string_set(value: Option<&serde_json::Value>) -> Option<BTreeSet<&str>> {
+    let arr = value?.as_array()?;
+    let set: BTreeSet<&str> = arr.iter().filter_map(|v| v.as_str()).collect();
+    (!set.is_empty()).then_some(set)
+}
+
+fn json_string_vec(value: Option<&serde_json::Value>) -> Vec<&str> {
+    value
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default()
+}
+
+fn platform_redirect_hosts(platforms: &BTreeMap<String, serde_json::Value>) -> BTreeSet<String> {
+    platforms
+        .values()
+        .filter_map(|v| v.as_array())
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .filter_map(|uri| Url::parse(uri).ok()?.host_str().map(str::to_owned))
+        .collect()
+}
+
+fn is_superset_or_equal(
+    before: Option<&serde_json::Value>,
+    after: Option<&serde_json::Value>,
+    unrestricted_when_none: bool,
+) -> bool {
+    let before_set = json_string_set(before);
+    let after_set = json_string_set(after);
+    if unrestricted_when_none {
+        match (before_set, after_set) {
+            (_, None) => true,
+            (None, Some(_)) => false,
+            (Some(b), Some(a)) => b.is_subset(&a),
+        }
+    } else {
+        let b = before_set.unwrap_or_default();
+        let a = after_set.unwrap_or_default();
+        b.is_subset(&a)
+    }
+}
+
 impl ClientBoundary {
-    /// Whether moving to `after` withdraws what was issued under `self`.
-    pub(crate) fn withdrawn_by(&self, after: &Self) -> bool {
-        self.settings != after.settings
-            || self.platforms != after.platforms
-            || !self.credentials.is_subset(&after.credentials)
+    /// Determine which authorization artifacts must be withdrawn when moving from
+    /// `self` to `after`.
+    pub(crate) fn withdrawal_for(&self, after: &Self) -> ClientWithdrawal {
+        if !self.credentials.is_subset(&after.credentials) {
+            return ClientWithdrawal::All;
+        }
+
+        let settings_withdrawal = match (&self.settings, &after.settings) {
+            (None, None) => ClientWithdrawal::None,
+            (Some(_), None) | (None, Some(_)) => ClientWithdrawal::All,
+            (Some(before_settings), Some(after_settings)) => {
+                let withdrawal = Self::settings_withdrawal(before_settings, after_settings);
+                if withdrawal == ClientWithdrawal::All {
+                    return ClientWithdrawal::All;
+                }
+                let subject = after_settings.subject_type.as_deref().unwrap_or("public");
+                if subject == "pairwise"
+                    && before_settings.sector_identifier_uri.is_none()
+                    && after_settings.sector_identifier_uri.is_none()
+                    && platform_redirect_hosts(&self.platforms)
+                        != platform_redirect_hosts(&after.platforms)
+                {
+                    return ClientWithdrawal::All;
+                }
+                withdrawal
+            }
+        };
+
+        let platform_removed_uri = self.platforms.iter().any(|(platform, before_uris)| {
+            let after_uris = after.platforms.get(platform);
+            !is_superset_or_equal(Some(before_uris), after_uris, false)
+        });
+        let platform_withdrawal = if platform_removed_uri {
+            ClientWithdrawal::PendingFlows
+        } else {
+            ClientWithdrawal::None
+        };
+
+        settings_withdrawal.max(platform_withdrawal)
+    }
+
+    fn settings_withdrawal(
+        before: &client_openid_connect::Model,
+        after: &client_openid_connect::Model,
+    ) -> ClientWithdrawal {
+        if before.subject_type.as_deref().unwrap_or("public")
+            != after.subject_type.as_deref().unwrap_or("public")
+            || before.sector_identifier_uri != after.sector_identifier_uri
+            || before.token_endpoint_auth_methods != after.token_endpoint_auth_methods
+            || json_string_vec(before.token_endpoint_auth_signing_algs.as_ref())
+                != json_string_vec(after.token_endpoint_auth_signing_algs.as_ref())
+        {
+            return ClientWithdrawal::All;
+        }
+
+        let before_extra: OpenIdConnectClientSettings =
+            serde_json::from_value(before.settings.clone()).unwrap_or_default();
+        let after_extra: OpenIdConnectClientSettings =
+            serde_json::from_value(after.settings.clone()).unwrap_or_default();
+
+        if before_extra.allow_public_client_flow != after_extra.allow_public_client_flow
+            || before_extra.oauth_version != after_extra.oauth_version
+        {
+            return ClientWithdrawal::All;
+        }
+
+        let tightened_pending = !is_superset_or_equal(
+            before.request_uris.as_ref(),
+            after.request_uris.as_ref(),
+            true,
+        ) || !is_superset_or_equal(
+            before.request_object_signing_algs.as_ref(),
+            after.request_object_signing_algs.as_ref(),
+            true,
+        ) || !is_superset_or_equal(
+            before.request_object_encryption_algs.as_ref(),
+            after.request_object_encryption_algs.as_ref(),
+            true,
+        ) || !is_superset_or_equal(
+            before.request_object_encryption_encs.as_ref(),
+            after.request_object_encryption_encs.as_ref(),
+            true,
+        ) || !is_superset_or_equal(
+            before.response_types.as_ref(),
+            after.response_types.as_ref(),
+            false,
+        ) || !is_superset_or_equal(
+            before.grant_types.as_ref(),
+            after.grant_types.as_ref(),
+            false,
+        ) || before.default_max_age != after.default_max_age
+            || before.require_auth_time.unwrap_or(false)
+                != after.require_auth_time.unwrap_or(false)
+            || json_string_vec(before.default_acr_values.as_ref())
+                != json_string_vec(after.default_acr_values.as_ref())
+            || before_extra.require_pushed_authorization_requests
+                != after_extra.require_pushed_authorization_requests
+            || before_extra.skip_consent != after_extra.skip_consent;
+
+        if tightened_pending {
+            ClientWithdrawal::PendingFlows
+        } else {
+            ClientWithdrawal::None
+        }
     }
 }
 
@@ -288,12 +490,130 @@ mod tests {
     async fn client_boundary_follows_the_pairwise_sector_host_only() {
         let pairwise_a = boundary_for("pairwise", "https://sector-a.example.com/list.json").await;
         let pairwise_b = boundary_for("pairwise", "https://sector-b.example.com/list.json").await;
-        assert!(pairwise_a.withdrawn_by(&pairwise_b));
+        assert_eq!(
+            pairwise_a.withdrawal_for(&pairwise_b),
+            ClientWithdrawal::All
+        );
         let moved = boundary_for("pairwise", "https://sector-a.example.com/v2/list.json").await;
-        assert!(!pairwise_a.withdrawn_by(&moved));
+        assert_eq!(pairwise_a.withdrawal_for(&moved), ClientWithdrawal::None);
 
         let public_a = boundary_for("public", "https://sector-a.example.com/list.json").await;
         let public_b = boundary_for("public", "https://sector-b.example.com/list.json").await;
-        assert!(!public_a.withdrawn_by(&public_b));
+        assert_eq!(public_a.withdrawal_for(&public_b), ClientWithdrawal::None);
+    }
+
+    #[test]
+    fn client_boundary_classifies_three_withdrawal_tiers() {
+        let base_model = oidc_model("public", "https://sector.example.com/list.json");
+        let base = ClientBoundary {
+            settings: Some(base_model.clone()),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                json!(["https://app.example.com/callback"]),
+            )]),
+            credentials: BTreeSet::new(),
+        };
+
+        // Additive redirect URI and logout settings -> None.
+        let mut additive_model = base_model.clone();
+        additive_model.post_logout_redirect_uris = Some(json!(["https://app.example.com/logout"]));
+        additive_model.backchannel_logout_uri =
+            Some("https://app.example.com/backchannel".to_owned());
+        additive_model.settings = json!({
+            "cors_enabled": true,
+            "include_scoped_claims_in_id_token": true,
+            "include_scoped_claims_in_access_token": true,
+        });
+        let additive = ClientBoundary {
+            settings: Some(additive_model),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                json!([
+                    "https://app.example.com/callback",
+                    "https://app.example.com/callback-2"
+                ]),
+            )]),
+            credentials: BTreeSet::new(),
+        };
+        assert_eq!(base.withdrawal_for(&additive), ClientWithdrawal::None);
+
+        // Removing a redirect URI -> PendingFlows.
+        let removed_redirect = ClientBoundary {
+            settings: Some(base_model.clone()),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                json!(["https://app.example.com/other"]),
+            )]),
+            credentials: BTreeSet::new(),
+        };
+        assert_eq!(
+            base.withdrawal_for(&removed_redirect),
+            ClientWithdrawal::PendingFlows
+        );
+
+        // Tightening request_object_signing_algs -> PendingFlows.
+        let mut tightened_alg_model = base_model.clone();
+        tightened_alg_model.request_object_signing_algs = Some(json!(["RS256"]));
+        let tightened_alg = ClientBoundary {
+            settings: Some(tightened_alg_model),
+            platforms: base.platforms.clone(),
+            credentials: BTreeSet::new(),
+        };
+        assert_eq!(
+            base.withdrawal_for(&tightened_alg),
+            ClientWithdrawal::PendingFlows
+        );
+
+        // Changing token_endpoint_auth_methods or subject_type -> All.
+        let mut auth_changed_model = base_model.clone();
+        auth_changed_model.token_endpoint_auth_methods = Some(json!(["private_key_jwt"]));
+        let auth_changed = ClientBoundary {
+            settings: Some(auth_changed_model),
+            platforms: base.platforms.clone(),
+            credentials: BTreeSet::new(),
+        };
+        assert_eq!(base.withdrawal_for(&auth_changed), ClientWithdrawal::All);
+
+        // Explicit defaults (None vs Some([]) / Some(false) / Some("public")) -> None.
+        let mut defaults_model = base_model;
+        defaults_model.subject_type = None;
+        defaults_model.require_auth_time = Some(false);
+        defaults_model.request_uris = Some(json!([]));
+        defaults_model.request_object_signing_algs = Some(json!([]));
+        defaults_model.token_endpoint_auth_signing_algs = Some(json!([]));
+        defaults_model.default_acr_values = Some(json!([]));
+        let defaults = ClientBoundary {
+            settings: Some(defaults_model),
+            platforms: base.platforms.clone(),
+            credentials: BTreeSet::new(),
+        };
+        assert_eq!(base.withdrawal_for(&defaults), ClientWithdrawal::None);
+
+        // Pairwise without sector_identifier_uri derives sub from redirect hosts -> All on host change.
+        let mut pairwise_no_sector = oidc_model("pairwise", "");
+        pairwise_no_sector.sector_identifier_uri = None;
+        let pairwise_a = ClientBoundary {
+            settings: Some(pairwise_no_sector.clone()),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                json!(["https://app-a.example.com/callback"]),
+            )]),
+            credentials: BTreeSet::new(),
+        };
+        let pairwise_b = ClientBoundary {
+            settings: Some(pairwise_no_sector),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                json!([
+                    "https://app-a.example.com/callback",
+                    "https://app-b.example.com/callback"
+                ]),
+            )]),
+            credentials: BTreeSet::new(),
+        };
+        assert_eq!(
+            pairwise_a.withdrawal_for(&pairwise_b),
+            ClientWithdrawal::All
+        );
     }
 }

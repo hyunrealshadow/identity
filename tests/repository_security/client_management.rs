@@ -126,6 +126,16 @@ async fn issued_artifact(db: &DatabaseConnection, client: Uuid) -> Uuid {
     oid
 }
 
+/// Insert one live pending authorization-flow artifact and return its OID.
+async fn pending_artifact(db: &DatabaseConnection, client: Uuid) -> Uuid {
+    let oid = Uuid::new_v4();
+    sql(db, &format!(
+        "INSERT INTO client_authorization(oid,client_id,type,data,expires_at)
+         SELECT '{oid}',id,'authorization_code','{{}}'::jsonb,now()+interval '10 minutes' FROM client WHERE oid='{client}'"
+    )).await;
+    oid
+}
+
 async fn withdrawn(db: &DatabaseConnection, artifact: Uuid) -> bool {
     scalar::<bool>(
         db,
@@ -173,8 +183,11 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
         assert_eq!(audit_count(&db, AuditAction::ClientCreate, created.oid).await, 1);
         assert!(protocol.find_by_oid(created.oid).await.unwrap().is_some());
 
-        // A display edit keeps issued artifacts; a redirect change withdraws them.
+        // A display edit or additive redirect URI keeps both pending flows and
+        // issued access tokens; removing a redirect URI cancels pending flows
+        // without revoking already-issued access tokens.
         let artifact = issued_artifact(&db, created.oid).await;
+        let pending = pending_artifact(&db, created.oid).await;
         let renamed = repo.update_client(UpdateClientTransaction {
             client_oid: created.oid,
             expected_version: created.version,
@@ -184,6 +197,7 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
         }).await.unwrap();
         assert_ne!(renamed.version, created.version);
         assert!(!withdrawn(&db, artifact).await);
+        assert!(!withdrawn(&db, pending).await);
 
         let stale = repo.update_client(UpdateClientTransaction {
             client_oid: created.oid,
@@ -194,15 +208,31 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
         }).await.unwrap_err();
         assert!(matches!(stale, ClientManagementRepositoryError::VersionConflict { current_version } if current_version == renamed.version));
 
-        let moved = repo.update_client(UpdateClientTransaction {
+        let mut added_settings = web_settings("https://app.example.test/callback");
+        added_settings.platforms[0]
+            .redirect_uris
+            .push("https://portal.example.test/callback".to_owned());
+        let widened = repo.update_client(UpdateClientTransaction {
             client_oid: created.oid,
             expected_version: renamed.version,
+            name: None, description: None, names: None, descriptions: None,
+            settings: Some(added_settings),
+            advanced: None,
+            authority: authority.clone(),
+        }).await.unwrap();
+        assert!(!withdrawn(&db, artifact).await);
+        assert!(!withdrawn(&db, pending).await);
+
+        let moved = repo.update_client(UpdateClientTransaction {
+            client_oid: created.oid,
+            expected_version: widened.version,
             name: None, description: None, names: None, descriptions: None,
             settings: Some(web_settings("https://portal.example.test/callback")),
             advanced: None,
             authority: authority.clone(),
         }).await.unwrap();
-        assert!(withdrawn(&db, artifact).await);
+        assert!(!withdrawn(&db, artifact).await);
+        assert!(withdrawn(&db, pending).await);
         assert_eq!(moved.cors_origins, ["https://portal.example.test"]);
 
         // Disabling hides the client from every protocol lookup and withdraws;
@@ -366,7 +396,9 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
         assert!(!withdrawn(&db, artifact).await);
         assert_eq!(resaved.advanced, linked.advanced);
 
-        // The runtime sees the authentication requirements; they bound issuance.
+        // The runtime sees the authentication requirements; tightening request
+        // rules cancels pending flows while keeping issued access tokens live.
+        let pending = pending_artifact(&db, created.oid).await;
         let required = ClientAdvancedSettings {
             default_max_age: Some(300),
             require_auth_time: true,
@@ -382,7 +414,8 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
             .update_client(update(resaved.version, required))
             .await
             .unwrap();
-        assert!(withdrawn(&db, artifact).await);
+        assert!(!withdrawn(&db, artifact).await);
+        assert!(withdrawn(&db, pending).await);
         let runtime = protocol.find_by_oid(created.oid).await.unwrap().unwrap();
         assert_eq!(runtime.metadata().default_max_age, Some(300));
         assert_eq!(

@@ -65,9 +65,13 @@ export function ClientEditForm({
         {children}
         {editable ? (
           <div className="flex flex-wrap items-center justify-end gap-3">
-            {editor.dirty && editor.withdraws ? (
+            {editor.dirty && editor.withdrawal !== 'none' ? (
               <span className="text-xs text-muted-foreground">
-                {t('clientsSettingsWithdrawNote')}
+                {t(
+                  editor.withdrawal === 'all'
+                    ? 'clientsSettingsWithdrawNote'
+                    : 'clientsSettingsWithdrawPendingNote',
+                )}
               </span>
             ) : null}
             <Button type="submit" disabled={!editor.dirty} loading={editor.pending}>

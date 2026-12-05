@@ -169,7 +169,9 @@ function ClientLifecycle({ client }: { client: ConsoleClient }) {
         setFeedback(mutationFeedback(result, 'missing_update_client_payload'))
         return
       }
-      toast.success(t('clientsSavedToast'), { description: t('clientsSavedWithdrawn') })
+      toast.success(t('clientsSavedToast'), {
+        description: t('clientsSavedPendingWithdrawn'),
+      })
     } catch {
       consentDialog.close()
       setFeedback({

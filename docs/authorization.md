@@ -245,9 +245,19 @@ Security events revoke issued credentials permanently:
 - disabling an account, changing its password, or adding or removing a sign-in
   credential,
 - revoking the session or device authorization a credential belongs to,
-- disabling a client, changing its security settings, or revoking one of its
-  credentials,
+- disabling a client, revoking one of its credentials, or changing its identity
+  or token-endpoint authentication settings (`subject_type`, pairwise sector
+  host, token-endpoint authentication methods or signing algorithms,
+  `allow_public_client_flow`, `oauth_version`),
 - replaying an authorization code or refresh token.
+
+Tightening a client's request or redirect rules (removing a redirect URI,
+narrowing `request_uris`, `request_object_*` algorithms, `response_types`, or
+`grant_types`, or changing `default_max_age`, `require_auth_time`,
+`default_acr_values`, `require_pushed_authorization_requests`, or
+`skip_consent`) cancels only pending authorization-flow artifacts (PAR,
+authorization requests, authorization codes, and device flows); already-issued
+access and refresh tokens remain valid.
 
 Revoked credentials stay revoked when the account or client is enabled again. A
 credential is rejected because `revoked_at` is set. Since a used authorization
@@ -255,8 +265,9 @@ code or refresh token also has `revoked_at`, withdrawal additionally records
 `_authority_withdrawn` in the stored data: it shows why the artifact was revoked
 and prevents a successor from being issued while the exchange is in progress.
 
-Display-name, description, or translation edits, additional client credentials,
-and record `version` changes revoke nothing. `version` is a UUID equality token,
+Display-name, description, or translation edits, additive redirect URIs, logout
+settings, response-format preferences, additional client credentials, and record
+`version` changes revoke nothing. `version` is a UUID equality token,
 not a counter and not proof of authority: compare the submitted value, replace it
 on success, and never use equality as an authorization argument.
 

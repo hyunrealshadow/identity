@@ -520,12 +520,11 @@ impl OpenIdConnectClientRepositoryImpl {
                     if let (Some(before), Some((target, _))) = (before, existing.as_ref()) {
                         let after =
                             client_authorization_boundary::client_boundary(txn, target.id).await?;
-                        if before.withdrawn_by(&after) {
-                            client_authorization_boundary::withdraw_client_authorizations(
-                                txn, target.id,
-                            )
-                            .await?;
-                        }
+                        let withdrawal = before.withdrawal_for(&after);
+                        client_authorization_boundary::apply_client_withdrawal(
+                            txn, target.id, withdrawal,
+                        )
+                        .await?;
                     }
                     let record = if update_auth.is_some() {
                         AuditRecord::success(AuditAction::ClientRegistrationUpdate, client_oid)

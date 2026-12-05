@@ -58,8 +58,10 @@ impl ClientMutation {
         Ok(ClientPayload::new(record, client_mutation_id))
     }
 
-    /// Update display text and/or protocol settings. Changing what the client
-    /// may obtain permanently withdraws what it was already issued.
+    /// Update display text and/or protocol settings. Tightening request or
+    /// redirect rules cancels pending authorization flows, while changing
+    /// identity or token-endpoint authentication settings withdraws all issued
+    /// authorizations.
     #[graphql(
         guard = "ManagementGuard::new(ManagementScope::ClientsWrite, ManagementTarget::instance())",
         directive = access::apply(ManagementGuard::policy(ManagementScope::ClientsWrite))

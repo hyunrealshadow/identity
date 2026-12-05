@@ -42,7 +42,7 @@ use super::{
     support::{corrupt, storage},
 };
 use crate::database::{
-    client_authorization_boundary::{client_boundary, withdraw_client_authorizations},
+    client_authorization_boundary::{ClientWithdrawal, apply_client_withdrawal, client_boundary},
     entity::{
         client,
         client::{Column as ClientColumn, Entity as ClientEntity},
@@ -113,7 +113,7 @@ async fn lock_client(
 async fn finish(
     txn: DatabaseTransaction,
     model: client::Model,
-    withdraw: bool,
+    withdrawal: ClientWithdrawal,
     action: AuditAction,
     authority: &ManagementAuthority,
 ) -> Result<(), ClientManagementRepositoryError> {
@@ -124,11 +124,9 @@ async fn finish(
     active.version = Set(Uuid::new_v4());
     active.updated_at = Set(Some(Timestamp::now().into()));
     active.update(&txn).await.map_err(storage)?;
-    if withdraw {
-        withdraw_client_authorizations(&txn, client_id)
-            .await
-            .map_err(storage)?;
-    }
+    apply_client_withdrawal(&txn, client_id, withdrawal)
+        .await
+        .map_err(storage)?;
     append_guarded_audit(
         &txn,
         authority,
@@ -433,11 +431,11 @@ pub(super) async fn update(
         write_advanced(&txn, row, advanced).await?;
     }
     let after = client_boundary(&txn, model.id).await.map_err(storage)?;
-    let changed = before.withdrawn_by(&after);
+    let withdrawal = before.withdrawal_for(&after);
     finish(
         txn,
         model,
-        changed,
+        withdrawal,
         AuditAction::ClientUpdate,
         &command.authority,
     )
@@ -464,7 +462,11 @@ pub(super) async fn set_enabled(
     finish(
         txn,
         model,
-        !enabled,
+        if enabled {
+            ClientWithdrawal::None
+        } else {
+            ClientWithdrawal::All
+        },
         AuditAction::toggle(
             enabled,
             AuditAction::ClientEnable,
@@ -577,7 +579,11 @@ pub(super) async fn create_secret(
     finish(
         txn,
         model,
-        revoked.is_some(),
+        if revoked.is_some() {
+            ClientWithdrawal::All
+        } else {
+            ClientWithdrawal::None
+        },
         if revoked.is_some() {
             AuditAction::ClientSecretRotate
         } else {
@@ -613,7 +619,7 @@ pub(super) async fn revoke_credential(
     finish(
         txn,
         model,
-        true,
+        ClientWithdrawal::All,
         AuditAction::ClientCredentialRevoke,
         &command.authority,
     )
@@ -667,7 +673,14 @@ pub(super) async fn add_credential(
     let credential = credential_record(credential)?;
     sync_auth_methods(&txn, model.id).await?;
     // An additional key only widens how the client may authenticate.
-    finish(txn, model, false, command.action, &command.authority).await?;
+    finish(
+        txn,
+        model,
+        ClientWithdrawal::None,
+        command.action,
+        &command.authority,
+    )
+    .await?;
     Ok(ClientCredentialResult {
         client: reload(db, command.client_oid).await?,
         credential,

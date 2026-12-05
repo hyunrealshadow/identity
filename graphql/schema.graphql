@@ -2161,8 +2161,10 @@ type MutationRoot {
 	"""
 	createClient(input: CreateClientInput!): ClientPayload! @access(policy: {scopes: ["management.client.write"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
 	"""
-	Update display text and/or protocol settings. Changing what the client
-	may obtain permanently withdraws what it was already issued.
+	Update display text and/or protocol settings. Tightening request or
+	redirect rules cancels pending authorization flows, while changing
+	identity or token-endpoint authentication settings withdraws all issued
+	authorizations.
 	"""
 	updateClient(input: UpdateClientInput!): ClientPayload! @access(policy: {scopes: ["management.client.write"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
 	enableClient(input: ClientStateInput!): ClientPayload! @access(policy: {scopes: ["management.client.write"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
