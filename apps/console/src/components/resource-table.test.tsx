@@ -138,4 +138,67 @@ describe('resource table interactions', () => {
     ).toBe(true)
     expect(screen.getByRole('checkbox', { name: '内容换行' })).toBeTruthy()
   })
+
+  it('supports expandable rows and row clicks without intercepting interactive cell controls', async () => {
+    const onRowClick = vi.fn()
+    const onCellButtonClick = vi.fn()
+    const user = userEvent.setup()
+
+    function ExpandableFixture() {
+      const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+      return (
+        <ResourceTable
+          id="expandable-test"
+          label="Expandable directory"
+          items={rows}
+          columns={[
+            {
+              id: 'name',
+              label: 'Name',
+              primary: true,
+              render: (row) => (
+                <button type="button" onClick={() => onCellButtonClick(row.id)}>
+                  {row.name}
+                </button>
+              ),
+            },
+            {
+              id: 'updated',
+              label: 'Updated',
+              render: (row) => row.updated,
+            },
+          ]}
+          onOrderChange={() => {}}
+          onRefresh={() => {}}
+          pagination={null}
+          expandedIds={expanded}
+          onRowClick={(row) => {
+            onRowClick(row.id)
+            setExpanded((prev) => {
+              const next = new Set(prev)
+              if (next.has(row.id)) next.delete(row.id)
+              else next.add(row.id)
+              return next
+            })
+          }}
+          renderExpandedRow={(row) => <div>Expanded details for {row.name}</div>}
+        />
+      )
+    }
+
+    renderWithLocale(<ExpandableFixture />)
+    expect(screen.queryByText('Expanded details for Ada')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Ada' }))
+    expect(onCellButtonClick).toHaveBeenCalledWith('one')
+    expect(onRowClick).not.toHaveBeenCalled()
+    expect(screen.queryByText('Expanded details for Ada')).toBeNull()
+
+    await user.click(screen.getByText('Yesterday'))
+    expect(onRowClick).toHaveBeenCalledWith('one')
+    const detailText = screen.getByText('Expanded details for Ada')
+    expect(detailText).toBeTruthy()
+    const expandedCell = detailText.closest('td')
+    expect(expandedCell?.getAttribute('colspan')).toBe('2')
+  })
 })

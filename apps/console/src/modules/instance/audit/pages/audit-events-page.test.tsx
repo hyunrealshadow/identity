@@ -152,7 +152,7 @@ describe('AuditEventsPage', () => {
     expect(mocks.eventsCalls.every((call) => !call.enabled)).toBe(true)
   })
 
-  it('gates actorUser and actorClient inclusions by caller read scopes and opens detail drawer', async () => {
+  it('gates actorUser and actorClient inclusions by caller read scopes and expands event inline', async () => {
     mocks.permissions = permissions(['management.audit.read'])
 
     const view = renderWithLocale(
@@ -168,15 +168,28 @@ describe('AuditEventsPage', () => {
       includeActorClient: false,
     })
 
-    // The drawer names the actor, shows what changed, and keeps the raw
-    // User-Agent among the diagnostics.
-    const drawer = screen.getByRole('dialog')
-    expect(within(drawer).getByText('alice@example.test')).toBeTruthy()
-    expect(within(drawer).getByText('Readers')).toBeTruthy()
-    expect(within(drawer).getByText('Mozilla/5.0 Test')).toBeTruthy()
+    // No modal drawer; details render inline below the row.
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const rowButton = screen.getByRole('button', {
+      name: 'Alice Operator updated role Auditors',
+    })
+    expect(rowButton.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('1 change')).toBeTruthy()
 
-    fireEvent.click(within(drawer).getByRole('button', { name: /Filter similar events/ }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Filter by actor' }))
+    const expandedRow = document.querySelector('tr[data-slot="expanded-row"]') as HTMLElement | null
+    expect(expandedRow).not.toBeNull()
+    const detailScope = within(expandedRow!)
+    expect(detailScope.getByText('alice@example.test')).toBeTruthy()
+    expect(detailScope.getByText('Readers')).toBeTruthy()
+    expect(detailScope.getAllByText('Auditors').length).toBeGreaterThan(0)
+    expect(detailScope.getByText('role_update')).toBeTruthy()
+
+    // Raw User-Agent is collapsed by default and revealed on toggle.
+    expect(detailScope.queryByText('Mozilla/5.0 Test')).toBeNull()
+    fireEvent.click(detailScope.getByRole('button', { name: 'Raw User-Agent' }))
+    expect(detailScope.getByText('Mozilla/5.0 Test')).toBeTruthy()
+
+    fireEvent.click(detailScope.getByRole('button', { name: 'Filter by actor' }))
 
     await waitFor(() => {
       expect(mocks.navigate).toHaveBeenCalled()
@@ -225,23 +238,41 @@ describe('AuditEventsPage', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
-  it('navigates with event parameter when clicking a row action title button', async () => {
+  it('toggles event parameter when clicking a row action title button', async () => {
     mocks.permissions = permissions(['management.audit.read', 'management.user.read'])
 
-    renderWithLocale(<AuditEventsPage search={{}} />)
+    const first = renderWithLocale(<AuditEventsPage search={{}} />)
 
     const rowActionButton = screen.getByRole('button', {
       name: 'Alice Operator updated role Auditors',
     })
+    expect(rowActionButton.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(rowActionButton)
 
     await waitFor(() => {
       expect(mocks.navigate).toHaveBeenCalled()
     })
-    const navArg = mocks.navigate.mock.calls.at(-1)?.[0]
-    expect(navArg.search.event).toBe(
+    const expandArg = mocks.navigate.mock.calls.at(-1)?.[0]
+    expect(expandArg.search.event).toBe(
       'QXVkaXRFdmVudDo1NTBlODQwMC1lMjliLTQxZDQtYTcxNi00NDY2NTU0NDAwMDA',
     )
+    first.unmount()
+
+    mocks.navigate.mockReset()
+    renderWithLocale(
+      <AuditEventsPage
+        search={{
+          event: 'QXVkaXRFdmVudDo1NTBlODQwMC1lMjliLTQxZDQtYTcxNi00NDY2NTU0NDAwMDA',
+        }}
+      />,
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Alice Operator updated role Auditors' }),
+    )
+    await waitFor(() => {
+      expect(mocks.navigate).toHaveBeenCalled()
+    })
+    expect(mocks.navigate.mock.calls.at(-1)?.[0].search.event).toBeUndefined()
   })
 
   it('narrows by category through the query and stays on the audit log route', async () => {
@@ -260,14 +291,20 @@ describe('AuditEventsPage', () => {
     expect(navArg.search.q).toBe('occurredAt:[now-24h TO now] AND category:sign_in')
   })
 
-  it('keeps only "View details" in the row menu; filters live in the drawer', async () => {
+  it('omits the actions column and shows a standalone card when deep-linked event is not on the page', async () => {
     mocks.permissions = permissions(['management.audit.read'])
-    renderWithLocale(<AuditEventsPage search={{}} />)
+    renderWithLocale(<AuditEventsPage search={{ event: 'other-event-not-on-page' }} />)
 
-    fireEvent.click(screen.getByRole('button', { name: /^Actions for / }))
-    const menu = await screen.findByRole('menu')
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'View details',
-    ])
+    expect(screen.queryByRole('columnheader', { name: 'Actions' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Actions for / })).toBeNull()
+
+    const card = screen.getByRole('region', { name: 'Audit event' })
+    expect(card).toBeTruthy()
+    fireEvent.click(within(card).getByRole('button', { name: 'Close audit event' }))
+
+    await waitFor(() => {
+      expect(mocks.navigate).toHaveBeenCalled()
+    })
+    expect(mocks.navigate.mock.calls.at(-1)?.[0].search.event).toBeUndefined()
   })
 })

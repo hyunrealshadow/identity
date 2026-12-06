@@ -3,7 +3,7 @@ import { Button } from '@identity/ui/components/button'
 import { Checkbox } from '@identity/ui/components/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@identity/ui/components/popover'
 import { RefreshCw, Settings2 } from 'lucide-react'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { useTranslator } from '#/lib/i18n'
 
@@ -57,6 +57,20 @@ export interface ResourceTableProps<T> {
   filters?: ReactNode
   /** Full-width content under the toolbar row, such as expanded advanced filters. */
   filtersPanel?: ReactNode
+  expandedIds?: ReadonlySet<string>
+  renderExpandedRow?: (item: T) => ReactNode
+  onRowClick?: (item: T) => void
+}
+
+function isInteractiveEventTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    Boolean(
+      target.closest(
+        'a, button, input, select, textarea, summary, [role="button"], [role="menuitem"], [role="link"]',
+      ),
+    )
+  )
 }
 
 /**
@@ -111,6 +125,9 @@ export function ResourceTable<T extends { id: string }>({
   maxHeight,
   filters,
   filtersPanel,
+  expandedIds,
+  renderExpandedRow,
+  onRowClick,
 }: ResourceTableProps<T>) {
   const t = useTranslator()
   const storageKey = `identity.console.table.${id}.v1`
@@ -271,18 +288,42 @@ export function ResourceTable<T extends { id: string }>({
       >
         <DataTable.Body
           items={items}
-          dependencies={[visible]}
+          dependencies={[visible, expandedIds]}
           renderEmptyState={() => (
             <div className="resource-table-empty">{emptyState}</div>
           )}
         >
-          {(item: T) => (
-            <DataTable.Row key={item.id} id={item.id} columns={visible}>
-              {(column: ResourceColumn<T>) => (
-                <DataTable.Cell key={column.id}>{column.render(item)}</DataTable.Cell>
-              )}
-            </DataTable.Row>
-          )}
+          {(item: T) => {
+            const isExpanded = Boolean(renderExpandedRow && expandedIds?.has(item.id))
+            return (
+              <Fragment key={item.id}>
+                <DataTable.Row
+                  id={item.id}
+                  columns={visible}
+                  expanded={isExpanded}
+                  className={onRowClick ? 'cursor-pointer' : undefined}
+                  onClick={
+                    onRowClick
+                      ? (event) => {
+                          if (isInteractiveEventTarget(event.target)) return
+                          if (window.getSelection()?.toString()) return
+                          onRowClick(item)
+                        }
+                      : undefined
+                  }
+                >
+                  {(column: ResourceColumn<T>) => (
+                    <DataTable.Cell key={column.id}>{column.render(item)}</DataTable.Cell>
+                  )}
+                </DataTable.Row>
+                {isExpanded ? (
+                  <DataTable.ExpandedRow key={`${item.id}-detail`}>
+                    {renderExpandedRow!(item)}
+                  </DataTable.ExpandedRow>
+                ) : null}
+              </Fragment>
+            )
+          }}
         </DataTable.Body>
       </DataTable>
       {pagination ? (

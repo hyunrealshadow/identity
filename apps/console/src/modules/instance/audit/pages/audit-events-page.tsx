@@ -1,6 +1,9 @@
 import { getLuceneDiagnostics } from '@identity/lucene-input'
+import { Badge } from '@identity/ui/components/badge'
 import { Skeleton } from '@identity/ui/components/skeleton'
+import { cn } from '@identity/ui/lib/utils'
 import { useNavigate } from '@tanstack/react-router'
+import { ChevronRight } from 'lucide-react'
 import { useMemo } from 'react'
 
 import { AsyncState } from '#/components/async-state'
@@ -8,9 +11,8 @@ import { CursorPagination } from '#/components/cursor-pagination'
 import { PageHeader } from '#/components/page-header'
 import { ResourceTable } from '#/components/resource-table'
 import { StepUpPanel } from '#/components/step-up-panel'
-import { TableRowActions } from '#/components/table-row-actions'
 import type { AuditEventFieldsFragment } from '#/generated/graphql'
-import { formatDateTime } from '#/lib/format'
+import { formatDateTime, formatPreciseDateTime } from '#/lib/format'
 import { failureDescriptionKey, failureTitleKey } from '#/lib/graphql/presentation'
 import { useLocale, useTranslator } from '#/lib/i18n'
 import { resolveTimeZone } from '#/lib/time-zone'
@@ -19,13 +21,16 @@ import { useUrlFilters } from '#/lib/use-url-filters'
 import { useWorkspace } from '#/lib/workspace'
 import { ConsoleWorkspaceGate } from '#/components/workspace-gate'
 import { RbacAccessRestricted } from '#/components/role-access'
-import { AuditEventDetailSheet } from '../components/audit-event-detail-sheet'
+import {
+  AuditEventDetailContent,
+  AuditEventStandaloneCard,
+  auditChangeCount,
+} from '../components/audit-event-detail'
 import { AuditEventSentence, AuditOutcomeBadge } from '../components/audit-event-parts'
 import { AuditQueryBar } from '../components/audit-query-bar'
 import { useAuditEventDetail, useAuditEvents } from '../hooks/use-audit-events'
 import { AUDIT_QUERY_ERROR_CODES } from '../lib/audit-catalog'
 import { AUDIT_DIAGNOSTIC_OPTIONS, appendLuceneClause, buildAuditLuceneFields } from '../lib/audit-fields'
-import { auditActionLabel } from '../lib/audit-presentation'
 import { auditScope } from '../lib/audit-scope'
 import {
   AUDIT_EVENTS_PAGE_SIZE,
@@ -54,20 +59,44 @@ function AuditEventsLoadingSkeleton() {
 function AuditEventSummary({
   event,
   locale,
-  onOpen,
+  expanded,
+  changeCount,
+  changeCountLabel,
+  onToggle,
 }: {
   event: AuditEventFieldsFragment
   locale: string
-  onOpen: () => void
+  expanded: boolean
+  changeCount: number
+  changeCountLabel?: string
+  onToggle: () => void
 }) {
   return (
-    <button
-      type="button"
-      className="min-w-0 cursor-pointer text-left text-sm text-muted-foreground text-link"
-      onClick={onOpen}
-    >
-      <AuditEventSentence event={event} locale={locale} />
-    </button>
+    <div className="flex min-w-0 items-center gap-2">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={expanded ? `audit-event-detail-${event.id}` : undefined}
+        className="inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left text-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+        onClick={onToggle}
+      >
+        <ChevronRight
+          className={cn(
+            'size-3.5 shrink-0 text-muted-foreground transition-transform',
+            expanded && 'rotate-90 text-foreground',
+          )}
+          aria-hidden="true"
+        />
+        <span className="min-w-0">
+          <AuditEventSentence event={event} locale={locale} />
+        </span>
+      </button>
+      {changeCount > 0 && changeCountLabel ? (
+        <Badge variant="secondary" className="shrink-0 font-normal">
+          {changeCountLabel}
+        </Badge>
+      ) : null}
+    </div>
   )
 }
 
@@ -174,6 +203,21 @@ export function AuditEventsPage({ search }: { search: AuditEventsSearch }) {
     detailQuery.data?.auditEvent?.id === search.event ? detailQuery.data?.auditEvent : undefined
   const activeDetailEvent = loadedDetail ?? cachedEvent
 
+  const expandedIds = useMemo(
+    () => (cachedEvent ? new Set([cachedEvent.id]) : undefined),
+    [cachedEvent],
+  )
+  const showStandaloneCard =
+    Boolean(search.event) && !cachedEvent && eventsQuery.status !== 'loading'
+
+  function toggleEvent(id: string) {
+    if (search.event === id) {
+      go({ ...search, event: undefined }, { replace: true })
+    } else {
+      go({ ...search, event: id }, { replace: false })
+    }
+  }
+
   function runSearch(nextQuery?: string) {
     const queryValue = (nextQuery ?? search.q)?.trim() || undefined
     const next: AuditEventsSearch = {
@@ -253,11 +297,45 @@ export function AuditEventsPage({ search }: { search: AuditEventsSearch }) {
               }
             />
 
+            {showStandaloneCard ? (
+              <AuditEventStandaloneCard
+                event={activeDetailEvent}
+                loading={!cachedEvent && detailQuery.status === 'loading'}
+                error={
+                  !cachedEvent && detailQuery.status === 'error'
+                    ? {
+                        kind: detailQuery.forbidden ? 'forbidden' : 'error',
+                        title: t(failureTitleKey(detailQuery.failure, detailQuery.forbidden)),
+                        description: t(
+                          failureDescriptionKey(detailQuery.failure, detailQuery.forbidden),
+                        ),
+                        issues: detailQuery.errors,
+                        requestId: detailQuery.requestId,
+                        traceId: detailQuery.traceId,
+                      }
+                    : null
+                }
+                onRetry={() => void detailQuery.refresh()}
+                onClose={() => go({ ...search, event: undefined }, { replace: true })}
+                onAppendFilter={appendFilter}
+              />
+            ) : null}
+
             <ResourceTable
               id="audit-events"
               label={t('auditTableLabel')}
               filters={null}
               items={items}
+              expandedIds={expandedIds}
+              onRowClick={(event) => toggleEvent(event.id)}
+              renderExpandedRow={(item) => (
+                <AuditEventDetailContent
+                  id={`audit-event-detail-${item.id}`}
+                  event={item.id === search.event && loadedDetail ? loadedDetail : item}
+                  detailLoading={item.id === search.event && detailQuery.status === 'loading'}
+                  onAppendFilter={appendFilter}
+                />
+              )}
               order={search.order ?? 'OCCURRED_AT_DESC'}
               onOrderChange={(order) =>
                 go({
@@ -319,13 +397,21 @@ export function AuditEventsPage({ search }: { search: AuditEventsSearch }) {
                   id: 'event',
                   label: t('auditColumnEvent'),
                   primary: true,
-                  render: (event) => (
-                    <AuditEventSummary
-                      event={event}
-                      locale={locale}
-                      onOpen={() => go({ ...search, event: event.id }, { replace: false })}
-                    />
-                  ),
+                  render: (event) => {
+                    const count = event.changes.length > 0 ? auditChangeCount(event.changes, t) : 0
+                    return (
+                      <AuditEventSummary
+                        event={event}
+                        locale={locale}
+                        expanded={search.event === event.id}
+                        changeCount={count}
+                        changeCountLabel={
+                          count > 0 ? t('auditChangeCount', { count }) : undefined
+                        }
+                        onToggle={() => toggleEvent(event.id)}
+                      />
+                    )
+                  },
                 },
                 {
                   id: 'outcome',
@@ -337,7 +423,10 @@ export function AuditEventsPage({ search }: { search: AuditEventsSearch }) {
                   label: t('auditColumnOccurredAt'),
                   sort: 'OCCURRED_AT',
                   render: (event) => (
-                    <span className="whitespace-nowrap text-sm">
+                    <span
+                      className="whitespace-nowrap text-sm"
+                      title={formatPreciseDateTime(event.occurredAt, locale, resolvedTimeZone)}
+                    >
                       {formatDateTime(event.occurredAt, locale, resolvedTimeZone)}
                     </span>
                   ),
@@ -352,52 +441,7 @@ export function AuditEventsPage({ search }: { search: AuditEventsSearch }) {
                       </span>
                     ) : null,
                 },
-                {
-                  id: 'actions',
-                  label: t('auditColumnActions'),
-                  render: (event) => (
-                    <TableRowActions
-                      subject={auditActionLabel(event, t)}
-                      actions={[
-                        {
-                          id: 'details',
-                          label: t('tableActionViewDetails'),
-                          section: 'open',
-                          onAction: () =>
-                            go({ ...search, event: event.id }, { replace: false }),
-                        },
-                      ]}
-                    />
-                  ),
-                },
               ]}
-            />
-
-            <AuditEventDetailSheet
-              open={Boolean(search.event)}
-              onOpenChange={(nextOpen) => {
-                if (!nextOpen) {
-                  go({ ...search, event: undefined }, { replace: true })
-                }
-              }}
-              event={activeDetailEvent}
-              loading={!cachedEvent && detailQuery.status === 'loading'}
-              error={
-                !cachedEvent && detailQuery.status === 'error'
-                  ? {
-                      kind: detailQuery.forbidden ? 'forbidden' : 'error',
-                      title: t(failureTitleKey(detailQuery.failure, detailQuery.forbidden)),
-                      description: t(
-                        failureDescriptionKey(detailQuery.failure, detailQuery.forbidden),
-                      ),
-                      issues: detailQuery.errors,
-                      requestId: detailQuery.requestId,
-                      traceId: detailQuery.traceId,
-                    }
-                  : null
-              }
-              onRetry={() => void detailQuery.refresh()}
-              onAppendFilter={appendFilter}
             />
           </section>
         )}

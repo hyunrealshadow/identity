@@ -277,12 +277,14 @@ function DataTableRow<C = DataTableColumn>({
   children,
   className,
   columns,
+  expanded = false,
   ...props
 }: Omit<React.ComponentProps<'tr'>, 'children'> & {
   id?: string | number
   onAction?: () => void
   textValue?: string
   columns?: readonly C[]
+  expanded?: boolean
   children?: ReactNode | ((value: C) => ReactNode)
 }) {
   const { primaryIndex: contextPrimaryIndex } = React.useContext(TableContext)
@@ -320,13 +322,37 @@ function DataTableRow<C = DataTableColumn>({
   return (
     <tr
       data-key={id}
+      data-expanded={expanded || undefined}
       className={cn(
         'border-b border-border transition-colors last:border-0 hover:bg-muted/40',
+        expanded && 'border-b-0 bg-muted/30 hover:bg-muted/40',
         className,
       )}
       {...rest}
     >
       {cells}
+    </tr>
+  )
+}
+
+function DataTableExpandedRow({
+  children,
+  className,
+  ...props
+}: React.ComponentProps<'tr'>) {
+  const { columnCount } = React.useContext(TableContext)
+  return (
+    <tr
+      data-slot="expanded-row"
+      className={cn(
+        'border-b border-border bg-muted/20 last:border-0',
+        className,
+      )}
+      {...props}
+    >
+      <td colSpan={Math.max(1, columnCount)} className="p-0 whitespace-normal">
+        {children}
+      </td>
     </tr>
   )
 }
@@ -355,5 +381,6 @@ function DataTableCell({
 export const DataTable = Object.assign(DataTableRoot, {
   Body: DataTableBody,
   Row: DataTableRow,
+  ExpandedRow: DataTableExpandedRow,
   Cell: DataTableCell,
 })
