@@ -1,4 +1,4 @@
-use crate::database::timestamp::ToDb;
+use crate::database::timestamp::{DbTimestamp, ToDb};
 use std::error::Error;
 
 use async_trait::async_trait;
@@ -16,7 +16,7 @@ use identity_domain::{
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
-    QueryFilter, Set, TransactionTrait, sea_query::Expr,
+    FromQueryResult, QueryFilter, QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
 use serde_json::to_value;
 use uuid::Uuid;
@@ -32,6 +32,29 @@ use crate::database::{
     },
     query::advisory_transaction_lock,
 };
+
+#[derive(FromQueryResult)]
+pub(crate) struct KeyLifecycleRow {
+    pub id: i32,
+    pub oid: Uuid,
+    pub r#type: String,
+    pub expires_at: DbTimestamp,
+    pub rotated_at: Option<DbTimestamp>,
+    pub revoked_at: Option<DbTimestamp>,
+    pub created_at: DbTimestamp,
+}
+
+pub(crate) fn select_key_lifecycle() -> sea_orm::Select<KeyEntity> {
+    KeyEntity::find().select_only().columns([
+        KeyColumn::Id,
+        KeyColumn::Oid,
+        KeyColumn::Type,
+        KeyColumn::ExpiresAt,
+        KeyColumn::RotatedAt,
+        KeyColumn::RevokedAt,
+        KeyColumn::CreatedAt,
+    ])
+}
 
 /// Advisory lock serializing every key rotation and revocation.
 pub(crate) const KEY_ROTATION_LOCK: i64 = 684395120247316902;
@@ -80,8 +103,9 @@ impl KeyRotationRepository for KeyRotationRepositoryImpl {
             .await
             .map_err(internal)?;
 
-        let previous = KeyEntity::find()
+        let previous = select_key_lifecycle()
             .filter(KeyColumn::Oid.eq(Uuid::from(previous_oid)))
+            .into_model::<KeyLifecycleRow>()
             .one(&txn)
             .await
             .map_err(internal)?;
@@ -119,7 +143,7 @@ impl KeyRotationRepository for KeyRotationRepositoryImpl {
 /// checked that `previous` is still in use.
 pub(crate) async fn insert_successor<C: ConnectionTrait>(
     txn: &C,
-    previous: &key::Model,
+    previous: &KeyLifecycleRow,
     material: RotationMaterial,
     now: Timestamp,
 ) -> Result<Uuid, DbErr> {

@@ -123,11 +123,11 @@ impl LoginService {
         if !can_receive_password_reset(&user) {
             return Ok(false);
         }
-        Ok(!self
+        Ok(self
             .credential_repo
-            .find_by_user_oid_and_type(user_oid, CredentialType::Password)
+            .count_active_by_user_oid_and_type(user_oid, CredentialType::Password)
             .await?
-            .is_empty())
+            > 0)
     }
 
     /// When another reset email may be requested for `login`, if one was sent.

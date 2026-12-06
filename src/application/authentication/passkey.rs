@@ -137,6 +137,10 @@ impl PasskeyService {
         );
     }
 
+    pub async fn has_active(&self, user: UserOid) -> Result<bool, AppError> {
+        self.credentials.has_active(user).await
+    }
+
     pub async fn list(&self, user: UserOid) -> Result<Vec<StoredPasskey>, AppError> {
         self.credentials.list(user).await
     }

@@ -20,7 +20,7 @@ use identity_domain::authorization::owner::OwnerProtectionError;
 use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
     sea_query::{CaseStatement, Expr, ExprTrait, Func},
 };
 use serde_json::{from_value, to_value};
@@ -151,6 +151,68 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
             .collect::<Result<Vec<_>, UserCredentialRepositoryError>>()?;
 
         Ok(credentials)
+    }
+
+    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "active_credential_types"))]
+    async fn active_credential_types(
+        &self,
+        user_oid: UserOid,
+    ) -> Result<Vec<CredentialType>, UserCredentialRepositoryError> {
+        let rows = UserEntity::find()
+            .filter(UserColumn::Oid.eq(Uuid::from(user_oid)))
+            .inner_join(UserCredentialEntity)
+            .filter(UserCredentialColumn::Type.is_in([
+                CredentialType::Password.as_ref(),
+                CredentialType::Otp.as_ref(),
+                CredentialType::RecoveryCode.as_ref(),
+            ]))
+            .filter(
+                Condition::any()
+                    .add(UserCredentialColumn::ExpiresAt.is_null())
+                    .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
+            )
+            .select_only()
+            .distinct()
+            .column(UserCredentialColumn::Type)
+            .into_tuple::<String>()
+            .all(&self.db)
+            .await
+            .map_err(|e| UserCredentialRepositoryError::QueryFailed(Box::new(e)))?;
+
+        Ok([
+            CredentialType::Password,
+            CredentialType::Otp,
+            CredentialType::RecoveryCode,
+        ]
+        .into_iter()
+        .filter(|kind| rows.iter().any(|value| value == kind.as_ref()))
+        .collect())
+    }
+
+    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "count_active_by_user_oid_and_type"))]
+    async fn count_active_by_user_oid_and_type(
+        &self,
+        user_oid: UserOid,
+        credential_type: CredentialType,
+    ) -> Result<usize, UserCredentialRepositoryError> {
+        if credential_type == CredentialType::EmailOtp {
+            return Ok(0);
+        }
+        let count = UserEntity::find()
+            .filter(UserColumn::Oid.eq(Uuid::from(user_oid)))
+            .inner_join(UserCredentialEntity)
+            .filter(UserCredentialColumn::Type.eq(credential_type.as_ref()))
+            .filter(
+                Condition::any()
+                    .add(UserCredentialColumn::ExpiresAt.is_null())
+                    .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
+            )
+            .select_only()
+            .column(UserCredentialColumn::Id)
+            .count(&self.db)
+            .await
+            .map_err(|e| UserCredentialRepositoryError::QueryFailed(Box::new(e)))?;
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "update_password_by_oid"))]
@@ -464,6 +526,8 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
             .map_err(|e| UserCredentialRepositoryError::QueryFailed(Box::new(e)))?
             .ok_or(UserCredentialRepositoryError::CredentialNotFound)?;
         let totp_exists = UserCredentialEntity::find()
+            .select_only()
+            .column(UserCredentialColumn::Id)
             .filter(UserCredentialColumn::UserId.eq(user.id))
             .filter(UserCredentialColumn::Type.eq(CredentialType::Otp.as_ref()))
             .filter(
@@ -471,6 +535,7 @@ impl UserCredentialRepository for UserCredentialRepositoryImpl {
                     .add(UserCredentialColumn::ExpiresAt.is_null())
                     .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
             )
+            .into_tuple::<i64>()
             .one(&txn)
             .await
             .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?
@@ -615,8 +680,11 @@ mod tests {
         UserOid,
         repository::{UserCredentialRepository as _, UserCredentialRepositoryError},
     };
+    use std::collections::BTreeMap;
+
+    use identity_application::user::repository::PasskeyCredentialRepository;
     use jiff::Timestamp;
-    use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult};
+    use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
     use serde_json::json;
     use uuid::Uuid;
 
@@ -693,10 +761,71 @@ mod tests {
             UserCredentialRepositoryError::Deserialization(_)
         ));
     }
+
+    #[tokio::test]
+    async fn active_credential_types_queries_distinct_types_without_reading_payload() {
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[
+                BTreeMap::from([("type", Value::from("recovery_code"))]),
+                BTreeMap::from([("type", Value::from("password"))]),
+            ]])
+            .into_connection();
+        let repo = UserCredentialRepositoryImpl::new(db.clone());
+
+        let types = repo
+            .active_credential_types(UserOid(Uuid::new_v4()))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            types,
+            vec![CredentialType::Password, CredentialType::RecoveryCode]
+        );
+        let log = db.into_transaction_log();
+        let sql = format!("{:?}", log[0]);
+        assert!(sql.contains("DISTINCT"), "{sql}");
+        assert!(sql.contains(r#"\"type\""#), "{sql}");
+        assert!(!sql.contains(r#"\"data\""#), "{sql}");
+    }
+
+    #[tokio::test]
+    async fn count_active_by_user_oid_and_type_counts_without_reading_payload() {
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[BTreeMap::from([("num_items", Value::from(3_i64))])]])
+            .append_query_results([[BTreeMap::from([("num_items", Value::from(1_i64))])]])
+            .into_connection();
+        let repo = UserCredentialRepositoryImpl::new(db.clone());
+        let user_oid = UserOid(Uuid::new_v4());
+
+        let count = repo
+            .count_active_by_user_oid_and_type(user_oid, CredentialType::RecoveryCode)
+            .await
+            .unwrap();
+        let has_passkey = PasskeyCredentialRepository::has_active(&repo, user_oid)
+            .await
+            .unwrap();
+
+        assert_eq!(count, 3);
+        assert!(has_passkey);
+        let log = db.into_transaction_log();
+        for entry in log {
+            let sql = format!("{entry:?}");
+            assert!(sql.contains("COUNT"), "{sql}");
+            assert!(!sql.contains(r#"\"data\""#), "{sql}");
+        }
+    }
 }
 
 #[async_trait]
 impl PasskeyCredentialRepository for UserCredentialRepositoryImpl {
+    async fn has_active(&self, user: UserOid) -> Result<bool, AppError> {
+        Ok(self
+            .count_active_by_user_oid_and_type(user, CredentialType::Passkey)
+            .await
+            .map_err(AppError::internal)?
+            > 0)
+    }
+
     async fn list(&self, user: UserOid) -> Result<Vec<StoredPasskey>, AppError> {
         self.find_by_user_oid_and_type(user, CredentialType::Passkey)
             .await?

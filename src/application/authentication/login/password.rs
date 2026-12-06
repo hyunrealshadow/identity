@@ -248,18 +248,8 @@ impl LoginService {
         let recorded_amr = combine_amr(&login, &[amr]);
         self.login_repo.record_amr(login.oid, &recorded_amr).await?;
         login.amr = recorded_amr;
-        // Check if the user has an OTP credential.
-        let otp_credentials = self
-            .credential_repo
-            .find_by_user_oid_and_type(user.oid, CredentialType::Otp)
-            .await?;
-
-        let has_passkeys = if let Some(passkeys) = &self.passkeys {
-            !passkeys.list(user.oid).await?.is_empty()
-        } else {
-            false
-        };
-        if otp_credentials.is_empty() && !has_passkeys && requires_second_factor(&login) {
+        let has_second_factor = self.has_second_factor(user.oid).await?;
+        if !has_second_factor && requires_second_factor(&login) {
             self.user_repo.reset_failed_attempts(user.oid).await?;
             if let Err(e) = self
                 .login_repo
@@ -273,7 +263,7 @@ impl LoginService {
                 error!(error = %e, "failed to reset login failed attempts for MFA enrollment");
             }
             Ok(ChallengeOutcome::MfaEnrollmentRequired { login })
-        } else if otp_credentials.is_empty() && !has_passkeys {
+        } else if !has_second_factor {
             self.user_repo.reset_failed_attempts(user.oid).await?;
             let amr = login.amr.clone();
             self.complete_authentication(

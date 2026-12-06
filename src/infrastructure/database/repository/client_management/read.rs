@@ -12,9 +12,11 @@ use identity_domain::{
     pagination::{Page, PageItem, SortKey},
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, ExprTrait},
 };
+use uuid::Uuid;
 
 use super::{
     advanced::advanced_from_metadata,
@@ -39,6 +41,7 @@ use crate::database::{
         shared::decode_nonnullable_expiry,
         sql_support::contains_text,
     },
+    timestamp::DbTimestamp,
 };
 
 pub(super) const PROTOCOL: &str = "openid_connect";
@@ -177,21 +180,58 @@ pub(super) async fn find_records<C: ConnectionTrait>(
     load_records(db, models).await
 }
 
-pub(super) fn credential_record(
-    model: CredentialModel,
+#[derive(FromQueryResult)]
+pub(super) struct CredentialMetadataRow {
+    pub(super) id: i64,
+    pub(super) oid: Uuid,
+    pub(super) r#type: String,
+    pub(super) hint: String,
+    pub(super) expires_at: DbTimestamp,
+    pub(super) revoked_at: Option<DbTimestamp>,
+    pub(super) created_at: DbTimestamp,
+}
+
+pub(super) fn select_credential_metadata() -> sea_orm::Select<CredentialEntity> {
+    CredentialEntity::find().select_only().columns([
+        CredentialColumn::Id,
+        CredentialColumn::Oid,
+        CredentialColumn::Type,
+        CredentialColumn::Hint,
+        CredentialColumn::ExpiresAt,
+        CredentialColumn::RevokedAt,
+        CredentialColumn::CreatedAt,
+    ])
+}
+
+pub(super) fn credential_record_from_metadata(
+    row: CredentialMetadataRow,
 ) -> Result<ClientCredentialRecord, ClientManagementRepositoryError> {
     Ok(ClientCredentialRecord {
-        oid: model.oid,
-        kind: model
+        oid: row.oid,
+        kind: row
             .r#type
             .parse::<OpenIdConnectCredentialType>()
             .map_err(|_| corrupt())?,
         // Older secret hints were stored with a mask prefix; the presentation
         // masks now, so only the identifying characters are returned.
-        hint: model.hint.trim_start_matches('•').to_owned(),
-        expires_at: decode_nonnullable_expiry(model.expires_at),
-        revoked_at: model.revoked_at.map(|value| value.instant()),
-        created_at: model.created_at.instant(),
+        hint: row.hint.trim_start_matches('•').to_owned(),
+        expires_at: decode_nonnullable_expiry(row.expires_at),
+        revoked_at: row.revoked_at.map(|value| value.instant()),
+        created_at: row.created_at.instant(),
+    })
+}
+
+pub(super) fn credential_record(
+    model: CredentialModel,
+) -> Result<ClientCredentialRecord, ClientManagementRepositoryError> {
+    credential_record_from_metadata(CredentialMetadataRow {
+        id: model.id,
+        oid: model.oid,
+        r#type: model.r#type,
+        hint: model.hint,
+        expires_at: model.expires_at,
+        revoked_at: model.revoked_at,
+        created_at: model.created_at,
     })
 }
 
@@ -199,16 +239,17 @@ pub(super) async fn list_credentials<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
 ) -> Result<Vec<ClientCredentialRecord>, ClientManagementRepositoryError> {
-    CredentialEntity::find()
+    select_credential_metadata()
         .filter(CredentialColumn::ClientId.eq(client_id))
         .filter(CredentialColumn::RevokedAt.is_null())
         .order_by_desc(CredentialColumn::CreatedAt)
         .order_by_desc(CredentialColumn::Id)
+        .into_model::<CredentialMetadataRow>()
         .all(db)
         .await
         .map_err(storage)?
         .into_iter()
-        .map(credential_record)
+        .map(credential_record_from_metadata)
         .collect()
 }
 
@@ -279,4 +320,45 @@ pub(super) async fn list<C: ConnectionTrait>(
         .map(|(item, cursor)| PageItem { cursor, item })
         .collect();
     Ok(bounds.into_page(items))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use identity_domain::openid_connect::OpenIdConnectCredentialType;
+    use jiff::Timestamp;
+    use sea_orm::{DatabaseBackend, MockDatabase, Value};
+    use uuid::Uuid;
+
+    use super::list_credentials;
+    use crate::database::timestamp::ToDb;
+
+    #[tokio::test]
+    async fn list_credentials_projects_metadata_without_fetching_secret_data() {
+        let now = Timestamp::now();
+        let oid = Uuid::new_v4();
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[BTreeMap::from([
+                ("id", Value::from(1_i64)),
+                ("oid", Value::from(oid)),
+                ("type", Value::from("client_secret")),
+                ("hint", Value::from("••••abcd")),
+                ("expires_at", Value::from(now.to_db())),
+                ("revoked_at", Value::ChronoDateTimeUtc(None)),
+                ("created_at", Value::from(now.to_db())),
+            ])]])
+            .into_connection();
+
+        let records = list_credentials(&db, 42).await.unwrap();
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].oid, oid);
+        assert_eq!(records[0].kind, OpenIdConnectCredentialType::ClientSecret);
+        assert_eq!(records[0].hint, "abcd");
+
+        let log = db.into_transaction_log();
+        let sql = format!("{:?}", log[0]);
+        assert!(!sql.contains(r#"\"data\""#), "{sql}");
+    }
 }

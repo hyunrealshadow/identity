@@ -279,23 +279,12 @@ impl LoginService {
         &self,
         user_oid: UserOid,
     ) -> Result<Vec<CredentialType>, AppError> {
-        let mut credential_types = Vec::new();
-        for credential_type in [
-            CredentialType::Password,
-            CredentialType::Otp,
-            CredentialType::RecoveryCode,
-        ] {
-            if !self
-                .credential_repo
-                .find_by_user_oid_and_type(user_oid, credential_type)
-                .await?
-                .is_empty()
-            {
-                credential_types.push(credential_type);
-            }
-        }
+        let mut credential_types = self
+            .credential_repo
+            .active_credential_types(user_oid)
+            .await?;
         if let Some(passkeys) = &self.passkeys
-            && !passkeys.list(user_oid).await?.is_empty()
+            && passkeys.has_active(user_oid).await?
         {
             credential_types.push(CredentialType::Passkey);
         }
@@ -314,16 +303,16 @@ impl LoginService {
     /// Whether the user has an enrolled multi-factor credential (TOTP or
     /// passkey) capable of satisfying a multi-factor authentication requirement.
     pub async fn has_second_factor(&self, user_oid: UserOid) -> Result<bool, AppError> {
-        if !self
+        if self
             .credential_repo
-            .find_by_user_oid_and_type(user_oid, CredentialType::Otp)
+            .count_active_by_user_oid_and_type(user_oid, CredentialType::Otp)
             .await?
-            .is_empty()
+            > 0
         {
             return Ok(true);
         }
         if let Some(passkeys) = &self.passkeys
-            && !passkeys.list(user_oid).await?.is_empty()
+            && passkeys.has_active(user_oid).await?
         {
             return Ok(true);
         }

@@ -1,4 +1,4 @@
-use crate::database::timestamp::ToDb;
+use crate::database::timestamp::{DbTimestamp, ToDb};
 use std::error::Error;
 
 use async_trait::async_trait;
@@ -11,7 +11,8 @@ use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, QueryFilter, QueryOrder, TransactionTrait, sea_query::Expr,
+    EntityTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -75,6 +76,44 @@ async fn builtin_login_client<C: ConnectionTrait>(
         .map_err(query_error)
 }
 
+#[derive(FromQueryResult)]
+struct SecretLifecycleRow {
+    id: i64,
+    created_at: DbTimestamp,
+    expires_at: DbTimestamp,
+}
+
+async fn latest_secret_lifecycle<C: ConnectionTrait>(
+    db: &C,
+    client_id: i64,
+    active_only: bool,
+    now: Timestamp,
+) -> Result<Option<SecretLifecycleRow>, LoginRuntimeRepositoryError> {
+    let mut query = ClientOpenIdConnectCredentialEntity::find()
+        .select_only()
+        .columns([
+            ClientOpenIdConnectCredentialColumn::Id,
+            ClientOpenIdConnectCredentialColumn::CreatedAt,
+            ClientOpenIdConnectCredentialColumn::ExpiresAt,
+        ])
+        .filter(ClientOpenIdConnectCredentialColumn::ClientId.eq(client_id))
+        .filter(
+            ClientOpenIdConnectCredentialColumn::Type
+                .eq(OpenIdConnectCredentialType::ClientSecret.to_string()),
+        )
+        .filter(ClientOpenIdConnectCredentialColumn::RevokedAt.is_null())
+        .order_by_desc(ClientOpenIdConnectCredentialColumn::CreatedAt)
+        .order_by_desc(ClientOpenIdConnectCredentialColumn::Id);
+    if active_only {
+        query = query.filter(ClientOpenIdConnectCredentialColumn::ExpiresAt.gt(now.to_db()));
+    }
+    query
+        .into_model::<SecretLifecycleRow>()
+        .one(db)
+        .await
+        .map_err(query_error)
+}
+
 async fn latest_secret<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
@@ -118,15 +157,16 @@ impl LoginRuntimeRepository for LoginRuntimeRepositoryImpl {
             return Ok(None);
         };
         let generation = ClientOpenIdConnectCredentialEntity::find()
+            .select_only()
+            .column(ClientOpenIdConnectCredentialColumn::Id)
             .filter(ClientOpenIdConnectCredentialColumn::ClientId.eq(client.id))
             .filter(
                 ClientOpenIdConnectCredentialColumn::Type
                     .eq(OpenIdConnectCredentialType::ClientSecret.to_string()),
             )
-            .all(&self.db)
+            .count(&self.db)
             .await
-            .map_err(query_error)?
-            .len() as i64;
+            .map_err(query_error)? as i64;
         Ok(Some(LoginRuntimeConfig {
             client_oid: client.oid,
             client_secret: secret.to_owned(),
@@ -152,7 +192,7 @@ impl LoginRuntimeRepository for LoginRuntimeRepositoryImpl {
             .map_err(query_error)?;
         let mut rotated = 0;
         for client in clients {
-            let Some(current) = latest_secret(&txn, client.id, false, now).await? else {
+            let Some(current) = latest_secret_lifecycle(&txn, client.id, false, now).await? else {
                 continue;
             };
             if !secret_is_due(
@@ -266,5 +306,123 @@ mod tests {
             now,
             &policy
         ));
+    }
+
+    #[tokio::test]
+    async fn rotate_builtin_if_due_checks_lifecycle_without_fetching_secret_data() {
+        use std::collections::BTreeMap;
+
+        use identity_domain::openid_connect::LoginRuntimeRepository;
+        use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
+        use uuid::Uuid;
+
+        use super::LoginRuntimeRepositoryImpl;
+        use crate::database::{entity::client, timestamp::ToDb};
+
+        let now = Timestamp::now();
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_exec_results([MockExecResult {
+                last_insert_id: 0,
+                rows_affected: 0,
+            }])
+            .append_query_results([[client::Model {
+                id: 7,
+                oid: Uuid::new_v4(),
+                protocol: "openid_connect".to_owned(),
+                name: "Login".to_owned(),
+                names: None,
+                description: None,
+                descriptions: None,
+                built_in: true,
+                enabled: true,
+                version: Uuid::new_v4(),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            .append_query_results([[BTreeMap::from([
+                ("id", Value::from(11_i64)),
+                ("created_at", Value::from(now.to_db())),
+                (
+                    "expires_at",
+                    Value::from((now + SignedDuration::from_hours(24 * 90)).to_db()),
+                ),
+            ])]])
+            .into_connection();
+        let repo = LoginRuntimeRepositoryImpl::new(db.clone());
+        let policy = LoginRotationPolicy {
+            credential_lifetime: SignedDuration::from_hours(24 * 90),
+            rotate_before_expiry: SignedDuration::from_hours(24 * 30),
+            retire_after: SignedDuration::from_hours(24),
+        };
+
+        let rotated = repo.rotate_builtin_if_due(now, &policy).await.unwrap();
+        assert_eq!(rotated, 0);
+
+        let log = db.into_transaction_log();
+        let lifecycle_sql = format!("{:?}", log[0]);
+        assert!(
+            lifecycle_sql.contains(r#"\"created_at\""#),
+            "{lifecycle_sql}"
+        );
+        assert!(!lifecycle_sql.contains(r#"\"data\""#), "{lifecycle_sql}");
+    }
+
+    #[tokio::test]
+    async fn login_runtime_config_counts_generation_via_count_without_loading_history() {
+        use std::collections::BTreeMap;
+
+        use identity_domain::openid_connect::LoginRuntimeRepository;
+        use sea_orm::{DatabaseBackend, MockDatabase, Value};
+        use uuid::Uuid;
+
+        use super::LoginRuntimeRepositoryImpl;
+        use crate::database::entity::{client, client_openid_connect_credential};
+
+        let now = Timestamp::now();
+        let client_oid = Uuid::new_v4();
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[client::Model {
+                id: 7,
+                oid: client_oid,
+                protocol: "openid_connect".to_owned(),
+                name: "Login".to_owned(),
+                names: None,
+                description: None,
+                descriptions: None,
+                built_in: true,
+                enabled: true,
+                version: Uuid::new_v4(),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            .append_query_results([[client_openid_connect_credential::Model {
+                id: 11,
+                oid: Uuid::new_v4(),
+                client_id: 7,
+                r#type: "client_secret".to_owned(),
+                data: serde_json::json!({ "secret": "active-secret" }),
+                hint: "cret".to_owned(),
+                expires_at: (now + SignedDuration::from_hours(24 * 90)).into(),
+                revoked_at: None,
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            .append_query_results([[BTreeMap::from([("num_items", Value::from(4_i64))])]])
+            .into_connection();
+        let repo = LoginRuntimeRepositoryImpl::new(db.clone());
+
+        let config = repo
+            .login_runtime_config(client_oid, now)
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(config.client_secret, "active-secret");
+        assert_eq!(config.generation, 4);
+
+        let log = db.into_transaction_log();
+        let count_sql = format!("{:?}", log[2]);
+        assert!(count_sql.contains("COUNT"), "{count_sql}");
+        assert!(!count_sql.contains(r#"\"data\""#), "{count_sql}");
     }
 }

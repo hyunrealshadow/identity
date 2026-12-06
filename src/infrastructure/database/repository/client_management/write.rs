@@ -31,14 +31,17 @@ use identity_domain::{
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    ModelTrait, PaginatorTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
+    ModelTrait, PaginatorTrait, QueryFilter, QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
 use serde_json::{Value, from_value, json, to_value};
 use uuid::Uuid;
 
 use super::{
     advanced::write_advanced,
-    read::{PROTOCOL, credential_record, find_record},
+    read::{
+        CredentialMetadataRow, PROTOCOL, credential_record, credential_record_from_metadata,
+        find_record, select_credential_metadata,
+    },
     support::{corrupt, storage},
 };
 use crate::database::{
@@ -257,6 +260,8 @@ async fn ensure_credential_capacity(
     kind: &OpenIdConnectCredentialType,
 ) -> Result<(), ClientManagementRepositoryError> {
     let active = CredentialEntity::find()
+        .select_only()
+        .column(CredentialColumn::Id)
         .filter(CredentialColumn::ClientId.eq(client_id))
         .filter(CredentialColumn::Type.eq(kind.to_string()))
         .filter(CredentialColumn::RevokedAt.is_null())
@@ -498,16 +503,17 @@ pub(super) async fn delete(
     Ok(command.client_oid)
 }
 
-/// Lock one credential of the client for revocation.
+/// Lock one credential of the client for revocation without loading secret payloads.
 async fn lock_credential(
     txn: &DatabaseTransaction,
     client_id: i64,
     oid: OpenIdConnectCredentialOid,
-) -> Result<client_openid_connect_credential::Model, ClientManagementRepositoryError> {
-    let credential = CredentialEntity::find()
+) -> Result<CredentialMetadataRow, ClientManagementRepositoryError> {
+    let credential = select_credential_metadata()
         .filter(CredentialColumn::Oid.eq(oid))
         .filter(CredentialColumn::ClientId.eq(client_id))
         .lock_exclusive()
+        .into_model::<CredentialMetadataRow>()
         .one(txn)
         .await
         .map_err(storage)?
@@ -522,13 +528,18 @@ async fn lock_credential(
 
 async fn revoke(
     txn: &DatabaseTransaction,
-    credential: client_openid_connect_credential::Model,
+    mut credential: CredentialMetadataRow,
 ) -> Result<ClientCredentialRecord, ClientManagementRepositoryError> {
     let now = Timestamp::now();
-    let mut active: client_openid_connect_credential::ActiveModel = credential.into();
-    active.revoked_at = Set(Some(now.into()));
-    active.updated_at = Set(Some(now.into()));
-    credential_record(active.update(txn).await.map_err(storage)?)
+    CredentialEntity::update_many()
+        .col_expr(CredentialColumn::RevokedAt, Expr::value(Some(now.to_db())))
+        .col_expr(CredentialColumn::UpdatedAt, Expr::value(Some(now.to_db())))
+        .filter(CredentialColumn::Id.eq(credential.id))
+        .exec(txn)
+        .await
+        .map_err(storage)?;
+    credential.revoked_at = Some(now.into());
+    credential_record_from_metadata(credential)
 }
 
 pub(super) async fn create_secret(

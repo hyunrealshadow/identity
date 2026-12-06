@@ -185,16 +185,15 @@ impl MfaService {
     }
 
     pub async fn status(&self, user_oid: UserOid) -> Result<MfaStatus, AppError> {
-        let totp_enabled = !self
+        let totp_enabled = self
             .credential_repo
-            .find_by_user_oid_and_type(user_oid, CredentialType::Otp)
+            .count_active_by_user_oid_and_type(user_oid, CredentialType::Otp)
             .await?
-            .is_empty();
+            > 0;
         let recovery_codes_remaining = self
             .credential_repo
-            .find_by_user_oid_and_type(user_oid, CredentialType::RecoveryCode)
-            .await?
-            .len();
+            .count_active_by_user_oid_and_type(user_oid, CredentialType::RecoveryCode)
+            .await?;
         Ok(MfaStatus {
             totp_enabled,
             recovery_codes_remaining,

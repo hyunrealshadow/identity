@@ -90,6 +90,42 @@ pub trait UserCredentialRepository: Send + Sync {
         credential_type: CredentialType,
     ) -> Result<Vec<UserCredential>, UserCredentialRepositoryError>;
 
+    /// Distinct active credential types (`Password`, `Otp`, `RecoveryCode`)
+    /// enrolled for `user_oid`, without loading credential secret payloads.
+    async fn active_credential_types(
+        &self,
+        user_oid: UserOid,
+    ) -> Result<Vec<CredentialType>, UserCredentialRepositoryError> {
+        let mut types = Vec::new();
+        for credential_type in [
+            CredentialType::Password,
+            CredentialType::Otp,
+            CredentialType::RecoveryCode,
+        ] {
+            if !self
+                .find_by_user_oid_and_type(user_oid, credential_type)
+                .await?
+                .is_empty()
+            {
+                types.push(credential_type);
+            }
+        }
+        Ok(types)
+    }
+
+    /// Count active credentials of `credential_type` for `user_oid`, without
+    /// loading credential secret payloads.
+    async fn count_active_by_user_oid_and_type(
+        &self,
+        user_oid: UserOid,
+        credential_type: CredentialType,
+    ) -> Result<usize, UserCredentialRepositoryError> {
+        Ok(self
+            .find_by_user_oid_and_type(user_oid, credential_type)
+            .await?
+            .len())
+    }
+
     /// Overwrite the stored [`Password`] for a credential (identified by OID).
     ///
     /// Used exclusively for transparent password rehashing; the type is
@@ -194,6 +230,12 @@ pub trait UserCredentialRepository: Send + Sync {
 #[async_trait]
 pub trait PasskeyCredentialRepository: Send + Sync {
     async fn list(&self, user: UserOid) -> Result<Vec<StoredPasskey>, AppError>;
+
+    /// Whether the user has at least one active passkey, without loading
+    /// credential payloads.
+    async fn has_active(&self, user: UserOid) -> Result<bool, AppError> {
+        Ok(!self.list(user).await?.is_empty())
+    }
     /// Enforces globally unique credential IDs and the per-user active Passkey
     /// limit atomically, preserving existing recovery codes or installing a
     /// prepared batch if absent. Missing or stale recovery enrollment fails.
