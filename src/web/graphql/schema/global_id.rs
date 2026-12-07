@@ -15,14 +15,20 @@ use uuid::Uuid;
 
 use super::error::app_error;
 
+pub(crate) fn encode_global_id<T: GlobalIdType>(id: GlobalId<T>) -> ID {
+    ID(id.encode())
+}
+
+pub(crate) fn decode_global_id<T: GlobalIdType>(ctx: &Context<'_>, id: &ID) -> Result<GlobalId<T>> {
+    GlobalId::<T>::decode(id.as_str()).map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))
+}
+
 fn encode_oid<T: GlobalIdType>(oid: Uuid) -> ID {
-    ID(GlobalId::<T>::new(oid).encode())
+    encode_global_id(GlobalId::<T>::from_uuid(oid))
 }
 
 fn decode_oid<T: GlobalIdType>(ctx: &Context<'_>, id: &ID) -> Result<Uuid> {
-    GlobalId::<T>::decode(id.as_str())
-        .map(|id| id.oid())
-        .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))
+    decode_global_id::<T>(ctx, id).map(Uuid::from)
 }
 
 macro_rules! global_ids {
@@ -57,4 +63,62 @@ pub(crate) fn decode_role_oids(ctx: &Context<'_>, ids: &[ID]) -> Result<Vec<Role
 
 pub(crate) fn decode_scope_oids(ctx: &Context<'_>, ids: &[ID]) -> Result<Vec<ScopeOid>> {
     ids.iter().map(|id| decode_scope_oid(ctx, id)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use async_graphql::{EmptyMutation, EmptySubscription, Object, Schema, Value};
+    use identity_application::error::codes::graphql;
+    use identity_domain::global_id::{GlobalId, kind};
+    use uuid::Uuid;
+
+    use super::{decode_global_id, encode_global_id};
+
+    struct Query;
+
+    #[Object]
+    impl Query {
+        async fn roundtrip_user(
+            &self,
+            ctx: &async_graphql::Context<'_>,
+            id: async_graphql::ID,
+        ) -> async_graphql::Result<async_graphql::ID> {
+            let decoded: GlobalId<kind::User> = decode_global_id(ctx, &id)?;
+            Ok(encode_global_id(decoded))
+        }
+    }
+
+    #[tokio::test]
+    async fn encode_and_decode_global_id_roundtrips_and_rejects_invalid_inputs() {
+        let schema = Schema::build(Query, EmptyMutation, EmptySubscription).finish();
+        let user_id = GlobalId::<kind::User>::from_uuid(Uuid::new_v4());
+        let encoded = encode_global_id(user_id);
+
+        let response = schema
+            .execute(format!(
+                r#"{{ roundtripUser(id: "{}") }}"#,
+                encoded.as_str()
+            ))
+            .await;
+        assert!(response.errors.is_empty());
+        assert_eq!(
+            response.data.into_json().unwrap()["roundtripUser"],
+            encoded.as_str()
+        );
+
+        let wrong_kind = encode_global_id(GlobalId::<kind::Client>::from_uuid(Uuid::new_v4()));
+        for bad in [wrong_kind.as_str(), &Uuid::new_v4().to_string()] {
+            let response = schema
+                .execute(format!(r#"{{ roundtripUser(id: "{bad}") }}"#))
+                .await;
+            assert_eq!(response.errors.len(), 1);
+            let extensions = response.errors[0].extensions.as_ref().unwrap();
+            assert_eq!(
+                extensions.get("code"),
+                Some(&Value::from(
+                    graphql::error::InvalidGlobalId.into_error().code()
+                ))
+            );
+        }
+    }
 }
