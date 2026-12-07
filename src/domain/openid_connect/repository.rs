@@ -12,7 +12,7 @@ use super::model::{
     },
 };
 use crate::{
-    auth::model::SessionOid,
+    authentication::SessionOid,
     client::model::{Client, ClientOid, ParseClientProtocolError},
     openid_connect::model::{
         client::{InvalidOpenIdConnectClientError, ParseOpenIdConnectClientPlatformKindError},

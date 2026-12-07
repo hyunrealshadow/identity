@@ -4,7 +4,7 @@ use std::{
 };
 
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     key::{JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm},
 };
 use jiff::Timestamp;
@@ -23,7 +23,7 @@ use crate::{
         openid_connect::{dto::UserInfoClaims, provider::OpenIdProviderService},
     },
     domain::{
-        auth::{SessionOid, repository::SessionRepository},
+        authentication::{SessionOid, repository::SessionRepository},
         authorization::ManagementAuthorityRepository,
         client_authorization::{
             AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationRepository,

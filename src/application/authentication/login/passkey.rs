@@ -3,27 +3,21 @@ use crate::{
     authentication::passkey::PasskeyChallengeOptions,
     error::{AppError, codes::auth, kind::ErrorKind},
 };
-use identity_domain::{
-    auth::{
-        AMR_MFA, AMR_PASSKEY, AuthenticationContextClass, LoginFailureReason, LoginStatus,
-        model::Login,
-    },
-    user::UserOid,
+use identity_domain::authentication::{
+    AMR_MFA, AMR_PASSKEY, AuthenticationContextClass, Login, LoginFailureReason, LoginOid,
+    LoginStatus,
 };
-use uuid::Uuid;
 
 impl LoginService {
     /// Account-bound challenges are unavailable until identifier verification.
     pub async fn passkey_options(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
     ) -> Result<PasskeyChallengeOptions, AppError> {
         let login = self.prepare_challenge(login_oid).await?;
         self.validate_passkey_login(&login)?;
         let user = self
-            .get_user(UserOid::from_uuid(
-                login.user_oid.ok_or(auth::error::InvalidLoginState)?,
-            ))
+            .get_user(login.user_oid.ok_or(auth::error::InvalidLoginState)?)
             .await?;
         self.ensure_user_can_authenticate(&user).await?;
         self.passkeys
@@ -43,9 +37,7 @@ impl LoginService {
     ) -> Result<ChallengeOutcome, AppError> {
         self.validate_passkey_login(&login)?;
         let user = self
-            .get_user(UserOid::from_uuid(
-                login.user_oid.ok_or(auth::error::InvalidLoginState)?,
-            ))
+            .get_user(login.user_oid.ok_or(auth::error::InvalidLoginState)?)
             .await?;
         self.ensure_user_can_authenticate(&user).await?;
         let result = self
@@ -85,7 +77,7 @@ impl LoginService {
         }
         self.complete_authentication(
             login,
-            user.oid.into(),
+            user.oid,
             ctx,
             AuthenticationContextClass::PhishingResistant,
             &amr,

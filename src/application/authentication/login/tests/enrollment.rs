@@ -2,18 +2,21 @@ use std::collections::HashMap;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use identity_domain::{
-    auth::challenge::{
-        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
-        ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
-        DeliveryChallengeRequest, DeliveryChallengeStatus,
+    authentication::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengeOid,
+        ChallengePayload, ChallengePurpose, ChallengeRepository, ChallengeRepositoryError,
+        DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
+        DeliveryChallengeStatus, EmailVerification, EmailVerificationAdmission,
+        EmailVerificationOutcome, EmailVerificationRequest, InvitationAcceptance, LoginOid,
+        NewAccount, RegistrationOutcome,
     },
     data_protection::DataProtectionError,
+    user::{Password, User, UserInvitationStatus, UserOid},
 };
 
 use super::*;
 use crate::{
     authentication::{
-        challenge::ChallengeRepository,
         login::LoginMfaEnrollmentDependencies,
         mfa::{GeneratedTotpEnrollment, MfaService, TotpEnrollmentGenerator},
     },
@@ -83,12 +86,12 @@ impl DataProtector for EncodingProtector {
     }
 }
 
-/// Context, state, expiry and insertion order of a stored challenge.
-type StoredChallenge = (ChallengeContext, serde_json::Value, Timestamp, u64);
+/// Context, payload, expiry and insertion order of a stored challenge.
+type StoredChallenge = (ChallengeContext, ChallengePayload, Timestamp, u64);
 
 #[derive(Default)]
 struct MemoryChallenges {
-    items: Mutex<HashMap<Uuid, StoredChallenge>>,
+    items: Mutex<HashMap<ChallengeOid, StoredChallenge>>,
     sequence: Mutex<u64>,
 }
 
@@ -98,12 +101,12 @@ impl ChallengeRepository for MemoryChallenges {
         &self,
         context: ChallengeContext,
         challenge: AuthenticationChallenge,
-    ) -> Result<(), AppError> {
+    ) -> Result<(), ChallengeRepositoryError> {
         let mut sequence = self.sequence.lock().unwrap();
         *sequence += 1;
         self.items.lock().unwrap().insert(
-            challenge.id,
-            (context, challenge.state, challenge.expires_at, *sequence),
+            challenge.oid,
+            (context, challenge.payload, challenge.expires_at, *sequence),
         );
         Ok(())
     }
@@ -113,7 +116,7 @@ impl ChallengeRepository for MemoryChallenges {
         _context: DeliveryChallengeContext,
         _request: DeliveryChallengeRequest,
         _email: Option<identity_domain::email::OutboundEmail>,
-    ) -> Result<DeliveryChallengeAdmission, AppError> {
+    ) -> Result<DeliveryChallengeAdmission, ChallengeRepositoryError> {
         Ok(DeliveryChallengeAdmission::InvalidState)
     }
 
@@ -122,22 +125,22 @@ impl ChallengeRepository for MemoryChallenges {
         _binding: ChallengeBinding,
         _method: ChallengeMethod,
         _purpose: ChallengePurpose,
-    ) -> Result<Option<DeliveryChallengeStatus>, AppError> {
+    ) -> Result<Option<DeliveryChallengeStatus>, ChallengeRepositoryError> {
         Ok(None)
     }
 
     async fn take(
         &self,
         context: ChallengeContext,
-        id: Uuid,
-    ) -> Result<Option<AuthenticationChallenge>, AppError> {
+        oid: ChallengeOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
         let mut items = self.items.lock().unwrap();
-        if !items.get(&id).is_some_and(|item| item.0 == context) {
+        if !items.get(&oid).is_some_and(|item| item.0 == context) {
             return Ok(None);
         }
-        Ok(items.remove(&id).map(|item| AuthenticationChallenge {
-            id,
-            state: item.1,
+        Ok(items.remove(&oid).map(|item| AuthenticationChallenge {
+            oid,
+            payload: item.1,
             expires_at: item.2,
         }))
     }
@@ -145,22 +148,97 @@ impl ChallengeRepository for MemoryChallenges {
     async fn latest(
         &self,
         context: ChallengeContext,
-    ) -> Result<Option<AuthenticationChallenge>, AppError> {
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
         let items = self.items.lock().unwrap();
         Ok(items
             .iter()
             .filter(|(_, item)| item.0 == context && item.2 > Timestamp::now())
             .max_by_key(|(_, item)| item.3)
-            .map(|(id, item)| AuthenticationChallenge {
-                id: *id,
-                state: item.1.clone(),
+            .map(|(oid, item)| AuthenticationChallenge {
+                oid: *oid,
+                payload: item.1.clone(),
                 expires_at: item.2,
             }))
+    }
+
+    async fn admit_email_verification(
+        &self,
+        _request: EmailVerificationRequest,
+    ) -> Result<EmailVerificationAdmission, ChallengeRepositoryError> {
+        unreachable!("unused in enrollment tests")
+    }
+
+    async fn pending_email_verification(
+        &self,
+        _user_oid: UserOid,
+        _now: Timestamp,
+    ) -> Result<Option<EmailVerification>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn cancel_email_verification(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        Ok(false)
+    }
+
+    async fn confirm_email_verification(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<EmailVerificationOutcome, ChallengeRepositoryError> {
+        Ok(EmailVerificationOutcome::Invalid)
+    }
+
+    async fn find_invitation_for_user(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<Option<UserInvitationStatus>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn find_invitation_by_token(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<Option<User>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn accept_invitation(
+        &self,
+        _token_digest: &str,
+        _password: &Password,
+        _now: Timestamp,
+    ) -> Result<InvitationAcceptance, ChallengeRepositoryError> {
+        Ok(InvitationAcceptance::Invalid)
+    }
+
+    async fn registration_email_exists(
+        &self,
+        _email_normalized: &str,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        Ok(false)
+    }
+
+    async fn latest_registration(
+        &self,
+        _login_oid: LoginOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn complete_registration(
+        &self,
+        _account: NewAccount,
+    ) -> Result<RegistrationOutcome, ChallengeRepositoryError> {
+        unreachable!("unused in enrollment tests")
     }
 }
 
 fn aal2_login(user: &User) -> Login {
-    let mut login = test_login(user.oid.into(), 0);
+    let mut login = test_login(user.oid, 0);
     login.status = LoginStatus::IDENTIFIER_VERIFIED;
     login.requested_acr_values = vec![AuthenticationContextClass::MultiFactor];
     login
@@ -185,7 +263,7 @@ fn enrollment_service(user: User, login: Login) -> (LoginService, Arc<TestCreden
     (service, credentials)
 }
 
-async fn sign_in_with_password(service: &LoginService, login_oid: Uuid) -> ChallengeOutcome {
+async fn sign_in_with_password(service: &LoginService, login_oid: LoginOid) -> ChallengeOutcome {
     service
         .challenge(
             login_oid,
@@ -359,7 +437,7 @@ async fn aal1_requests_do_not_ask_password_only_users_to_enroll() {
 async fn session_bound_aal2_login_without_factor_asks_for_the_password() {
     let user = test_user();
     let mut login = aal2_login(&user);
-    login.session_oid = Some(SessionOid(Uuid::new_v4()));
+    login.session_oid = Some(SessionOid::generate());
     let (service, _) = enrollment_service(user, login.clone());
 
     assert_eq!(

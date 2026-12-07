@@ -1,8 +1,6 @@
 //! Self-registration: an emailed link verifies the address before the
 //! account exists, and the page never reveals which addresses have one.
-use identity_domain::auth::challenge::{
-    AuthenticationChallenge, ChallengeBinding, ChallengePurpose,
-};
+use identity_domain::authentication::{ChallengeRepository, LoginOid};
 use serde_json::Value;
 
 use super::{
@@ -10,13 +8,7 @@ use super::{
     *,
 };
 use crate::{
-    authentication::{
-        challenge::ChallengeRepository,
-        login::{
-            LoginEmailDependencies, NewAccount, RegistrationOutcome, RegistrationRepository,
-            RegistrationRequest,
-        },
-    },
+    authentication::login::{LoginEmailDependencies, RegistrationRequest},
     email::{EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer, RenderedEmail},
     setting::{EmailDeliverySettings, PasswordSettings, SignInSettings},
 };
@@ -41,98 +33,12 @@ impl EmailTemplateRenderer for LinkRenderer {
     }
 }
 
-struct CreatedAccount {
-    username: String,
-    email: String,
-    password_hash: String,
-}
-
-/// Registration persistence over the in-memory challenges and logins.
-struct MemoryRegistrations {
-    challenges: Arc<MemoryChallenges>,
-    logins: Arc<Mutex<TestLoginRepoState>>,
-    usernames: Vec<String>,
-    created: Mutex<Vec<CreatedAccount>>,
-}
-
-#[async_trait]
-impl RegistrationRepository for MemoryRegistrations {
-    async fn email_registered(&self, email_normalized: &str) -> Result<bool, AppError> {
-        Ok(email_normalized == EXISTING_EMAIL
-            || self
-                .created
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|account| account.email == email_normalized))
-    }
-
-    async fn latest(&self, login_oid: Uuid) -> Result<Option<AuthenticationChallenge>, AppError> {
-        Ok(self
-            .challenges
-            .stored
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(_, item)| {
-                item.binding == ChallengeBinding::Login(login_oid)
-                    && item.purpose == ChallengePurpose::Registration
-                    && item.expires_at > Timestamp::now()
-            })
-            .map(|(id, item)| AuthenticationChallenge {
-                id: *id,
-                state: item.state.clone(),
-                expires_at: item.expires_at,
-            }))
-    }
-
-    async fn register(&self, account: NewAccount) -> Result<RegistrationOutcome, AppError> {
-        if self.usernames.contains(&account.username_normalized)
-            || self
-                .created
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|created| created.username == account.username_normalized)
-        {
-            return Ok(RegistrationOutcome::UsernameExists);
-        }
-        if self
-            .challenges
-            .stored
-            .lock()
-            .unwrap()
-            .remove(&account.challenge_oid)
-            .is_none()
-        {
-            return Ok(RegistrationOutcome::LinkInvalid);
-        }
-        let mut logins = self.logins.lock().unwrap();
-        let Some(login) = logins
-            .logins
-            .iter_mut()
-            .find(|login| login.oid == account.login_oid && login.status == LoginStatus::CREATED)
-        else {
-            return Ok(RegistrationOutcome::LinkInvalid);
-        };
-        login.user_oid = Some(Uuid::new_v4());
-        login.status = LoginStatus::IDENTIFIER_VERIFIED;
-        let Password::Argon2(hash) = account.password;
-        self.created.lock().unwrap().push(CreatedAccount {
-            username: account.username_normalized,
-            email: account.email_normalized,
-            password_hash: hash.hash,
-        });
-        Ok(RegistrationOutcome::Registered)
-    }
-}
-
 struct RegistrationFlow {
     service: LoginService,
-    registrations: Arc<MemoryRegistrations>,
+    challenges: Arc<MemoryChallenges>,
     logins: Arc<Mutex<TestLoginRepoState>>,
     sender: Arc<RecordingSender>,
-    login_oid: Uuid,
+    login_oid: LoginOid,
 }
 
 fn settings(enabled: bool) -> LoginSettings {
@@ -163,12 +69,13 @@ fn fresh_login() -> Login {
     Login {
         user_oid: None,
         status: LoginStatus::CREATED,
-        ..test_login(Uuid::new_v4(), 0)
+        ..test_login(UserOid::from_uuid(Uuid::nil()), 0)
     }
 }
 
 fn registration_flow(enabled: bool) -> RegistrationFlow {
-    let login = fresh_login();
+    let mut login = fresh_login();
+    login.oid = LoginOid::generate();
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
@@ -178,26 +85,30 @@ fn registration_flow(enabled: bool) -> RegistrationFlow {
     });
     let logins = Arc::clone(&login_repo.state);
     let challenges = Arc::new(MemoryChallenges::new(Arc::clone(&logins)));
+    challenges
+        .existing_emails
+        .lock()
+        .unwrap()
+        .push(EXISTING_EMAIL.to_owned());
+    challenges
+        .existing_usernames
+        .lock()
+        .unwrap()
+        .push("taken-name".to_owned());
     let (service, _) = otp_service(Arc::clone(&login_repo), test_user());
     let sender = Arc::clone(&challenges.outbox);
-    let registrations = Arc::new(MemoryRegistrations {
-        challenges: Arc::clone(&challenges),
-        logins: Arc::clone(&logins),
-        usernames: vec!["taken-name".to_owned()],
-        created: Mutex::new(Vec::new()),
-    });
     let mut service = service
         .with_email(LoginEmailDependencies {
             challenges: Arc::clone(&challenges) as Arc<dyn ChallengeRepository>,
             renderer: Arc::new(LinkRenderer),
             protector: Arc::new(PlainProtector),
         })
-        .with_registration(Arc::clone(&registrations) as Arc<dyn RegistrationRepository>);
+        .with_registration();
     service.password_hasher = Arc::new(RecordingPasswordHasher);
     service.settings = settings(enabled);
     RegistrationFlow {
         service,
-        registrations,
+        challenges,
         logins,
         sender,
         login_oid,
@@ -264,7 +175,7 @@ impl RegistrationFlow {
     }
 
     fn created_count(&self) -> usize {
-        self.registrations.created.lock().unwrap().len()
+        self.challenges.created_accounts.lock().unwrap().len()
     }
 }
 
@@ -321,11 +232,11 @@ async fn a_new_address_gets_a_link_that_creates_a_verified_account_once() {
         .await
         .unwrap();
     {
-        let created = flow.registrations.created.lock().unwrap();
+        let created = flow.challenges.created_accounts.lock().unwrap();
         assert_eq!(created.len(), 1);
-        assert_eq!(created[0].username, "new-person");
-        assert_eq!(created[0].email, "new.person@example.com");
-        assert_eq!(created[0].password_hash, "a-new-sufficiently-long-password");
+        assert_eq!(created[0].0, "new-person");
+        assert_eq!(created[0].1, "new.person@example.com");
+        assert_eq!(created[0].2, "a-new-sufficiently-long-password");
     }
     // The login continues at its password step with the new account.
     let login = flow.login();

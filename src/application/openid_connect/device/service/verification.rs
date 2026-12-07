@@ -6,7 +6,7 @@ use crate::{
     observability::{BusinessEvent, EventValue},
 };
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     client_authorization::{
         ClientAuthorization, ClientAuthorizationData, DeviceAuthorizationApproval,
         DeviceAuthorizationRequestData, DeviceRequestStatus, USER_CODE_LENGTH, normalize_user_code,

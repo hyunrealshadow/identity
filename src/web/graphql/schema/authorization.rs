@@ -6,7 +6,7 @@ use identity_application::{
     error::{AppError, StepUpChallenge, codes::graphql},
 };
 use identity_domain::{
-    auth::{AuthenticationContextClass, authentication_is_fresh},
+    authentication::{AuthenticationContextClass, authentication_is_fresh},
     authorization::ManagementScope,
     openid_connect::ApiScope,
 };

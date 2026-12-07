@@ -2,7 +2,7 @@ use crate::openid_connect::jose::{
     request_object_content_encryption_algorithms, request_object_encryption_algorithms,
 };
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     key::{JwaEncryptionAlgorithm, JwaSigningAlgorithm, JweContentEncryption, JwsAlgorithm},
     openid_connect::{
         ClaimType, Display, GrantType, ResponseMode, ResponseType, SubjectType,

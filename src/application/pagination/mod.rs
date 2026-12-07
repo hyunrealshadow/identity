@@ -168,7 +168,7 @@ mod tests {
         let user_scope = json_filter_fingerprint(&uuid::Uuid::new_v4());
         let bad_session_bytes = forge_envelope_bytes(
             &user_scope,
-            identity_domain::auth::repository::SessionSortKey {
+            identity_domain::authentication::repository::SessionSortKey {
                 last_active_at: now,
                 id: 0,
             },

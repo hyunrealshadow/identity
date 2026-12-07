@@ -1,7 +1,7 @@
 use super::interaction_fixtures::authorize_first_hop_state;
 use http::{StatusCode, header};
 use identity_boot::test_app_state_with_mock_settings;
-use identity_domain::auth::SessionOid;
+use identity_domain::authentication::SessionOid;
 use identity_infrastructure::AppState;
 use identity_web::controllers::{oauth2::routes, shared::build_session_cookie};
 use salvo::{
@@ -82,7 +82,7 @@ async fn authorize_renders_html_error_page_for_missing_required_fields() {
 #[tokio::test]
 async fn authorize_with_reusable_session_redirects_to_oauth2_continue() {
     let (state, session_oid) = authorize_first_hop_state().await;
-    let session_cookie = build_session_cookie(&state, &[SessionOid(session_oid)])
+    let session_cookie = build_session_cookie(&state, &[SessionOid::from_uuid(session_oid)])
         .await
         .unwrap();
     let response = call_authorize_with_state(
@@ -120,7 +120,7 @@ async fn authorize_with_reusable_session_redirects_to_oauth2_continue() {
 #[tokio::test]
 async fn oauth_client_with_one_redirect_can_omit_redirect_uri() {
     let (state, session_oid) = authorize_first_hop_state().await;
-    let session_cookie = build_session_cookie(&state, &[SessionOid(session_oid)])
+    let session_cookie = build_session_cookie(&state, &[SessionOid::from_uuid(session_oid)])
         .await
         .unwrap();
     let response = call_authorize_with_state(

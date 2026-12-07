@@ -108,7 +108,7 @@ impl SecurityMutation {
             .passkey()
             .begin_registration(
                 request.user_oid()?,
-                session.0,
+                session,
                 &request.user()?.email,
                 recovery_codes,
             )
@@ -139,8 +139,7 @@ impl SecurityMutation {
             .session_oid
             .ok_or_else(|| app_error(ctx, graphql::error::BrowserSessionRequired))?;
         let challenge = GlobalId::<kind::PasskeyChallenge>::decode(challenge_id.as_str())
-            .map_err(|_| app_error(ctx, graphql::error::InvalidPasskeyChallenge))?
-            .oid();
+            .map_err(|_| app_error(ctx, graphql::error::InvalidPasskeyChallenge))?;
         let raw = serde_json::to_string(&credential.0)
             .map_err(|_| app_error(ctx, graphql::error::SerializationFailed))?;
         request
@@ -148,7 +147,7 @@ impl SecurityMutation {
             .passkey()
             .finish_registration(
                 request.user_oid()?,
-                session.0,
+                session,
                 challenge,
                 &name,
                 WebAuthnClientResponse::new(raw),

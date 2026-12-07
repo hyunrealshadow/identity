@@ -74,7 +74,7 @@ mod tests {
         StepUpChallenge,
         codes::{common, graphql},
     };
-    use identity_domain::auth::AuthenticationContextClass;
+    use identity_domain::authentication::AuthenticationContextClass;
 
     fn challenge_of(projected: &Error) -> SerdeJsonValue {
         projected

@@ -7,13 +7,19 @@ use std::{
 };
 
 use async_trait::async_trait;
-use identity_domain::user::{
-    User, UserOid,
-    email_verification::{
-        EmailVerification, EmailVerificationAdmission, EmailVerificationOutcome,
-        EmailVerificationRepository, EmailVerificationRepositoryError, EmailVerificationRequest,
+use identity_domain::{
+    authentication::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengeOid,
+        ChallengePurpose, ChallengeRepository, ChallengeRepositoryError,
+        DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
+        DeliveryChallengeStatus, EmailVerification, EmailVerificationAdmission,
+        EmailVerificationOid, EmailVerificationOutcome, EmailVerificationRequest,
+        InvitationAcceptance, LoginOid, NewAccount, RegistrationOutcome,
     },
-    repository::{UserIdentifierUpdate, UserProfilePatch, UserRepository, UserRepositoryError},
+    user::{
+        Password, User, UserInvitationStatus, UserOid,
+        repository::{UserIdentifierUpdate, UserProfilePatch, UserRepository, UserRepositoryError},
+    },
 };
 use jiff::Timestamp;
 use serde_json::Value;
@@ -141,11 +147,52 @@ struct MemoryVerifications {
 }
 
 #[async_trait]
-impl EmailVerificationRepository for MemoryVerifications {
-    async fn admit(
+impl ChallengeRepository for MemoryVerifications {
+    async fn store(
+        &self,
+        _context: ChallengeContext,
+        _challenge: AuthenticationChallenge,
+    ) -> Result<(), ChallengeRepositoryError> {
+        unreachable!("unused in email verification tests")
+    }
+
+    async fn admit_delivery(
+        &self,
+        _context: DeliveryChallengeContext,
+        _request: DeliveryChallengeRequest,
+        _email: Option<identity_domain::email::OutboundEmail>,
+    ) -> Result<DeliveryChallengeAdmission, ChallengeRepositoryError> {
+        unreachable!("unused in email verification tests")
+    }
+
+    async fn delivery_status(
+        &self,
+        _binding: ChallengeBinding,
+        _method: ChallengeMethod,
+        _purpose: ChallengePurpose,
+    ) -> Result<Option<DeliveryChallengeStatus>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn take(
+        &self,
+        _context: ChallengeContext,
+        _oid: ChallengeOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn latest(
+        &self,
+        _context: ChallengeContext,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn admit_email_verification(
         &self,
         request: EmailVerificationRequest,
-    ) -> Result<EmailVerificationAdmission, EmailVerificationRepositoryError> {
+    ) -> Result<EmailVerificationAdmission, ChallengeRepositoryError> {
         self.admitted.lock().unwrap().push(request.clone());
         if let Some(admission) = self.admission.lock().unwrap().clone() {
             return Ok(admission);
@@ -157,7 +204,7 @@ impl EmailVerificationRepository for MemoryVerifications {
             .push(request.message.message.clone());
         Ok(EmailVerificationAdmission::Admitted {
             verification: EmailVerification {
-                oid: Uuid::new_v4(),
+                oid: EmailVerificationOid::generate(),
                 user_oid: request.user_oid,
                 changes_email: request.email != "ada@example.com",
                 email: request.email,
@@ -171,24 +218,27 @@ impl EmailVerificationRepository for MemoryVerifications {
         })
     }
 
-    async fn pending(
+    async fn pending_email_verification(
         &self,
         _user_oid: UserOid,
         _now: Timestamp,
-    ) -> Result<Option<EmailVerification>, EmailVerificationRepositoryError> {
+    ) -> Result<Option<EmailVerification>, ChallengeRepositoryError> {
         Ok(self.pending.lock().unwrap().clone())
     }
 
-    async fn cancel(&self, _user_oid: UserOid) -> Result<bool, EmailVerificationRepositoryError> {
+    async fn cancel_email_verification(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<bool, ChallengeRepositoryError> {
         *self.cancelled.lock().unwrap() += 1;
         Ok(self.pending.lock().unwrap().take().is_some())
     }
 
-    async fn confirm(
+    async fn confirm_email_verification(
         &self,
         token_digest: &str,
         _now: Timestamp,
-    ) -> Result<EmailVerificationOutcome, EmailVerificationRepositoryError> {
+    ) -> Result<EmailVerificationOutcome, ChallengeRepositoryError> {
         self.confirmed.lock().unwrap().push(token_digest.to_owned());
         Ok(self
             .outcome
@@ -196,6 +246,51 @@ impl EmailVerificationRepository for MemoryVerifications {
             .unwrap()
             .clone()
             .unwrap_or(EmailVerificationOutcome::Invalid))
+    }
+
+    async fn find_invitation_for_user(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<Option<UserInvitationStatus>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn find_invitation_by_token(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<Option<User>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn accept_invitation(
+        &self,
+        _token_digest: &str,
+        _password: &Password,
+        _now: Timestamp,
+    ) -> Result<InvitationAcceptance, ChallengeRepositoryError> {
+        Ok(InvitationAcceptance::Invalid)
+    }
+
+    async fn registration_email_exists(
+        &self,
+        _email_normalized: &str,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        Ok(false)
+    }
+
+    async fn latest_registration(
+        &self,
+        _login_oid: LoginOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn complete_registration(
+        &self,
+        _account: NewAccount,
+    ) -> Result<RegistrationOutcome, ChallengeRepositoryError> {
+        unreachable!("unused in email verification tests")
     }
 }
 
@@ -361,7 +456,7 @@ async fn keeping_the_current_address_withdraws_a_pending_change() {
 async fn a_resend_goes_to_the_pending_new_address() {
     let f = fixture(user("ada@example.com", true));
     *f.verifications.pending.lock().unwrap() = Some(EmailVerification {
-        oid: Uuid::new_v4(),
+        oid: identity_domain::authentication::EmailVerificationOid::generate(),
         user_oid: f.account.oid,
         email: "ada.new@example.com".to_owned(),
         email_normalized: "ada.new@example.com".to_owned(),

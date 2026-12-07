@@ -1,6 +1,6 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     openid_connect::{ScopeSet, resource::OAuthResource},
 };
 use jiff::SignedDuration;
@@ -215,7 +215,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
                 code_challenge: Some(challenge),
                 code_challenge_method: Some("S256".parse().unwrap()),
                 user_oid: user_oid.to_string(),
-                session_oid: SessionOid::from(Uuid::new_v4()),
+                session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 auth_time: None,
                 acr: None,

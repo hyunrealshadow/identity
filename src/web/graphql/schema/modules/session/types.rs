@@ -1,6 +1,6 @@
 use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{ID, Object};
-use identity_domain::auth::{SessionOid, model::Session};
+use identity_domain::authentication::{SessionOid, model::Session};
 use identity_domain::global_id::GlobalId;
 use uuid::Uuid;
 
@@ -132,7 +132,7 @@ impl RevokeOtherSessionsPayload {
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::auth::{SessionOid, SessionStatus, model::Session};
+    use identity_domain::authentication::{SessionOid, SessionStatus, model::Session};
     use identity_domain::global_id::GlobalId;
     use jiff::Timestamp;
     use uuid::Uuid;
@@ -141,8 +141,8 @@ mod tests {
 
     fn session(oid: Uuid) -> Session {
         Session {
-            oid: SessionOid(oid),
-            user_oid: Uuid::new_v4(),
+            oid: SessionOid::from_uuid(oid),
+            user_oid: identity_domain::user::UserOid::generate(),
             status: SessionStatus::Active,
             device_name: None,
             device_type: None,

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use identity_domain::auth::AuthenticationContextClass;
+use identity_domain::authentication::AuthenticationContextClass;
 use identity_domain::openid_connect::{
     AuthorizationRequest, CodeChallengeMethod, Display, OAuthProtocolVersion, OpenIdConnectClient,
     PromptValue, ResponseMode, ResponseType, ScopeSet, TokenEndpointAuthMethod,

@@ -6,7 +6,7 @@
 //! machine-management grant or client-management switch.
 
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     authorization::{authority::UserPermissionAuthority, catalog::ManagementScope},
     openid_connect::{API_RESOURCE, ScopeSet},
 };

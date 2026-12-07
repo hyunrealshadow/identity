@@ -2,7 +2,7 @@
 //! the ID token.
 
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     client_authorization::ClientAuthenticationMode,
     openid_connect::{ClientAssertionType, TokenEndpointAuthMethod},
 };

@@ -5,7 +5,9 @@ use crate::{
     },
     authentication::{password::PasswordHashError, totp::TotpError},
     domain::{
-        auth::repository::{LoginRepositoryError, SessionRepositoryError},
+        authentication::repository::{
+            ChallengeRepositoryError, LoginRepositoryError, SessionRepositoryError,
+        },
         user::repository::{UserCredentialRepositoryError, UserRepositoryError},
     },
 };
@@ -54,6 +56,15 @@ impl From<SessionRepositoryError> for AppError {
             SessionRepositoryError::SessionNotFound => {
                 auth::error::SessionNotFound::new("current").into()
             }
+            other => common::error::InternalError.with_source(other),
+        }
+    }
+}
+
+impl From<ChallengeRepositoryError> for AppError {
+    fn from(error: ChallengeRepositoryError) -> Self {
+        match error {
+            ChallengeRepositoryError::OwnerNotFound => auth::error::InvalidCredential.into(),
             other => common::error::InternalError.with_source(other),
         }
     }

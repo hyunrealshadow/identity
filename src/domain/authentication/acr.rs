@@ -15,21 +15,16 @@ use std::{fmt, str::FromStr};
 /// satisfies every weaker one. That nesting holds for the methods this
 /// instance offers: a phishing-resistant authentication is a user-verified
 /// passkey, which is itself multi-factor.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AuthenticationContextClass {
     /// `aal1`: one factor, a password.
-    #[serde(rename = "aal1")]
     SingleFactor,
     /// `aal2`: two distinct factors, a password followed by a one-time or
     /// recovery code, or a user-verified passkey.
-    #[serde(rename = "aal2")]
     MultiFactor,
     /// OpenID EAP ACR Values `phr` (registered in the IANA LoA registry): a
     /// user-verified passkey, which a party controlled by the relying party
     /// cannot replay to this provider.
-    #[serde(rename = "phr")]
     PhishingResistant,
 }
 
@@ -152,10 +147,7 @@ mod tests {
     fn protocol_values_round_trip() {
         for class in AuthenticationContextClass::ALL {
             assert_eq!(class.as_str().parse(), Ok(class));
-            assert_eq!(
-                serde_json::to_value(class).unwrap(),
-                serde_json::json!(class.as_str())
-            );
+            assert_eq!(class.to_string(), class.as_str());
         }
         assert!("aal3".parse::<AuthenticationContextClass>().is_err());
     }

@@ -6,7 +6,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::{
-    auth::{SessionOid, challenge::DeliveryPolicy},
+    authentication::{DeliveryPolicy, LoginOid, SessionOid},
     authorization::{ManagementAuthority, ManagementAuthorizationError},
     pagination::{Page, PageWindow},
     user::{
@@ -420,11 +420,11 @@ pub enum PasswordReplacementKind {
     /// An emailed reset from a login at its first factor. The login stays
     /// open with its failed attempts cleared, and a lockout from failed
     /// attempts ends.
-    Reset { login: Uuid },
+    Reset { login: LoginOid },
     /// A change the sign-in of `login` requires. The login stays open to
     /// finish, keeping the session it reauthenticates.
     Required {
-        login: Uuid,
+        login: LoginOid,
         keep: Option<SessionOid>,
     },
 }
@@ -599,7 +599,7 @@ pub trait UserCredentialRepository: Send + Sync {
         user_oid: UserOid,
         otp: OtpCredentialData,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
-        enrolling_login: Option<Uuid>,
+        enrolling_login: Option<LoginOid>,
     ) -> Result<bool, UserCredentialRepositoryError>;
 
     /// Removes TOTP and removes recovery codes only if no active MFA remains.
@@ -656,7 +656,7 @@ pub trait UserCredentialRepository: Send + Sync {
         user_oid: UserOid,
         record: PasskeyRecord,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
-        enrolling_login: Option<Uuid>,
+        enrolling_login: Option<LoginOid>,
     ) -> Result<(), UserCredentialRepositoryError> {
         let _ = (user_oid, record, recovery_codes, enrolling_login);
         Err(UserCredentialRepositoryError::ReplaceFailed(Box::new(

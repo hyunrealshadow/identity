@@ -40,7 +40,7 @@ use crate::{
     pagination::{cursor_kind, paginate},
     setting::{EmailPolicySettings, PasswordSettings, Setting},
     user::{
-        invitation::{InvitationDelivery, Invitee, UserInvitationRepository, UserInvitationStatus},
+        invitation::{InvitationDelivery, Invitee, UserInvitationStatus},
         management::{
             CreateUserTransaction, RevokeUserSessionsTransaction, SendUserInvitationTransaction,
             UpdateUserTransaction, UserFilter, UserIdentifierValue, UserInvitationOutcome,
@@ -78,7 +78,7 @@ pub struct UserManagementService {
 #[derive(Clone)]
 pub struct UserInvitations {
     pub delivery: InvitationDelivery,
-    pub repository: Arc<dyn UserInvitationRepository>,
+    pub repository: Arc<dyn identity_domain::authentication::ChallengeRepository>,
 }
 
 impl UserManagementService {
@@ -133,7 +133,10 @@ impl UserManagementService {
         user_oid: UserOid,
     ) -> Result<Option<UserInvitationStatus>, AppError> {
         match &self.invitations {
-            Some(invitations) => invitations.repository.find_for_user(user_oid).await,
+            Some(invitations) => Ok(invitations
+                .repository
+                .find_invitation_for_user(user_oid)
+                .await?),
             None => Ok(None),
         }
     }

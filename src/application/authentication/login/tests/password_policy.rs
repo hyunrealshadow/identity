@@ -34,13 +34,13 @@ struct PolicyFlow {
     service: LoginService,
     credentials: Arc<TestCredentialRepo>,
     login_repo: Arc<TestLoginRepo>,
-    login_oid: Uuid,
+    login_oid: LoginOid,
 }
 
 fn policy_flow(user: User, max_age_days: u32, history_count: u32) -> PolicyFlow {
     let login = Login {
         status: LoginStatus::IDENTIFIER_VERIFIED,
-        ..test_login(user.oid.into(), 0)
+        ..test_login(user.oid, 0)
     };
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
@@ -224,7 +224,7 @@ async fn an_account_without_a_password_is_never_held() {
     assert!(
         !flow
             .service
-            .password_change_due(UserUserOid::from_uuid(flow.login().user_oid.unwrap()))
+            .password_change_due(flow.login().user_oid.unwrap())
             .await
             .unwrap()
     );

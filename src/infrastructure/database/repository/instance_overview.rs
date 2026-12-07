@@ -1,7 +1,7 @@
 use crate::database::timestamp::{DbDate, ToDb};
 use async_trait::async_trait;
 use identity_domain::{
-    auth::SessionStatus,
+    authentication::SessionStatus,
     instance_overview::{
         InstanceClientCounts, InstanceDailyCount, InstanceOverviewRepository,
         InstanceOverviewRepositoryError, InstanceResourceCounts, InstanceSessionCounts,

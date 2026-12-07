@@ -14,7 +14,7 @@ use crate::database::entity::{
 };
 use async_trait::async_trait;
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client::model::ClientOid,
     openid_connect::{
         OpenIdConnectClient, OpenIdConnectClientRepository, OpenIdConnectClientRepositoryError,

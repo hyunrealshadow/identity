@@ -1,10 +1,7 @@
 use crate::{
-    authentication::{
-        challenge::ChallengeRepository,
-        passkey::{
-            CeremonyState, PasskeyAuthenticator, PasskeyCeremony, PasskeyChallengeOptions,
-            PasskeyService, VerifiedPasskey, WebAuthnClientResponse, WebAuthnPublicKeyOptions,
-        },
+    authentication::passkey::{
+        CeremonyState, PasskeyAuthenticator, PasskeyCeremony, PasskeyChallengeOptions,
+        PasskeyService, VerifiedPasskey, WebAuthnClientResponse, WebAuthnPublicKeyOptions,
     },
     error::{AppError, code::AppErrorCode as _, codes::auth},
     user::{
@@ -15,12 +12,18 @@ use crate::{
 };
 use async_trait::async_trait;
 use identity_domain::{
-    auth::challenge::{
-        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
-        ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
-        DeliveryChallengeRequest, DeliveryChallengeStatus,
+    authentication::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengeOid,
+        ChallengePayload, ChallengePurpose, ChallengeRepository, ChallengeRepositoryError,
+        DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
+        DeliveryChallengeStatus, EmailVerification, EmailVerificationAdmission,
+        EmailVerificationOutcome, EmailVerificationRequest, InvitationAcceptance, LoginOid,
+        NewAccount, RegistrationOutcome,
     },
-    user::repository::{UserCredentialRepository, UserCredentialRepositoryError},
+    user::{
+        User, UserInvitationStatus,
+        repository::{UserCredentialRepository, UserCredentialRepositoryError},
+    },
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -28,14 +31,13 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
-use uuid::Uuid;
 
-type Challenge = (ChallengeContext, Value, Timestamp);
+type Challenge = (ChallengeContext, ChallengePayload, Timestamp);
 
 #[derive(Default)]
 struct MemoryRepo {
     keys: Mutex<HashMap<UserOid, Vec<PasskeyRecord>>>,
-    challenges: Mutex<HashMap<Uuid, Challenge>>,
+    challenges: Mutex<HashMap<ChallengeOid, Challenge>>,
     registration_recovery_codes: Mutex<Vec<RecoveryCodeCredentialData>>,
 }
 
@@ -79,7 +81,7 @@ impl UserCredentialRepository for MemoryRepo {
         _user_oid: UserOid,
         _otp: OtpCredentialData,
         _recovery_codes: Vec<RecoveryCodeCredentialData>,
-        _enrolling_login: Option<Uuid>,
+        _enrolling_login: Option<identity_domain::authentication::LoginOid>,
     ) -> Result<bool, UserCredentialRepositoryError> {
         Ok(true)
     }
@@ -137,7 +139,7 @@ impl UserCredentialRepository for MemoryRepo {
         user: UserOid,
         record: PasskeyRecord,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
-        _enrolling_login: Option<Uuid>,
+        _enrolling_login: Option<identity_domain::authentication::LoginOid>,
     ) -> Result<(), UserCredentialRepositoryError> {
         let mut keys = self.keys.lock().unwrap();
         if keys
@@ -199,10 +201,10 @@ impl ChallengeRepository for MemoryRepo {
         &self,
         context: ChallengeContext,
         challenge: AuthenticationChallenge,
-    ) -> Result<(), AppError> {
+    ) -> Result<(), ChallengeRepositoryError> {
         self.challenges.lock().unwrap().insert(
-            challenge.id,
-            (context, challenge.state, challenge.expires_at),
+            challenge.oid,
+            (context, challenge.payload, challenge.expires_at),
         );
         Ok(())
     }
@@ -211,7 +213,7 @@ impl ChallengeRepository for MemoryRepo {
         _context: DeliveryChallengeContext,
         _request: DeliveryChallengeRequest,
         _email: Option<identity_domain::email::OutboundEmail>,
-    ) -> Result<DeliveryChallengeAdmission, AppError> {
+    ) -> Result<DeliveryChallengeAdmission, ChallengeRepositoryError> {
         Ok(DeliveryChallengeAdmission::InvalidState)
     }
     async fn delivery_status(
@@ -219,23 +221,23 @@ impl ChallengeRepository for MemoryRepo {
         _binding: ChallengeBinding,
         _method: ChallengeMethod,
         _purpose: ChallengePurpose,
-    ) -> Result<Option<DeliveryChallengeStatus>, AppError> {
+    ) -> Result<Option<DeliveryChallengeStatus>, ChallengeRepositoryError> {
         Ok(None)
     }
     async fn take(
         &self,
         context: ChallengeContext,
-        id: Uuid,
-    ) -> Result<Option<AuthenticationChallenge>, AppError> {
+        oid: ChallengeOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
         let mut challenges = self.challenges.lock().unwrap();
         Ok(
             if challenges
-                .get(&id)
+                .get(&oid)
                 .is_some_and(|item| item.0 == context && item.2 > Timestamp::now())
             {
-                challenges.remove(&id).map(|item| AuthenticationChallenge {
-                    id,
-                    state: item.1,
+                challenges.remove(&oid).map(|item| AuthenticationChallenge {
+                    oid,
+                    payload: item.1,
                     expires_at: item.2,
                 })
             } else {
@@ -247,17 +249,92 @@ impl ChallengeRepository for MemoryRepo {
     async fn latest(
         &self,
         context: ChallengeContext,
-    ) -> Result<Option<AuthenticationChallenge>, AppError> {
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
         let challenges = self.challenges.lock().unwrap();
         Ok(challenges
             .iter()
             .filter(|(_, item)| item.0 == context && item.2 > Timestamp::now())
             .max_by_key(|(_, item)| item.2)
-            .map(|(id, item)| AuthenticationChallenge {
-                id: *id,
-                state: item.1.clone(),
+            .map(|(oid, item)| AuthenticationChallenge {
+                oid: *oid,
+                payload: item.1.clone(),
                 expires_at: item.2,
             }))
+    }
+
+    async fn admit_email_verification(
+        &self,
+        _request: EmailVerificationRequest,
+    ) -> Result<EmailVerificationAdmission, ChallengeRepositoryError> {
+        unreachable!("unused in passkey tests")
+    }
+
+    async fn pending_email_verification(
+        &self,
+        _user_oid: UserOid,
+        _now: Timestamp,
+    ) -> Result<Option<EmailVerification>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn cancel_email_verification(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        Ok(false)
+    }
+
+    async fn confirm_email_verification(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<EmailVerificationOutcome, ChallengeRepositoryError> {
+        Ok(EmailVerificationOutcome::Invalid)
+    }
+
+    async fn find_invitation_for_user(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<Option<UserInvitationStatus>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn find_invitation_by_token(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<Option<User>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn accept_invitation(
+        &self,
+        _token_digest: &str,
+        _password: &Password,
+        _now: Timestamp,
+    ) -> Result<InvitationAcceptance, ChallengeRepositoryError> {
+        Ok(InvitationAcceptance::Invalid)
+    }
+
+    async fn registration_email_exists(
+        &self,
+        _email_normalized: &str,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        Ok(false)
+    }
+
+    async fn latest_registration(
+        &self,
+        _login_oid: LoginOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn complete_registration(
+        &self,
+        _account: NewAccount,
+    ) -> Result<RegistrationOutcome, ChallengeRepositoryError> {
+        unreachable!("unused in passkey tests")
     }
 }
 
@@ -360,7 +437,7 @@ pub(in crate::authentication) async fn enrolled_passkey(
 #[tokio::test]
 async fn requires_user_verification_and_consumes_failed_assertions() {
     let user = UserOid::generate();
-    let login = Uuid::new_v4();
+    let login = identity_domain::authentication::LoginOid::generate();
     let (service, _) = enrolled_passkey(user).await;
     let options = service.begin_authentication(user, login).await.unwrap();
     assert!(
@@ -368,7 +445,8 @@ async fn requires_user_verification_and_consumes_failed_assertions() {
             .authenticate(
                 user,
                 login,
-                &json!({"challenge_id": identity_domain::global_id::encode::<identity_domain::global_id::kind::PasskeyChallenge>(options.challenge_id),"credential":{"uv":false}}).to_string()
+                &json!({"challenge_id": options.challenge_id.encode(),"credential":{"uv":false}})
+                    .to_string()
             )
             .await
             .is_err()
@@ -378,7 +456,8 @@ async fn requires_user_verification_and_consumes_failed_assertions() {
             .authenticate(
                 user,
                 login,
-                &json!({"challenge_id": identity_domain::global_id::encode::<identity_domain::global_id::kind::PasskeyChallenge>(options.challenge_id),"credential":{"uv":true}}).to_string()
+                &json!({"challenge_id": options.challenge_id.encode(),"credential":{"uv":true}})
+                    .to_string()
             )
             .await
             .is_err()
@@ -388,7 +467,7 @@ async fn requires_user_verification_and_consumes_failed_assertions() {
 #[tokio::test]
 async fn new_options_keep_each_login_challenge_independent() {
     let user = UserOid::generate();
-    let login = Uuid::new_v4();
+    let login = identity_domain::authentication::LoginOid::generate();
     let (service, assertion) = enrolled_passkey(user).await;
     let old = service.begin_authentication(user, login).await.unwrap();
     let latest = service.begin_authentication(user, login).await.unwrap();
@@ -429,7 +508,12 @@ fn registration_with_keys(count: usize) -> (PasskeyService, Arc<MemoryRepo>, Use
 async fn passkey_registration_stops_at_five_before_creating_a_challenge() {
     let (service, repo, user) = registration_with_keys(MAX_PASSKEYS_PER_USER);
     let error = service
-        .begin_registration(user, Uuid::new_v4(), "owner", Vec::new())
+        .begin_registration(
+            user,
+            identity_domain::authentication::SessionOid::generate(),
+            "owner",
+            Vec::new(),
+        )
         .await
         .err()
         .unwrap();
@@ -443,7 +527,7 @@ async fn passkey_registration_stops_at_five_before_creating_a_challenge() {
 #[tokio::test]
 async fn passkey_registration_allows_a_fifth_and_reopens_after_deletion() {
     let (service, repo, user) = registration_with_keys(MAX_PASSKEYS_PER_USER - 1);
-    let session = Uuid::new_v4();
+    let session = identity_domain::authentication::SessionOid::generate();
     let options = service
         .begin_registration(user, session, "owner", Vec::new())
         .await
@@ -488,7 +572,7 @@ async fn passkey_registration_allows_a_fifth_and_reopens_after_deletion() {
 #[tokio::test]
 async fn registration_binds_the_prepared_recovery_batch_to_its_one_time_ceremony() {
     let (service, repo, user) = registration_with_keys(0);
-    let session = Uuid::new_v4();
+    let session = identity_domain::authentication::SessionOid::generate();
     let options = service
         .begin_registration(
             user,

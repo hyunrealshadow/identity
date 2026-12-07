@@ -7,7 +7,7 @@ use std::{
 use http::{StatusCode, header::WWW_AUTHENTICATE};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client_authorization::{AccessTokenData, ClientAuthorizationType},
     key::{
         KeyData, KeyType,
@@ -844,7 +844,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
             scope: options.scope.to_owned(),
             resources: Vec::new(),
             user_oid: Some(user_oid.to_string()),
-            session_oid: Some(SessionOid(session_oid)),
+            session_oid: Some(SessionOid::from_uuid(session_oid)),
             protected_session_id: Some("protected-session".to_owned()),
             authorization_code_oid: None,
             refresh_token_oid: None,

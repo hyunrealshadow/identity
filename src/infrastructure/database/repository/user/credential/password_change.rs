@@ -33,8 +33,9 @@ use crate::database::{
     },
     query::{json_text, jsonb_exists},
     repository::{
-        authorization_lifecycle::withdraw_user_authority_for_login_in_txn, session,
-        setting::read_section, shared::lock_user_credentials,
+        authentication::lock_account_sessions,
+        authorization_lifecycle::withdraw_user_authority_for_login_in_txn, setting::read_section,
+        shared::lock_user_credentials,
     },
     timestamp::{DbTimestamp, ToDb},
 };
@@ -64,12 +65,10 @@ impl PgUserCredentialRepository {
             .await
             .map_err(fail)?
             .ok_or(UserCredentialRepositoryError::CredentialNotFound)?;
-        let sessions = session::lock_account_sessions(&txn, owner.id)
-            .await
-            .map_err(fail)?;
+        let sessions = lock_account_sessions(&txn, owner.id).await.map_err(fail)?;
         if let Some(keep) = keep
             && !sessions.iter().any(|s| {
-                s.oid == keep.0
+                s.oid == keep.as_uuid()
                     && s.status == "active"
                     && s.revoked_at.is_none()
                     && s.expires_at > Timestamp::now().to_db()
@@ -140,7 +139,7 @@ impl PgUserCredentialRepository {
         if changed.rows_affected != 1 {
             return Err(UserCredentialRepositoryError::CredentialNotFound);
         }
-        let keep_oid = keep.map(|s| s.0);
+        let keep_oid = keep.map(|s| s.as_uuid());
         let mut revoked_sessions = Condition::all().add(SessionColumn::UserId.eq(owner.id));
         if let Some(keep) = keep_oid {
             revoked_sessions = revoked_sessions.add(SessionColumn::Oid.ne(keep));
@@ -169,7 +168,7 @@ impl PgUserCredentialRepository {
         if let Some(login) = kept_login {
             pending_logins = pending_logins.filter(
                 Condition::any()
-                    .add(LoginColumn::Oid.ne(login))
+                    .add(LoginColumn::Oid.ne(login.as_uuid()))
                     .add(LoginColumn::Status.ne(kept_status)),
             );
         }
@@ -205,7 +204,7 @@ impl PgUserCredentialRepository {
                 )
                 .col_expr(LoginColumn::UpdatedAt, Expr::current_timestamp())
                 .filter(LoginColumn::UserId.eq(owner.id))
-                .filter(LoginColumn::Oid.eq(login))
+                .filter(LoginColumn::Oid.eq(login.as_uuid()))
                 .filter(LoginColumn::Status.eq(kept_status))
                 .exec(&txn)
                 .await
@@ -294,7 +293,7 @@ impl PgUserCredentialRepository {
         withdraw_user_authority_for_login_in_txn(
             &txn,
             owner.id,
-            kept_login.map(|oid| (oid, kept_status)),
+            kept_login.map(|oid| (oid.as_uuid(), kept_status)),
         )
         .await
         .map_err(fail)?;

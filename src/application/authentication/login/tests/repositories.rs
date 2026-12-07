@@ -166,7 +166,7 @@ impl UserCredentialRepository for TestCredentialRepo {
         _user_oid: UserOid,
         otp: OtpCredentialData,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
-        _enrolling_login: Option<Uuid>,
+        _enrolling_login: Option<LoginOid>,
     ) -> Result<bool, UserCredentialRepositoryError> {
         let mut credentials = self.credentials.lock().unwrap();
         if credentials
@@ -220,7 +220,7 @@ pub(super) struct TestSessionRepo;
 impl SessionRepository for TestSessionRepo {
     async fn complete_authentication(
         &self,
-        _login: Uuid,
+        _login: LoginOid,
         existing: Option<SessionOid>,
         input: CreateSessionInput,
     ) -> Result<Session, SessionRepositoryError> {
@@ -258,7 +258,7 @@ impl SessionRepository for TestSessionRepo {
 
     async fn create(&self, input: CreateSessionInput) -> Result<Session, SessionRepositoryError> {
         Ok(Session {
-            oid: SessionOid(Uuid::new_v4()),
+            oid: SessionOid::generate(),
             user_oid: input.user_oid,
             status: SessionStatus::ACTIVE,
             device_name: input.device_name,
@@ -282,7 +282,7 @@ impl SessionRepository for TestSessionRepo {
     async fn reauthenticate_by_oid(
         &self,
         oid: SessionOid,
-        expected_user_oid: Uuid,
+        expected_user_oid: UserOid,
         acr: AuthenticationContextClass,
         acr_expires_at: Timestamp,
         expires_at: Timestamp,
@@ -325,14 +325,14 @@ impl SessionRepository for TestSessionRepo {
 
     async fn list_by_user_oid(
         &self,
-        _user_oid: Uuid,
+        _user_oid: UserOid,
     ) -> Result<Vec<Session>, SessionRepositoryError> {
         Ok(Vec::new())
     }
 
     async fn list_active_page_by_user_oid(
         &self,
-        _user_oid: Uuid,
+        _user_oid: UserOid,
         _after: Option<SessionSortKey>,
         _before: Option<SessionSortKey>,
         _limit: usize,
@@ -349,8 +349,8 @@ impl SessionRepository for TestSessionRepo {
 #[derive(Default)]
 pub(super) struct TestLoginRepoState {
     pub(super) logins: Vec<Login>,
-    pub(super) update_status_calls: Vec<(Uuid, LoginStatus)>,
-    pub(super) identification_failures: Vec<(Uuid, Option<Uuid>, AuditFailureReason)>,
+    pub(super) update_status_calls: Vec<(LoginOid, LoginStatus)>,
+    pub(super) identification_failures: Vec<(LoginOid, Option<UserOid>, AuditFailureReason)>,
 }
 
 /// An identifier [`TestUserRepo`] resolves to no account.
@@ -363,8 +363,8 @@ pub(super) struct TestLoginRepo {
 impl TestLoginRepo {
     fn bind(
         &self,
-        login_oid: Uuid,
-        user_oid: Option<Uuid>,
+        login_oid: LoginOid,
+        user_oid: Option<UserOid>,
         submitted_identifier: Option<String>,
     ) -> Result<Login, LoginRepositoryError> {
         let mut state = self.state.lock().unwrap();
@@ -382,7 +382,7 @@ impl TestLoginRepo {
 
 #[async_trait]
 impl LoginRepository for TestLoginRepo {
-    async fn find_by_oid(&self, oid: Uuid) -> Result<Option<Login>, LoginRepositoryError> {
+    async fn find_by_oid(&self, oid: LoginOid) -> Result<Option<Login>, LoginRepositoryError> {
         let state = self.state.lock().unwrap();
         Ok(state.logins.iter().find(|login| login.oid == oid).cloned())
     }
@@ -399,24 +399,24 @@ impl LoginRepository for TestLoginRepo {
 
     async fn bind_user(
         &self,
-        login_oid: Uuid,
-        user_oid: Uuid,
+        login_oid: LoginOid,
+        user_oid: UserOid,
     ) -> Result<Login, LoginRepositoryError> {
         self.bind(login_oid, Some(user_oid), None)
     }
 
     async fn bind_concealed_identifier(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         identifier: &str,
-        user_oid: Option<Uuid>,
+        user_oid: Option<UserOid>,
     ) -> Result<Login, LoginRepositoryError> {
         self.bind(login_oid, user_oid, Some(identifier.to_owned()))
     }
 
     async fn update_status(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         status: LoginStatus,
         _session_oid: Option<SessionOid>,
         acr: Option<AuthenticationContextClass>,
@@ -432,7 +432,7 @@ impl LoginRepository for TestLoginRepo {
         Ok(())
     }
 
-    async fn reset_identity(&self, login_oid: Uuid) -> Result<(), LoginRepositoryError> {
+    async fn reset_identity(&self, login_oid: LoginOid) -> Result<(), LoginRepositoryError> {
         let mut state = self.state.lock().unwrap();
         let login = state
             .logins
@@ -458,7 +458,7 @@ impl LoginRepository for TestLoginRepo {
 
     async fn bind_session(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         session_oid: SessionOid,
     ) -> Result<(), LoginRepositoryError> {
         let mut state = self.state.lock().unwrap();
@@ -473,7 +473,7 @@ impl LoginRepository for TestLoginRepo {
 
     async fn increment_failed_attempts(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         _failure_reason: Option<LoginFailureReason>,
     ) -> Result<i32, LoginRepositoryError> {
         let mut state = self.state.lock().unwrap();
@@ -486,7 +486,7 @@ impl LoginRepository for TestLoginRepo {
         Ok(login.failed_attempts)
     }
 
-    async fn reset_failed_attempts(&self, login_oid: Uuid) -> Result<(), LoginRepositoryError> {
+    async fn reset_failed_attempts(&self, login_oid: LoginOid) -> Result<(), LoginRepositoryError> {
         let mut state = self.state.lock().unwrap();
         if let Some(login) = state.logins.iter_mut().find(|login| login.oid == login_oid) {
             login.failed_attempts = 0;
@@ -496,7 +496,7 @@ impl LoginRepository for TestLoginRepo {
 
     async fn record_amr(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         amr: &[String],
     ) -> Result<(), LoginRepositoryError> {
         let mut state = self.state.lock().unwrap();
@@ -508,8 +508,8 @@ impl LoginRepository for TestLoginRepo {
 
     async fn record_identification_failure(
         &self,
-        login_oid: Uuid,
-        user_oid: Option<Uuid>,
+        login_oid: LoginOid,
+        user_oid: Option<UserOid>,
         reason: AuditFailureReason,
     ) -> Result<(), LoginRepositoryError> {
         self.state

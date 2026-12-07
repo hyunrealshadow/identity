@@ -7,7 +7,7 @@ use crate::{
     observability::{BusinessEvent, EventValue, error_outcome},
 };
 use identity_domain::{
-    auth::{AuthenticationContextClass, SessionOid, SessionStatus, reported_acr},
+    authentication::{AuthenticationContextClass, SessionOid, SessionStatus, reported_acr},
     openid_connect::AuthorizationRequestData,
     user::UserOid,
 };
@@ -78,7 +78,7 @@ impl AuthorizeService {
                         "session_oid",
                         EventValue::Pseudonymized {
                             purpose: "session_oid",
-                            value: session_oid.0.to_string(),
+                            value: session_oid.as_uuid().to_string(),
                         },
                     ),
             ),
@@ -96,7 +96,7 @@ impl AuthorizeService {
                             "session_oid",
                             EventValue::Pseudonymized {
                                 purpose: "session_oid",
-                                value: session_oid.0.to_string(),
+                                value: session_oid.as_uuid().to_string(),
                             },
                         )
                         .attribute("error_code", EventValue::Integer(i64::from(error.code()))),
@@ -123,7 +123,7 @@ impl AuthorizeService {
         let active = session.status == SessionStatus::ACTIVE
             && session.revoked_at.is_none()
             && session.expires_at.is_none_or(|expires_at| expires_at > now)
-            && session.user_oid == user_oid;
+            && session.user_oid.as_uuid() == user_oid;
         if !active {
             return Err(authorize::error::AuthzInteractionConflict.into_error());
         }

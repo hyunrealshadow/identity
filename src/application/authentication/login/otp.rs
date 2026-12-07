@@ -4,11 +4,10 @@ use super::{
 };
 use crate::{
     error::{AppError, codes::auth},
-    user::{CredentialData, CredentialType, OtpCredentialData, UserOid},
+    user::{CredentialData, CredentialType, OtpCredentialData},
 };
-use identity_domain::auth::{AMR_OTP, LoginFailureReason, LoginStatus, model::Login};
+use identity_domain::authentication::{AMR_OTP, Login, LoginFailureReason, LoginOid, LoginStatus};
 use tracing::error;
-use uuid::Uuid;
 
 impl LoginService {
     pub(super) async fn challenge_otp(
@@ -34,9 +33,7 @@ impl LoginService {
         // Resolve user from the login record — no identifier string needed.
         let user = self
             .user_repo
-            .find_by_oid(UserOid::from_uuid(
-                login.user_oid.ok_or(auth::error::InvalidLoginState)?,
-            ))
+            .find_by_oid(login.user_oid.ok_or(auth::error::InvalidLoginState)?)
             .await?
             .ok_or(auth::error::UserNotFound)?;
         self.ensure_user_can_authenticate(&user).await?;
@@ -95,11 +92,11 @@ impl LoginService {
         self.user_repo.reset_failed_attempts(user.oid).await?;
         // A bound session from forced reauthentication is upgraded in place.
         let (amr, acr) = second_factor_completion(&login, AMR_OTP);
-        self.complete_second_factor(login, user.oid.into(), ctx, acr, &amr)
+        self.complete_second_factor(login, user.oid, ctx, acr, &amr)
             .await
     }
 
-    pub(super) async fn fail_login_for_too_many_otp_attempts(&self, login_oid: Uuid) {
+    pub(super) async fn fail_login_for_too_many_otp_attempts(&self, login_oid: LoginOid) {
         if let Err(e) = self
             .login_repo
             .update_status(login_oid, LoginStatus::FAILED, None, None)

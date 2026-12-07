@@ -6,12 +6,11 @@ use crate::{
     authentication::mfa::find_recovery_code,
     error::{AppError, codes::auth},
     user::{
-        CredentialData, CredentialType, UserOid,
+        CredentialData, CredentialType,
         security_notification::{SecurityEvent, notify},
     },
 };
-use identity_domain::auth::{AMR_RECOVERY_CODE, LoginFailureReason, model::Login};
-use uuid::Uuid;
+use identity_domain::authentication::{AMR_RECOVERY_CODE, Login, LoginFailureReason};
 
 impl LoginService {
     pub(super) async fn challenge_recovery_code(
@@ -28,7 +27,7 @@ impl LoginService {
             self.fail_login_for_too_many_otp_attempts(login.oid).await;
             return Err(auth::error::TooManyAttempts.into());
         }
-        let user_oid = UserOid::from_uuid(login.user_oid.ok_or(auth::error::InvalidLoginState)?);
+        let user_oid = login.user_oid.ok_or(auth::error::InvalidLoginState)?;
         let user = self
             .user_repo
             .find_by_oid(user_oid)
@@ -81,7 +80,7 @@ impl LoginService {
         )
         .await;
         let (amr, acr) = second_factor_completion(&login, AMR_RECOVERY_CODE);
-        self.complete_second_factor(login, Uuid::from(user_oid), ctx, acr, &amr)
+        self.complete_second_factor(login, user_oid, ctx, acr, &amr)
             .await
     }
 }

@@ -3,7 +3,7 @@
 use identity_application::user::invitation::USER_INVITATION_DELIVERY;
 use identity_domain::{
     audit::{AuditAction, AuditField, AuditRecord},
-    auth::SessionStatus,
+    authentication::SessionStatus,
     authorization::{ManagementAuthority, ManagementScope},
     email::EmailDeliveryReport,
     pagination::{PageItem, SortKey},
@@ -47,20 +47,18 @@ use crate::database::{
         user_credential, user_role,
     },
     repository::{
+        authentication::{
+            InvitationIssueOutcome, discard_for_user_in_txn, discard_invitation_in_txn,
+            has_password, issue_in_txn, live_passwords, lock_account_sessions,
+        },
         authorization_graph::user_version,
         authorization_lifecycle::{renew_user_version_in_txn, sync_user_authority_in_txn},
-        email_verification::discard_for_user_in_txn,
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
         management_authority::{
             append_semantic_audit, lock_management_write, recheck_actor_authority,
             recheck_authority,
         },
-        session_security::lock_account_sessions,
         shared::lock_user_credentials,
-        user_invitation::{
-            InvitationIssueOutcome, discard_invitation_in_txn, has_password, issue_in_txn,
-            live_passwords,
-        },
     },
     timestamp::DbTimestamp,
 };

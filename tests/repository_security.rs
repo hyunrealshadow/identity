@@ -15,7 +15,7 @@ mod token_replay;
 use identity_application::authorization::ManagementAuthority;
 use identity_domain::{
     audit::AuditAction,
-    auth::{
+    authentication::{
         AuthenticationContextClass, LoginFailureReason, LoginStatus, SessionOid,
         repository::{CreateSessionInput, LoginRepository, SessionRepository},
     },
@@ -29,8 +29,7 @@ use identity_domain::{
 use identity_infrastructure::database::{
     audit,
     repository::{
-        login::LoginRepositoryImpl,
-        session::SessionRepositoryImpl,
+        authentication::{PgLoginRepository, PgSessionRepository},
         shared,
         user::{PgUserCredentialRepository, PgUserRepository},
     },
@@ -149,7 +148,7 @@ fn password_json(hash: &str) -> String {
 
 fn input(user_oid: Uuid) -> CreateSessionInput {
     CreateSessionInput {
-        user_oid,
+        user_oid: UserOid::from_uuid(user_oid),
         client_oid: None,
         device_name: None,
         device_type: None,
@@ -202,12 +201,16 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
     sql(&db, &format!(r#"INSERT INTO login (oid,client_id,client_authorization_id,user_id,status,expires_at)
         SELECT '{fresh_login}',c.id,a.id,u.id,'identifier_verified',now()+interval '5 minutes' FROM client c,client_authorization a,"user" u
         WHERE c.oid='{client}' AND a.oid='{relation}' AND u.oid='{user}'"#)).await;
-    let sessions = SessionRepositoryImpl::new(db.clone());
+    let sessions = PgSessionRepository::new(db.clone());
     let established = sessions
-        .complete_authentication(fresh_login, None, input(user))
+        .complete_authentication(
+            identity_domain::authentication::LoginOid::from_uuid(fresh_login),
+            None,
+            input(user),
+        )
         .await
         .unwrap();
-    assert_eq!(established.user_oid, user);
+    assert_eq!(established.user_oid, UserOid::from_uuid(user));
     // Completing a login records one sign-in by the user, with its methods.
     let complete_audit = latest_semantic_audit(&db, user)
         .await
@@ -220,7 +223,11 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
     assert_eq!(semantic_count_for_target(&db, Uuid::from(established.oid), None).await, 0);
     assert!(
         sessions
-            .complete_authentication(fresh_login, None, input(user))
+            .complete_authentication(
+                identity_domain::authentication::LoginOid::from_uuid(fresh_login),
+                None,
+                input(user),
+            )
             .await
             .is_err()
     );
@@ -230,10 +237,14 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
         SELECT '{reauth_login}',c.id,a.id,u.id,s.id,'identifier_verified',now()+interval '5 minutes' FROM client c,client_authorization a,"user" u,session s
         WHERE c.oid='{client}' AND a.oid='{relation}' AND u.oid='{user}' AND s.oid='{keep}'"#)).await;
     let renewed = sessions
-        .complete_authentication(reauth_login, Some(SessionOid(keep)), input(user))
+        .complete_authentication(
+            identity_domain::authentication::LoginOid::from_uuid(reauth_login),
+            Some(SessionOid::from_uuid(keep)),
+            input(user),
+        )
         .await
         .unwrap();
-    assert_eq!(renewed.oid, SessionOid(keep));
+    assert_eq!(renewed.oid, SessionOid::from_uuid(keep));
     let reauth_audit = latest_semantic_audit(&db, keep)
         .await
         .expect("reauthentication fact");
@@ -245,7 +256,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
     sessions
         .reauthenticate_by_oid(
             direct.oid,
-            user,
+            UserOid::from_uuid(user),
             AuthenticationContextClass::MultiFactor,
             Timestamp::now() + SignedDuration::from_hours(1),
             Timestamp::now() + SignedDuration::from_hours(24 * 7),
@@ -284,7 +295,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
 
     // Login state transitions are protocol steps, not audit facts; only a
     // failed attempt is, as an anonymous sign-in failure against the account.
-    let logins = LoginRepositoryImpl::new(db.clone());
+    let logins = PgLoginRepository::new(db.clone());
     let login = logins
         .create_pending(
             client,
@@ -294,7 +305,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
         )
         .await
         .unwrap();
-    logins.bind_user(login.oid, user).await.unwrap();
+    logins.bind_user(login.oid, UserOid::from_uuid(user)).await.unwrap();
     logins
         .update_status(login.oid, LoginStatus::MFA_REQUIRED, None, None)
         .await
@@ -318,10 +329,10 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
     logins.reset_failed_attempts(login.oid).await.unwrap();
     logins.reset_identity(login.oid).await.unwrap();
     logins
-        .bind_session(login.oid, SessionOid(keep))
+        .bind_session(login.oid, SessionOid::from_uuid(keep))
         .await
         .unwrap();
-    assert_eq!(semantic_count_for_target(&db, login.oid, None).await, 0);
+    assert_eq!(semantic_count_for_target(&db, login.oid.as_uuid(), None).await, 0);
 
     assert!(
         repo.replace_password(
@@ -329,7 +340,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
             UserCredentialOid::from_uuid(credential),
 &old,
 &new,
-PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid(Uuid::new_v4())) }, keep_history: 0 },
+PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid::generate()) }, keep_history: 0 },
 )
         .await
         .is_err()
@@ -362,7 +373,7 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
             &new,
             PasswordReplacement {
                 kind: PasswordReplacementKind::Change {
-                    keep: Some(SessionOid(keep)),
+                    keep: Some(SessionOid::from_uuid(keep)),
                 },
                 keep_history: 0,
             },
@@ -412,7 +423,7 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
             &new,
             PasswordReplacement {
                 kind: PasswordReplacementKind::Change {
-                    keep: Some(SessionOid(keep)),
+                    keep: Some(SessionOid::from_uuid(keep)),
                 },
                 keep_history: 0,
             },
@@ -450,7 +461,7 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
             UserCredentialOid::from_uuid(credential),
 &old,
 &new,
-PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid(keep)) }, keep_history: 0 },
+PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid::from_uuid(keep)) }, keep_history: 0 },
 )
             .await
         }
@@ -474,8 +485,12 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
     let complete = tokio::spawn({
         let db = db.clone();
         async move {
-            SessionRepositoryImpl::new(db)
-                .complete_authentication(pending_login, None, input(user))
+            PgSessionRepository::new(db)
+                .complete_authentication(
+                    identity_domain::authentication::LoginOid::from_uuid(pending_login),
+                    None,
+                    input(user),
+                )
                 .await
         }
     });
@@ -513,7 +528,7 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
             UserCredentialOid::from_uuid(credential),
 &old,
 &new,
-PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid(keep)) }, keep_history: 0 },
+PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid::from_uuid(keep)) }, keep_history: 0 },
 )
         .await
         .is_err()
@@ -611,12 +626,11 @@ async fn profile_audit_survives_dropped_events_and_rolls_back_with_the_write() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn mfa_enrollment_login_keeps_its_registration_until_authenticated() {
-    use identity_application::auth::challenge::ChallengeRepository;
-    use identity_domain::auth::challenge::{
-        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
-        ChallengePurpose,
+    use identity_domain::authentication::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengeOid,
+        ChallengePayload, ChallengePurpose, ChallengeRepository, LoginOid, TotpEnrollmentPayload,
     };
-    use identity_infrastructure::database::repository::challenge::ChallengeRepositoryImpl;
+    use identity_infrastructure::database::repository::authentication::PgChallengeRepository;
 
     common::isolated(|db| async move {
         let user = Uuid::new_v4();
@@ -632,22 +646,29 @@ async fn mfa_enrollment_login_keeps_its_registration_until_authenticated() {
               SELECT '{login}',c.id,a.id,u.id,'identifier_verified','["aal2"]'::jsonb,now()+interval '5 minutes' FROM client c,client_authorization a,"user" u
               WHERE c.oid='{client}' AND a.oid='{relation}' AND u.oid='{user}';
         "#)).await;
-        let logins = LoginRepositoryImpl::new(db.clone());
-        let challenges = ChallengeRepositoryImpl::new(db.clone());
+        let logins = PgLoginRepository::new(db.clone());
+        let challenges = PgChallengeRepository::new(db.clone());
         let registration = ChallengeContext {
-            user_oid: user,
-            binding: ChallengeBinding::Login(login),
+            user_oid: UserOid::from_uuid(user),
+            binding: ChallengeBinding::Login(LoginOid::from_uuid(login)),
             method: ChallengeMethod::Totp,
             purpose: ChallengePurpose::CredentialRegistration,
         };
         let challenge = |token: &str| AuthenticationChallenge {
-            id: Uuid::new_v4(),
-            state: serde_json::json!({ "enrollment_token": token }),
+            oid: ChallengeOid::generate(),
+            payload: ChallengePayload::TotpEnrollment(TotpEnrollmentPayload {
+                enrollment_token: token.to_owned(),
+            }),
             expires_at: Timestamp::now() + SignedDuration::from_mins(5),
         };
 
         logins
-            .update_status(login, LoginStatus::MFA_ENROLLMENT_REQUIRED, None, None)
+            .update_status(
+                LoginOid::from_uuid(login),
+                LoginStatus::MFA_ENROLLMENT_REQUIRED,
+                None,
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(semantic_count_for_target(&db, login, None).await, 0);
@@ -659,8 +680,13 @@ async fn mfa_enrollment_login_keeps_its_registration_until_authenticated() {
         // a rejected code resumes the same secret.
         for _ in 0..2 {
             let latest = challenges.latest(registration).await.unwrap().unwrap();
-            assert_eq!(latest.id, second.id);
-            assert_eq!(latest.state["enrollment_token"], "second");
+            assert_eq!(latest.oid, second.oid);
+            assert_eq!(
+                latest.payload,
+                ChallengePayload::TotpEnrollment(TotpEnrollmentPayload {
+                    enrollment_token: "second".to_owned(),
+                })
+            );
         }
         let passkey_registration = ChallengeContext {
             method: ChallengeMethod::Passkey,
@@ -668,20 +694,25 @@ async fn mfa_enrollment_login_keeps_its_registration_until_authenticated() {
         };
         assert!(challenges.latest(passkey_registration).await.unwrap().is_none());
         let other_user = ChallengeContext {
-            user_oid: Uuid::new_v4(),
+            user_oid: UserOid::generate(),
             ..registration
         };
         assert!(challenges.latest(other_user).await.unwrap().is_none());
 
         // The enrollment phase may complete authentication, which ends the
         // registration together with the login.
-        let sessions = SessionRepositoryImpl::new(db.clone());
+        let sessions = PgSessionRepository::new(db.clone());
         let session = sessions
-            .complete_authentication(login, None, input(user))
+            .complete_authentication(LoginOid::from_uuid(login), None, input(user))
             .await
             .unwrap();
         logins
-            .update_status(login, LoginStatus::AUTHENTICATED, Some(session.oid), Some(AuthenticationContextClass::MultiFactor))
+            .update_status(
+                LoginOid::from_uuid(login),
+                LoginStatus::AUTHENTICATED,
+                Some(session.oid),
+                Some(AuthenticationContextClass::MultiFactor),
+            )
             .await
             .unwrap();
         assert!(challenges.latest(registration).await.unwrap().is_none());
@@ -749,7 +780,7 @@ async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
                                 last_used_counter: Some(1),
                             },
                             recovery,
-                            Some(enrolling),
+                            Some(identity_domain::authentication::LoginOid::from_uuid(enrolling)),
                         )
                         .await
                         .unwrap();
@@ -769,7 +800,7 @@ async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
                             key: OpaquePasskeyKey::new(b"{}".to_vec()),
                         },
                         recovery,
-                        Some(enrolling),
+                        Some(identity_domain::authentication::LoginOid::from_uuid(enrolling)),
                     )
                     .await
                     .unwrap();
@@ -983,7 +1014,8 @@ async fn scheduled_key_rotation_is_audited_as_the_system() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn logout_and_client_authentication_failure_name_their_client() {
     use identity_domain::{
-        auth::repository::SessionRepository, openid_connect::OpenIdConnectCredentialRepository,
+        authentication::repository::SessionRepository,
+        openid_connect::OpenIdConnectCredentialRepository,
     };
     use identity_infrastructure::database::repository::openid_connect_credential::OpenIdConnectCredentialRepositoryImpl;
 
@@ -999,8 +1031,8 @@ async fn logout_and_client_authentication_failure_name_their_client() {
         "#)).await;
 
         // An RP-initiated logout records the client that asked for it.
-        SessionRepositoryImpl::new(db.clone())
-            .revoke_by_oid(SessionOid(session), Timestamp::now(), Some(client))
+        PgSessionRepository::new(db.clone())
+            .revoke_by_oid(SessionOid::from_uuid(session), Timestamp::now(), Some(client))
             .await
             .unwrap()
             .unwrap();
@@ -1042,7 +1074,7 @@ async fn concealed_identifier_binding_persists_without_an_account_and_resets() {
             INSERT INTO client_authorization (oid,client_id,type,data,expires_at)
               SELECT '{relation}',id,'device_authorization','{{}}',now()+interval '1 day' FROM client WHERE oid='{client}';
         "#)).await;
-        let logins = LoginRepositoryImpl::new(db.clone());
+        let logins = PgLoginRepository::new(db.clone());
 
         // No account matched: the interaction still advances and keeps only
         // the identifier as entered.
@@ -1109,11 +1141,11 @@ async fn concealed_identifier_binding_persists_without_an_account_and_resets() {
             .await
             .unwrap();
         logins
-            .bind_concealed_identifier(known.oid, "typed-name", Some(user))
+            .bind_concealed_identifier(known.oid, "typed-name", Some(UserOid::from_uuid(user)))
             .await
             .unwrap();
         let stored = logins.find_by_oid(known.oid).await.unwrap().unwrap();
-        assert_eq!(stored.user_oid, Some(user));
+        assert_eq!(stored.user_oid, Some(UserOid::from_uuid(user)));
         assert_eq!(stored.concealed_identifier(), Some("typed-name"));
         // Once past the identifier step, the account is no longer concealed.
         logins
@@ -1129,17 +1161,13 @@ async fn concealed_identifier_binding_persists_without_an_account_and_resets() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn email_code_admission_is_atomic_and_independent_of_the_account() {
-    use identity_application::{
-        auth::challenge::ChallengeRepository, setting::EmailPolicySettings,
+    use identity_application::setting::EmailPolicySettings;
+    use identity_domain::authentication::{
+        AMR_EMAIL, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengePurpose,
+        ChallengeRepository, DeliveryChallengeAdmission, DeliveryChallengeContext,
+        DeliveryChallengeRequest,
     };
-    use identity_domain::auth::{
-        AMR_EMAIL,
-        challenge::{
-            ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengePurpose,
-            DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
-        },
-    };
-    use identity_infrastructure::database::repository::challenge::ChallengeRepositoryImpl;
+    use identity_infrastructure::database::repository::authentication::PgChallengeRepository;
 
     common::isolated(|db| async move {
         let client = Uuid::new_v4();
@@ -1155,9 +1183,9 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
             ),
         )
         .await;
-        let logins = Arc::new(LoginRepositoryImpl::new(db.clone()));
+        let logins = Arc::new(PgLoginRepository::new(db.clone()));
         let challenges = Arc::new(
-            ChallengeRepositoryImpl::new(db.clone())
+            PgChallengeRepository::new(db.clone())
                 .with_email_queue(common::email_queue(&db).await),
         );
         // Every request carries a message; only admitted ones may queue it.
@@ -1253,7 +1281,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
 
         // A user-less challenge cannot be retrieved or consumed via user-bound queries.
         let user_bound = ChallengeContext {
-            user_oid: Uuid::new_v4(),
+            user_oid: UserOid::generate(),
             binding: ChallengeBinding::Login(login.oid),
             method: ChallengeMethod::EmailOtp,
             purpose: ChallengePurpose::Authentication,
@@ -1364,10 +1392,13 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
             )
             .await
             .unwrap();
-        logins.bind_user(switch_login.oid, switch_user).await.unwrap();
+        logins
+            .bind_user(switch_login.oid, UserOid::from_uuid(switch_user))
+            .await
+            .unwrap();
         let switch_now = Timestamp::now();
         let switch_ctx = DeliveryChallengeContext {
-            user_oid: Some(switch_user),
+            user_oid: Some(UserOid::from_uuid(switch_user)),
             binding: ChallengeBinding::Login(switch_login.oid),
             method: ChallengeMethod::EmailOtp,
             purpose: ChallengePurpose::Authentication,
@@ -1381,7 +1412,10 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
                         policy,
                         code_expires_at: switch_now + SignedDuration::from_mins(10),
                         required_login_status: Some(LoginStatus::IDENTIFIER_VERIFIED),
-                        verifier: Some(serde_json::json!({ "code": "123456" })),
+                        verifier: Some(identity_domain::authentication::DeliveryVerifier::EmailOtp {
+                            code: "123456".to_owned(),
+                            link: String::new(),
+                        }),
                         preserve_verifier: false,
                         expected_email_normalized: Some("switcher@example.test".to_owned()),
                     },
@@ -1395,7 +1429,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
         assert!(
             challenges
                 .latest(ChallengeContext {
-                    user_oid: switch_user,
+                    user_oid: UserOid::from_uuid(switch_user),
                     binding: ChallengeBinding::Login(switch_login.oid),
                     method: ChallengeMethod::EmailOtp,
                     purpose: ChallengePurpose::Authentication,
@@ -1482,8 +1516,8 @@ async fn required_password_change_keeps_active_interaction() {
                     &new,
                     PasswordReplacement {
                         kind: PasswordReplacementKind::Required {
-                            login: kept_login,
-                            keep: Some(SessionOid(kept_session)),
+                            login: identity_domain::authentication::LoginOid::from_uuid(kept_login),
+                            keep: Some(SessionOid::from_uuid(kept_session)),
                         },
                         keep_history: 0,
                     },
@@ -1667,7 +1701,7 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
                 &p2,
                 PasswordReplacement {
                     kind: PasswordReplacementKind::Required {
-                        login,
+                        login: identity_domain::authentication::LoginOid::from_uuid(login),
                         keep: None,
                     },
                     keep_history: 2,

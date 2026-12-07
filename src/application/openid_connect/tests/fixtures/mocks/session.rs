@@ -1,10 +1,13 @@
-use identity_domain::auth::{
-    AuthenticationContextClass, SessionOid,
-    model::{ActiveSession, Session},
-    repository::{
-        CreateSessionInput, SessionPage, SessionPageDirection, SessionRepository,
-        SessionRepositoryError, SessionSortKey,
+use identity_domain::{
+    authentication::{
+        AuthenticationContextClass, LoginOid, SessionOid,
+        model::{ActiveSession, Session},
+        repository::{
+            CreateSessionInput, SessionPage, SessionPageDirection, SessionRepository,
+            SessionRepositoryError, SessionSortKey,
+        },
     },
+    user::UserOid,
 };
 use jiff::Timestamp;
 use mockall::mock;
@@ -15,7 +18,7 @@ mock! {
 
     #[async_trait::async_trait]
     impl SessionRepository for SessionRepository {
-        async fn complete_authentication(&self, login_oid: Uuid, existing: Option<SessionOid>, input: CreateSessionInput) -> Result<Session, SessionRepositoryError>;
+        async fn complete_authentication(&self, login_oid: LoginOid, existing: Option<SessionOid>, input: CreateSessionInput) -> Result<Session, SessionRepositoryError>;
 
         async fn find_by_oid(
             &self,
@@ -30,7 +33,7 @@ mock! {
         async fn reauthenticate_by_oid(
             &self,
             oid: SessionOid,
-            expected_user_oid: Uuid,
+            expected_user_oid: UserOid,
             acr: AuthenticationContextClass,
             acr_expires_at: Timestamp,
             expires_at: Timestamp,
@@ -48,11 +51,11 @@ mock! {
         ) -> Result<Option<Session>, SessionRepositoryError>;
         async fn list_by_user_oid(
             &self,
-            user_oid: Uuid,
+            user_oid: UserOid,
         ) -> Result<Vec<Session>, SessionRepositoryError>;
         async fn list_active_page_by_user_oid(
             &self,
-            user_oid: Uuid,
+            user_oid: UserOid,
             after: Option<SessionSortKey>,
             before: Option<SessionSortKey>,
             limit: usize,

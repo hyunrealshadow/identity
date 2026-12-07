@@ -61,7 +61,6 @@ pub(super) async fn login_status(
             Default::default(),
         ),
         Some(user_oid) => {
-            let user_oid = UserOid::from_uuid(user_oid);
             let credential_types = ctx.services().login().credential_types(user_oid).await?;
             let user = ctx.services().login().get_user(user_oid).await?;
             (
@@ -137,7 +136,7 @@ pub(super) async fn login_status(
                 .iter()
                 .any(|entry| entry.session_oid == session_oid)
         {
-            protocol_continue_uri_with_handoff(&ctx, &id, login.oid, session_oid).await?
+            protocol_continue_uri_with_handoff(&ctx, &id, login.oid.as_uuid(), session_oid).await?
         } else {
             protocol_continue_uri(&ctx, &id)?
         })
@@ -307,7 +306,7 @@ pub(super) async fn select_account(
             .record_selection_by_login(
                 &body.login_id,
                 session.oid,
-                session.user_oid,
+                session.user_oid.as_uuid(),
                 Some(selected.protected_session_id.clone()),
                 SelectionSource::AccountPicker,
             )
@@ -324,8 +323,13 @@ pub(super) async fn select_account(
         continue_uri: if is_device {
             format!("/device?login_id={}", encode(&body.login_id))
         } else {
-            protocol_continue_uri_with_handoff(&ctx, &body.login_id, device_login.oid, session.oid)
-                .await?
+            protocol_continue_uri_with_handoff(
+                &ctx,
+                &body.login_id,
+                device_login.oid.as_uuid(),
+                session.oid,
+            )
+            .await?
         },
     };
 
@@ -465,7 +469,7 @@ pub(super) async fn email_code(
 
 /// Where an email requested for a login leads and how it is written.
 pub(super) struct LoginEmailTarget {
-    pub login_oid: uuid::Uuid,
+    pub login_oid: identity_domain::authentication::LoginOid,
     /// Locales of the authorization request, then those of the browser.
     pub locales: Vec<String>,
     pub application_name: Option<String>,

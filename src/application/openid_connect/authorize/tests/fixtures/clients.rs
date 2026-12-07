@@ -1,5 +1,5 @@
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     openid_connect::{GrantType, OAuthProtocolVersion, TokenEndpointAuthMethod},
 };
 

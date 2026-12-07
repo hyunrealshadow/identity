@@ -1,9 +1,11 @@
 use std::sync::Mutex;
 
-use identity_domain::auth::{
-    AuthenticationContextClass, LoginFailureReason, LoginStatus, SessionOid,
-    model::Login,
-    repository::{LoginRepository, LoginRepositoryError},
+use identity_domain::{
+    authentication::{
+        AuthenticationContextClass, Login, LoginFailureReason, LoginOid, LoginRepository,
+        LoginRepositoryError, LoginStatus, SessionOid,
+    },
+    user::UserOid,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -11,12 +13,12 @@ use uuid::Uuid;
 // ─── LoginRepository test double (mockall can't handle &str lifetime params) ───
 
 type UpdateStatusCall = (
-    Uuid,
+    LoginOid,
     String,
     Option<SessionOid>,
     Option<AuthenticationContextClass>,
 );
-type BindSessionCall = (Uuid, SessionOid);
+type BindSessionCall = (LoginOid, SessionOid);
 
 /// Simple test double for LoginRepository.  mockall's `mock!` macro cannot
 /// generate a mock for this trait because the methods use `Option<&str>` and
@@ -30,9 +32,9 @@ pub struct MockLoginRepository {
     pub bind_user_error: Mutex<Option<LoginRepositoryError>>,
     pub bind_session_calls: Mutex<Vec<BindSessionCall>>,
     pub update_status_calls: Mutex<Vec<UpdateStatusCall>>,
-    pub reset_identity_calls: Mutex<Vec<Uuid>>,
-    pub increment_failed_attempts_calls: Mutex<Vec<(Uuid, Option<String>)>>,
-    pub reset_failed_attempts_calls: Mutex<Vec<Uuid>>,
+    pub reset_identity_calls: Mutex<Vec<LoginOid>>,
+    pub increment_failed_attempts_calls: Mutex<Vec<(LoginOid, Option<String>)>>,
+    pub reset_failed_attempts_calls: Mutex<Vec<LoginOid>>,
 }
 
 impl Default for MockLoginRepository {
@@ -55,7 +57,7 @@ impl Default for MockLoginRepository {
 
 #[async_trait::async_trait]
 impl LoginRepository for MockLoginRepository {
-    async fn find_by_oid(&self, _oid: Uuid) -> Result<Option<Login>, LoginRepositoryError> {
+    async fn find_by_oid(&self, _oid: LoginOid) -> Result<Option<Login>, LoginRepositoryError> {
         Ok(self.find_by_oid_result.lock().unwrap().clone().flatten())
     }
 
@@ -88,8 +90,8 @@ impl LoginRepository for MockLoginRepository {
 
     async fn bind_user(
         &self,
-        login_oid: Uuid,
-        user_oid: Uuid,
+        login_oid: LoginOid,
+        user_oid: UserOid,
     ) -> Result<Login, LoginRepositoryError> {
         if let Some(err) = self.bind_user_error.lock().unwrap().take() {
             return Err(err);
@@ -102,22 +104,22 @@ impl LoginRepository for MockLoginRepository {
             .ok_or(LoginRepositoryError::LoginNotFound)?;
         login.oid = login_oid;
         login.user_oid = Some(user_oid);
-        login.status = LoginStatus::IDENTIFIER_VERIFIED.to_owned();
+        login.status = LoginStatus::IDENTIFIER_VERIFIED;
         Ok(login)
     }
 
     async fn bind_concealed_identifier(
         &self,
-        _login_oid: Uuid,
+        _login_oid: LoginOid,
         _identifier: &str,
-        _user_oid: Option<Uuid>,
+        _user_oid: Option<UserOid>,
     ) -> Result<Login, LoginRepositoryError> {
         Err(LoginRepositoryError::LoginNotFound)
     }
 
     async fn update_status(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         status: LoginStatus,
         session_oid: Option<SessionOid>,
         acr: Option<AuthenticationContextClass>,
@@ -131,7 +133,7 @@ impl LoginRepository for MockLoginRepository {
         Ok(())
     }
 
-    async fn reset_identity(&self, login_oid: Uuid) -> Result<(), LoginRepositoryError> {
+    async fn reset_identity(&self, login_oid: LoginOid) -> Result<(), LoginRepositoryError> {
         self.reset_identity_calls.lock().unwrap().push(login_oid);
         if let Some(Some(login)) = self.find_by_oid_result.lock().unwrap().as_mut() {
             login.status = LoginStatus::CREATED;
@@ -145,7 +147,7 @@ impl LoginRepository for MockLoginRepository {
 
     async fn bind_session(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         session_oid: SessionOid,
     ) -> Result<(), LoginRepositoryError> {
         self.bind_session_calls
@@ -160,7 +162,7 @@ impl LoginRepository for MockLoginRepository {
 
     async fn increment_failed_attempts(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         failure_reason: Option<LoginFailureReason>,
     ) -> Result<i32, LoginRepositoryError> {
         self.increment_failed_attempts_calls.lock().unwrap().push((
@@ -170,7 +172,7 @@ impl LoginRepository for MockLoginRepository {
         Ok(1)
     }
 
-    async fn reset_failed_attempts(&self, login_oid: Uuid) -> Result<(), LoginRepositoryError> {
+    async fn reset_failed_attempts(&self, login_oid: LoginOid) -> Result<(), LoginRepositoryError> {
         self.reset_failed_attempts_calls
             .lock()
             .unwrap()
@@ -180,7 +182,7 @@ impl LoginRepository for MockLoginRepository {
 
     async fn record_amr(
         &self,
-        _login_oid: Uuid,
+        _login_oid: LoginOid,
         _amr: &[String],
     ) -> Result<(), LoginRepositoryError> {
         Ok(())
@@ -188,8 +190,8 @@ impl LoginRepository for MockLoginRepository {
 
     async fn record_identification_failure(
         &self,
-        _login_oid: Uuid,
-        _user_oid: Option<Uuid>,
+        _login_oid: LoginOid,
+        _user_oid: Option<UserOid>,
         _reason: identity_domain::audit::AuditFailureReason,
     ) -> Result<(), LoginRepositoryError> {
         Ok(())
@@ -202,7 +204,7 @@ pub fn mock_login_repo() -> MockLoginRepository {
     MockLoginRepository {
         find_by_oid_result: Mutex::new(None),
         create_pending_login: Mutex::new(Some(Login {
-            oid: Uuid::new_v4(),
+            oid: LoginOid::generate(),
             client_oid: Uuid::nil(),
             client_authorization_oid: Uuid::nil(),
             session_oid: None,
@@ -219,7 +221,7 @@ pub fn mock_login_repo() -> MockLoginRepository {
         create_pending_error: Mutex::new(None),
         create_pending_calls: Mutex::new(Vec::new()),
         bind_user_login: Mutex::new(Some(Login {
-            oid: Uuid::nil(),
+            oid: LoginOid::from_uuid(Uuid::nil()),
             client_oid: Uuid::nil(),
             client_authorization_oid: Uuid::nil(),
             session_oid: None,

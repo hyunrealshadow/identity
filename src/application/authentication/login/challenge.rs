@@ -7,10 +7,9 @@ use crate::{
     observability::{BusinessEvent, EventValue, error_outcome},
     user::CredentialType,
 };
-use identity_domain::auth::LoginStatus;
+use identity_domain::authentication::{LoginOid, LoginStatus};
 use jiff::Timestamp;
 use tracing::error;
-use uuid::Uuid;
 
 impl LoginService {
     /// Step 2: Verify a credential and either create a session or signal that
@@ -37,7 +36,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.challenge")]
     pub async fn challenge(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         credential_type: CredentialType,
         credential: &str,
         ctx: SessionContext,
@@ -61,7 +60,7 @@ impl LoginService {
     /// events never carry credentials, OTP codes or recovery codes.
     pub(super) fn record_authentication_result(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         credential_type: CredentialType,
         result: &Result<ChallengeOutcome, AppError>,
     ) {
@@ -76,11 +75,14 @@ impl LoginService {
             Ok(ChallengeOutcome::Authenticated { login, session }) => {
                 let user_oid = login
                     .user_oid
-                    .map(|oid| oid.to_string())
+                    .map(|oid| oid.as_uuid().to_string())
                     .unwrap_or_default();
                 self.events.emit(
                     BusinessEvent::audit("authentication.result")
-                        .attribute("login_oid", EventValue::Text(login_oid.to_string()))
+                        .attribute(
+                            "login_oid",
+                            EventValue::Text(login_oid.as_uuid().to_string()),
+                        )
                         .outcome("success")
                         .reason("authenticated")
                         .attribute("factor", EventValue::Text(factor.to_owned()))
@@ -95,7 +97,7 @@ impl LoginService {
                             "session_oid",
                             EventValue::Pseudonymized {
                                 purpose: "session_oid",
-                                value: session.oid.0.to_string(),
+                                value: session.oid.as_uuid().to_string(),
                             },
                         )
                         .attribute(
@@ -107,7 +109,10 @@ impl LoginService {
                 );
                 self.events.emit(
                     BusinessEvent::business("session.established")
-                        .attribute("login_oid", EventValue::Text(login_oid.to_string()))
+                        .attribute(
+                            "login_oid",
+                            EventValue::Text(login_oid.as_uuid().to_string()),
+                        )
                         .outcome("success")
                         .attribute(
                             "user_oid",
@@ -120,7 +125,7 @@ impl LoginService {
                             "session_oid",
                             EventValue::Pseudonymized {
                                 purpose: "session_oid",
-                                value: session.oid.0.to_string(),
+                                value: session.oid.as_uuid().to_string(),
                             },
                         ),
                 );
@@ -128,7 +133,10 @@ impl LoginService {
             Ok(ChallengeOutcome::MfaRequired { login }) => {
                 self.events.emit(
                     BusinessEvent::audit("authentication.result")
-                        .attribute("login_oid", EventValue::Text(login_oid.to_string()))
+                        .attribute(
+                            "login_oid",
+                            EventValue::Text(login_oid.as_uuid().to_string()),
+                        )
                         .outcome("success")
                         .reason("mfa_required")
                         .attribute("factor", EventValue::Text(factor.to_owned()))
@@ -138,7 +146,7 @@ impl LoginService {
                                 purpose: "user_oid",
                                 value: login
                                     .user_oid
-                                    .map(|oid| oid.to_string())
+                                    .map(|oid| oid.as_uuid().to_string())
                                     .unwrap_or_default(),
                             },
                         ),
@@ -156,7 +164,10 @@ impl LoginService {
                     };
                 self.events.emit(
                     BusinessEvent::audit("authentication.result")
-                        .attribute("login_oid", EventValue::Text(login_oid.to_string()))
+                        .attribute(
+                            "login_oid",
+                            EventValue::Text(login_oid.as_uuid().to_string()),
+                        )
                         .outcome("success")
                         .reason(reason)
                         .attribute("factor", EventValue::Text(factor.to_owned()))
@@ -166,7 +177,7 @@ impl LoginService {
                                 purpose: "user_oid",
                                 value: login
                                     .user_oid
-                                    .map(|oid| oid.to_string())
+                                    .map(|oid| oid.as_uuid().to_string())
                                     .unwrap_or_default(),
                             },
                         ),
@@ -176,7 +187,10 @@ impl LoginService {
                 let (outcome, reason) = authentication_outcome(error);
                 self.events.emit(
                     BusinessEvent::audit("authentication.result")
-                        .attribute("login_oid", EventValue::Text(login_oid.to_string()))
+                        .attribute(
+                            "login_oid",
+                            EventValue::Text(login_oid.as_uuid().to_string()),
+                        )
                         .outcome(outcome)
                         .reason(reason)
                         .attribute("factor", EventValue::Text(factor.to_owned()))
@@ -188,7 +202,7 @@ impl LoginService {
 
     async fn challenge_inner(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         credential_type: CredentialType,
         credential: &str,
         ctx: SessionContext,

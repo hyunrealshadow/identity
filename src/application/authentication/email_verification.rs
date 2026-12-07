@@ -8,13 +8,12 @@
 
 use std::sync::Arc;
 
-use identity_domain::user::{
-    User, UserOid,
-    email_verification::{
-        EmailVerification, EmailVerificationAdmission, EmailVerificationOutcome,
-        EmailVerificationRepository, EmailVerificationRequest,
+use identity_domain::{
+    authentication::{
+        ChallengeRepository, EmailVerification, EmailVerificationAdmission,
+        EmailVerificationOutcome, EmailVerificationRequest,
     },
-    repository::UserIdentifierUpdate,
+    user::{User, UserOid, repository::UserIdentifierUpdate},
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
@@ -40,7 +39,7 @@ const VERIFY_EMAIL_ROUTE: &str = "verify-email";
 /// What email verification needs besides the account repository.
 #[derive(Clone)]
 pub struct EmailVerificationDependencies {
-    pub repository: Arc<dyn EmailVerificationRepository>,
+    pub repository: Arc<dyn ChallengeRepository>,
     pub renderer: Arc<dyn EmailTemplateRenderer>,
     pub app: Setting<AppSettings>,
     pub email: EmailRuntimeSettings,
@@ -119,7 +118,7 @@ impl AccountService {
                 // Keeping the current address withdraws a pending change.
                 dependencies
                     .repository
-                    .cancel(user_oid)
+                    .cancel_email_verification(user_oid)
                     .await
                     .map_err(AppError::internal)?;
             }
@@ -172,7 +171,7 @@ impl AccountService {
         };
         let pending = dependencies
             .repository
-            .pending(user_oid, Timestamp::now())
+            .pending_email_verification(user_oid, Timestamp::now())
             .await
             .map_err(AppError::internal)?;
         let resend_interval = dependencies.email.policy.current().resend_interval();
@@ -190,7 +189,7 @@ impl AccountService {
         };
         dependencies
             .repository
-            .cancel(user_oid)
+            .cancel_email_verification(user_oid)
             .await
             .map_err(AppError::internal)
     }
@@ -232,7 +231,7 @@ impl AccountService {
         }
         match dependencies
             .repository
-            .confirm(&link_digest(token), Timestamp::now())
+            .confirm_email_verification(&link_digest(token), Timestamp::now())
             .await
             .map_err(AppError::internal)?
         {
@@ -329,7 +328,7 @@ impl AccountService {
         // The email is queued with the verification it carries.
         let admission = dependencies
             .repository
-            .admit(EmailVerificationRequest {
+            .admit_email_verification(EmailVerificationRequest {
                 user_oid: user.oid,
                 email,
                 email_normalized,

@@ -4,7 +4,7 @@
 //! i18n layer. This module only selects the stable code and safe parameters.
 
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     authorization::{
         catalog::{HumanAuthenticationRequirement, ManagementCatalogError, ManagementScopeError},
         owner::OwnerProtectionError,

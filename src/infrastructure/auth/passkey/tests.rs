@@ -1,23 +1,22 @@
 use async_trait::async_trait;
-use identity_application::{
-    auth::{
-        challenge::ChallengeRepository,
-        passkey::{PasskeyChallengeOptions, PasskeyService, WebAuthnClientResponse},
-    },
-    error::AppError,
-    user::{
-        CredentialData, CredentialType, OtpCredentialData, PasskeyOid, PasskeyRecord,
-        PasskeySummary, Password, RecoveryCodeCredentialData, UserCredential, UserCredentialOid,
-        UserOid,
-    },
+use identity_application::authentication::passkey::{
+    PasskeyChallengeOptions, PasskeyService, WebAuthnClientResponse,
 };
 use identity_domain::{
-    auth::challenge::{
-        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
-        ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
-        DeliveryChallengeRequest, DeliveryChallengeStatus,
+    authentication::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengeOid,
+        ChallengePayload, ChallengePurpose, ChallengeRepository, ChallengeRepositoryError,
+        DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
+        DeliveryChallengeStatus, EmailVerification, EmailVerificationAdmission,
+        EmailVerificationOutcome, EmailVerificationRequest, InvitationAcceptance, LoginOid,
+        NewAccount, RegistrationOutcome, SessionOid,
     },
-    user::repository::{UserCredentialRepository, UserCredentialRepositoryError},
+    user::{
+        CredentialData, CredentialType, OtpCredentialData, PasskeyOid, PasskeyRecord,
+        PasskeySummary, Password, RecoveryCodeCredentialData, User, UserCredential,
+        UserCredentialOid, UserInvitationStatus, UserOid,
+        repository::{UserCredentialRepository, UserCredentialRepositoryError},
+    },
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
@@ -27,11 +26,11 @@ use std::{
 };
 use uuid::Uuid;
 
-type Challenge = (ChallengeContext, Value, Timestamp);
+type Challenge = (ChallengeContext, ChallengePayload, Timestamp);
 #[derive(Default)]
 struct MemoryRepo {
     keys: Mutex<HashMap<UserOid, Vec<PasskeyRecord>>>,
-    challenges: Mutex<HashMap<Uuid, Challenge>>,
+    challenges: Mutex<HashMap<ChallengeOid, Challenge>>,
 }
 #[async_trait]
 impl UserCredentialRepository for MemoryRepo {
@@ -69,7 +68,7 @@ impl UserCredentialRepository for MemoryRepo {
         _user_oid: UserOid,
         _otp: OtpCredentialData,
         _recovery_codes: Vec<RecoveryCodeCredentialData>,
-        _enrolling_login: Option<Uuid>,
+        _enrolling_login: Option<LoginOid>,
     ) -> Result<bool, UserCredentialRepositoryError> {
         Ok(true)
     }
@@ -121,7 +120,7 @@ impl UserCredentialRepository for MemoryRepo {
         user: UserOid,
         record: PasskeyRecord,
         _recovery_codes: Vec<RecoveryCodeCredentialData>,
-        _enrolling_login: Option<Uuid>,
+        _enrolling_login: Option<LoginOid>,
     ) -> Result<(), UserCredentialRepositoryError> {
         let mut keys = self.keys.lock().unwrap();
         if keys
@@ -173,10 +172,10 @@ impl ChallengeRepository for MemoryRepo {
         &self,
         context: ChallengeContext,
         challenge: AuthenticationChallenge,
-    ) -> Result<(), AppError> {
+    ) -> Result<(), ChallengeRepositoryError> {
         self.challenges.lock().unwrap().insert(
-            challenge.id,
-            (context, challenge.state, challenge.expires_at),
+            challenge.oid,
+            (context, challenge.payload, challenge.expires_at),
         );
         Ok(())
     }
@@ -185,7 +184,7 @@ impl ChallengeRepository for MemoryRepo {
         _context: DeliveryChallengeContext,
         _request: DeliveryChallengeRequest,
         _email: Option<identity_domain::email::OutboundEmail>,
-    ) -> Result<DeliveryChallengeAdmission, AppError> {
+    ) -> Result<DeliveryChallengeAdmission, ChallengeRepositoryError> {
         Ok(DeliveryChallengeAdmission::InvalidState)
     }
     async fn delivery_status(
@@ -193,23 +192,23 @@ impl ChallengeRepository for MemoryRepo {
         _binding: ChallengeBinding,
         _method: ChallengeMethod,
         _purpose: ChallengePurpose,
-    ) -> Result<Option<DeliveryChallengeStatus>, AppError> {
+    ) -> Result<Option<DeliveryChallengeStatus>, ChallengeRepositoryError> {
         Ok(None)
     }
     async fn take(
         &self,
         context: ChallengeContext,
-        id: Uuid,
-    ) -> Result<Option<AuthenticationChallenge>, AppError> {
+        oid: ChallengeOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
         let mut challenges = self.challenges.lock().unwrap();
         Ok(
             if challenges
-                .get(&id)
+                .get(&oid)
                 .is_some_and(|item| item.0 == context && item.2 > Timestamp::now())
             {
-                challenges.remove(&id).map(|item| AuthenticationChallenge {
-                    id,
-                    state: item.1,
+                challenges.remove(&oid).map(|item| AuthenticationChallenge {
+                    oid,
+                    payload: item.1,
                     expires_at: item.2,
                 })
             } else {
@@ -221,17 +220,92 @@ impl ChallengeRepository for MemoryRepo {
     async fn latest(
         &self,
         context: ChallengeContext,
-    ) -> Result<Option<AuthenticationChallenge>, AppError> {
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
         let challenges = self.challenges.lock().unwrap();
         Ok(challenges
             .iter()
             .filter(|(_, item)| item.0 == context && item.2 > Timestamp::now())
             .max_by_key(|(_, item)| item.2)
-            .map(|(id, item)| AuthenticationChallenge {
-                id: *id,
-                state: item.1.clone(),
+            .map(|(oid, item)| AuthenticationChallenge {
+                oid: *oid,
+                payload: item.1.clone(),
                 expires_at: item.2,
             }))
+    }
+
+    async fn admit_email_verification(
+        &self,
+        _request: EmailVerificationRequest,
+    ) -> Result<EmailVerificationAdmission, ChallengeRepositoryError> {
+        unreachable!()
+    }
+
+    async fn pending_email_verification(
+        &self,
+        _user_oid: UserOid,
+        _now: Timestamp,
+    ) -> Result<Option<EmailVerification>, ChallengeRepositoryError> {
+        unreachable!()
+    }
+
+    async fn cancel_email_verification(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        unreachable!()
+    }
+
+    async fn confirm_email_verification(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<EmailVerificationOutcome, ChallengeRepositoryError> {
+        unreachable!()
+    }
+
+    async fn find_invitation_for_user(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<Option<UserInvitationStatus>, ChallengeRepositoryError> {
+        unreachable!()
+    }
+
+    async fn find_invitation_by_token(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<Option<User>, ChallengeRepositoryError> {
+        unreachable!()
+    }
+
+    async fn accept_invitation(
+        &self,
+        _token_digest: &str,
+        _password: &Password,
+        _now: Timestamp,
+    ) -> Result<InvitationAcceptance, ChallengeRepositoryError> {
+        unreachable!()
+    }
+
+    async fn registration_email_exists(
+        &self,
+        _email_normalized: &str,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        unreachable!()
+    }
+
+    async fn latest_registration(
+        &self,
+        _login_oid: LoginOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        unreachable!()
+    }
+
+    async fn complete_registration(
+        &self,
+        _account: NewAccount,
+    ) -> Result<RegistrationOutcome, ChallengeRepositoryError> {
+        unreachable!()
     }
 }
 
@@ -314,7 +388,7 @@ impl Authenticator {
         signer.update(&auth).unwrap();
         signer.update(&Sha256::digest(&client)).unwrap();
         let signature = signer.sign_to_vec().unwrap();
-        json!({"challenge_id": identity_domain::global_id::encode::<identity_domain::global_id::kind::PasskeyChallenge>(options.challenge_id), "credential": {"id": URL_SAFE_NO_PAD.encode(&self.id), "rawId": URL_SAFE_NO_PAD.encode(&self.id), "type": "public-key", "clientExtensionResults": {}, "response": {"clientDataJSON": URL_SAFE_NO_PAD.encode(client), "authenticatorData": URL_SAFE_NO_PAD.encode(auth), "signature": URL_SAFE_NO_PAD.encode(signature), "userHandle": null}}}).to_string()
+        json!({"challenge_id": options.challenge_id.encode(), "credential": {"id": URL_SAFE_NO_PAD.encode(&self.id), "rawId": URL_SAFE_NO_PAD.encode(&self.id), "type": "public-key", "clientExtensionResults": {}, "response": {"clientDataJSON": URL_SAFE_NO_PAD.encode(client), "authenticatorData": URL_SAFE_NO_PAD.encode(auth), "signature": URL_SAFE_NO_PAD.encode(signature), "userHandle": null}}}).to_string()
     }
 }
 fn cbor_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
@@ -333,7 +407,7 @@ fn fixture() -> (
     PasskeyService,
     Arc<MemoryRepo>,
     UserOid,
-    Uuid,
+    SessionOid,
     Authenticator,
 ) {
     let repo = Arc::new(MemoryRepo::default());
@@ -349,7 +423,7 @@ fn fixture() -> (
         ),
         repo,
         UserOid::generate(),
-        Uuid::new_v4(),
+        SessionOid::generate(),
         Authenticator::new(),
     )
 }
@@ -371,8 +445,8 @@ async fn concurrent_ceremonies_cannot_accept_a_stale_counter_snapshot() {
         )
         .await
         .unwrap();
-    let first_login = Uuid::new_v4();
-    let second_login = Uuid::new_v4();
+    let first_login = LoginOid::generate();
+    let second_login = LoginOid::generate();
     let first = service
         .begin_authentication(user, first_login)
         .await
@@ -418,7 +492,7 @@ async fn passkeys_without_signature_counters_can_authenticate_repeatedly() {
         )
         .await
         .unwrap();
-    let login = Uuid::new_v4();
+    let login = LoginOid::generate();
     for _ in 0..2 {
         let options = service.begin_authentication(user, login).await.unwrap();
         service
@@ -444,7 +518,7 @@ async fn registration_and_signed_login_are_bound_and_single_use() {
         service
             .finish_registration(
                 user,
-                Uuid::new_v4(),
+                SessionOid::generate(),
                 registration.challenge_id,
                 "Laptop",
                 credential.clone()
@@ -474,7 +548,7 @@ async fn registration_and_signed_login_are_bound_and_single_use() {
             .await
             .is_err()
     );
-    let login = Uuid::new_v4();
+    let login = LoginOid::generate();
     let options = service.begin_authentication(user, login).await.unwrap();
     let allow_credentials: Value = serde_json::from_str(options.public_key.as_str()).unwrap();
     assert_eq!(
@@ -493,7 +567,7 @@ async fn registration_and_signed_login_are_bound_and_single_use() {
     );
     assert!(
         service
-            .authenticate(user, Uuid::new_v4(), &assertion)
+            .authenticate(user, LoginOid::generate(), &assertion)
             .await
             .is_err()
     );
@@ -539,7 +613,7 @@ async fn rejects_origin_uv_signature_counter_and_expired_challenges() {
         )
         .await
         .unwrap();
-    let login = Uuid::new_v4();
+    let login = LoginOid::generate();
     for (origin, uv) in [
         ("https://evil.example.com", true),
         ("https://login.example.com", false),
@@ -595,7 +669,7 @@ async fn rejects_origin_uv_signature_counter_and_expired_challenges() {
     repo.challenges
         .lock()
         .unwrap()
-        .get_mut(&options.challenge_id)
+        .get_mut(&ChallengeOid::from_uuid(options.challenge_id.as_uuid()))
         .unwrap()
         .2 = Timestamp::now() - SignedDuration::from_secs(1);
     assert!(

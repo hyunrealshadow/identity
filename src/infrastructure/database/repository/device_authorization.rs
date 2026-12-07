@@ -11,7 +11,7 @@ use std::{error::Error, fmt::Display};
 
 use async_trait::async_trait;
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client::model::ClientOid,
     client_authorization::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationRepositoryError,

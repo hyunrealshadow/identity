@@ -10,7 +10,7 @@ use crate::{
         openid_connect::device::{DeviceVerificationDecision, DeviceVerificationUser},
     },
     domain::{
-        auth::model::{ActiveSession, Login},
+        authentication::model::{ActiveSession, Login},
         openid_connect::ScopeSet,
     },
     infrastructure::AppState,
@@ -63,7 +63,11 @@ pub(in crate::controllers::oauth2) async fn device_login_consent_api(
     let previously_granted = ctx
         .services()
         .oidc_authorize()
-        .user_consented_scope_names(actor.user_oid, login.client_oid, &description.resources)
+        .user_consented_scope_names(
+            actor.user_oid.as_uuid(),
+            login.client_oid,
+            &description.resources,
+        )
         .await?;
     Ok(json_response(
         StatusCode::OK,
@@ -109,7 +113,7 @@ pub(in crate::controllers::oauth2) async fn device_consent_submit(
         .decide_login(
             login,
             &DeviceVerificationUser {
-                user_oid: actor.user_oid,
+                user_oid: actor.user_oid.as_uuid(),
                 auth_time: Some(actor.authenticated_at.as_second()),
                 acr: actor.acr,
                 amr: actor.amr,

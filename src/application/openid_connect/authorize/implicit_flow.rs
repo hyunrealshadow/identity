@@ -1,5 +1,5 @@
 use identity_domain::{
-    auth::{AuthenticationContextClass, SessionOid},
+    authentication::{AuthenticationContextClass, SessionOid},
     client_authorization::{
         AccessTokenData, AccessTokenPrincipal, ClientAuthenticationMode, ClientAuthorizationData,
     },

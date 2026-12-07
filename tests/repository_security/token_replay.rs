@@ -1,7 +1,7 @@
 //! Single-use refresh rotation and once-per-grant replay auditing.
 use identity_domain::{
     audit::AuditAction,
-    auth::{SessionOid, repository::SessionRepository},
+    authentication::{SessionOid, repository::SessionRepository},
     client_authorization::{
         AccessTokenData, AccessTokenPrincipal, ClientAuthorizationData,
         ClientAuthorizationRepository, DeviceAuthorizationRepository, DevicePollOutcome,
@@ -9,8 +9,8 @@ use identity_domain::{
     },
 };
 use identity_infrastructure::database::repository::{
-    client_authorization::ClientAuthorizationRepositoryImpl,
-    device_authorization::DeviceAuthorizationRepositoryImpl, session::SessionRepositoryImpl,
+    authentication::PgSessionRepository, client_authorization::ClientAuthorizationRepositoryImpl,
+    device_authorization::DeviceAuthorizationRepositoryImpl,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
@@ -335,8 +335,8 @@ async fn sign_out_and_device_revocation_end_a_grant_without_a_replay() {
             r#"UPDATE client_authorization SET data=data||'{{"session_oid":"{session}"}}' WHERE data->>'user_oid'='{}'"#,
             signed_out.user
         )).await;
-        SessionRepositoryImpl::new(db.clone())
-            .revoke_by_oid(SessionOid(session), Timestamp::now(), None)
+        PgSessionRepository::new(db.clone())
+            .revoke_by_oid(SessionOid::from_uuid(session), Timestamp::now(), None)
             .await
             .unwrap();
         assert_eq!(active(&db, &signed_out).await, 0);

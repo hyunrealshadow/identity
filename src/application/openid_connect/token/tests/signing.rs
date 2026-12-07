@@ -214,7 +214,7 @@ pub(super) fn build_token_service_with_key(
 ) -> TokenService {
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
     TokenService::new(TokenServiceDependencies {
-        session_repo: sessions_of(user_oid),
+        session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
@@ -257,7 +257,7 @@ pub(super) fn build_token_service_with_scoped_claims(
     let user = test_user(user_oid);
     (
         TokenService::new(TokenServiceDependencies {
-            session_repo: sessions_of(user_oid),
+            session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
             management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
             rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
@@ -321,7 +321,7 @@ pub(super) async fn signing_key_provider_avoids_hot_path_repository_queries() {
     });
 
     let service = TokenService::new(TokenServiceDependencies {
-        session_repo: sessions_of(Uuid::new_v4()),
+        session_repo: sessions_of(identity_domain::user::UserOid::generate()),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
@@ -463,7 +463,7 @@ pub(super) fn user_info_service_with_provider(
         )),
         provider_service: provider,
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
-        session_repo: sessions_of(user_oid),
+        session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
     })
@@ -636,8 +636,8 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
         custom_provider.clone(),
     )
     .with_session_repo(sessions_with(
-        user_oid,
-        Some(identity_domain::auth::AuthenticationContextClass::MultiFactor),
+        identity_domain::user::UserOid::from_uuid(user_oid),
+        Some(identity_domain::authentication::AuthenticationContextClass::MultiFactor),
         &["pwd", "otp"],
     ));
 
@@ -656,7 +656,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
     let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
     let key_id = Uuid::from(key.oid).to_string();
 
-    let session_oid = identity_domain::auth::SessionOid::from(Uuid::new_v4());
+    let session_oid = identity_domain::authentication::SessionOid::generate();
     let access_token_data = || {
         ClientAuthorizationData::AccessToken(
             identity_domain::client_authorization::AccessTokenData {
@@ -710,7 +710,9 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
                     protected_session_id: None,
                     scope: "openid profile",
                     auth_time,
-                    acr: Some(identity_domain::auth::AuthenticationContextClass::MultiFactor),
+                    acr: Some(
+                        identity_domain::authentication::AuthenticationContextClass::MultiFactor,
+                    ),
                     amr,
                 })
                 .await
@@ -726,7 +728,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
         .unwrap();
     assert_eq!(
         stale_claims.acr,
-        Some(identity_domain::auth::AuthenticationContextClass::SingleFactor)
+        Some(identity_domain::authentication::AuthenticationContextClass::SingleFactor)
     );
 
     let fresh_claims = user_info
@@ -735,7 +737,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
         .unwrap();
     assert_eq!(
         fresh_claims.acr,
-        Some(identity_domain::auth::AuthenticationContextClass::MultiFactor)
+        Some(identity_domain::authentication::AuthenticationContextClass::MultiFactor)
     );
 }
 
@@ -769,7 +771,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
         )),
         provider_service: provider_service(),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
-        session_repo: sessions_of(user_oid),
+        session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: management.clone(),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
     });
@@ -798,7 +800,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
                     scope: "management.user.read".to_owned(),
                     user_oid: Some(user_oid.to_string()),
                     principal: identity_domain::client_authorization::AccessTokenPrincipal::User,
-                    session_oid: Some(identity_domain::auth::SessionOid::from(Uuid::new_v4())),
+                    session_oid: Some(identity_domain::authentication::SessionOid::generate()),
                     protected_session_id: None,
                     authorization_code_oid: None,
                     refresh_token_oid: None,

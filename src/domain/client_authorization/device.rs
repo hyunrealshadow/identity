@@ -14,7 +14,8 @@ use strum::{AsRefStr, Display};
 use uuid::Uuid;
 
 use super::model::ClientAuthenticationMode;
-use crate::auth::AuthenticationContextClass;
+use crate::authentication::AuthenticationContextClass;
+use crate::client_authorization::model::transitional_auth_serde;
 
 /// Characters used for user codes: upper-case consonants without vowels, so a
 /// generated code cannot spell a word and stays unambiguous when typed.
@@ -85,6 +86,7 @@ pub struct DeviceAuthorizationApproval {
     pub user_oid: String,
     pub approved_scope: String,
     pub auth_time: Option<i64>,
+    #[serde(with = "transitional_auth_serde::opt_acr")]
     pub acr: Option<AuthenticationContextClass>,
     #[serde(default)]
     pub amr: Vec<String>,
@@ -143,6 +145,7 @@ pub struct DeviceAuthorizationData {
     pub resources: Vec<String>,
     pub user_oid: String,
     pub auth_time: Option<i64>,
+    #[serde(with = "transitional_auth_serde::opt_acr")]
     pub acr: Option<AuthenticationContextClass>,
     #[serde(default)]
     pub amr: Vec<String>,

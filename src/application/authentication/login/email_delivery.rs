@@ -10,27 +10,21 @@
 use std::sync::Arc;
 
 use identity_domain::{
-    auth::{
+    authentication::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
+        ChallengePayload, ChallengePurpose, ChallengeRepository, DeliveryChallengeAdmission,
+        DeliveryChallengeContext, DeliveryChallengeRequest, DeliveryVerifier, Login, LoginOid,
         LoginStatus,
-        challenge::{
-            AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
-            ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
-            DeliveryChallengeRequest, DeliveryChallengeState,
-        },
-        model::Login,
     },
     email::OutboundEmail,
-    user::User,
+    user::{User, UserOid},
 };
 use jiff::{SignedDuration, Timestamp};
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tracing::warn;
-use uuid::Uuid;
 
 use super::LoginService;
 use crate::{
-    authentication::challenge::ChallengeRepository,
     data_protection::DataProtector,
     email::{
         EmailRecipient, EmailTemplateKind, EmailTemplateRenderError, EmailTemplateRenderer,
@@ -77,7 +71,7 @@ pub(super) struct LoginEmailDraft<'a> {
     pub recipient: Option<LoginEmailRecipient<'a>>,
     /// State proving the email was received. Never sent to a browser or
     /// written to logs.
-    pub verifier: Option<Value>,
+    pub verifier: Option<DeliveryVerifier>,
     /// Answer a composition failure like a send, so the answer does not
     /// depend on whether an email goes out.
     pub conceal_failure: bool,
@@ -117,8 +111,8 @@ pub(super) fn duration(value: std::time::Duration, fallback: SignedDuration) -> 
 /// Context of a challenge emailed to the account of one login.
 pub(super) fn challenge_context(
     purpose: ChallengePurpose,
-    user_oid: Uuid,
-    login_oid: Uuid,
+    user_oid: UserOid,
+    login_oid: LoginOid,
 ) -> ChallengeContext {
     ChallengeContext {
         user_oid,
@@ -129,16 +123,18 @@ pub(super) fn challenge_context(
 }
 
 /// The verifier of a challenge whose email can still be used.
-pub(super) fn live_verifier<V: DeserializeOwned>(challenge: &AuthenticationChallenge) -> Option<V> {
+pub(super) fn live_verifier(challenge: &AuthenticationChallenge) -> Option<&DeliveryVerifier> {
     let now = Timestamp::now();
     if challenge.expires_at <= now {
         return None;
     }
-    let state = serde_json::from_value::<DeliveryChallengeState>(challenge.state.clone()).ok()?;
+    let ChallengePayload::Delivery(state) = &challenge.payload else {
+        return None;
+    };
     if state.code_expires_at <= now {
         return None;
     }
-    serde_json::from_value(state.verifier?).ok()
+    state.verifier.as_ref()
 }
 
 impl LoginService {

@@ -6,13 +6,127 @@ use strum::{AsRefStr, Display, EnumIter, IntoEnumIterator};
 use uuid::Uuid;
 
 use crate::{
-    auth::{AuthenticationContextClass, model::SessionOid},
+    authentication::{AuthenticationContextClass, SessionOid},
     client::model::ClientOid,
     openid_connect::{
         AuthorizationRequestData, ClaimsRequest, CodeChallengeMethod,
         model::authorization_request::AuthorizationRequestParams,
     },
 };
+
+/// Transitional serde adapters for `SessionOid` and `AuthenticationContextClass`
+/// in persisted JSON structs that are refactored in Commits 4–5.
+pub(crate) mod transitional_auth_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+    use uuid::Uuid;
+
+    use crate::authentication::{AuthenticationContextClass, SessionOid};
+
+    pub(crate) mod session_oid {
+        use super::*;
+
+        pub(crate) fn serialize<S: Serializer>(
+            value: &SessionOid,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            value.as_uuid().serialize(serializer)
+        }
+
+        pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<SessionOid, D::Error> {
+            Uuid::deserialize(deserializer).map(SessionOid::from_uuid)
+        }
+    }
+
+    pub(crate) mod opt_session_oid {
+        use super::*;
+
+        pub(crate) fn serialize<S: Serializer>(
+            value: &Option<SessionOid>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            value.map(|id| id.as_uuid()).serialize(serializer)
+        }
+
+        pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<SessionOid>, D::Error> {
+            Option::<Uuid>::deserialize(deserializer).map(|opt| opt.map(SessionOid::from_uuid))
+        }
+    }
+
+    pub(crate) mod opt_acr {
+        use super::*;
+
+        pub(crate) fn serialize<S: Serializer>(
+            value: &Option<AuthenticationContextClass>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            value
+                .map(AuthenticationContextClass::as_str)
+                .serialize(serializer)
+        }
+
+        pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<AuthenticationContextClass>, D::Error> {
+            Option::<String>::deserialize(deserializer)?
+                .map(|raw| raw.parse().map_err(D::Error::custom))
+                .transpose()
+        }
+    }
+
+    pub(crate) mod vec_acr {
+        use super::*;
+
+        pub(crate) fn serialize<S: Serializer>(
+            values: &[AuthenticationContextClass],
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            let strs: Vec<&str> = values.iter().map(|v| v.as_str()).collect();
+            strs.serialize(serializer)
+        }
+
+        pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Vec<AuthenticationContextClass>, D::Error> {
+            Vec::<String>::deserialize(deserializer)?
+                .into_iter()
+                .map(|raw| raw.parse().map_err(D::Error::custom))
+                .collect()
+        }
+    }
+
+    pub(crate) mod opt_vec_acr {
+        use super::*;
+
+        pub(crate) fn serialize<S: Serializer>(
+            values: &Option<Vec<AuthenticationContextClass>>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            match values {
+                Some(list) => {
+                    let strs: Vec<&str> = list.iter().map(|v| v.as_str()).collect();
+                    Some(strs).serialize(serializer)
+                }
+                None => Option::<Vec<&str>>::None.serialize(serializer),
+            }
+        }
+
+        pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<Vec<AuthenticationContextClass>>, D::Error> {
+            Option::<Vec<String>>::deserialize(deserializer)?
+                .map(|list| {
+                    list.into_iter()
+                        .map(|raw| raw.parse().map_err(D::Error::custom))
+                        .collect()
+                })
+                .transpose()
+        }
+    }
+}
 
 pub use super::device::{
     DeviceAuthorizationApproval, DeviceAuthorizationData, DeviceAuthorizationRequestData,
@@ -99,15 +213,21 @@ pub struct AuthorizationCodeData {
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<CodeChallengeMethod>,
     pub user_oid: String,
+    #[serde(with = "transitional_auth_serde::session_oid")]
     pub session_oid: SessionOid,
     #[serde(default)]
     pub protected_session_id: Option<String>,
+    #[serde(with = "transitional_auth_serde::opt_acr")]
     pub acr: Option<AuthenticationContextClass>,
     #[serde(default)]
     pub amr: Vec<String>,
     /// Classes the authorization request accepted, in order of preference;
     /// the reported `acr` is chosen from them at every issuance.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "transitional_auth_serde::vec_acr"
+    )]
     pub acr_values: Vec<AuthenticationContextClass>,
     pub redirect_uri: String,
     #[serde(default = "default_redirect_uri_was_supplied")]
@@ -128,15 +248,20 @@ pub struct RefreshTokenData {
     pub user_oid: String,
     /// Browser session the token was issued from; `None` for device issued
     /// tokens, which are bound to a device authorization relation instead.
-    #[serde(default)]
+    #[serde(default, with = "transitional_auth_serde::opt_session_oid")]
     pub session_oid: Option<SessionOid>,
     #[serde(default)]
     pub protected_session_id: Option<String>,
     pub auth_time: Option<i64>,
+    #[serde(with = "transitional_auth_serde::opt_acr")]
     pub acr: Option<AuthenticationContextClass>,
     #[serde(default)]
     pub amr: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "transitional_auth_serde::vec_acr"
+    )]
     pub acr_values: Vec<AuthenticationContextClass>,
     pub rotated_from: Option<String>,
     #[serde(default)]
@@ -170,7 +295,7 @@ pub struct AccessTokenData {
     /// Browser session the token was issued from. `None` for machine tokens and
     /// for tokens issued from a device authorization relation, which is
     /// independent of the browser session that approved it (ADR 0004).
-    #[serde(default)]
+    #[serde(default, with = "transitional_auth_serde::opt_session_oid")]
     pub session_oid: Option<SessionOid>,
     #[serde(default)]
     pub protected_session_id: Option<String>,
@@ -259,6 +384,7 @@ impl ClientAuthorizationData {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct AuthorizationInteractionState {
+    #[serde(with = "transitional_auth_serde::opt_session_oid")]
     pub selected_session_oid: Option<SessionOid>,
     #[serde(default)]
     pub selected_protected_session_id: Option<String>,

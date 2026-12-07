@@ -15,7 +15,7 @@ use crate::{
         },
     },
     domain::{
-        auth::repository::LoginRepository,
+        authentication::repository::LoginRepository,
         client_authorization::ClientAuthorizationRepository,
         key::{KeyJwkRepository, repository::KeyRepository},
         openid_connect::{

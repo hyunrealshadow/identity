@@ -1,22 +1,19 @@
 //! Account-bound Passkey use cases. Cryptographic verification and persistence are ports.
 use std::{fmt, sync::Arc};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
-    auth::challenge::{
-        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
-        ChallengePurpose,
+    authentication::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengeOid,
+        ChallengePayload, ChallengePurpose, ChallengeRepository, LoginOid,
+        PasskeyAuthenticationPayload, PasskeyChallengeOid, PasskeyRegistrationPayload, SessionOid,
     },
     global_id::{self, kind},
 };
 use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize;
 use uuid::Uuid;
 
-use super::credential_dto::RecoveryCodeDto;
 use crate::{
-    authentication::challenge::ChallengeRepository,
     error::AppError,
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
     user::{
@@ -111,7 +108,7 @@ pub struct VerifiedPasskey {
 /// ceremony; web adapters project this to `PasskeyOptions` with a Global ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PasskeyChallengeOptions {
-    pub challenge_id: Uuid,
+    pub challenge_id: PasskeyChallengeOid,
     pub public_key: WebAuthnPublicKeyOptions,
 }
 
@@ -147,55 +144,7 @@ pub trait PasskeyAuthenticator: Send + Sync {
 struct AssertionEnvelope {
     #[serde(deserialize_with = "global_id::deserialize_oid::<kind::PasskeyChallenge, _>")]
     challenge_id: Uuid,
-    credential: Value,
-}
-
-#[derive(Serialize, Deserialize)]
-struct PasskeyRecordDto {
-    oid: Uuid,
-    name: String,
-    credential_id: String,
-    key_b64: String,
-}
-
-impl PasskeyRecordDto {
-    fn from_domain(record: &PasskeyRecord) -> Self {
-        Self {
-            oid: record.summary.oid.as_uuid(),
-            name: record.summary.name.as_str().to_owned(),
-            credential_id: record.summary.credential_id.as_str().to_owned(),
-            key_b64: URL_SAFE_NO_PAD.encode(record.key.as_bytes()),
-        }
-    }
-
-    fn into_domain(self) -> Result<PasskeyRecord, AppError> {
-        let key = URL_SAFE_NO_PAD
-            .decode(self.key_b64.as_bytes())
-            .map_err(AppError::internal)?;
-        let credential_id =
-            PasskeyCredentialId::new(self.credential_id).map_err(AppError::internal)?;
-        let name = PasskeyName::new(self.name).map_err(AppError::internal)?;
-        Ok(PasskeyRecord {
-            summary: PasskeySummary {
-                oid: PasskeyOid::from_uuid(self.oid),
-                credential_id,
-                name,
-            },
-            key: OpaquePasskeyKey::new(key),
-        })
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct AuthenticationState {
-    ceremony_b64: String,
-    credentials: Vec<PasskeyRecordDto>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct RegistrationState {
-    ceremony_b64: String,
-    recovery_codes: Vec<RecoveryCodeDto>,
+    credential: serde_json::Value,
 }
 
 pub struct PasskeyService {
@@ -266,7 +215,7 @@ impl PasskeyService {
     pub async fn begin_registration(
         &self,
         user: UserOid,
-        session: Uuid,
+        session: SessionOid,
         username: &str,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
     ) -> Result<PasskeyChallengeOptions, AppError> {
@@ -283,7 +232,7 @@ impl PasskeyService {
     pub async fn begin_registration_for_login(
         &self,
         user: UserOid,
-        login: Uuid,
+        login: LoginOid,
         username: &str,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
     ) -> Result<PasskeyChallengeOptions, AppError> {
@@ -315,14 +264,13 @@ impl PasskeyService {
         let ceremony = self
             .authenticator
             .start_registration(user, username, &excluded)?;
-        let challenge = new_challenge(
-            serde_json::to_value(RegistrationState {
-                ceremony_b64: URL_SAFE_NO_PAD.encode(ceremony.state.as_bytes()),
-                recovery_codes: recovery_codes.iter().map(RecoveryCodeDto::from).collect(),
-            })
-            .map_err(AppError::internal)?,
-        );
-        let id = challenge.id;
+        let challenge = new_challenge(ChallengePayload::PasskeyRegistration(
+            PasskeyRegistrationPayload {
+                ceremony_state: ceremony.state.into_bytes(),
+                recovery_codes,
+            },
+        ));
+        let id = PasskeyChallengeOid::from_uuid(challenge.oid.as_uuid());
         self.challenges.store(context, challenge).await?;
         Ok(PasskeyChallengeOptions {
             challenge_id: id,
@@ -333,8 +281,8 @@ impl PasskeyService {
     pub async fn finish_registration(
         &self,
         user: UserOid,
-        session: Uuid,
-        challenge: Uuid,
+        session: SessionOid,
+        challenge: PasskeyChallengeOid,
         name: &str,
         credential: WebAuthnClientResponse,
     ) -> Result<(), AppError> {
@@ -352,8 +300,8 @@ impl PasskeyService {
     pub async fn finish_registration_for_login(
         &self,
         user: UserOid,
-        login: Uuid,
-        challenge: Uuid,
+        login: LoginOid,
+        challenge: PasskeyChallengeOid,
         name: &str,
         credential: WebAuthnClientResponse,
     ) -> Result<(), AppError> {
@@ -371,29 +319,25 @@ impl PasskeyService {
         &self,
         context: ChallengeContext,
         user: UserOid,
-        challenge: Uuid,
+        challenge: PasskeyChallengeOid,
         name: &str,
         credential: WebAuthnClientResponse,
     ) -> Result<(), AppError> {
         let state = self
             .challenges
-            .take(context, challenge)
+            .take(context, ChallengeOid::from_uuid(challenge.as_uuid()))
             .await?
             .ok_or_else(invalid)?;
         let name = PasskeyName::new(name).map_err(|_| invalid())?;
-        let state: RegistrationState =
-            serde_json::from_value(state.state).map_err(AppError::internal)?;
-        let ceremony_bytes = URL_SAFE_NO_PAD
-            .decode(state.ceremony_b64.as_bytes())
-            .map_err(AppError::internal)?;
+        let ChallengePayload::PasskeyRegistration(payload) = state.payload else {
+            return Err(AppError::internal(std::io::Error::other(
+                "unexpected challenge payload for passkey registration",
+            )));
+        };
         let verified = self
             .authenticator
-            .finish_registration(CeremonyState::new(ceremony_bytes), credential)?;
-        let recovery_codes = state
-            .recovery_codes
-            .into_iter()
-            .map(RecoveryCodeCredentialData::from)
-            .collect();
+            .finish_registration(CeremonyState::new(payload.ceremony_state), credential)?;
+        let recovery_codes = payload.recovery_codes;
         self.credentials
             .insert_passkey(
                 user,
@@ -425,24 +369,20 @@ impl PasskeyService {
     pub async fn begin_authentication(
         &self,
         user: UserOid,
-        login: Uuid,
+        login: LoginOid,
     ) -> Result<PasskeyChallengeOptions, AppError> {
         let credentials = self.credentials.list_passkey_records(user).await?;
         if credentials.is_empty() {
             return Err(invalid());
         }
         let ceremony = self.authenticator.start_authentication(&credentials)?;
-        let challenge = new_challenge(
-            serde_json::to_value(AuthenticationState {
-                ceremony_b64: URL_SAFE_NO_PAD.encode(ceremony.state.as_bytes()),
-                credentials: credentials
-                    .iter()
-                    .map(PasskeyRecordDto::from_domain)
-                    .collect(),
-            })
-            .map_err(AppError::internal)?,
-        );
-        let id = challenge.id;
+        let challenge = new_challenge(ChallengePayload::PasskeyAuthentication(
+            PasskeyAuthenticationPayload {
+                ceremony_state: ceremony.state.into_bytes(),
+                credentials,
+            },
+        ));
+        let id = PasskeyChallengeOid::from_uuid(challenge.oid.as_uuid());
         self.challenges
             .store(authentication_context(user, login), challenge)
             .await?;
@@ -455,7 +395,7 @@ impl PasskeyService {
     pub async fn authenticate(
         &self,
         user: UserOid,
-        login: Uuid,
+        login: LoginOid,
         assertion: &str,
     ) -> Result<(), AppError> {
         let assertion: AssertionEnvelope =
@@ -464,21 +404,20 @@ impl PasskeyService {
             serde_json::to_string(&assertion.credential).map_err(|_| invalid())?;
         let challenge = self
             .challenges
-            .take(authentication_context(user, login), assertion.challenge_id)
+            .take(
+                authentication_context(user, login),
+                ChallengeOid::from_uuid(assertion.challenge_id),
+            )
             .await?
             .ok_or_else(invalid)?;
-        let state: AuthenticationState =
-            serde_json::from_value(challenge.state).map_err(AppError::internal)?;
-        let ceremony_bytes = URL_SAFE_NO_PAD
-            .decode(state.ceremony_b64.as_bytes())
-            .map_err(AppError::internal)?;
-        let state_credentials: Vec<PasskeyRecord> = state
-            .credentials
-            .into_iter()
-            .map(PasskeyRecordDto::into_domain)
-            .collect::<Result<_, _>>()?;
+        let ChallengePayload::PasskeyAuthentication(payload) = challenge.payload else {
+            return Err(AppError::internal(std::io::Error::other(
+                "unexpected challenge payload for passkey authentication",
+            )));
+        };
+        let state_credentials = payload.credentials;
         let result = self.authenticator.finish_authentication(
-            CeremonyState::new(ceremony_bytes),
+            CeremonyState::new(payload.ceremony_state),
             WebAuthnClientResponse::new(credential_json),
             &state_credentials,
         )?;
@@ -529,26 +468,26 @@ impl PasskeyService {
 
 fn registration_context(user: UserOid, binding: ChallengeBinding) -> ChallengeContext {
     ChallengeContext {
-        user_oid: user.as_uuid(),
+        user_oid: user,
         binding,
         method: ChallengeMethod::Passkey,
         purpose: ChallengePurpose::CredentialRegistration,
     }
 }
 
-fn authentication_context(user: UserOid, login: Uuid) -> ChallengeContext {
+fn authentication_context(user: UserOid, login: LoginOid) -> ChallengeContext {
     ChallengeContext {
-        user_oid: user.as_uuid(),
+        user_oid: user,
         binding: ChallengeBinding::Login(login),
         method: ChallengeMethod::Passkey,
         purpose: ChallengePurpose::Authentication,
     }
 }
 
-fn new_challenge(state: Value) -> AuthenticationChallenge {
+fn new_challenge(payload: ChallengePayload) -> AuthenticationChallenge {
     AuthenticationChallenge {
-        id: Uuid::new_v4(),
-        state,
+        oid: ChallengeOid::generate(),
+        payload,
         expires_at: Timestamp::now() + SignedDuration::from_mins(5),
     }
 }

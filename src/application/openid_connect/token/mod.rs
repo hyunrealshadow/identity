@@ -13,7 +13,7 @@ use crate::{
     },
     data_protection::DataProtector,
     domain::{
-        auth::repository::SessionRepository,
+        authentication::repository::SessionRepository,
         client_authorization::{
             AccessTokenData, ClientAuthorizationData, ClientAuthorizationRepository,
             ClientAuthorizationType, DeviceAuthorizationRepository, DevicePollOutcome,

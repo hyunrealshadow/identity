@@ -4,7 +4,7 @@ use std::{
 };
 
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client::model::ClientOid,
     client_authorization::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationType, ConsentState,

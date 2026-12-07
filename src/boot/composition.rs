@@ -75,12 +75,11 @@ use identity_infrastructure::{
     database::{
         repository::{
             audit_query::AuditQueryRepositoryImpl,
+            authentication::{PgChallengeRepository, PgLoginRepository, PgSessionRepository},
             authorization::AuthorizationRepositoryImpl,
-            challenge::ChallengeRepositoryImpl,
             client_authorization::ClientAuthorizationRepositoryImpl,
             client_management::ClientManagementRepositoryImpl,
             device_authorization::DeviceAuthorizationRepositoryImpl,
-            email_verification::EmailVerificationRepositoryImpl,
             group_management::GroupManagementRepositoryImpl,
             install::InstallRepositoryImpl,
             instance_overview::InstanceOverviewRepositoryImpl,
@@ -89,18 +88,14 @@ use identity_infrastructure::{
             key_jwk::KeyJwkRepositoryImpl,
             key_management::KeyManagementRepositoryImpl,
             key_rotation::KeyRotationRepositoryImpl,
-            login::LoginRepositoryImpl,
             login_runtime::LoginRuntimeRepositoryImpl,
             oauth_resource::OAuthResourceRepositoryImpl,
             openid_connect::OpenIdConnectClientRepositoryImpl,
             openid_connect_credential::OpenIdConnectCredentialRepositoryImpl,
             rbac_authorization::RbacAuthorizationRepositoryImpl,
             rbac_management::RbacManagementRepositoryImpl,
-            registration::RegistrationRepositoryImpl,
             scope_catalog::ScopeCatalogRepositoryImpl,
-            session::SessionRepositoryImpl,
             user::{PgUserCredentialRepository, PgUserRepository},
-            user_invitation::UserInvitationRepositoryImpl,
         },
         seed::console::ConsoleClientSeedConfig,
     },
@@ -158,10 +153,9 @@ pub fn build_services(
     let user_credential_repo = Arc::new(PgUserCredentialRepository::new(db.clone()));
     let user_repo =
         Arc::new(PgUserRepository::new(db.clone()).with_email_queue(email_queue.clone()));
-    let session_repo = Arc::new(SessionRepositoryImpl::new(db.clone()));
-    let login_repo = Arc::new(LoginRepositoryImpl::new(db.clone()));
+    let session_repo = Arc::new(PgSessionRepository::new(db.clone()));
+    let login_repo = Arc::new(PgLoginRepository::new(db.clone()));
     let device_repo = Arc::new(DeviceAuthorizationRepositoryImpl::new(db.clone()));
-    let invitation_repo = Arc::new(UserInvitationRepositoryImpl::new(db.clone()));
     let totp = Arc::new(TotpVerifierImpl);
     let password_hasher = Arc::new(PasswordHasherImpl::new());
     let key_generator = Arc::new(AsymmetricKeyGeneratorImpl);
@@ -186,7 +180,7 @@ pub fn build_services(
     let breach_checker = Arc::new(PwnedPasswordChecker::new()?);
     // Challenges sent by email are queued with it.
     let challenge_repo =
-        Arc::new(ChallengeRepositoryImpl::new(db.clone()).with_email_queue(email_queue.clone()));
+        Arc::new(PgChallengeRepository::new(db.clone()).with_email_queue(email_queue.clone()));
     let passkey = Arc::new(
         PasskeyService::new(
             user_credential_repo.clone(),
@@ -297,11 +291,11 @@ pub fn build_services(
             challenges: challenge_repo.clone(),
         })
         .with_email(LoginEmailDependencies {
-            challenges: challenge_repo,
+            challenges: challenge_repo.clone(),
             renderer: Arc::clone(&email_renderer),
             protector: data_protector.clone(),
         })
-        .with_registration(Arc::new(RegistrationRepositoryImpl::new(db.clone())))
+        .with_registration()
         .with_notifier(Arc::clone(&security_notifier))
         .with_events(Arc::clone(&events)),
         session: SessionService::new(session_repo.clone())
@@ -309,10 +303,7 @@ pub fn build_services(
             .with_events(Arc::clone(&events)),
         account: AccountService::new(user_repo.clone())
             .with_email_verification(EmailVerificationDependencies {
-                repository: Arc::new(EmailVerificationRepositoryImpl::new(
-                    db.clone(),
-                    email_queue.clone(),
-                )),
+                repository: challenge_repo.clone(),
                 renderer: Arc::clone(&email_renderer),
                 app: settings.setting(),
                 email: settings.email_settings(),
@@ -383,12 +374,12 @@ pub fn build_services(
                 app: settings.setting(),
                 email: settings.email_settings(),
             },
-            repository: invitation_repo.clone(),
+            repository: challenge_repo.clone(),
         })
         .with_notifier(Arc::clone(&security_notifier))
         .with_events(Arc::clone(&events)),
         invitation: InvitationService::new(
-            invitation_repo.clone(),
+            challenge_repo.clone(),
             password_hasher.clone(),
             breach_checker.clone(),
             settings.setting::<PasswordSettings>(),

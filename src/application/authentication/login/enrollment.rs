@@ -15,7 +15,6 @@
 use super::{ChallengeOutcome, LoginService, SessionContext, second_factor_completion};
 use crate::{
     authentication::{
-        challenge::ChallengeRepository,
         mfa::{BeginTotpEnrollment, MfaService},
         passkey::{PasskeyChallengeOptions, PasskeyService, WebAuthnClientResponse},
     },
@@ -23,23 +22,17 @@ use crate::{
         AppError,
         codes::auth::{self, AuthErrorCode},
     },
-    user::{CredentialType, OtpAlgorithm, User, UserOid},
+    user::{CredentialType, OtpAlgorithm, User},
 };
-use identity_domain::auth::{
-    AMR_OTP, LoginFailureReason, LoginStatus,
-    challenge::{
-        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
-        ChallengePurpose,
-    },
-    model::Login,
+use identity_domain::authentication::{
+    AMR_OTP, AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
+    ChallengeOid, ChallengePayload, ChallengePurpose, ChallengeRepository,
+    ChallengeRepositoryError, Login, LoginFailureReason, LoginOid, LoginStatus,
+    PasskeyChallengeOid, TotpEnrollmentPayload,
 };
 use jiff::Timestamp;
-use serde_json::json;
 use std::sync::Arc;
 use tracing::error;
-use uuid::Uuid;
-
-const ENROLLMENT_TOKEN: &str = "enrollment_token";
 
 /// Collaborators needed to enroll a second factor during sign-in.
 pub struct LoginMfaEnrollmentDependencies {
@@ -101,7 +94,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.mfa_enrollment.prepare")]
     pub async fn mfa_enrollment(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         issuer: &str,
     ) -> Result<LoginTotpEnrollment, AppError> {
         let enrollment = self.enrollment_dependencies()?;
@@ -132,7 +125,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.mfa_enrollment.change_algorithm")]
     pub async fn change_mfa_enrollment_algorithm(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         issuer: &str,
         algorithm: OtpAlgorithm,
     ) -> Result<LoginTotpEnrollment, AppError> {
@@ -151,7 +144,7 @@ impl LoginService {
             .mfa
             .change_totp_enrollment_algorithm(user.oid, &token, issuer, &user.email, algorithm)
             .await?;
-        enrollment.challenges.take(context, challenge.id).await?;
+        enrollment.challenges.take(context, challenge.oid).await?;
         store_enrollment(enrollment, context, &login, &changed).await?;
         Ok(changed.into())
     }
@@ -161,7 +154,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.mfa_enrollment.confirm")]
     pub async fn confirm_mfa_enrollment(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         code: &str,
         ctx: SessionContext,
     ) -> Result<ChallengeOutcome, AppError> {
@@ -174,7 +167,7 @@ impl LoginService {
 
     async fn confirm_mfa_enrollment_inner(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         code: &str,
         ctx: SessionContext,
     ) -> Result<ChallengeOutcome, AppError> {
@@ -218,7 +211,7 @@ impl LoginService {
         // The authenticator is now enrolled. If completing the session fails,
         // the next attempt is routed to an ordinary OTP challenge.
         let (amr, acr) = second_factor_completion(&login, AMR_OTP);
-        self.complete_authentication(login, user.oid.into(), ctx, acr, &amr)
+        self.complete_authentication(login, user.oid, ctx, acr, &amr)
             .await
     }
 
@@ -229,7 +222,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.passkey_enrollment.prepare")]
     pub async fn passkey_enrollment(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
     ) -> Result<LoginPasskeyEnrollment, AppError> {
         let enrollment = self.enrollment_dependencies()?;
         let passkeys = self.passkey_service()?;
@@ -258,8 +251,8 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.passkey_enrollment.confirm")]
     pub async fn confirm_passkey_enrollment(
         &self,
-        login_oid: Uuid,
-        challenge_id: Uuid,
+        login_oid: LoginOid,
+        challenge_id: PasskeyChallengeOid,
         name: &str,
         credential: WebAuthnClientResponse,
     ) -> Result<Login, AppError> {
@@ -293,7 +286,7 @@ impl LoginService {
     /// for a `method` credential.
     async fn enrollment_login(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         method: CredentialType,
     ) -> Result<(Login, User), AppError> {
         let login = self.prepare_challenge(login_oid).await?;
@@ -313,7 +306,7 @@ impl LoginService {
             return Err(auth::error::InvalidLoginState.into());
         }
         let user_oid = login.user_oid.ok_or(auth::error::InvalidLoginState)?;
-        let user = self.get_user(UserOid::from_uuid(user_oid)).await?;
+        let user = self.get_user(user_oid).await?;
         self.ensure_user_can_authenticate(&user).await?;
         Ok((login, user))
     }
@@ -342,19 +335,24 @@ async fn store_enrollment(
         .store(
             context,
             AuthenticationChallenge {
-                id: Uuid::new_v4(),
-                state: json!({ ENROLLMENT_TOKEN: pending.enrollment_token }),
+                oid: ChallengeOid::generate(),
+                payload: ChallengePayload::TotpEnrollment(TotpEnrollmentPayload {
+                    enrollment_token: pending.enrollment_token.clone(),
+                }),
                 expires_at: pending.expires_at.min(login.expires_at),
             },
         )
         .await
         // The owning login left the enrollment phase concurrently.
-        .map_err(|_| auth::error::InvalidLoginState.into())
+        .map_err(|error| match error {
+            ChallengeRepositoryError::OwnerNotFound => auth::error::InvalidLoginState.into(),
+            other => AppError::from(other),
+        })
 }
 
 fn enrollment_context(login: &Login, user: &User) -> ChallengeContext {
     ChallengeContext {
-        user_oid: user.oid.into(),
+        user_oid: user.oid,
         binding: ChallengeBinding::Login(login.oid),
         method: ChallengeMethod::Totp,
         purpose: ChallengePurpose::CredentialRegistration,
@@ -362,12 +360,10 @@ fn enrollment_context(login: &Login, user: &User) -> ChallengeContext {
 }
 
 fn enrollment_token(challenge: &AuthenticationChallenge) -> Result<String, AppError> {
-    challenge
-        .state
-        .get(ENROLLMENT_TOKEN)
-        .and_then(|value| value.as_str())
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| auth::error::InvalidTotpEnrollment.into())
+    match &challenge.payload {
+        ChallengePayload::TotpEnrollment(payload) => Ok(payload.enrollment_token.clone()),
+        _ => Err(auth::error::InvalidTotpEnrollment.into()),
+    }
 }
 
 #[cfg(test)]

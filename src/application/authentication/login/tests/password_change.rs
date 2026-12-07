@@ -3,7 +3,7 @@ use crate::authentication::password_policy::BreachedPasswordChecker;
 
 fn password_change_service() -> (LoginService, UserUserOid) {
     let user = test_user();
-    let user_oid = Uuid::from(user.oid);
+    let user_oid = user.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
             logins: vec![test_login(user_oid, 0)],
@@ -38,7 +38,7 @@ fn password_change_service() -> (LoginService, UserUserOid) {
         fixed_hash_options(options),
     );
 
-    (service, UserUserOid::from_uuid(user_oid))
+    (service, user_oid)
 }
 
 struct Breaches(bool);
@@ -57,7 +57,7 @@ async fn password_change_uses_the_atomic_repository_transition() {
         .change_password_with_session_revocation(
             user_oid,
             "a-sufficiently-long-password",
-            SessionOid(Uuid::new_v4()),
+            SessionOid::generate(),
         )
         .await
         .unwrap();

@@ -1,5 +1,5 @@
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client::model::ClientOid,
     openid_connect::{
         OpenIdConnectClient, OpenIdConnectClientRepository, OpenIdConnectClientRepositoryError,

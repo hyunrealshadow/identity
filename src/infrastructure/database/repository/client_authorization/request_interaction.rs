@@ -9,7 +9,7 @@ use crate::database::entity::{
 use crate::database::timestamp::ToDb;
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
-    auth::SessionOid,
+    authentication::SessionOid,
     client::model::ClientOid,
     client_authorization::{
         ClientAuthorizationRepositoryError, ClientAuthorizationType, SelectionSource,

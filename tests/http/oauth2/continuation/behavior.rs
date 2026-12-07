@@ -1,11 +1,11 @@
-use identity_domain::auth::SessionOid;
+use identity_domain::authentication::SessionOid;
 use identity_web::controllers::shared;
 use urlencoding::encode;
 
 use super::*;
 
 async fn op_session_cookie_header(state: &AppState, session_oid: Uuid) -> String {
-    let set_cookie = shared::build_session_cookie(state, &[SessionOid(session_oid)])
+    let set_cookie = shared::build_session_cookie(state, &[SessionOid::from_uuid(session_oid)])
         .await
         .unwrap();
     set_cookie.split(';').next().unwrap().to_owned()

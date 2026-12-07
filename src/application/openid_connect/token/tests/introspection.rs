@@ -1,5 +1,5 @@
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client_authorization::{AccessTokenData, AccessTokenPrincipal},
 };
 use jiff::SignedDuration;
@@ -41,7 +41,7 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
                 resources: Vec::new(),
                 user_oid: Some(user_oid.to_string()),
                 principal: AccessTokenPrincipal::User,
-                session_oid: Some(SessionOid::from(Uuid::new_v4())),
+                session_oid: Some(SessionOid::generate()),
                 protected_session_id: None,
                 authorization_code_oid: None,
                 refresh_token_oid: None,
@@ -158,7 +158,7 @@ async fn refresh_token_checks_owner_expiry_revocation_and_unknown_tokens() {
                     resources: Vec::new(),
                     scope: "openid offline_access".into(),
                     user_oid: user_oid.to_string(),
-                    session_oid: Some(SessionOid::from(Uuid::new_v4())),
+                    session_oid: Some(SessionOid::generate()),
                     protected_session_id: None,
                     auth_time: None,
                     acr: None,
@@ -311,7 +311,7 @@ async fn introspection_allows_expired_temporary_lock_and_rejects_active_or_perma
                     resources: Vec::new(),
                     scope: "openid offline_access".into(),
                     user_oid: user_oid.to_string(),
-                    session_oid: Some(SessionOid::from(Uuid::new_v4())),
+                    session_oid: Some(SessionOid::generate()),
                     protected_session_id: None,
                     auth_time: None,
                     acr: None,

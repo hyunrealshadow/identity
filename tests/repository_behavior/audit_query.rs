@@ -430,8 +430,9 @@ async fn postgres_token_replay_names_the_presenting_client_and_the_token_owner()
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_identifier_rejection_is_audited_without_keeping_the_identifier() {
-    use identity_domain::{audit::AuditFailureReason, auth::repository::LoginRepository};
-    use identity_infrastructure::database::repository::login::LoginRepositoryImpl;
+    use identity_domain::authentication::LoginOid;
+    use identity_domain::{audit::AuditFailureReason, authentication::repository::LoginRepository};
+    use identity_infrastructure::database::repository::authentication::PgLoginRepository;
 
     isolated(|db| async move {
         let client_oid = Uuid::new_v4();
@@ -459,8 +460,8 @@ async fn postgres_identifier_rejection_is_audited_without_keeping_the_identifier
                 ip_address: Some("203.0.113.9".parse().unwrap()),
                 user_agent: Some("probe/1.0".to_owned()),
             },
-            LoginRepositoryImpl::new(db.clone()).record_identification_failure(
-                login_oid,
+            PgLoginRepository::new(db.clone()).record_identification_failure(
+                LoginOid::from_uuid(login_oid),
                 None,
                 AuditFailureReason::UnknownAccount,
             ),

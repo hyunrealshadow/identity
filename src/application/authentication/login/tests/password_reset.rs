@@ -1,5 +1,6 @@
 //! Password reset: a link sent to the verified address replaces a forgotten
 //! password from the password step of a login.
+use identity_domain::authentication::ChallengeRepository;
 use serde_json::Value;
 
 use super::{
@@ -7,10 +8,7 @@ use super::{
     *,
 };
 use crate::{
-    authentication::{
-        challenge::ChallengeRepository,
-        login::{LoginEmailDependencies, PasswordResetRequest},
-    },
+    authentication::login::{LoginEmailDependencies, PasswordResetRequest},
     email::{EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer, RenderedEmail},
     setting::{EmailDeliverySettings, PasswordSettings, SignInSettings},
 };
@@ -57,7 +55,7 @@ struct ResetFlow {
     credentials: Arc<TestCredentialRepo>,
     challenges: Arc<MemoryChallenges>,
     sender: Arc<RecordingSender>,
-    login_oid: Uuid,
+    login_oid: LoginOid,
     user_oid: UserOid,
 }
 
@@ -88,7 +86,7 @@ fn settings(enabled: bool, conceal: bool) -> LoginSettings {
 fn identified(user: &User) -> Login {
     Login {
         status: LoginStatus::IDENTIFIER_VERIFIED,
-        ..test_login(user.oid.into(), 0)
+        ..test_login(user.oid, 0)
     }
 }
 
@@ -150,7 +148,7 @@ impl ResetFlow {
         self.sender.sent.lock().unwrap().len()
     }
 
-    fn resets(&self) -> Vec<(UserUserOid, Uuid)> {
+    fn resets(&self) -> Vec<(UserUserOid, LoginOid)> {
         self.credentials
             .resets
             .lock()
@@ -327,7 +325,7 @@ async fn reset_is_not_offered_when_turned_off_or_from_a_session() {
     assert_eq!(code(&error), AuthErrorCode::PasswordResetUnavailable.code());
 
     let from_session = Login {
-        session_oid: Some(SessionOid(Uuid::new_v4())),
+        session_oid: Some(SessionOid::generate()),
         ..identified(&user)
     };
     let flow = reset_flow(user, from_session);

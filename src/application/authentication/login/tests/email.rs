@@ -2,25 +2,23 @@
 use std::collections::HashMap;
 
 use identity_domain::{
-    auth::{
-        AMR_EMAIL,
-        challenge::{
-            AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
-            ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
-            DeliveryChallengeRequest, DeliveryChallengeState, DeliveryChallengeStatus,
-            DeliveryCounter, DeliveryDecision,
-        },
+    authentication::{
+        AMR_EMAIL, AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
+        ChallengeOid, ChallengePayload, ChallengePurpose, ChallengeRepository,
+        ChallengeRepositoryError, DeliveryChallengeAdmission, DeliveryChallengeContext,
+        DeliveryChallengeRequest, DeliveryChallengeState, DeliveryChallengeStatus, DeliveryCounter,
+        DeliveryDecision, EmailVerification, EmailVerificationAdmission, EmailVerificationOutcome,
+        EmailVerificationRequest, InvitationAcceptance, LoginOid, NewAccount, RegistrationOutcome,
     },
     data_protection::DataProtectionError,
+    user::{Password, User, UserInvitationStatus, UserOid},
 };
+
 use serde_json::Value;
 
 use super::*;
 use crate::{
-    authentication::{
-        challenge::ChallengeRepository,
-        login::{LoginEmailDependencies, challenge_credential_types},
-    },
+    authentication::login::{LoginEmailDependencies, challenge_credential_types},
     data_protection::DataProtector,
     email::{
         EmailMessage, EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer,
@@ -30,21 +28,24 @@ use crate::{
 };
 
 pub(super) struct StoredMemoryChallenge {
-    user_oid: Option<Uuid>,
+    user_oid: Option<UserOid>,
     pub(super) binding: ChallengeBinding,
     method: ChallengeMethod,
     pub(super) purpose: ChallengePurpose,
-    pub(super) state: Value,
+    pub(super) payload: ChallengePayload,
     pub(super) counter: Option<DeliveryCounter>,
     pub(super) expires_at: Timestamp,
 }
 
 pub(super) struct MemoryChallenges {
     logins: Arc<Mutex<TestLoginRepoState>>,
-    pub(super) stored: Mutex<HashMap<Uuid, StoredMemoryChallenge>>,
-    order: Mutex<Vec<Uuid>>,
+    pub(super) stored: Mutex<HashMap<ChallengeOid, StoredMemoryChallenge>>,
+    order: Mutex<Vec<ChallengeOid>>,
     /// Messages queued with admitted challenges.
     pub(super) outbox: Arc<RecordingSender>,
+    pub(super) existing_emails: Mutex<Vec<String>>,
+    pub(super) existing_usernames: Mutex<Vec<String>>,
+    pub(super) created_accounts: Mutex<Vec<(String, String, String)>>,
 }
 
 impl MemoryChallenges {
@@ -54,6 +55,9 @@ impl MemoryChallenges {
             stored: Mutex::new(HashMap::new()),
             order: Mutex::new(Vec::new()),
             outbox: Arc::new(RecordingSender::default()),
+            existing_emails: Mutex::new(Vec::new()),
+            existing_usernames: Mutex::new(Vec::new()),
+            created_accounts: Mutex::new(Vec::new()),
         }
     }
 }
@@ -64,16 +68,16 @@ impl ChallengeRepository for MemoryChallenges {
         &self,
         context: ChallengeContext,
         challenge: AuthenticationChallenge,
-    ) -> Result<(), AppError> {
-        self.order.lock().unwrap().push(challenge.id);
+    ) -> Result<(), ChallengeRepositoryError> {
+        self.order.lock().unwrap().push(challenge.oid);
         self.stored.lock().unwrap().insert(
-            challenge.id,
+            challenge.oid,
             StoredMemoryChallenge {
                 user_oid: Some(context.user_oid),
                 binding: context.binding,
                 method: context.method,
                 purpose: context.purpose,
-                state: challenge.state,
+                payload: challenge.payload,
                 counter: None,
                 expires_at: challenge.expires_at,
             },
@@ -86,7 +90,7 @@ impl ChallengeRepository for MemoryChallenges {
         context: DeliveryChallengeContext,
         request: DeliveryChallengeRequest,
         email: Option<OutboundEmail>,
-    ) -> Result<DeliveryChallengeAdmission, AppError> {
+    ) -> Result<DeliveryChallengeAdmission, ChallengeRepositoryError> {
         let ChallengeBinding::Login(login_oid) = context.binding else {
             return Ok(DeliveryChallengeAdmission::InvalidState);
         };
@@ -135,12 +139,11 @@ impl ChallengeRepository for MemoryChallenges {
         if let Some(old_id) = existing_id {
             stored.remove(&old_id);
         }
-        let new_id = Uuid::new_v4();
-        let state = serde_json::to_value(DeliveryChallengeState {
+        let new_id = ChallengeOid::generate();
+        let payload = ChallengePayload::Delivery(DeliveryChallengeState {
             code_expires_at: request.code_expires_at,
             verifier: request.verifier,
-        })
-        .unwrap();
+        });
         order.push(new_id);
         stored.insert(
             new_id,
@@ -149,7 +152,7 @@ impl ChallengeRepository for MemoryChallenges {
                 binding: context.binding,
                 method: context.method,
                 purpose: context.purpose,
-                state,
+                payload,
                 counter: Some(counter),
                 expires_at: row_expires_at,
             },
@@ -169,7 +172,7 @@ impl ChallengeRepository for MemoryChallenges {
         binding: ChallengeBinding,
         method: ChallengeMethod,
         purpose: ChallengePurpose,
-    ) -> Result<Option<DeliveryChallengeStatus>, AppError> {
+    ) -> Result<Option<DeliveryChallengeStatus>, ChallengeRepositoryError> {
         let ChallengeBinding::Login(login_oid) = binding else {
             return Ok(None);
         };
@@ -208,10 +211,10 @@ impl ChallengeRepository for MemoryChallenges {
     async fn take(
         &self,
         context: ChallengeContext,
-        id: Uuid,
-    ) -> Result<Option<AuthenticationChallenge>, AppError> {
+        oid: ChallengeOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
         let mut stored = self.stored.lock().unwrap();
-        let matches = stored.get(&id).is_some_and(|item| {
+        let matches = stored.get(&oid).is_some_and(|item| {
             item.user_oid == Some(context.user_oid)
                 && item.binding == context.binding
                 && item.method == context.method
@@ -219,9 +222,9 @@ impl ChallengeRepository for MemoryChallenges {
                 && item.expires_at > Timestamp::now()
         });
         if matches {
-            Ok(stored.remove(&id).map(|item| AuthenticationChallenge {
-                id,
-                state: item.state,
+            Ok(stored.remove(&oid).map(|item| AuthenticationChallenge {
+                oid,
+                payload: item.payload,
                 expires_at: item.expires_at,
             }))
         } else {
@@ -232,21 +235,159 @@ impl ChallengeRepository for MemoryChallenges {
     async fn latest(
         &self,
         context: ChallengeContext,
-    ) -> Result<Option<AuthenticationChallenge>, AppError> {
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
         let stored = self.stored.lock().unwrap();
-        Ok(self.order.lock().unwrap().iter().rev().find_map(|id| {
-            let item = stored.get(id)?;
+        Ok(self.order.lock().unwrap().iter().rev().find_map(|oid| {
+            let item = stored.get(oid)?;
             (item.user_oid == Some(context.user_oid)
                 && item.binding == context.binding
                 && item.method == context.method
                 && item.purpose == context.purpose
                 && item.expires_at > Timestamp::now())
             .then(|| AuthenticationChallenge {
-                id: *id,
-                state: item.state.clone(),
+                oid: *oid,
+                payload: item.payload.clone(),
                 expires_at: item.expires_at,
             })
         }))
+    }
+
+    async fn admit_email_verification(
+        &self,
+        _request: EmailVerificationRequest,
+    ) -> Result<EmailVerificationAdmission, ChallengeRepositoryError> {
+        unreachable!("unused in login email tests")
+    }
+
+    async fn pending_email_verification(
+        &self,
+        _user_oid: UserOid,
+        _now: Timestamp,
+    ) -> Result<Option<EmailVerification>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn cancel_email_verification(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        Ok(false)
+    }
+
+    async fn confirm_email_verification(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<EmailVerificationOutcome, ChallengeRepositoryError> {
+        Ok(EmailVerificationOutcome::Invalid)
+    }
+
+    async fn find_invitation_for_user(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<Option<UserInvitationStatus>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn find_invitation_by_token(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<Option<User>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn accept_invitation(
+        &self,
+        _token_digest: &str,
+        _password: &Password,
+        _now: Timestamp,
+    ) -> Result<InvitationAcceptance, ChallengeRepositoryError> {
+        Ok(InvitationAcceptance::Invalid)
+    }
+
+    async fn registration_email_exists(
+        &self,
+        email_normalized: &str,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        Ok(self
+            .existing_emails
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == email_normalized)
+            || self
+                .created_accounts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, email, _)| email == email_normalized))
+    }
+
+    async fn latest_registration(
+        &self,
+        login_oid: LoginOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        let stored = self.stored.lock().unwrap();
+        Ok(stored
+            .iter()
+            .find(|(_, item)| {
+                item.binding == ChallengeBinding::Login(login_oid)
+                    && item.purpose == ChallengePurpose::Registration
+                    && item.expires_at > Timestamp::now()
+            })
+            .map(|(oid, item)| AuthenticationChallenge {
+                oid: *oid,
+                payload: item.payload.clone(),
+                expires_at: item.expires_at,
+            }))
+    }
+
+    async fn complete_registration(
+        &self,
+        account: NewAccount,
+    ) -> Result<RegistrationOutcome, ChallengeRepositoryError> {
+        if self
+            .existing_usernames
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|u| u == &account.username_normalized)
+            || self
+                .created_accounts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(username, _, _)| username == &account.username_normalized)
+        {
+            return Ok(RegistrationOutcome::UsernameExists);
+        }
+        if self
+            .stored
+            .lock()
+            .unwrap()
+            .remove(&account.challenge_oid)
+            .is_none()
+        {
+            return Ok(RegistrationOutcome::LinkInvalid);
+        }
+        let mut logins = self.logins.lock().unwrap();
+        let Some(login) = logins
+            .logins
+            .iter_mut()
+            .find(|login| login.oid == account.login_oid && login.status == LoginStatus::CREATED)
+        else {
+            return Ok(RegistrationOutcome::LinkInvalid);
+        };
+        login.user_oid = Some(UserOid::generate());
+        login.status = LoginStatus::IDENTIFIER_VERIFIED;
+        let Password::Argon2(hash) = account.password;
+        self.created_accounts.lock().unwrap().push((
+            account.username_normalized,
+            account.email_normalized,
+            hash.hash,
+        ));
+        Ok(RegistrationOutcome::Registered)
     }
 }
 
@@ -299,7 +440,7 @@ struct EmailFlow {
     login_repo: Arc<TestLoginRepo>,
     challenges: Arc<MemoryChallenges>,
     sender: Arc<RecordingSender>,
-    login_oid: Uuid,
+    login_oid: LoginOid,
 }
 
 fn settings(enabled: bool, conceal: bool) -> LoginSettings {
@@ -353,7 +494,7 @@ fn email_flow(user: User, mfa: bool, login: Login) -> EmailFlow {
 fn identified(user: &User) -> Login {
     Login {
         status: LoginStatus::IDENTIFIER_VERIFIED,
-        ..test_login(user.oid.into(), 0)
+        ..test_login(user.oid, 0)
     }
 }
 
@@ -538,7 +679,7 @@ async fn only_a_verified_address_is_offered_and_only_before_the_second_factor() 
     assert!(types.contains(&CredentialType::EmailOtp));
     let first_factor = challenge_credential_types(&identified(&user), &types);
     assert!(first_factor.contains(&CredentialType::EmailOtp));
-    let second_factor = challenge_credential_types(&test_login(user.oid.into(), 0), &types);
+    let second_factor = challenge_credential_types(&test_login(user.oid, 0), &types);
     assert!(!second_factor.contains(&CredentialType::EmailOtp));
 }
 
@@ -562,7 +703,7 @@ async fn a_concealed_unknown_identifier_is_answered_like_a_real_account() {
         user_oid: None,
         status: LoginStatus::IDENTIFIER_VERIFIED,
         submitted_identifier: Some(UNKNOWN_IDENTIFIER.to_owned()),
-        ..test_login(Uuid::nil(), 0)
+        ..test_login(UserOid::from_uuid(Uuid::nil()), 0)
     };
     let mut flow = email_flow(user, false, login);
     flow.service.settings = settings(true, true);
@@ -605,10 +746,9 @@ async fn an_expired_email_code_is_rejected_even_while_the_login_is_alive() {
     {
         let mut stored = flow.challenges.stored.lock().unwrap();
         for item in stored.values_mut() {
-            let mut state: DeliveryChallengeState =
-                serde_json::from_value(item.state.clone()).unwrap();
-            state.code_expires_at = Timestamp::now() - SignedDuration::from_secs(1);
-            item.state = serde_json::to_value(state).unwrap();
+            if let ChallengePayload::Delivery(ref mut state) = item.payload {
+                state.code_expires_at = Timestamp::now() - SignedDuration::from_secs(1);
+            }
         }
     }
 
@@ -651,7 +791,7 @@ async fn an_emailed_code_and_a_one_time_code_prove_a_single_factor() {
         session.amr,
         vec![
             AMR_EMAIL.to_owned(),
-            identity_domain::auth::AMR_OTP.to_owned()
+            identity_domain::authentication::AMR_OTP.to_owned()
         ]
     );
 }

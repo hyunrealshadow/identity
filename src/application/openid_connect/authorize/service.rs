@@ -1,5 +1,5 @@
 use crate::{
-    domain::auth::repository::SessionRepository, error::codes::authorize,
+    domain::authentication::repository::SessionRepository, error::codes::authorize,
     key::runtime::RuntimeKeyRingProvider, observability::NoopEventSink,
     openid_connect::signing::OidcTokenCrypto,
 };

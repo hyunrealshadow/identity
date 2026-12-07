@@ -1,5 +1,5 @@
 use identity_domain::{
-    auth::{AuthenticationContextClass, reported_acr},
+    authentication::{AuthenticationContextClass, reported_acr},
     client_authorization::{AccessTokenPrincipal, AuthorizationCodeData},
     openid_connect::{API_RESOURCE, CodeChallengeMethod, OAuthProtocolVersion, ScopeSet},
 };
@@ -11,7 +11,7 @@ use super::{
     grant::{GrantClient, GrantIdToken, PresentedClient},
 };
 use crate::{
-    domain::auth::SessionStatus,
+    domain::authentication::SessionStatus,
     error::codes::token,
     observability::{BusinessEvent, EventValue},
     openid_connect::{management, signing::AccessTokenJwtInput},
@@ -404,7 +404,7 @@ impl TokenService {
                 "session_oid",
                 EventValue::Pseudonymized {
                     purpose: "session_oid",
-                    value: data.session_oid.0.to_string(),
+                    value: data.session_oid.as_uuid().to_string(),
                 },
             );
         if let Some((oid, _)) = &refresh_token {
@@ -447,7 +447,7 @@ impl TokenService {
         if session.status != SessionStatus::ACTIVE {
             return Err(token::error::AuthCodeSessionInactive.into_error());
         }
-        if session.user_oid.to_string() != data.user_oid {
+        if session.user_oid.as_uuid().to_string() != data.user_oid {
             return Err(token::error::AuthCodeSessionUserMismatch.into_error());
         }
         Ok((session.effective_acr(now), session.amr))

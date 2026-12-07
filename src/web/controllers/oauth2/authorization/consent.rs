@@ -4,7 +4,7 @@ use identity_application::error::{
     codes::{authorize, authorize_http},
 };
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client_authorization::{ConsentState, StoredAuthorizationRequest},
     openid_connect::{OpenIdConnectClient, ScopeSet},
 };
@@ -118,7 +118,7 @@ async fn consent_get(depot: &mut Depot, req: &mut Request) -> WebResult {
         .services()
         .oidc_authorize()
         .user_consented_scope_names(
-            session.user_oid,
+            session.user_oid.as_uuid(),
             loaded.client.client().oid,
             &loaded.stored.request.resources,
         )
@@ -261,7 +261,7 @@ async fn load_consent_context(
     let active_sessions = load_active_session_entries(ctx, headers).await?;
 
     Ok(LoadedConsentContext {
-        login_oid: continue_context.login.oid,
+        login_oid: continue_context.login.oid.as_uuid(),
         stored: continue_context.stored,
         client: continue_context.client,
         scope,

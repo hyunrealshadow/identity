@@ -1,8 +1,7 @@
 use async_graphql::{Context, ID, Object, Result};
 use identity_application::error::codes::graphql;
-use identity_domain::{auth::SessionOid, global_id::GlobalId, openid_connect::ApiScope};
+use identity_domain::{authentication::SessionOid, global_id::GlobalId, openid_connect::ApiScope};
 use tracing::warn;
-use uuid::Uuid;
 
 use super::{
     SessionGlobalId,
@@ -34,7 +33,7 @@ impl SessionMutation {
         let session = request
             .services()
             .session()
-            .revoke_for_user(SessionOid(oid), Uuid::from(request.user_oid()?))
+            .revoke_for_user(SessionOid::from_uuid(oid), request.user_oid()?)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(RevokeSessionPayload::new(
@@ -58,7 +57,7 @@ impl SessionMutation {
         let outcome = request
             .services()
             .session()
-            .revoke_other_sessions(Uuid::from(request.user_oid()?), session_oid)
+            .revoke_other_sessions(request.user_oid()?, session_oid)
             .await
             .map_err(|error| internal_error(ctx, error))?;
         if outcome.has_failures() {

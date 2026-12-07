@@ -1,24 +1,19 @@
-use crate::database::timestamp::ToDb;
 use async_trait::async_trait;
-use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use identity_domain::{
-    auth::{
-        AuthenticationContextClass, SessionOid, SessionStatus,
-        challenge::ChallengeBinding,
-        model::{ActiveSession, Session, effective_acr},
-        repository::{
-            CreateSessionInput, SessionPage, SessionPageDirection, SessionPageItem,
-            SessionRepository, SessionRepositoryError, SessionSortKey,
-        },
+    audit::{AuditAction, AuditActor, AuditAuthMethod, AuditRecord},
+    authentication::{
+        ActiveSession, AuthenticationContextClass, ChallengeBinding, CreateSessionInput, LoginOid,
+        Session, SessionOid, SessionPage, SessionPageDirection, SessionPageItem, SessionRepository,
+        SessionRepositoryError, SessionSortKey, SessionStatus, effective_acr,
     },
     client_authorization::ClientAuthorizationType,
     pagination::PageWindow,
+    user::UserOid,
 };
 use jiff::Timestamp;
-use sea_orm::TransactionTrait;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, SelectTwo, Set,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, SelectTwo, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
 use serde_json::{from_value, json};
@@ -26,79 +21,212 @@ use uuid::Uuid;
 
 use super::{
     challenge,
-    keyset::{KeysetOrder, KeysetRows, KeysetSelect},
-    shared::{decode_nonnullable_expiry, encode_nonnullable_expiry, lock_session},
+    codec::{decode_acr, decode_session},
 };
 use crate::database::{
     audit,
     client_authorization_boundary::withdraw_artifacts,
     entity::{
-        client_authorization,
-        client_authorization::Column as ClientAuthorizationColumn,
-        session,
-        session::{Column as SessionColumn, Entity as SessionEntity},
-        user,
-        user::{Column as UserColumn, Entity as UserEntity},
+        client_authorization::{self, Column as ClientAuthorizationColumn},
+        login::{Column as LoginColumn, Entity as LoginEntity},
+        session::{self, Column as SessionColumn, Entity as SessionEntity},
+        user::{self, Column as UserColumn, Entity as UserEntity},
     },
     query::json_text,
+    repository::{
+        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        shared::{
+            decode_nonnullable_expiry, encode_nonnullable_expiry, lock_session,
+            lock_user_credentials,
+        },
+    },
+    timestamp::ToDb,
 };
 
-pub(super) fn decode_acr(
-    value: Option<String>,
-) -> Result<Option<AuthenticationContextClass>, SessionRepositoryError> {
-    value
-        .map(|value| value.parse())
-        .transpose()
-        .map_err(|_| SessionRepositoryError::InvalidStoredAcr)
+pub(in crate::database::repository) async fn lock_account_sessions(
+    txn: &DatabaseTransaction,
+    user_id: i64,
+) -> Result<Vec<session::Model>, DbErr> {
+    let sessions = SessionEntity::find()
+        .filter(SessionColumn::UserId.eq(user_id))
+        .order_by_asc(SessionColumn::Oid)
+        .all(txn)
+        .await?;
+    for session in &sessions {
+        lock_session(txn, SessionOid::from_uuid(session.oid)).await?;
+    }
+    // Re-read after the locks: an independent logout may have committed while
+    // we waited, including revocation of the session the caller wants to keep.
+    SessionEntity::find()
+        .filter(SessionColumn::UserId.eq(user_id))
+        .order_by_asc(SessionColumn::Oid)
+        .all(txn)
+        .await
 }
 
-pub(super) fn session_to_domain(
-    m: session::Model,
-    user_oid: Uuid,
-) -> Result<Session, SessionRepositoryError> {
-    let amr = from_value(m.amr.clone()).unwrap_or_default();
-    let status = m
-        .status
-        .parse()
-        .map_err(|_| SessionRepositoryError::InvalidStoredStatus)?;
-    Ok(Session {
-        oid: SessionOid(m.oid),
-        user_oid,
-        status,
-        device_name: m.device_name,
-        device_type: m.device_type,
-        os_name: m.os_name,
-        os_version: m.os_version,
-        browser_name: m.browser_name,
-        browser_version: m.browser_version,
-        user_agent: m.user_agent,
-        ip_address: m.ip_address,
-        last_active_at: Some(m.last_active_at.instant()),
-        expires_at: decode_nonnullable_expiry(m.expires_at),
-        revoked_at: m.revoked_at.map(|value| value.instant()),
-        created_at: m.created_at.instant(),
-        acr: decode_acr(m.acr)?,
-        acr_expires_at: m.acr_expires_at.map(|value| value.instant()),
-        amr,
-    })
+pub struct PgSessionRepository {
+    db: DatabaseConnection,
 }
 
-pub struct SessionRepositoryImpl {
-    pub(super) db: DatabaseConnection,
-}
-
-impl SessionRepositoryImpl {
+impl PgSessionRepository {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_by_user_oid"))]
-    pub async fn list_by_user_oid(
+    async fn complete_login(
         &self,
-        user_oid: Uuid,
+        login_oid: LoginOid,
+        existing: Option<SessionOid>,
+        input: CreateSessionInput,
+    ) -> Result<Session, SessionRepositoryError> {
+        let fail = |e| SessionRepositoryError::CreateFailed(Box::new(e));
+        let txn = self.db.begin().await.map_err(fail)?;
+        lock_user_credentials(&txn, input.user_oid)
+            .await
+            .map_err(fail)?;
+        if let Some(oid) = existing {
+            lock_session(&txn, oid).await.map_err(fail)?;
+        }
+        let login = LoginEntity::find()
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
+            .lock_exclusive()
+            .one(&txn)
+            .await
+            .map_err(fail)?
+            .ok_or(SessionRepositoryError::SessionNotFound)?;
+        let owner = UserEntity::find()
+            .filter(UserColumn::Oid.eq(input.user_oid.as_uuid()))
+            .one(&txn)
+            .await
+            .map_err(fail)?
+            .ok_or(SessionRepositoryError::UserNotFound)?;
+        let now = Timestamp::now();
+        let owner_effectively_locked =
+            owner.locked && owner.locked_until.is_none_or(|until| until.instant() > now);
+        if login.user_id != Some(owner.id)
+            || !owner.enabled
+            || owner_effectively_locked
+            || login.expires_at <= now.to_db()
+            || !matches!(
+                login.status.as_str(),
+                "identifier_verified"
+                    | "mfa_required"
+                    | "mfa_enrollment_required"
+                    | "password_change_required"
+            )
+        {
+            return Err(SessionRepositoryError::SessionNotFound);
+        }
+        if let Some(bound) = login.session_id {
+            let matches = match existing {
+                Some(oid) => SessionEntity::find()
+                    .filter(SessionColumn::Oid.eq(oid.as_uuid()))
+                    .filter(SessionColumn::Id.eq(bound))
+                    .one(&txn)
+                    .await
+                    .map_err(fail)?
+                    .is_some(),
+                None => false,
+            };
+            if !matches {
+                return Err(SessionRepositoryError::SessionNotFound);
+            }
+        }
+        let now = Timestamp::now().to_db();
+        let model = if let Some(oid) = existing {
+            SessionEntity::update_many()
+                .col_expr(
+                    SessionColumn::ExpiresAt,
+                    Expr::value(encode_nonnullable_expiry(input.expires_at)),
+                )
+                .col_expr(SessionColumn::AuthenticatedAt, Expr::value(Some(now)))
+                .col_expr(SessionColumn::LastActiveAt, Expr::value(now))
+                .col_expr(SessionColumn::UpdatedAt, Expr::value(Some(now)))
+                .col_expr(
+                    SessionColumn::Acr,
+                    Expr::value(input.acr.map(|acr| acr.to_string())),
+                )
+                .col_expr(
+                    SessionColumn::AcrExpiresAt,
+                    Expr::value(input.acr_expires_at.map(|v| v.to_db())),
+                )
+                .col_expr(SessionColumn::Amr, Expr::value(json!(input.amr)))
+                .filter(SessionColumn::Oid.eq(oid.as_uuid()))
+                .filter(SessionColumn::UserId.eq(owner.id))
+                .filter(SessionColumn::Status.eq("active"))
+                .filter(SessionColumn::RevokedAt.is_null())
+                .filter(SessionColumn::ExpiresAt.gt(now))
+                .exec_with_returning(&txn)
+                .await
+                .map_err(fail)?
+                .into_iter()
+                .next()
+                .ok_or(SessionRepositoryError::SessionNotFound)?
+        } else {
+            session::ActiveModel {
+                oid: Set(Uuid::new_v4()),
+                user_id: Set(owner.id),
+                status: Set("active".into()),
+                device_name: Set(input.device_name),
+                device_type: Set(input.device_type),
+                os_name: Set(input.os_name),
+                os_version: Set(input.os_version),
+                browser_name: Set(input.browser_name),
+                browser_version: Set(input.browser_version),
+                user_agent: Set(input.user_agent),
+                ip_address: Set(input.ip_address),
+                last_active_at: Set(now),
+                authenticated_at: Set(Some(now)),
+                expires_at: Set(encode_nonnullable_expiry(input.expires_at)),
+                created_at: Set(now),
+                updated_at: Set(None),
+                acr: Set(input.acr.map(|acr| acr.to_string())),
+                acr_expires_at: Set(input.acr_expires_at.map(Into::into)),
+                amr: Set(json!(input.amr)),
+                ..Default::default()
+            }
+            .insert(&txn)
+            .await
+            .map_err(fail)?
+        };
+        LoginEntity::update_many()
+            .col_expr(LoginColumn::Status, Expr::value("authenticated"))
+            .col_expr(LoginColumn::SessionId, Expr::value(model.id))
+            .col_expr(LoginColumn::Acr, Expr::value(model.acr.clone()))
+            .col_expr(LoginColumn::UpdatedAt, Expr::current_timestamp())
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
+            .exec(&txn)
+            .await
+            .map_err(fail)?;
+        let action = if existing.is_some() {
+            AuditAction::SessionReauthenticate
+        } else {
+            AuditAction::SignIn
+        };
+        let target = match action {
+            AuditAction::SessionReauthenticate => model.oid,
+            _ => owner.oid,
+        };
+        let mut record = AuditRecord::success(action, target)
+            .actor(AuditActor::user(owner.oid))
+            .auth_methods(AuditAuthMethod::from_amr_values(&input.amr));
+        if let Some(client_oid) = input.client_oid {
+            record = record.client(client_oid);
+        }
+        audit::record(&txn, record).await.map_err(fail)?;
+        challenge::clear_for_binding(&txn, ChallengeBinding::Login(login_oid))
+            .await
+            .map_err(fail)?;
+        txn.commit().await.map_err(fail)?;
+        decode_session(model, input.user_oid)
+    }
+
+    async fn list_by_user_oid_inner(
+        &self,
+        user_oid: UserOid,
     ) -> Result<Vec<Session>, SessionRepositoryError> {
         let Some(user) = UserEntity::find()
-            .filter(UserColumn::Oid.eq(user_oid))
+            .filter(UserColumn::Oid.eq(user_oid.as_uuid()))
             .one(&self.db)
             .await
             .map_err(|error| SessionRepositoryError::QueryFailed(Box::new(error)))?
@@ -115,14 +243,13 @@ impl SessionRepositoryImpl {
             .map_err(|error| SessionRepositoryError::ListActiveFailed(Box::new(error)))?;
         sessions
             .into_iter()
-            .map(|session| session_to_domain(session, user_oid))
+            .map(|session| decode_session(session, user_oid))
             .collect()
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_active_page_by_user_oid"))]
-    pub async fn list_active_page_by_user_oid(
+    async fn list_active_page_by_user_oid_inner(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
         after: Option<SessionSortKey>,
         before: Option<SessionSortKey>,
         limit: usize,
@@ -149,7 +276,7 @@ impl SessionRepositoryImpl {
         // Keep only the owning user's OID; the inner join always finds one.
         let rows = rows
             .into_iter()
-            .filter_map(|(session, user)| user.map(|user| (session, user.oid)))
+            .filter_map(|(session, user)| user.map(|user| (session, UserOid::from_uuid(user.oid))))
             .collect();
         KeysetRows::from_fetched(&window, rows).into_page(|(session, user_oid)| {
             Ok(SessionPageItem {
@@ -157,40 +284,41 @@ impl SessionRepositoryImpl {
                     last_active_at: session.last_active_at.instant(),
                     id: session.id,
                 },
-                item: session_to_domain(session, user_oid)?,
+                item: decode_session(session, user_oid)?,
             })
         })
     }
 }
 
-fn active_session_page_query(user_oid: Uuid) -> SelectTwo<session::Entity, user::Entity> {
+fn active_session_page_query(user_oid: UserOid) -> SelectTwo<session::Entity, user::Entity> {
     let now = Timestamp::now().to_db();
     SessionEntity::find()
         .inner_join(UserEntity)
         .select_also(UserEntity)
-        .filter(UserColumn::Oid.eq(user_oid))
+        .filter(UserColumn::Oid.eq(user_oid.as_uuid()))
         .filter(SessionColumn::Status.eq(SessionStatus::ACTIVE.as_str()))
         .filter(SessionColumn::RevokedAt.is_null())
         .filter(SessionColumn::ExpiresAt.gt(now))
 }
 
 #[async_trait]
-impl SessionRepository for SessionRepositoryImpl {
+impl SessionRepository for PgSessionRepository {
     async fn complete_authentication(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         existing: Option<SessionOid>,
         input: CreateSessionInput,
     ) -> Result<Session, SessionRepositoryError> {
         self.complete_login(login_oid, existing, input).await
     }
+
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "find_by_oid"))]
     async fn find_by_oid(
         &self,
         oid: SessionOid,
     ) -> Result<Option<Session>, SessionRepositoryError> {
         let Some((s_model, Some(u_model))) = SessionEntity::find()
-            .filter(SessionColumn::Oid.eq(Uuid::from(oid)))
+            .filter(SessionColumn::Oid.eq(oid.as_uuid()))
             .inner_join(UserEntity)
             .select_also(UserEntity)
             .one(&self.db)
@@ -199,30 +327,31 @@ impl SessionRepository for SessionRepositoryImpl {
         else {
             return Ok(None);
         };
-        Ok(Some(session_to_domain(s_model, u_model.oid)?))
+        Ok(Some(decode_session(
+            s_model,
+            UserOid::from_uuid(u_model.oid),
+        )?))
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_by_user_oid"))]
     async fn list_by_user_oid(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
     ) -> Result<Vec<Session>, SessionRepositoryError> {
-        SessionRepositoryImpl::list_by_user_oid(self, user_oid).await
+        self.list_by_user_oid_inner(user_oid).await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_active_page_by_user_oid"))]
     async fn list_active_page_by_user_oid(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
         after: Option<SessionSortKey>,
         before: Option<SessionSortKey>,
         limit: usize,
         direction: SessionPageDirection,
     ) -> Result<SessionPage, SessionRepositoryError> {
-        SessionRepositoryImpl::list_active_page_by_user_oid(
-            self, user_oid, after, before, limit, direction,
-        )
-        .await
+        self.list_active_page_by_user_oid_inner(user_oid, after, before, limit, direction)
+            .await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "find_active_accounts_by_oids"))]
@@ -233,7 +362,7 @@ impl SessionRepository for SessionRepositoryImpl {
         if oids.is_empty() {
             return Ok(Vec::new());
         }
-        let uuids: Vec<Uuid> = oids.iter().map(|oid| Uuid::from(*oid)).collect();
+        let uuids: Vec<Uuid> = oids.iter().map(|oid| oid.as_uuid()).collect();
         let rows: Vec<(session::Model, Option<user::Model>)> = SessionEntity::find()
             .filter(SessionColumn::Oid.is_in(uuids))
             .filter(SessionColumn::Status.eq(SessionStatus::ACTIVE.as_str()))
@@ -255,8 +384,8 @@ impl SessionRepository for SessionRepositoryImpl {
                     .map(|value| value.instant())
                     .unwrap_or(created_at);
                 Some(ActiveSession {
-                    session_oid: SessionOid(s.oid),
-                    user_oid: u.oid,
+                    session_oid: SessionOid::from_uuid(s.oid),
+                    user_oid: UserOid::from_uuid(u.oid),
                     user_name: u.name,
                     user_email: u.email,
                     user_picture: u.picture,
@@ -278,7 +407,7 @@ impl SessionRepository for SessionRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "create"))]
     async fn create(&self, input: CreateSessionInput) -> Result<Session, SessionRepositoryError> {
         let user = UserEntity::find()
-            .filter(UserColumn::Oid.eq(input.user_oid))
+            .filter(UserColumn::Oid.eq(input.user_oid.as_uuid()))
             .one(&self.db)
             .await
             .map_err(|e| SessionRepositoryError::QueryFailed(Box::new(e)))?
@@ -320,7 +449,7 @@ impl SessionRepository for SessionRepositoryImpl {
             .commit()
             .await
             .map_err(|e| SessionRepositoryError::CreateFailed(Box::new(e)))?;
-        session_to_domain(model, input.user_oid)
+        decode_session(model, input.user_oid)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "touch_active_by_oid"))]
@@ -329,7 +458,7 @@ impl SessionRepository for SessionRepositoryImpl {
         let result = SessionEntity::update_many()
             .col_expr(SessionColumn::LastActiveAt, Expr::value(now.to_db()))
             .col_expr(SessionColumn::UpdatedAt, Expr::value(Some(now.to_db())))
-            .filter(SessionColumn::Oid.eq(Uuid::from(oid)))
+            .filter(SessionColumn::Oid.eq(oid.as_uuid()))
             .filter(SessionColumn::Status.eq(SessionStatus::ACTIVE.as_str()))
             .filter(SessionColumn::RevokedAt.is_null())
             .filter(SessionColumn::ExpiresAt.gt(now.to_db()))
@@ -343,7 +472,7 @@ impl SessionRepository for SessionRepositoryImpl {
     async fn reauthenticate_by_oid(
         &self,
         oid: SessionOid,
-        expected_user_oid: Uuid,
+        expected_user_oid: UserOid,
         acr: AuthenticationContextClass,
         acr_expires_at: Timestamp,
         expires_at: Timestamp,
@@ -359,7 +488,7 @@ impl SessionRepository for SessionRepositoryImpl {
             .map_err(|error| SessionRepositoryError::ReauthenticateFailed(Box::new(error)))?;
 
         let Some((session_model, Some(user_model))) = SessionEntity::find()
-            .filter(SessionColumn::Oid.eq(Uuid::from(oid)))
+            .filter(SessionColumn::Oid.eq(oid.as_uuid()))
             .inner_join(UserEntity)
             .select_also(UserEntity)
             .one(&transaction)
@@ -374,7 +503,7 @@ impl SessionRepository for SessionRepositoryImpl {
             && session_model.revoked_at.is_none()
             && decode_nonnullable_expiry(session_model.expires_at)
                 .is_none_or(|expires_at| expires_at > now)
-            && user_model.oid == expected_user_oid;
+            && user_model.oid == expected_user_oid.as_uuid();
         if !is_active {
             return Err(SessionRepositoryError::SessionNotFound);
         }
@@ -396,7 +525,7 @@ impl SessionRepository for SessionRepositoryImpl {
             .await
             .map_err(|error| SessionRepositoryError::ReauthenticateFailed(Box::new(error)))?;
 
-        session_to_domain(model, expected_user_oid)
+        decode_session(model, expected_user_oid)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "revoke_by_oid"))]
@@ -415,7 +544,7 @@ impl SessionRepository for SessionRepositoryImpl {
             .await
             .map_err(|error| SessionRepositoryError::RevokeFailed(Box::new(error)))?;
         let Some((s_model, Some(u_model))) = SessionEntity::find()
-            .filter(SessionColumn::Oid.eq(Uuid::from(oid)))
+            .filter(SessionColumn::Oid.eq(oid.as_uuid()))
             .inner_join(UserEntity)
             .select_also(UserEntity)
             .one(&transaction)
@@ -435,7 +564,7 @@ impl SessionRepository for SessionRepositoryImpl {
             .update(&transaction)
             .await
             .map_err(|e| SessionRepositoryError::RevokeFailed(Box::new(e)))?;
-        challenge::clear_for_binding(&transaction, ChallengeBinding::Session(oid.0))
+        challenge::clear_for_binding(&transaction, ChallengeBinding::Session(oid))
             .await
             .map_err(|e| SessionRepositoryError::RevokeFailed(Box::new(e)))?;
         withdraw_artifacts(
@@ -454,7 +583,7 @@ impl SessionRepository for SessionRepositoryImpl {
                         ),
                         "session_oid",
                     )
-                    .eq(Uuid::from(oid).to_string()),
+                    .eq(oid.as_uuid().to_string()),
                 ),
         )
         .await
@@ -464,7 +593,7 @@ impl SessionRepository for SessionRepositoryImpl {
                 &transaction,
                 AuditRecord {
                     client_oid,
-                    ..AuditRecord::success(AuditAction::SessionRevoke, Uuid::from(oid))
+                    ..AuditRecord::success(AuditAction::SessionRevoke, oid.as_uuid())
                         .default_actor(AuditActor::user(u_model.oid))
                 },
             )
@@ -475,25 +604,29 @@ impl SessionRepository for SessionRepositoryImpl {
             .commit()
             .await
             .map_err(|error| SessionRepositoryError::RevokeFailed(Box::new(error)))?;
-        Ok(Some(session_to_domain(model, u_model.oid)?))
+        Ok(Some(decode_session(
+            model,
+            UserOid::from_uuid(u_model.oid),
+        )?))
     }
 }
-
-pub(super) use super::session_security::lock_account_sessions;
 
 #[cfg(test)]
 mod tests {
     use identity_application::setting::SessionSettings;
-    use identity_domain::auth::{
-        AMR_PASSWORD, AuthenticationContextClass, SessionOid, SessionStatus,
-        repository::{SessionRepository as _, SessionRepositoryError},
+    use identity_domain::{
+        authentication::{
+            AMR_PASSWORD, AuthenticationContextClass, SessionOid, SessionRepository as _,
+            SessionRepositoryError, SessionStatus,
+        },
+        user::UserOid,
     };
     use jiff::{SignedDuration, Timestamp};
     use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, sea_query::ValueType};
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::SessionRepositoryImpl;
+    use super::PgSessionRepository;
     use crate::database::entity::{session, user::Model};
     use crate::database::timestamp::{DbTimestamp, ToDb};
 
@@ -567,8 +700,8 @@ mod tests {
     #[tokio::test]
     async fn reauthentication_renews_expiry_and_authentication_time_without_changing_identity() {
         let (session, user) = reauthentication_models();
-        let oid = SessionOid(session.oid);
-        let owner = user.oid;
+        let oid = SessionOid::from_uuid(session.oid);
+        let owner = UserOid::from_uuid(user.oid);
         let created_at = session.created_at.instant();
         let db = MockDatabase::new(DatabaseBackend::Postgres)
             .append_exec_results([
@@ -584,7 +717,7 @@ mod tests {
             .append_query_results([[(session.clone(), user)]])
             .append_query_results([[session]])
             .into_connection();
-        let repo = SessionRepositoryImpl::new(db);
+        let repo = PgSessionRepository::new(db);
         let started = Timestamp::now();
         let lifetime =
             SignedDuration::try_from(SessionSettings::default().session_lifetime()).unwrap();
@@ -640,11 +773,11 @@ mod tests {
     async fn reauthentication_cannot_renew_expired_revoked_or_foreign_sessions() {
         for invalid in 0..4 {
             let (mut session, user) = reauthentication_models();
-            let oid = SessionOid(session.oid);
+            let oid = SessionOid::from_uuid(session.oid);
             let owner = if invalid == 3 {
-                Uuid::new_v4()
+                UserOid::generate()
             } else {
-                user.oid
+                UserOid::from_uuid(user.oid)
             };
             match invalid {
                 0 => session.expires_at = (Timestamp::now() - SignedDuration::from_secs(1)).into(),
@@ -659,7 +792,7 @@ mod tests {
                 }])
                 .append_query_results([[(session, user)]])
                 .into_connection();
-            let repo = SessionRepositoryImpl::new(db);
+            let repo = PgSessionRepository::new(db);
             let result = repo
                 .reauthenticate_by_oid(
                     oid,
@@ -693,13 +826,12 @@ mod tests {
                 rows_affected: 0,
             }])
             .into_connection();
-        let repo = SessionRepositoryImpl::new(db);
-
-        let touched = repo
-            .touch_active_by_oid(SessionOid(Uuid::new_v4()))
-            .await
-            .unwrap();
-
-        assert!(!touched);
+        let repo = PgSessionRepository::new(db);
+        assert!(
+            !repo
+                .touch_active_by_oid(SessionOid::generate())
+                .await
+                .unwrap()
+        );
     }
 }

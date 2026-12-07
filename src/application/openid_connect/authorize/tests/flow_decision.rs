@@ -5,7 +5,7 @@ use std::{
 };
 
 use identity_domain::{
-    auth::{AMR_PASSWORD, AuthenticationContextClass, model::ActiveSession},
+    authentication::{AMR_PASSWORD, AuthenticationContextClass, model::ActiveSession},
     client_authorization::SelectionSource,
     openid_connect::{AuthorizationRequest, OAuthErrorCode, PromptValue, ResponseType, ScopeSet},
 };
@@ -48,8 +48,8 @@ fn request(prompt: Option<HashSet<PromptValue>>, max_age: Option<i32>) -> Author
 
 fn active_session(created_at: Timestamp) -> ActiveSession {
     ActiveSession {
-        session_oid: SessionOid(Uuid::new_v4()),
-        user_oid: Uuid::new_v4(),
+        session_oid: SessionOid::generate(),
+        user_oid: identity_domain::user::UserOid::generate(),
         user_name: "alice".to_string(),
         user_email: "alice@example.com".to_string(),
         user_picture: None,
@@ -65,8 +65,8 @@ fn active_session(created_at: Timestamp) -> ActiveSession {
 #[test]
 fn select_active_session_prefers_matching_login_hint() {
     let matching = ActiveSession {
-        session_oid: SessionOid(Uuid::new_v4()),
-        user_oid: Uuid::new_v4(),
+        session_oid: SessionOid::generate(),
+        user_oid: identity_domain::user::UserOid::generate(),
         user_name: "alice".to_string(),
         user_email: "alice@example.com".to_string(),
         user_picture: None,
@@ -78,8 +78,8 @@ fn select_active_session_prefers_matching_login_hint() {
         amr: vec![AMR_PASSWORD.to_owned()],
     };
     let other = ActiveSession {
-        session_oid: SessionOid(Uuid::new_v4()),
-        user_oid: Uuid::new_v4(),
+        session_oid: SessionOid::generate(),
+        user_oid: identity_domain::user::UserOid::generate(),
         user_name: "bob".to_string(),
         user_email: "bob@example.com".to_string(),
         user_picture: None,
@@ -127,7 +127,11 @@ async fn determine_authorize_flow_returns_continue_for_reusable_session() {
     ));
     assert_eq!(
         *recorded.lock().unwrap(),
-        Some((session.session_oid, session.user_oid, SelectionSource::Auto,))
+        Some((
+            session.session_oid,
+            session.user_oid.as_uuid(),
+            SelectionSource::Auto,
+        ))
     );
 }
 
@@ -333,7 +337,7 @@ async fn determine_authorize_flow_requires_login_when_max_age_is_exceeded() {
         *recorded.lock().unwrap(),
         Some((
             session.session_oid,
-            session.user_oid,
+            session.user_oid.as_uuid(),
             SelectionSource::Reauthentication,
         ))
     );

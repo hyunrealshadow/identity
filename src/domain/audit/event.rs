@@ -133,10 +133,10 @@ impl AuditAuthMethod {
     #[must_use]
     pub fn from_amr(value: &str) -> Option<Self> {
         match value {
-            crate::auth::AMR_PASSWORD => Some(Self::Password),
-            crate::auth::AMR_OTP => Some(Self::Otp),
-            crate::auth::AMR_PASSKEY => Some(Self::Passkey),
-            crate::auth::AMR_RECOVERY_CODE => Some(Self::RecoveryCode),
+            crate::authentication::AMR_PASSWORD => Some(Self::Password),
+            crate::authentication::AMR_OTP => Some(Self::Otp),
+            crate::authentication::AMR_PASSKEY => Some(Self::Passkey),
+            crate::authentication::AMR_RECOVERY_CODE => Some(Self::RecoveryCode),
             _ => None,
         }
     }

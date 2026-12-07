@@ -1,4 +1,4 @@
-use identity_domain::{auth::SessionOid, openid_connect::GrantType};
+use identity_domain::{authentication::SessionOid, openid_connect::GrantType};
 use jiff::SignedDuration;
 
 use crate::openid_connect::token::tests::fixtures::*;
@@ -9,7 +9,7 @@ fn refresh_token_data(user_oid: Uuid) -> RefreshTokenData {
         resources: Vec::new(),
         scope: "openid offline_access".to_string(),
         user_oid: user_oid.to_string(),
-        session_oid: Some(SessionOid::from(Uuid::new_v4())),
+        session_oid: Some(SessionOid::generate()),
         protected_session_id: None,
         auth_time: None,
         acr: None,
@@ -44,7 +44,7 @@ async fn code_exchange_rejects_client_without_authorization_code_grant() {
                 code_challenge: None,
                 code_challenge_method: None,
                 user_oid: user_oid.to_string(),
-                session_oid: SessionOid::from(Uuid::new_v4()),
+                session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
                 amr: vec!["pwd".to_owned()],
@@ -105,7 +105,7 @@ async fn code_exchange_does_not_issue_unusable_refresh_token() {
                 code_challenge: None,
                 code_challenge_method: None,
                 user_oid: user_oid.to_string(),
-                session_oid: SessionOid::from(Uuid::new_v4()),
+                session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
                 amr: vec!["pwd".to_owned()],

@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use identity_domain::{
-    auth::{AuthenticationContextClass, SessionOid, SessionStatus, repository::SessionRepository},
+    authentication::{
+        AuthenticationContextClass, SessionOid, SessionStatus, repository::SessionRepository,
+    },
     authorization::ManagementAuthorityRepository,
     client_authorization::{
         AccessTokenData, AccessTokenPrincipal, DeviceAuthorizationRepository,
@@ -212,7 +214,7 @@ pub(super) async fn verify_live_token_authorization(
                 let active = session.revoked_at.is_none()
                     && session.status == SessionStatus::ACTIVE
                     && session.expires_at.is_none_or(|expiry| expiry > check.now)
-                    && session.user_oid == Uuid::from(user_oid);
+                    && session.user_oid == user_oid;
                 if !active {
                     return Err(LiveTokenError::Inactive);
                 }

@@ -109,7 +109,7 @@ impl PgUserCredentialRepository {
         user_oid: UserOid,
         record: PasskeyRecord,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
-        enrolling_login: Option<Uuid>,
+        enrolling_login: Option<identity_domain::authentication::LoginOid>,
     ) -> Result<(), UserCredentialRepositoryError> {
         let fail = |error| UserCredentialRepositoryError::ReplaceFailed(Box::new(error));
         let txn = self.db.begin().await.map_err(fail)?;
@@ -158,9 +158,13 @@ impl PgUserCredentialRepository {
         .insert(&txn)
         .await
         .map_err(fail)?;
-        withdraw_user_authority_for_enrollment_in_txn(&txn, user_id, enrolling_login)
-            .await
-            .map_err(fail)?;
+        withdraw_user_authority_for_enrollment_in_txn(
+            &txn,
+            user_id,
+            enrolling_login.map(|oid| oid.as_uuid()),
+        )
+        .await
+        .map_err(fail)?;
         audit::record(
             &txn,
             AuditRecord::success(AuditAction::AccountPasskeyAdd, passkey_oid)

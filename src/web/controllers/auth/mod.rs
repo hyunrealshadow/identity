@@ -17,10 +17,7 @@
 //!    when the request requires `phr`
 
 use http::{HeaderMap, StatusCode};
-use identity_domain::{
-    auth::LoginStatus,
-    user::{CredentialType, model::UserOid},
-};
+use identity_domain::{authentication::LoginStatus, user::CredentialType};
 use salvo::{Depot, Request, Response, Router, handler};
 use url::form_urlencoded::Serializer;
 use urlencoding::encode;

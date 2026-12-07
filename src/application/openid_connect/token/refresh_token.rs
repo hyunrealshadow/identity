@@ -1,5 +1,5 @@
 use identity_domain::{
-    auth::{AuthenticationContextClass, reported_acr},
+    authentication::{AuthenticationContextClass, reported_acr},
     client_authorization::{
         AccessTokenPrincipal, PreparedAuthorizationRecord, RefreshRotation, SpentRefreshToken,
     },
@@ -12,7 +12,7 @@ use super::{
     grant::{GrantIdToken, PresentedClient},
 };
 use crate::{
-    domain::auth::SessionStatus,
+    domain::authentication::SessionStatus,
     error::codes::token,
     observability::{BusinessEvent, EventValue},
     openid_connect::signing::AccessTokenJwtInput,
@@ -79,7 +79,7 @@ impl TokenService {
                 let session_is_active = session.status == SessionStatus::ACTIVE
                     && session.revoked_at.is_none()
                     && session.expires_at.is_none_or(|expires_at| expires_at > now)
-                    && session.user_oid.to_string() == refresh_data.user_oid;
+                    && session.user_oid.as_uuid().to_string() == refresh_data.user_oid;
                 if !session_is_active {
                     return Err(token::error::RefreshTokenInvalid.into_error());
                 }
@@ -127,7 +127,7 @@ impl TokenService {
                         purpose: "session_oid",
                         value: refresh_data
                             .session_oid
-                            .map(|oid| oid.0.to_string())
+                            .map(|oid| oid.as_uuid().to_string())
                             .unwrap_or_default(),
                     },
                 ),

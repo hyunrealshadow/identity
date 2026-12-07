@@ -26,7 +26,7 @@ use crate::{
         },
     },
     domain::{
-        auth::LoginStatus,
+        authentication::LoginStatus,
         client_authorization::ConsentState,
         openid_connect::{OAuthErrorCode, PromptValue},
     },
@@ -64,7 +64,7 @@ pub(super) async fn handle_continue(
             .find(|entry| entry.session_oid == session.session_oid);
         let has_valid_handoff = match handoff {
             Some(token) => {
-                verify_continue_handoff(ctx, token, login.oid, session.session_oid).await
+                verify_continue_handoff(ctx, token, login.oid.as_uuid(), session.session_oid).await
             }
             None => false,
         };
@@ -88,7 +88,7 @@ pub(super) async fn handle_continue(
             ctx.services()
                 .oidc_authorize()
                 .has_user_consent(
-                    session.user_oid,
+                    session.user_oid.as_uuid(),
                     client.client().oid,
                     &stored.request.scope,
                     &stored.request.resources,

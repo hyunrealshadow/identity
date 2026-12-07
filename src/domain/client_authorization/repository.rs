@@ -11,7 +11,7 @@ use super::{
         PushedAuthorizationRequestData, SelectionSource,
     },
 };
-use crate::{auth::model::SessionOid, client::model::ClientOid, openid_connect::ScopeSet};
+use crate::{authentication::SessionOid, client::model::ClientOid, openid_connect::ScopeSet};
 
 #[async_trait]
 pub trait ClientAuthorizationRepository: Send + Sync {

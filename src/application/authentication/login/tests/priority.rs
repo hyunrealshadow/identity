@@ -5,9 +5,9 @@ use crate::authentication::login;
 fn bound_mfa_challenge_excludes_password_and_keeps_enrolled_second_factors() {
     use crate::authentication::login::{challenge_credential_types, preferred_credential_type};
     use identity_domain::user::MfaMethod;
-    let mut login = test_login(Uuid::new_v4(), 0);
+    let mut login = test_login(UserOid::generate(), 0);
     login.status = LoginStatus::MFA_REQUIRED;
-    login.session_oid = Some(SessionOid(Uuid::new_v4()));
+    login.session_oid = Some(SessionOid::generate());
     let credentials = [
         CredentialType::Password,
         CredentialType::Otp,
@@ -49,7 +49,7 @@ fn bound_mfa_challenge_excludes_password_and_keeps_enrolled_second_factors() {
 fn mfa_priority_selects_a_complete_authentication_path() {
     use crate::authentication::login::preferred_credential_type;
     use identity_domain::user::MfaMethod;
-    let mut login = test_login(Uuid::new_v4(), 0);
+    let mut login = test_login(UserOid::generate(), 0);
     login.status = LoginStatus::IDENTIFIER_VERIFIED;
     let credentials = [
         CredentialType::Password,
@@ -64,7 +64,7 @@ fn mfa_priority_selects_a_complete_authentication_path() {
         preferred_credential_type(&login, &credentials, MfaMethod::Otp),
         Some(CredentialType::Password)
     );
-    login.session_oid = Some(SessionOid(Uuid::new_v4()));
+    login.session_oid = Some(SessionOid::generate());
     login.status = LoginStatus::MFA_REQUIRED;
     assert_eq!(
         preferred_credential_type(&login, &credentials, MfaMethod::Otp),
@@ -85,7 +85,7 @@ fn mfa_priority_selects_a_complete_authentication_path() {
 fn mfa_priority_ignores_unavailable_methods_and_unidentified_logins() {
     use crate::authentication::login::preferred_credential_type;
     use identity_domain::user::MfaMethod;
-    let mut login = test_login(Uuid::new_v4(), 0);
+    let mut login = test_login(UserOid::generate(), 0);
     login.status = LoginStatus::IDENTIFIER_VERIFIED;
     assert_eq!(
         preferred_credential_type(
@@ -122,7 +122,7 @@ fn mfa_priority_ignores_unavailable_methods_and_unidentified_logins() {
 
 #[test]
 fn passkey_requires_identifier_verified_and_unexpired_login() {
-    let mut login = test_login(Uuid::new_v4(), 0);
+    let mut login = test_login(UserOid::generate(), 0);
     for status in [
         LoginStatus::CREATED,
         LoginStatus::AUTHENTICATED,
@@ -138,7 +138,7 @@ fn passkey_requires_identifier_verified_and_unexpired_login() {
     assert!(login::validate_passkey_login(&login).is_ok());
     login.user_oid = None;
     assert!(login::validate_passkey_login(&login).is_err());
-    login.user_oid = Some(Uuid::new_v4());
+    login.user_oid = Some(UserOid::generate());
     login.expires_at = Timestamp::now() - SignedDuration::from_secs(1);
     assert!(login::validate_passkey_login(&login).is_err());
     login.expires_at = Timestamp::now() + SignedDuration::from_mins(1);

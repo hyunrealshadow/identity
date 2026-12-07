@@ -12,19 +12,15 @@
 //! person signs in with the new password and the login continues as any
 //! other.
 
-use async_trait::async_trait;
 use identity_domain::{
-    auth::{
-        LoginStatus,
-        challenge::{AuthenticationChallenge, ChallengePurpose},
-        model::Login,
+    authentication::{
+        AuthenticationChallenge, ChallengePurpose, DeliveryVerifier, Login, LoginOid, LoginStatus,
+        NewAccount, RegistrationOutcome,
     },
     user::repository::UserIdentifierUpdate,
 };
 use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uuid::Uuid;
 
 use super::{
     LoginService,
@@ -46,7 +42,6 @@ use crate::{
     },
     observability::{BusinessEvent, EventValue},
     setting::{EmailDeliverySettings, SignInSettings},
-    user::Password,
 };
 
 /// Emails sent for this flow. A composition failure is always concealed.
@@ -58,47 +53,9 @@ const EMAIL: LoginEmailKind = LoginEmailKind {
     resend_too_soon: |seconds| auth::error::RegistrationResendTooSoon::new(seconds).into(),
 };
 
-/// The account a registration link creates, ready to store.
-///
-/// `Debug` is not derived: the password hash must never be logged.
-pub struct NewAccount {
-    pub login_oid: Uuid,
-    /// The registration challenge whose link was followed; it is used up.
-    pub challenge_oid: Uuid,
-    pub username: String,
-    pub username_normalized: String,
-    pub email: String,
-    pub email_normalized: String,
-    pub password: Password,
-}
-
-/// Outcome of creating an account from a registration link.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RegistrationOutcome {
-    Registered,
-    /// The link was used, replaced, or expired, or the login moved on.
-    LinkInvalid,
-    UsernameExists,
-    EmailExists,
-}
-
-#[async_trait]
-pub trait RegistrationRepository: Send + Sync {
-    /// Whether an account uses the normalized email address.
-    async fn email_registered(&self, email_normalized: &str) -> Result<bool, AppError>;
-
-    /// The login's current registration challenge, if it has not expired.
-    async fn latest(&self, login_oid: Uuid) -> Result<Option<AuthenticationChallenge>, AppError>;
-
-    /// Use the challenge up, create the account with its address verified
-    /// and its password, bind it to the login at its first factor, and audit
-    /// the registration, all in one transaction.
-    async fn register(&self, account: NewAccount) -> Result<RegistrationOutcome, AppError>;
-}
-
 /// A request to email a registration link for one login.
 pub struct RegistrationRequest {
-    pub login_oid: Uuid,
+    pub login_oid: LoginOid,
     pub email: String,
     /// Locales the browser asked for, most preferred first.
     pub locales: Vec<String>,
@@ -110,18 +67,6 @@ pub struct RegistrationRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistrationLink {
     pub email: String,
-}
-
-/// Verifier state kept inside the delivery challenge state.
-/// Never sent to a browser or written to logs.
-#[derive(Serialize, Deserialize)]
-struct RegistrationVerifier {
-    /// SHA-256 of the link token, base64url. Absent when the address already
-    /// had an account, so no link was sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    link: Option<String>,
-    email: String,
-    email_normalized: String,
 }
 
 /// Whether self-registration is turned on and email can be sent.
@@ -145,22 +90,14 @@ fn link_invalid() -> AppError {
 }
 
 impl LoginService {
-    fn registration_dependencies(
-        &self,
-    ) -> Option<(
-        LoginEmailDependencies,
-        std::sync::Arc<dyn RegistrationRepository>,
-    )> {
-        let repository = self.registration.clone()?;
-        self.email
-            .clone()
-            .filter(|_| {
-                registration_available(
+    fn registration_dependencies(&self) -> Option<LoginEmailDependencies> {
+        self.email.clone().filter(|_| {
+            self.registration_enabled
+                && registration_available(
                     &self.settings.sign_in.current(),
                     &self.settings.email.delivery.current(),
                 )
-            })
-            .map(|email| (email, repository))
+        })
     }
 
     /// Whether the identifier step of `login` offers creating an account.
@@ -177,10 +114,7 @@ impl LoginService {
         &self,
         login: &Login,
     ) -> Result<Option<Timestamp>, AppError> {
-        if !login_accepts_registration(login) {
-            return Ok(None);
-        }
-        if self.registration.is_none() {
+        if !login_accepts_registration(login) || !self.registration_enabled {
             return Ok(None);
         }
         self.login_email_resend_available_at(login, EMAIL.purpose)
@@ -210,22 +144,24 @@ impl LoginService {
         if !login_accepts_registration(&login) {
             return Err(auth::error::InvalidLoginState.into());
         }
-        let Some((dependencies, repository)) = self.registration_dependencies() else {
+        let Some(dependencies) = self.registration_dependencies() else {
             return Err(unavailable());
         };
         let UserIdentifierUpdate::Email { value, normalized } = validate_email(&request.email)?
         else {
             return Err(account::error::EmailInvalid.with_field("email"));
         };
-        let account_exists = repository.email_registered(&normalized).await?;
+        let account_exists = dependencies
+            .challenges
+            .registration_email_exists(&normalized)
+            .await?;
         let link = (!account_exists).then(LinkToken::generate);
         let (token, digest) = link.map(|link| (link.token, link.digest)).unzip();
-        let verifier = serde_json::to_value(RegistrationVerifier {
+        let verifier = DeliveryVerifier::Registration {
             link: digest,
             email: value.clone(),
             email_normalized: normalized,
-        })
-        .map_err(AppError::internal)?;
+        };
 
         let lifetime = email_delivery::duration(
             self.settings.email.policy.current().registration_lifetime(),
@@ -266,13 +202,11 @@ impl LoginService {
     /// the link. Lets the page refuse a stale link before anything is typed.
     pub async fn check_registration_link(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         token: &str,
     ) -> Result<RegistrationLink, AppError> {
-        let (_, _, verifier) = self.matching_registration(login_oid, token).await?;
-        Ok(RegistrationLink {
-            email: verifier.email,
-        })
+        let (_, _, email, _) = self.matching_registration(login_oid, token).await?;
+        Ok(RegistrationLink { email })
     }
 
     /// Create the account of a registration link and bind it to `login`.
@@ -281,7 +215,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.registration.complete")]
     pub async fn complete_registration(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         token: &str,
         username: &str,
         password: &str,
@@ -302,12 +236,12 @@ impl LoginService {
 
     async fn complete_registration_inner(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         token: &str,
         username: &str,
         password: &str,
     ) -> Result<(), AppError> {
-        let (repository, challenge, verifier) =
+        let (dependencies, challenge, email, email_normalized) =
             self.matching_registration(login_oid, token).await?;
         let UserIdentifierUpdate::Username {
             value: username,
@@ -320,7 +254,7 @@ impl LoginService {
         validate_password_for_settings(
             &password_settings,
             password,
-            &[&username, &verifier.email],
+            &[&username, &email],
             "new_password",
         )?;
         validate_breached_password(
@@ -334,14 +268,15 @@ impl LoginService {
         let hasher = std::sync::Arc::clone(&self.password_hasher);
         let plain = password.to_owned();
         let password = run_password_hashing(move || hasher.hash(&plain, &options)).await?;
-        match repository
-            .register(NewAccount {
+        match dependencies
+            .challenges
+            .complete_registration(NewAccount {
                 login_oid,
-                challenge_oid: challenge.id,
+                challenge_oid: challenge.oid,
                 username,
                 username_normalized,
-                email: verifier.email,
-                email_normalized: verifier.email_normalized,
+                email,
+                email_normalized,
                 password,
             })
             .await?
@@ -355,16 +290,17 @@ impl LoginService {
         }
     }
 
-    /// The repository, challenge and verifier of a link that is still valid.
+    /// The dependencies, challenge, and verified email of a link that is still valid.
     async fn matching_registration(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         token: &str,
     ) -> Result<
         (
-            std::sync::Arc<dyn RegistrationRepository>,
+            LoginEmailDependencies,
             AuthenticationChallenge,
-            RegistrationVerifier,
+            String,
+            String,
         ),
         AppError,
     > {
@@ -375,26 +311,35 @@ impl LoginService {
         if !login_accepts_registration(&login) {
             return Err(link_invalid());
         }
-        let Some((_, repository)) = self.registration_dependencies() else {
+        let Some(dependencies) = self.registration_dependencies() else {
             return Err(unavailable());
         };
-        let Some(challenge) = repository.latest(login.oid).await? else {
+        let Some(challenge) = dependencies
+            .challenges
+            .latest_registration(login.oid)
+            .await?
+        else {
             return Err(link_invalid());
         };
-        let Some(verifier) = matching_verifier(&challenge, token.trim()) else {
+        let Some((email, email_normalized)) = matching_verifier(&challenge, token.trim()) else {
             return Err(link_invalid());
         };
-        Ok((repository, challenge, verifier))
+        Ok((dependencies, challenge, email, email_normalized))
     }
 }
 
-/// The challenge's verifier when `token` is its link token and the link is
+/// The challenge's email pair when `token` is its link token and the link is
 /// still valid.
-fn matching_verifier(
-    challenge: &AuthenticationChallenge,
-    token: &str,
-) -> Option<RegistrationVerifier> {
-    let verifier = live_verifier::<RegistrationVerifier>(challenge)?;
-    let expected = verifier.link.as_deref()?;
-    (!token.is_empty() && link_matches(token, expected)).then_some(verifier)
+fn matching_verifier(challenge: &AuthenticationChallenge, token: &str) -> Option<(String, String)> {
+    let DeliveryVerifier::Registration {
+        link,
+        email,
+        email_normalized,
+    } = live_verifier(challenge)?
+    else {
+        return None;
+    };
+    let expected = link.as_deref()?;
+    (!token.is_empty() && link_matches(token, expected))
+        .then(|| (email.clone(), email_normalized.clone()))
 }

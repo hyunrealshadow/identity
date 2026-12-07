@@ -21,17 +21,17 @@ use crate::database::{
     },
     query::json_text,
     repository::{
+        authentication::lock_account_sessions,
         authorization_lifecycle::{
             RecoverableAdminError, ensure_recoverable_authorization_administrator,
             sync_user_authority_in_txn,
         },
-        session_security::lock_account_sessions,
         shared::lock_user_credentials,
         sql_support::contains_pattern,
     },
     timestamp::ToDb,
 };
-use identity_domain::auth::SessionStatus;
+use identity_domain::authentication::SessionStatus;
 
 use crate::database::client_authorization_boundary::withdraw_artifacts;
 

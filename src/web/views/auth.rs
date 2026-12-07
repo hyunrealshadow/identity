@@ -6,7 +6,7 @@ use identity_application::authentication::passkey::{
     PasskeyChallengeOptions, WebAuthnClientResponse,
 };
 use identity_domain::{
-    auth::LoginStatus,
+    authentication::{LoginStatus, PasskeyChallengeOid},
     user::{CredentialType, OtpAlgorithm},
 };
 use jiff::Timestamp;
@@ -131,6 +131,7 @@ pub struct IdentifierResponse {
     /// Encrypted login.oid — must be carried to subsequent steps.
     pub id: String,
     /// Current login flow status.
+    #[serde(with = "serde_login_status")]
     pub status: LoginStatus,
     /// Credential types available for this user, e.g. `["password"]`.
     #[serde(with = "serde_vec_credential_type")]
@@ -160,6 +161,7 @@ pub struct LoginStatusResponse {
     pub client: Option<LoginClientDisplay>,
     /// Encrypted login.oid.
     pub id: String,
+    #[serde(with = "serde_login_status")]
     pub status: LoginStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<UserDisplayInfo>,
@@ -386,6 +388,7 @@ pub struct ChallengeResponse {
     pub preferred_credential_type: Option<CredentialType>,
     /// `"authenticated"`, `"mfa_required"`, `"mfa_enrollment_required"` or
     /// `"password_change_required"` (then `continue_uri` leads to the change).
+    #[serde(with = "serde_login_status")]
     pub status: LoginStatus,
     /// Credentials that may be enrolled, most recommended first; present
     /// only when `status == "mfa_enrollment_required"`.
@@ -450,10 +453,8 @@ pub struct MfaEnrollmentResponse {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PasskeyOptions {
-    #[serde(
-        serialize_with = "identity_domain::global_id::serialize_oid::<identity_domain::global_id::kind::PasskeyChallenge, _>"
-    )]
-    pub challenge_id: uuid::Uuid,
+    #[serde(serialize_with = "serde_passkey_challenge_oid::serialize")]
+    pub challenge_id: PasskeyChallengeOid,
     pub public_key: serde_json::Value,
 }
 
@@ -470,19 +471,49 @@ impl TryFrom<PasskeyChallengeOptions> for PasskeyOptions {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PasskeyAssertion {
-    #[serde(
-        deserialize_with = "identity_domain::global_id::deserialize_oid::<identity_domain::global_id::kind::PasskeyChallenge, _>"
-    )]
-    pub challenge_id: uuid::Uuid,
+    #[serde(deserialize_with = "serde_passkey_challenge_oid::deserialize")]
+    pub challenge_id: PasskeyChallengeOid,
     pub credential: serde_json::Value,
 }
 
 impl PasskeyAssertion {
     pub fn into_client_response(
         self,
-    ) -> Result<(uuid::Uuid, WebAuthnClientResponse), serde_json::Error> {
+    ) -> Result<(PasskeyChallengeOid, WebAuthnClientResponse), serde_json::Error> {
         let raw = serde_json::to_string(&self.credential)?;
         Ok((self.challenge_id, WebAuthnClientResponse::new(raw)))
+    }
+}
+
+mod serde_passkey_challenge_oid {
+    use super::PasskeyChallengeOid;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub(super) fn serialize<S>(id: &PasskeyChallengeOid, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&id.encode())
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<PasskeyChallengeOid, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        PasskeyChallengeOid::decode(&raw).map_err(D::Error::custom)
+    }
+}
+
+mod serde_login_status {
+    use super::LoginStatus;
+    use serde::Serializer;
+
+    pub(super) fn serialize<S>(status: &LoginStatus, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(status.as_str())
     }
 }
 

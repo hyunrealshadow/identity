@@ -1,11 +1,11 @@
-use crate::database::timestamp::ToDb;
 use async_trait::async_trait;
-use identity_domain::audit::{AuditAction, AuditActor, AuditFailureReason, AuditRecord};
-use identity_domain::auth::{
-    AuthenticationContextClass, LoginFailureReason, LoginStatus, SessionOid, SessionStatus,
-    challenge::ChallengeBinding,
-    model::Login,
-    repository::{LoginRepository, LoginRepositoryError},
+use identity_domain::{
+    audit::{AuditAction, AuditActor, AuditFailureReason, AuditRecord},
+    authentication::{
+        AuthenticationContextClass, ChallengeBinding, Login, LoginFailureReason, LoginOid,
+        LoginRepository, LoginRepositoryError, LoginStatus, SessionOid, SessionStatus,
+    },
+    user::UserOid,
 };
 use jiff::Timestamp;
 use sea_orm::{
@@ -14,7 +14,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::{challenge, shared};
+use super::{
+    challenge,
+    codec::{decode_login, encode_acr_list},
+};
 use crate::database::{
     audit,
     entity::{
@@ -22,11 +25,12 @@ use crate::database::{
         client_authorization::{
             Column as ClientAuthorizationColumn, Entity as ClientAuthorizationEntity,
         },
-        login,
-        login::{Column as LoginColumn, Entity as LoginEntity},
+        login::{self, Column as LoginColumn, Entity as LoginEntity},
         session::{Column as SessionColumn, Entity as SessionEntity},
         user::{Column as UserColumn, Entity as UserEntity},
     },
+    repository::shared,
+    timestamp::ToDb,
 };
 
 /// The identified user, if any, and the client application of a login.
@@ -59,49 +63,11 @@ async fn login_client_oid<C: ConnectionTrait>(conn: &C, client_id: i64) -> Resul
         .ok_or_else(|| DbErr::RecordNotFound("login client".to_owned()))
 }
 
-fn decode_acr(
-    value: Option<String>,
-) -> Result<Option<AuthenticationContextClass>, LoginRepositoryError> {
-    value
-        .map(|value| value.parse())
-        .transpose()
-        .map_err(|_| LoginRepositoryError::InvalidStoredAcr)
-}
-
-fn to_domain(
-    m: login::Model,
-    client_oid: Uuid,
-    client_authorization_oid: Uuid,
-    session_oid: Option<SessionOid>,
-    user_oid: Option<Uuid>,
-) -> Result<Login, LoginRepositoryError> {
-    let status = m
-        .status
-        .parse()
-        .map_err(|_| LoginRepositoryError::InvalidStoredStatus)?;
-    Ok(Login {
-        oid: m.oid,
-        client_oid,
-        client_authorization_oid,
-        session_oid,
-        user_oid,
-        submitted_identifier: m.submitted_identifier,
-        status,
-        failed_attempts: m.failed_attempts,
-        created_at: Timestamp::from(m.created_at),
-        expires_at: Timestamp::from(m.expires_at),
-        acr: decode_acr(m.acr)?,
-        requested_acr_values: serde_json::from_value(m.requested_acr_values)
-            .map_err(|_| LoginRepositoryError::InvalidStoredAcr)?,
-        amr: serde_json::from_value(m.amr).unwrap_or_default(),
-    })
-}
-
-pub struct LoginRepositoryImpl {
+pub struct PgLoginRepository {
     db: DatabaseConnection,
 }
 
-impl LoginRepositoryImpl {
+impl PgLoginRepository {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
     }
@@ -110,8 +76,8 @@ impl LoginRepositoryImpl {
     /// matched account (if any) and the identifier kept for presentation.
     async fn bind_identity(
         &self,
-        login_oid: Uuid,
-        user_oid: Option<Uuid>,
+        login_oid: LoginOid,
+        user_oid: Option<UserOid>,
         submitted_identifier: Option<&str>,
     ) -> Result<Login, LoginRepositoryError> {
         let txn = self
@@ -121,14 +87,11 @@ impl LoginRepositoryImpl {
             .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
         let user_id = match user_oid {
             Some(user_oid) => {
-                shared::lock_user_credentials(
-                    &txn,
-                    identity_domain::user::UserOid::from_uuid(user_oid),
-                )
-                .await
-                .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
+                shared::lock_user_credentials(&txn, user_oid)
+                    .await
+                    .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
                 let user = UserEntity::find()
-                    .filter(UserColumn::Oid.eq(user_oid))
+                    .filter(UserColumn::Oid.eq(user_oid.as_uuid()))
                     .one(&txn)
                     .await
                     .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?
@@ -150,7 +113,7 @@ impl LoginRepositoryImpl {
                 Expr::value(LoginStatus::IDENTIFIER_VERIFIED.as_str()),
             )
             .col_expr(LoginColumn::UpdatedAt, Expr::value(Some(now.to_db())))
-            .filter(LoginColumn::Oid.eq(login_oid))
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
             .filter(LoginColumn::Status.eq(LoginStatus::CREATED.as_str()))
             .filter(LoginColumn::UserId.is_null())
             .exec_with_returning(&txn)
@@ -176,7 +139,7 @@ impl LoginRepositoryImpl {
         txn.commit()
             .await
             .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
-        to_domain(
+        decode_login(
             model,
             client_model.oid,
             client_authorization_model.oid,
@@ -187,11 +150,11 @@ impl LoginRepositoryImpl {
 }
 
 #[async_trait]
-impl LoginRepository for LoginRepositoryImpl {
+impl LoginRepository for PgLoginRepository {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "find_by_oid"))]
-    async fn find_by_oid(&self, oid: Uuid) -> Result<Option<Login>, LoginRepositoryError> {
+    async fn find_by_oid(&self, oid: LoginOid) -> Result<Option<Login>, LoginRepositoryError> {
         let Some(model) = LoginEntity::find()
-            .filter(LoginColumn::Oid.eq(oid))
+            .filter(LoginColumn::Oid.eq(oid.as_uuid()))
             .one(&self.db)
             .await
             .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?
@@ -217,7 +180,7 @@ impl LoginRepository for LoginRepositoryImpl {
                 .one(&self.db)
                 .await
                 .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?
-                .map(|user| user.oid),
+                .map(|user| UserOid::from_uuid(user.oid)),
             None => None,
         };
 
@@ -226,11 +189,11 @@ impl LoginRepository for LoginRepositoryImpl {
                 .one(&self.db)
                 .await
                 .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?
-                .map(|session| SessionOid(session.oid)),
+                .map(|session| SessionOid::from_uuid(session.oid)),
             None => None,
         };
 
-        Ok(Some(to_domain(
+        Ok(Some(decode_login(
             model,
             client_model.oid,
             client_authorization_model.oid,
@@ -269,7 +232,7 @@ impl LoginRepository for LoginRepositoryImpl {
             user_id: Set(None),
             status: Set(LoginStatus::CREATED.to_string()),
             failed_attempts: Set(0),
-            requested_acr_values: Set(serde_json::json!(requested_acr_values)),
+            requested_acr_values: Set(encode_acr_list(requested_acr_values)),
             amr: Set(serde_json::json!([])),
             created_at: Set(now.into()),
             expires_at: Set(expires_at.into()),
@@ -288,14 +251,14 @@ impl LoginRepository for LoginRepositoryImpl {
             .commit()
             .await
             .map_err(|e| LoginRepositoryError::CreateFailed(Box::new(e)))?;
-        to_domain(model, client_oid, client_authorization_oid, None, None)
+        decode_login(model, client_oid, client_authorization_oid, None, None)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "bind_user"))]
     async fn bind_user(
         &self,
-        login_oid: Uuid,
-        user_oid: Uuid,
+        login_oid: LoginOid,
+        user_oid: UserOid,
     ) -> Result<Login, LoginRepositoryError> {
         self.bind_identity(login_oid, Some(user_oid), None).await
     }
@@ -303,9 +266,9 @@ impl LoginRepository for LoginRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "bind_concealed_identifier"))]
     async fn bind_concealed_identifier(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         identifier: &str,
-        user_oid: Option<Uuid>,
+        user_oid: Option<UserOid>,
     ) -> Result<Login, LoginRepositoryError> {
         self.bind_identity(login_oid, user_oid, Some(identifier))
             .await
@@ -314,13 +277,13 @@ impl LoginRepository for LoginRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "update_status"))]
     async fn update_status(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         status: LoginStatus,
         session_oid: Option<SessionOid>,
         acr: Option<AuthenticationContextClass>,
     ) -> Result<(), LoginRepositoryError> {
         let model = LoginEntity::find()
-            .filter(LoginColumn::Oid.eq(login_oid))
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
             .one(&self.db)
             .await
             .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?
@@ -340,7 +303,7 @@ impl LoginRepository for LoginRepositoryImpl {
                 .ok_or(LoginRepositoryError::InvalidTransition)?;
             let now = Timestamp::now();
             let session = SessionEntity::find()
-                .filter(SessionColumn::Oid.eq(Uuid::from(s_oid)))
+                .filter(SessionColumn::Oid.eq(s_oid.as_uuid()))
                 .filter(SessionColumn::UserId.eq(user_id))
                 .filter(SessionColumn::Status.eq(SessionStatus::ACTIVE.as_str()))
                 .filter(SessionColumn::RevokedAt.is_null())
@@ -370,7 +333,7 @@ impl LoginRepository for LoginRepositoryImpl {
                 LoginColumn::UpdatedAt,
                 Expr::value(Some(Timestamp::now().to_db())),
             )
-            .filter(LoginColumn::Oid.eq(login_oid))
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
             .filter(LoginColumn::Status.eq(previous_status));
         if let Some(sid) = session_id {
             update = update.col_expr(LoginColumn::SessionId, Expr::value(Some(sid)));
@@ -398,7 +361,7 @@ impl LoginRepository for LoginRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "increment_failed_attempts"))]
     async fn increment_failed_attempts(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         failure_reason: Option<LoginFailureReason>,
     ) -> Result<i32, LoginRepositoryError> {
         let now = Timestamp::now().to_db();
@@ -408,7 +371,7 @@ impl LoginRepository for LoginRepositoryImpl {
                 Expr::col(LoginColumn::FailedAttempts).add(1),
             )
             .col_expr(LoginColumn::UpdatedAt, Expr::value(Some(now)))
-            .filter(LoginColumn::Oid.eq(login_oid));
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()));
 
         if let Some(reason) = failure_reason {
             update = update.col_expr(
@@ -457,7 +420,7 @@ impl LoginRepository for LoginRepositoryImpl {
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "reset_identity"))]
-    async fn reset_identity(&self, login_oid: Uuid) -> Result<(), LoginRepositoryError> {
+    async fn reset_identity(&self, login_oid: LoginOid) -> Result<(), LoginRepositoryError> {
         let transaction = self
             .db
             .begin()
@@ -485,7 +448,7 @@ impl LoginRepository for LoginRepositoryImpl {
                 LoginColumn::UpdatedAt,
                 Expr::value(Some(Timestamp::now().to_db())),
             )
-            .filter(LoginColumn::Oid.eq(login_oid))
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
             .filter(LoginColumn::Status.is_in([
                 LoginStatus::IDENTIFIER_VERIFIED.as_str(),
                 LoginStatus::MFA_REQUIRED.as_str(),
@@ -511,7 +474,7 @@ impl LoginRepository for LoginRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "bind_session"))]
     async fn bind_session(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         session_oid: SessionOid,
     ) -> Result<(), LoginRepositoryError> {
         let transaction = self
@@ -520,7 +483,7 @@ impl LoginRepository for LoginRepositoryImpl {
             .await
             .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
         let session = SessionEntity::find()
-            .filter(SessionColumn::Oid.eq(Uuid::from(session_oid)))
+            .filter(SessionColumn::Oid.eq(session_oid.as_uuid()))
             .one(&transaction)
             .await
             .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?
@@ -535,7 +498,7 @@ impl LoginRepository for LoginRepositoryImpl {
                 LoginColumn::UpdatedAt,
                 Expr::value(Some(Timestamp::now().to_db())),
             )
-            .filter(LoginColumn::Oid.eq(login_oid))
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
             .exec(&transaction)
             .await
             .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
@@ -552,12 +515,12 @@ impl LoginRepository for LoginRepositoryImpl {
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "reset_failed_attempts"))]
-    async fn reset_failed_attempts(&self, login_oid: Uuid) -> Result<(), LoginRepositoryError> {
+    async fn reset_failed_attempts(&self, login_oid: LoginOid) -> Result<(), LoginRepositoryError> {
         let now = Timestamp::now().to_db();
         LoginEntity::update_many()
             .col_expr(LoginColumn::FailedAttempts, Expr::value(0))
             .col_expr(LoginColumn::UpdatedAt, Expr::value(Some(now)))
-            .filter(LoginColumn::Oid.eq(login_oid))
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
             .filter(LoginColumn::FailedAttempts.ne(0_i32))
             .exec(&self.db)
             .await
@@ -568,7 +531,7 @@ impl LoginRepository for LoginRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "record_amr"))]
     async fn record_amr(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         amr: &[String],
     ) -> Result<(), LoginRepositoryError> {
         LoginEntity::update_many()
@@ -577,7 +540,7 @@ impl LoginRepository for LoginRepositoryImpl {
                 LoginColumn::UpdatedAt,
                 Expr::value(Some(Timestamp::now().to_db())),
             )
-            .filter(LoginColumn::Oid.eq(login_oid))
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
             .exec(&self.db)
             .await
             .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
@@ -587,14 +550,14 @@ impl LoginRepository for LoginRepositoryImpl {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "record_identification_failure"))]
     async fn record_identification_failure(
         &self,
-        login_oid: Uuid,
-        user_oid: Option<Uuid>,
+        login_oid: LoginOid,
+        user_oid: Option<UserOid>,
         reason: AuditFailureReason,
     ) -> Result<(), LoginRepositoryError> {
         let client_id = LoginEntity::find()
             .select_only()
             .column(LoginColumn::ClientId)
-            .filter(LoginColumn::Oid.eq(login_oid))
+            .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
             .into_tuple::<i64>()
             .one(&self.db)
             .await
@@ -605,9 +568,13 @@ impl LoginRepository for LoginRepositoryImpl {
             .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?;
         audit::record_standalone(
             &self.db,
-            AuditRecord::failure(AuditAction::SignIn, reason, user_oid)
-                .actor(AuditActor::anonymous())
-                .client(client_oid),
+            AuditRecord::failure(
+                AuditAction::SignIn,
+                reason,
+                user_oid.map(|oid| oid.as_uuid()),
+            )
+            .actor(AuditActor::anonymous())
+            .client(client_oid),
         )
         .await
         .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))

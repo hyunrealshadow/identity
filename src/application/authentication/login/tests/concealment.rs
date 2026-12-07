@@ -6,14 +6,14 @@ struct Concealed {
     service: LoginService,
     login_repo: Arc<TestLoginRepo>,
     user: Arc<Mutex<User>>,
-    login_oid: Uuid,
+    login_oid: LoginOid,
 }
 
 fn concealed(user: User) -> Concealed {
     let login = Login {
         user_oid: None,
         status: LoginStatus::CREATED,
-        ..test_login(Uuid::nil(), 0)
+        ..test_login(UserOid::from_uuid(Uuid::nil()), 0)
     };
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
@@ -52,7 +52,7 @@ impl Concealed {
             .await
     }
 
-    fn identification_failures(&self) -> Vec<(Uuid, Option<Uuid>, AuditFailureReason)> {
+    fn identification_failures(&self) -> Vec<(LoginOid, Option<UserOid>, AuditFailureReason)> {
         self.login_repo
             .state
             .lock()
@@ -130,7 +130,7 @@ async fn a_locked_account_is_disclosed_only_after_its_correct_password() {
         failed_attempts: max_attempts,
         ..test_user()
     });
-    let user_oid = Uuid::from(flow.user.lock().unwrap().oid);
+    let user_oid = flow.user.lock().unwrap().oid;
 
     flow.service.identify(flow.login_oid, "user").await.unwrap();
     assert_eq!(

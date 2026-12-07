@@ -2,7 +2,7 @@ use crate::graphql::schema::scalar::DateTime;
 use std::sync::Arc;
 
 use async_graphql::{Context, Object, Result, SimpleObject};
-use identity_domain::auth::{AuthenticationContextClass, authentication_is_fresh};
+use identity_domain::authentication::{AuthenticationContextClass, authentication_is_fresh};
 use jiff::Timestamp;
 
 use crate::graphql::schema::{

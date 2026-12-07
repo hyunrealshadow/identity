@@ -11,7 +11,7 @@ use crate::database::{
 use async_trait::async_trait;
 use identity_application::error::ErrorContext;
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client::model::ClientOid,
     client_authorization::{
         AccessTokenPrincipal, ClientAuthorization, ClientAuthorizationData,
@@ -355,7 +355,7 @@ mod tests {
 
     use identity_application::error::ErrorDiagnostics;
     use identity_domain::{
-        auth::SessionOid,
+        authentication::SessionOid,
         client_authorization::{
             AccessTokenData, AccessTokenPrincipal, AuthorizationCodeData, ClientAuthorizationData,
         },
@@ -402,7 +402,7 @@ mod tests {
             code_challenge: None,
             code_challenge_method: None,
             user_oid: subject.to_string(),
-            session_oid: SessionOid(Uuid::new_v4()),
+            session_oid: SessionOid::generate(),
             protected_session_id: None,
             acr: None,
             amr: Vec::new(),

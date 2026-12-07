@@ -6,18 +6,18 @@ use std::sync::Arc;
 
 use identity_domain::{
     audit::AuditAction,
+    authentication::{
+        ChallengeRepository, EMAIL_VERIFICATION_DELIVERY, EmailVerificationAdmission,
+        EmailVerificationOutcome, EmailVerificationRequest, MAX_EMAIL_VERIFICATION_SENDS,
+    },
     email::{EmailMessage, OutboundEmail},
     user::{
         UserOid,
-        email_verification::{
-            EMAIL_VERIFICATION_DELIVERY, EmailVerificationAdmission, EmailVerificationOutcome,
-            EmailVerificationRepository, EmailVerificationRequest, MAX_EMAIL_VERIFICATION_SENDS,
-        },
         repository::{UserIdentifierUpdate, UserRepository},
     },
 };
 use identity_infrastructure::database::repository::{
-    email_verification::EmailVerificationRepositoryImpl, user::PgUserRepository,
+    authentication::PgChallengeRepository, user::PgUserRepository,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
@@ -101,20 +101,20 @@ async fn age_last_send(db: &DatabaseConnection, user: UserOid) {
 async fn sends_are_spaced_limited_and_refused_for_taken_or_verified_addresses() {
     common::isolated(|db| async move {
         let repository =
-            EmailVerificationRepositoryImpl::new(db.clone(), common::email_queue(&db).await);
+            PgChallengeRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
         let user = insert_user(&db, "ada@example.test", true).await;
         insert_user(&db, "taken@example.test", false).await;
 
         assert_eq!(
             repository
-                .admit(request(user, "ada@example.test", "current"))
+                .admit_email_verification(request(user, "ada@example.test", "current"))
                 .await
                 .unwrap(),
             EmailVerificationAdmission::AlreadyVerified
         );
         assert_eq!(
             repository
-                .admit(request(user, "Taken@example.test", "taken"))
+                .admit_email_verification(request(user, "Taken@example.test", "taken"))
                 .await
                 .unwrap(),
             EmailVerificationAdmission::EmailExists
@@ -123,7 +123,7 @@ async fn sends_are_spaced_limited_and_refused_for_taken_or_verified_addresses() 
         assert_eq!(common::queued_emails(&db).await, 0);
 
         let first = repository
-            .admit(request(user, "Ada.New@example.test", "first"))
+            .admit_email_verification(request(user, "Ada.New@example.test", "first"))
             .await
             .unwrap();
         let EmailVerificationAdmission::Admitted { verification, .. } = first else {
@@ -132,7 +132,7 @@ async fn sends_are_spaced_limited_and_refused_for_taken_or_verified_addresses() 
         assert!(verification.changes_email);
         assert!(matches!(
             repository
-                .admit(request(user, "ada.new@example.test", "too-soon"))
+                .admit_email_verification(request(user, "ada.new@example.test", "too-soon"))
                 .await
                 .unwrap(),
             EmailVerificationAdmission::TooSoon { .. }
@@ -143,7 +143,7 @@ async fn sends_are_spaced_limited_and_refused_for_taken_or_verified_addresses() 
             assert!(
                 matches!(
                     repository
-                        .admit(request(
+                        .admit_email_verification(request(
                             user,
                             "ada.new@example.test",
                             &format!("send-{send}")
@@ -158,7 +158,7 @@ async fn sends_are_spaced_limited_and_refused_for_taken_or_verified_addresses() 
         age_last_send(&db, user).await;
         assert_eq!(
             repository
-                .admit(request(user, "ada.new@example.test", "over-limit"))
+                .admit_email_verification(request(user, "ada.new@example.test", "over-limit"))
                 .await
                 .unwrap(),
             EmailVerificationAdmission::LimitReached
@@ -179,16 +179,16 @@ async fn sends_are_spaced_limited_and_refused_for_taken_or_verified_addresses() 
 async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
     common::isolated(|db| async move {
         let repository =
-            EmailVerificationRepositoryImpl::new(db.clone(), common::email_queue(&db).await);
+            PgChallengeRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
         let user = insert_user(&db, "ada@example.test", true).await;
         let (_, _, version_before) = stored_email(&db, user).await;
         repository
-            .admit(request(user, "Ada.New@example.test", "change"))
+            .admit_email_verification(request(user, "Ada.New@example.test", "change"))
             .await
             .unwrap();
         assert!(
             repository
-                .pending(user, Timestamp::now())
+                .pending_email_verification(user, Timestamp::now())
                 .await
                 .unwrap()
                 .is_some()
@@ -197,7 +197,7 @@ async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
         // An expired link is refused like an unknown one.
         assert_eq!(
             repository
-                .confirm(
+                .confirm_email_verification(
                     "digest-change",
                     Timestamp::now() + SignedDuration::from_hours(24 * 2)
                 )
@@ -207,7 +207,7 @@ async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
         );
 
         let outcome = repository
-            .confirm("digest-change", Timestamp::now())
+            .confirm_email_verification("digest-change", Timestamp::now())
             .await
             .unwrap();
         assert_eq!(
@@ -224,7 +224,7 @@ async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
         assert_ne!(version_before, version_after);
         assert!(
             repository
-                .pending(user, Timestamp::now())
+                .pending_email_verification(user, Timestamp::now())
                 .await
                 .unwrap()
                 .is_none()
@@ -252,7 +252,7 @@ async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
         // The link is single-use.
         assert_eq!(
             repository
-                .confirm("digest-change", Timestamp::now())
+                .confirm_email_verification("digest-change", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Invalid
@@ -266,23 +266,23 @@ async fn a_link_replaces_the_address_once_and_is_audited_with_it() {
 async fn later_changes_void_older_links() {
     common::isolated(|db| async move {
         let repository =
-            EmailVerificationRepositoryImpl::new(db.clone(), common::email_queue(&db).await);
+            PgChallengeRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
         let users = PgUserRepository::new(db.clone());
         let user = insert_user(&db, "ada@example.test", false).await;
 
         // A newer request replaces the older link.
         repository
-            .admit(request(user, "ada@example.test", "older"))
+            .admit_email_verification(request(user, "ada@example.test", "older"))
             .await
             .unwrap();
         age_last_send(&db, user).await;
         repository
-            .admit(request(user, "ada.new@example.test", "newer"))
+            .admit_email_verification(request(user, "ada.new@example.test", "newer"))
             .await
             .unwrap();
         assert_eq!(
             repository
-                .confirm("digest-older", Timestamp::now())
+                .confirm_email_verification("digest-older", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Invalid
@@ -301,7 +301,7 @@ async fn later_changes_void_older_links() {
             .unwrap();
         assert_eq!(
             repository
-                .confirm("digest-newer", Timestamp::now())
+                .confirm_email_verification("digest-newer", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Invalid
@@ -313,13 +313,13 @@ async fn later_changes_void_older_links() {
         // Another account taking the address before the link is followed.
         age_last_send(&db, user).await;
         repository
-            .admit(request(user, "contested@example.test", "contested"))
+            .admit_email_verification(request(user, "contested@example.test", "contested"))
             .await
             .unwrap();
         insert_user(&db, "contested@example.test", false).await;
         assert_eq!(
             repository
-                .confirm("digest-contested", Timestamp::now())
+                .confirm_email_verification("digest-contested", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::EmailExists
@@ -333,19 +333,22 @@ async fn later_changes_void_older_links() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn concurrent_confirmations_use_a_link_once() {
     common::isolated(|db| async move {
-        let repository = Arc::new(EmailVerificationRepositoryImpl::new(
-            db.clone(),
-            common::email_queue(&db).await,
-        ));
+        let repository = Arc::new(
+            PgChallengeRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await),
+        );
         let user = insert_user(&db, "ada@example.test", false).await;
         repository
-            .admit(request(user, "ada@example.test", "race"))
+            .admit_email_verification(request(user, "ada@example.test", "race"))
             .await
             .unwrap();
 
         let attempts = (0..8).map(|_| {
             let repository = Arc::clone(&repository);
-            tokio::spawn(async move { repository.confirm("digest-race", Timestamp::now()).await })
+            tokio::spawn(async move {
+                repository
+                    .confirm_email_verification("digest-race", Timestamp::now())
+                    .await
+            })
         });
         let mut verified = 0;
         for attempt in attempts {
@@ -383,10 +386,10 @@ async fn concurrent_confirmations_use_a_link_once() {
 async fn a_failed_audit_keeps_the_address_and_the_link() {
     common::isolated(|db| async move {
         let repository =
-            EmailVerificationRepositoryImpl::new(db.clone(), common::email_queue(&db).await);
+            PgChallengeRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
         let user = insert_user(&db, "ada@example.test", true).await;
         repository
-            .admit(request(user, "ada.new@example.test", "rollback"))
+            .admit_email_verification(request(user, "ada.new@example.test", "rollback"))
             .await
             .unwrap();
 
@@ -398,7 +401,7 @@ async fn a_failed_audit_keeps_the_address_and_the_link() {
         .await
         .unwrap();
         let result = repository
-            .confirm("digest-rollback", Timestamp::now())
+            .confirm_email_verification("digest-rollback", Timestamp::now())
             .await;
         db.execute_unprepared("ALTER TABLE audit DROP CONSTRAINT identity_test_fail_audit")
             .await
@@ -411,7 +414,7 @@ async fn a_failed_audit_keeps_the_address_and_the_link() {
         // The link was not consumed and still works.
         assert!(matches!(
             repository
-                .confirm("digest-rollback", Timestamp::now())
+                .confirm_email_verification("digest-rollback", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Verified { changed: true, .. }
@@ -425,28 +428,28 @@ async fn a_failed_audit_keeps_the_address_and_the_link() {
 async fn canceling_verification_voids_link_without_resetting_rate_limit() {
     common::isolated(|db| async move {
         let repository =
-            EmailVerificationRepositoryImpl::new(db.clone(), common::email_queue(&db).await);
+            PgChallengeRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
         let user = insert_user(&db, "ada@example.test", false).await;
 
         assert!(matches!(
             repository
-                .admit(request(user, "ada@example.test", "first"))
+                .admit_email_verification(request(user, "ada@example.test", "first"))
                 .await
                 .unwrap(),
             EmailVerificationAdmission::Admitted { .. }
         ));
-        assert!(repository.cancel(user).await.unwrap());
-        assert!(!repository.cancel(user).await.unwrap());
+        assert!(repository.cancel_email_verification(user).await.unwrap());
+        assert!(!repository.cancel_email_verification(user).await.unwrap());
         assert_eq!(
             repository
-                .confirm("digest-first", Timestamp::now())
+                .confirm_email_verification("digest-first", Timestamp::now())
                 .await
                 .unwrap(),
             EmailVerificationOutcome::Invalid
         );
         assert!(
             repository
-                .pending(user, Timestamp::now())
+                .pending_email_verification(user, Timestamp::now())
                 .await
                 .unwrap()
                 .is_none()
@@ -454,7 +457,7 @@ async fn canceling_verification_voids_link_without_resetting_rate_limit() {
 
         assert!(matches!(
             repository
-                .admit(request(user, "ada@example.test", "too-soon"))
+                .admit_email_verification(request(user, "ada@example.test", "too-soon"))
                 .await
                 .unwrap(),
             EmailVerificationAdmission::TooSoon { .. }
@@ -464,18 +467,22 @@ async fn canceling_verification_voids_link_without_resetting_rate_limit() {
             age_last_send(&db, user).await;
             assert!(matches!(
                 repository
-                    .admit(request(user, "ada@example.test", &format!("send-{send}")))
+                    .admit_email_verification(request(
+                        user,
+                        "ada@example.test",
+                        &format!("send-{send}")
+                    ))
                     .await
                     .unwrap(),
                 EmailVerificationAdmission::Admitted { .. }
             ));
-            assert!(repository.cancel(user).await.unwrap());
+            assert!(repository.cancel_email_verification(user).await.unwrap());
         }
 
         age_last_send(&db, user).await;
         assert_eq!(
             repository
-                .admit(request(user, "ada@example.test", "over-limit"))
+                .admit_email_verification(request(user, "ada@example.test", "over-limit"))
                 .await
                 .unwrap(),
             EmailVerificationAdmission::LimitReached

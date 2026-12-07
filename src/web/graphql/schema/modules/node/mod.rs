@@ -6,14 +6,13 @@ use identity_application::{
 };
 use identity_domain::{
     audit::AuditEventOid,
-    auth::SessionOid,
+    authentication::SessionOid,
     authorization::ManagementScope,
     global_id::DecodedGlobalId,
     openid_connect::ApiScope,
     rbac::{GroupOid, ResourceOid, RoleOid},
     user::{PasskeyOid, PasskeySummary, User, UserOid},
 };
-use uuid::Uuid;
 
 use super::{
     account::{UserGlobalId, UserNode},
@@ -223,7 +222,7 @@ async fn load_node(
         let session = request
             .services()
             .session()
-            .find_owned(SessionOid(oid), Uuid::from(request.user_oid()?))
+            .find_owned(SessionOid::from_uuid(oid), request.user_oid()?)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(session

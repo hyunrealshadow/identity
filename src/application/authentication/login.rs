@@ -13,10 +13,9 @@ use crate::{
 };
 use identity_domain::{
     audit::AuditFailureReason,
-    auth::{
-        AuthenticationContextClass, LoginStatus, SessionOid,
-        model::{Login, Session},
-        repository::{LoginRepository, SessionRepository},
+    authentication::{
+        AuthenticationContextClass, Login, LoginOid, LoginRepository, LoginStatus, Session,
+        SessionOid, SessionRepository,
     },
     user::{
         MfaMethod as UserMfaMethod,
@@ -25,7 +24,6 @@ use identity_domain::{
 };
 use jiff::{SignedDuration, Timestamp};
 use std::sync::Arc;
-use uuid::Uuid;
 mod challenge;
 mod email;
 mod email_delivery;
@@ -48,10 +46,7 @@ pub use enrollment::{LoginMfaEnrollmentDependencies, LoginPasskeyEnrollment, Log
 pub use password_reset::{
     PasswordResetRequest, can_receive_password_reset, password_reset_available,
 };
-pub use registration::{
-    NewAccount, RegistrationLink, RegistrationOutcome, RegistrationRepository, RegistrationRequest,
-    registration_available,
-};
+pub use registration::{RegistrationLink, RegistrationRequest, registration_available};
 
 // ─── Input/Output Types ──────────────────────────────────────────────────────
 
@@ -129,7 +124,7 @@ pub struct LoginService {
     passkeys: Option<Arc<PasskeyService>>,
     mfa_enrollment: Option<LoginMfaEnrollmentDependencies>,
     email: Option<LoginEmailDependencies>,
-    registration: Option<Arc<dyn RegistrationRepository>>,
+    registration_enabled: bool,
     breach_checker: Arc<dyn BreachedPasswordChecker>,
     notifier: Option<Arc<SecurityNotifier>>,
 }
@@ -162,7 +157,7 @@ impl LoginService {
             passkeys: None,
             mfa_enrollment: None,
             email: None,
-            registration: None,
+            registration_enabled: false,
             events: Arc::new(NoopEventSink),
             notifier: None,
         }
@@ -200,8 +195,8 @@ impl LoginService {
     /// Let people without an account create one from the sign-in flow
     /// when the instance turns it on.
     #[must_use]
-    pub fn with_registration(mut self, repository: Arc<dyn RegistrationRepository>) -> Self {
-        self.registration = Some(repository);
+    pub fn with_registration(mut self) -> Self {
+        self.registration_enabled = true;
         self
     }
 
@@ -211,7 +206,7 @@ impl LoginService {
         self
     }
 
-    pub async fn get(&self, login_oid: Uuid) -> Result<Login, AppError> {
+    pub async fn get(&self, login_oid: LoginOid) -> Result<Login, AppError> {
         self.login_repo
             .find_by_oid(login_oid)
             .await?
@@ -221,7 +216,7 @@ impl LoginService {
     /// Enter the credential phase using established authentication evidence.
     /// The chosen credential, transport and presentation do not determine it.
     #[tracing::instrument(skip_all, name = "authentication.prepare")]
-    pub async fn prepare_challenge(&self, login_oid: Uuid) -> Result<Login, AppError> {
+    pub async fn prepare_challenge(&self, login_oid: LoginOid) -> Result<Login, AppError> {
         let mut login = self.get(login_oid).await?;
         if login.expires_at <= Timestamp::now() {
             return Ok(login);
@@ -238,7 +233,7 @@ impl LoginService {
         if !established_by_session && !awaiting_enrollment {
             return Ok(login);
         }
-        let credentials = self.credential_types(UserOid::from_uuid(user_oid)).await?;
+        let credentials = self.credential_types(user_oid).await?;
         let has_second_factor = if awaiting_enrollment {
             // A `phr` enrollment is left only by registering a passkey in
             // this interaction or by asserting an existing one.
@@ -327,7 +322,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.identify")]
     pub async fn identify(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         identifier: &str,
     ) -> Result<IdentifierResult, AppError> {
         let identifier = identifier.trim();
@@ -381,7 +376,7 @@ impl LoginService {
                 self.login_repo
                     .record_identification_failure(
                         login_oid,
-                        Some(user.oid.into()),
+                        Some(user.oid),
                         AuditFailureReason::AccountLocked,
                     )
                     .await?;
@@ -394,7 +389,7 @@ impl LoginService {
             self.login_repo
                 .record_identification_failure(
                     login_oid,
-                    Some(user.oid.into()),
+                    Some(user.oid),
                     AuditFailureReason::AccountDisabled,
                 )
                 .await?;
@@ -404,10 +399,7 @@ impl LoginService {
         let credential_types = self.credential_types(user.oid).await?;
 
         // Bind the resolved user onto the existing login record.
-        let login = self
-            .login_repo
-            .bind_user(login_oid, user.oid.into())
-            .await?;
+        let login = self.login_repo.bind_user(login_oid, user.oid).await?;
 
         Ok(IdentifierResult {
             preferred_credential_type: preferred_credential_type(
@@ -427,7 +419,7 @@ impl LoginService {
     /// account state is disclosed only after a correct password.
     async fn identify_concealed(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         identifier: &str,
     ) -> Result<IdentifierResult, AppError> {
         let user = match self.user_repo.find_by_identifier(identifier).await {
@@ -444,7 +436,7 @@ impl LoginService {
             }
             Some(_) => None,
         };
-        let user_oid = user.as_ref().map(|user| Uuid::from(user.oid));
+        let user_oid = user.as_ref().map(|user| user.oid);
         if let Some(reason) = rejection {
             self.login_repo
                 .record_identification_failure(login_oid, user_oid, reason)
@@ -486,7 +478,7 @@ fn has_combinable_first_factor(login: &Login) -> bool {
     login
         .amr
         .iter()
-        .any(|method| method == identity_domain::auth::AMR_PASSWORD)
+        .any(|method| method == identity_domain::authentication::AMR_PASSWORD)
 }
 
 /// The methods and class a second factor of kind `method` establishes after
@@ -497,7 +489,7 @@ fn second_factor_completion(
 ) -> (Vec<String>, AuthenticationContextClass) {
     if has_combinable_first_factor(login) {
         (
-            combine_amr(login, &[method, identity_domain::auth::AMR_MFA]),
+            combine_amr(login, &[method, identity_domain::authentication::AMR_MFA]),
             AuthenticationContextClass::MultiFactor,
         )
     } else {

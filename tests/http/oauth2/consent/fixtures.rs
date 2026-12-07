@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
-    auth::{LoginStatus, SessionOid, SessionStatus},
+    authentication::{LoginStatus, SessionOid, SessionStatus},
     client_authorization::{
         AuthorizationInteractionState, ClientAuthorizationType, ConsentState,
         DeviceAuthorizationRequestData, DeviceRequestStatus, SelectionSource,
@@ -273,7 +273,7 @@ async fn consent_test_state_for(
             ui_locales: None,
         },
         interaction: AuthorizationInteractionState {
-            selected_session_oid: Some(SessionOid(session_oid)),
+            selected_session_oid: Some(SessionOid::from_uuid(session_oid)),
             selected_protected_session_id: None,
             selected_user_oid: Some(user_oid.to_string()),
             selection_source: Some(SelectionSource::FreshLogin),
@@ -584,7 +584,9 @@ async fn consent_test_state_for(
     let protected_login_id = state
         .services()
         .oidc_authorize()
-        .encrypt_login_id(login_oid)
+        .encrypt_login_id(identity_domain::authentication::LoginOid::from_uuid(
+            login_oid,
+        ))
         .await
         .unwrap();
 

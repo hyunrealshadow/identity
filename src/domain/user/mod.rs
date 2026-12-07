@@ -1,5 +1,4 @@
 pub mod credential;
-pub mod email_verification;
 pub mod model;
 pub mod normalization;
 pub mod repository;

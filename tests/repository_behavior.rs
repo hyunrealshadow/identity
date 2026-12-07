@@ -12,7 +12,7 @@ use identity_application::{
     setting::{AppSettings, DynamicRegistrationSettings, OpenIdConnectSettings, SettingChanges},
 };
 use identity_domain::{
-    auth::{
+    authentication::{
         SessionOid,
         repository::{SessionPageDirection, SessionRepository},
     },
@@ -34,11 +34,11 @@ use uuid::Uuid;
 use identity_infrastructure::database::{
     repository,
     repository::{
+        authentication::PgSessionRepository,
         client_authorization::ClientAuthorizationRepositoryImpl,
         device_authorization::DeviceAuthorizationRepositoryImpl,
         openid_connect_credential::OpenIdConnectCredentialRepositoryImpl,
         rbac_management::RbacManagementRepositoryImpl,
-        session::SessionRepositoryImpl,
         setting::{read_section, write_settings},
         user::PgUserRepository,
     },
@@ -262,22 +262,22 @@ async fn postgres_session_lifecycle_and_tied_cursor_round_trip() {
             sql(&db, &format!("INSERT INTO session(oid,user_id,status,amr,last_active_at,expires_at,revoked_at)
                 VALUES('{oid}',{user},'{status}','[]','2026-01-01T00:00:00Z',now()+interval '{expiry}',{revoked})")).await;
         }
-        let repo=SessionRepositoryImpl::new(db.clone());
-        let first=repo.list_active_page_by_user_oid(owner,None,None,2,SessionPageDirection::Forward).await.unwrap();
+        let repo=PgSessionRepository::new(db.clone());
+        let first=repo.list_active_page_by_user_oid(identity_domain::user::UserOid::from_uuid(owner),None,None,2,SessionPageDirection::Forward).await.unwrap();
         assert_eq!(first.items.iter().map(|v|Uuid::from(v.item.oid)).collect::<Vec<_>>(), [oids[2],oids[1]]);
         assert!(first.has_next_page);assert!(!first.has_previous_page);
-        let next=repo.list_active_page_by_user_oid(owner,Some(first.items[1].cursor),None,2,SessionPageDirection::Forward).await.unwrap();
+        let next=repo.list_active_page_by_user_oid(identity_domain::user::UserOid::from_uuid(owner),Some(first.items[1].cursor),None,2,SessionPageDirection::Forward).await.unwrap();
         assert_eq!(next.items.iter().map(|v|Uuid::from(v.item.oid)).collect::<Vec<_>>(), [oids[0]]);
         assert!(!next.has_next_page);assert!(next.has_previous_page);
-        let back=repo.list_active_page_by_user_oid(owner,None,Some(next.items[0].cursor),2,SessionPageDirection::Backward).await.unwrap();
+        let back=repo.list_active_page_by_user_oid(identity_domain::user::UserOid::from_uuid(owner),None,Some(next.items[0].cursor),2,SessionPageDirection::Backward).await.unwrap();
         assert_eq!(back.items.iter().map(|v|v.item.oid).collect::<Vec<_>>(),first.items.iter().map(|v|v.item.oid).collect::<Vec<_>>());
         assert!(!back.has_previous_page);assert!(back.has_next_page);
         for (oid, expected) in oids[..6].iter().zip([true,true,true,false,false,false]) {
-            assert_eq!(repo.touch_active_by_oid(SessionOid(*oid)).await.unwrap(),expected);
+            assert_eq!(repo.touch_active_by_oid(SessionOid::from_uuid(*oid)).await.unwrap(),expected);
             let timestamp:DbTimestamp=row(&db,&format!("SELECT last_active_at FROM session WHERE oid='{oid}'")).await.try_get("","last_active_at").unwrap();
             assert_eq!(timestamp.instant()>"2026-01-01T00:00:00Z".parse::<Timestamp>().unwrap(),expected);
         }
-        assert!(!repo.touch_active_by_oid(SessionOid(Uuid::new_v4())).await.unwrap());
+        assert!(!repo.touch_active_by_oid(SessionOid::generate()).await.unwrap());
     }).await;
 }
 

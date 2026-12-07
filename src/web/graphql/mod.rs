@@ -38,7 +38,7 @@ use identity_application::{
     },
     setting::application_origins,
 };
-use identity_domain::auth::AuthenticationContextClass;
+use identity_domain::authentication::AuthenticationContextClass;
 use jiff::Timestamp;
 use observability::RequestObservation;
 use schema::authorization::EffectivePermissionsProvider;
@@ -506,7 +506,7 @@ mod unit_tests {
 
     use async_graphql::{Request as GraphqlRequest, Response, ServerError};
     use identity_application::error::StepUpChallenge;
-    use identity_domain::auth::AuthenticationContextClass;
+    use identity_domain::authentication::AuthenticationContextClass;
     use identity_infrastructure::config::{GraphqlConfig, GraphqlServerConfig, ServerConfig};
 
     use super::{bind_address, is_mutation, shares_listener, step_up_challenge};

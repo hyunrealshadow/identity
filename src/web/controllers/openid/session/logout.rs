@@ -2,7 +2,7 @@ use http::{HeaderMap, HeaderValue, StatusCode, header::HeaderName};
 use identity_application::openid_connect::logout::{
     FrontChannelLogoutNotification, LogoutOutcome, RpInitiatedLogout, RpInitiatedLogoutRequest,
 };
-use identity_domain::auth::SessionOid;
+use identity_domain::authentication::SessionOid;
 use identity_infrastructure::AppState;
 
 use crate::views::render::render_view;
@@ -330,7 +330,7 @@ mod tests {
         FrontChannelLogoutNotification, LogoutOutcome,
     };
     use identity_boot::test_app_state_with_mock_settings;
-    use identity_domain::auth::SessionOid;
+    use identity_domain::authentication::SessionOid;
     use salvo::test::ResponseExt;
     use url::Url;
     use uuid::Uuid;
@@ -340,14 +340,14 @@ mod tests {
         session_for_logout,
     };
     use crate::controllers::shared::{ActiveSessionEntry, SessionCookieEntry};
-    use identity_domain::auth::model::ActiveSession;
+    use identity_domain::authentication::model::ActiveSession;
     use jiff::Timestamp;
 
     fn active(name: &str) -> ActiveSessionEntry {
         ActiveSessionEntry {
             session: ActiveSession {
-                session_oid: SessionOid(Uuid::new_v4()),
-                user_oid: Uuid::new_v4(),
+                session_oid: SessionOid::generate(),
+                user_oid: identity_domain::user::UserOid::generate(),
                 user_name: name.to_owned(),
                 user_email: format!("{name}@example.test"),
                 user_picture: None,
@@ -377,11 +377,8 @@ mod tests {
         let entries = [active("first"), active("second")];
 
         assert!(
-            session_for_logout(
-                &entries,
-                LogoutTarget::Hinted(Some(SessionOid(Uuid::new_v4())))
-            )
-            .is_none()
+            session_for_logout(&entries, LogoutTarget::Hinted(Some(SessionOid::generate())))
+                .is_none()
         );
         assert!(session_for_logout(&entries, LogoutTarget::Hinted(None)).is_none());
     }
@@ -404,18 +401,18 @@ mod tests {
         let second = Uuid::new_v4();
         let entries = [
             SessionCookieEntry {
-                session_oid: SessionOid(first),
+                session_oid: SessionOid::from_uuid(first),
                 protected_session_id: "protected-first".to_string(),
             },
             SessionCookieEntry {
-                session_oid: SessionOid(second),
+                session_oid: SessionOid::from_uuid(second),
                 protected_session_id: "protected-second".to_string(),
             },
         ];
 
         let cookie = session_cookie_without(
             &entries,
-            SessionOid(first),
+            SessionOid::from_uuid(first),
             crate::application::setting::SessionSettings::default()
                 .session_lifetime()
                 .as_secs(),

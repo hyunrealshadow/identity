@@ -471,7 +471,7 @@ impl UserCredentialRepository for PgUserCredentialRepository {
         user_oid: UserOid,
         otp: OtpCredentialData,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
-        enrolling_login: Option<Uuid>,
+        enrolling_login: Option<identity_domain::authentication::LoginOid>,
     ) -> Result<bool, UserCredentialRepositoryError> {
         let otp = encode_otp(&otp)?;
         let txn = self
@@ -528,9 +528,13 @@ impl UserCredentialRepository for PgUserCredentialRepository {
         .insert(&txn)
         .await
         .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
-        withdraw_user_authority_for_enrollment_in_txn(&txn, user.id, enrolling_login)
-            .await
-            .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
+        withdraw_user_authority_for_enrollment_in_txn(
+            &txn,
+            user.id,
+            enrolling_login.map(|oid| oid.as_uuid()),
+        )
+        .await
+        .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
         audit::record(
             &txn,
             AuditRecord::success(AuditAction::AccountTotpEnable, user_oid.as_uuid())
@@ -660,7 +664,7 @@ impl UserCredentialRepository for PgUserCredentialRepository {
         user_oid: UserOid,
         record: PasskeyRecord,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
-        enrolling_login: Option<Uuid>,
+        enrolling_login: Option<identity_domain::authentication::LoginOid>,
     ) -> Result<(), UserCredentialRepositoryError> {
         self.insert_passkey_impl(user_oid, record, recovery_codes, enrolling_login)
             .await

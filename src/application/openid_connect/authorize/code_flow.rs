@@ -7,7 +7,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client_authorization::{AuthorizationCodeData, ClientAuthorizationData},
     openid_connect::AuthorizationRequestData,
 };
@@ -133,7 +133,7 @@ impl AuthorizeService {
                     "session_oid",
                     EventValue::Pseudonymized {
                         purpose: "session_oid",
-                        value: session_oid.0.to_string(),
+                        value: session_oid.as_uuid().to_string(),
                     },
                 ),
         );

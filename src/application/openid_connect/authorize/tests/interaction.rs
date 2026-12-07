@@ -4,7 +4,7 @@ use crate::openid_connect::tests::fixtures::{
     sessions::own_sessions,
 };
 use identity_domain::{
-    auth::{
+    authentication::{
         AMR_PASSWORD, AuthenticationContextClass, LoginStatus, SessionOid,
         model::{ActiveSession, Login},
     },
@@ -54,7 +54,7 @@ fn stored(consent_state: ConsentState) -> StoredAuthorizationRequest {
 
 fn login(status: LoginStatus) -> Login {
     Login {
-        oid: Uuid::new_v4(),
+        oid: identity_domain::authentication::LoginOid::generate(),
         client_oid: Uuid::new_v4(),
         client_authorization_oid: Uuid::new_v4(),
         session_oid: None,
@@ -72,8 +72,8 @@ fn login(status: LoginStatus) -> Login {
 
 fn active_session() -> ActiveSession {
     ActiveSession {
-        session_oid: SessionOid(Uuid::new_v4()),
-        user_oid: Uuid::new_v4(),
+        session_oid: SessionOid::generate(),
+        user_oid: identity_domain::user::UserOid::generate(),
         user_name: "Ada".to_owned(),
         user_email: "ada@example.com".to_owned(),
         user_picture: None,
@@ -101,7 +101,7 @@ fn continue_action_approves_when_consent_is_approved() {
         action,
         ContinueAction::Approve {
             session_oid: selected_session.session_oid,
-            user_oid: selected_session.user_oid,
+            user_oid: selected_session.user_oid.as_uuid(),
             auth_time: Some(selected_session.authenticated_at.as_second()),
             acr: selected_session.acr,
             amr: selected_session.amr.clone(),
@@ -299,6 +299,7 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
             },
         );
         let mut login_record = login(LoginStatus::CREATED);
+        let login_oid = identity_domain::authentication::LoginOid::from_uuid(login_oid);
         login_record.oid = login_oid;
         login_record.client_oid = TEST_CLIENT_ID;
         login_record.client_authorization_oid = auth_oid;

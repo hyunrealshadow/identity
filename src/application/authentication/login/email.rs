@@ -6,21 +6,18 @@
 //! composed and sent in the background and every outcome looks alike.
 
 use identity_domain::{
-    auth::{
-        AMR_EMAIL, LoginFailureReason, LoginStatus,
-        challenge::{AuthenticationChallenge, ChallengePurpose},
-        model::Login,
+    authentication::{
+        AMR_EMAIL, AuthenticationChallenge, ChallengePurpose, DeliveryVerifier, Login,
+        LoginFailureReason, LoginOid, LoginStatus,
     },
     data_protection::DataProtectionError,
-    user::{User, UserOid},
+    user::User,
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::RngExt;
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use subtle::ConstantTimeEq;
 use tracing::warn;
-use uuid::Uuid;
 
 use super::{
     ChallengeOutcome, LoginService, SessionContext,
@@ -51,7 +48,7 @@ const EMAIL: LoginEmailKind = LoginEmailKind {
 
 /// A request to email a sign-in code for one login.
 pub struct EmailCodeRequest {
-    pub login_oid: Uuid,
+    pub login_oid: LoginOid,
     /// Locales the browser asked for, most preferred first. The account's
     /// own locale preference comes before them.
     pub locales: Vec<String>,
@@ -59,16 +56,6 @@ pub struct EmailCodeRequest {
     pub application_name: Option<String>,
     /// The sign-in link up to its token: the token is appended as is.
     pub link_prefix: String,
-}
-
-/// Verifier state kept inside the delivery challenge state.
-/// Never sent to a browser or written to logs.
-#[derive(Serialize, Deserialize)]
-struct EmailChallengeVerifier {
-    /// The code, protected for [`EMAIL_CODE_PURPOSE`].
-    code: String,
-    /// SHA-256 of the link token, base64url.
-    link: String,
 }
 
 /// Whether email sign-in is turned on and email can be sent.
@@ -144,11 +131,7 @@ impl LoginService {
         };
         let concealed = login.concealed_identifier().is_some();
         let user = match login.user_oid {
-            Some(user_oid) => {
-                self.user_repo
-                    .find_by_oid(UserOid::from_uuid(user_oid))
-                    .await?
-            }
+            Some(user_oid) => self.user_repo.find_by_oid(user_oid).await?,
             None => None,
         };
         let recipient = user.filter(can_receive_email_code);
@@ -169,11 +152,10 @@ impl LoginService {
                 .protect(EMAIL_CODE_PURPOSE, code.as_bytes())
                 .await
                 .map_err(AppError::from)?;
-            let verifier = serde_json::to_value(EmailChallengeVerifier {
+            let verifier = DeliveryVerifier::EmailOtp {
                 code: protected_code,
                 link: link.digest,
-            })
-            .map_err(AppError::internal)?;
+            };
             (Some((code, link.token)), Some(verifier))
         } else {
             (None, None)
@@ -242,18 +224,14 @@ impl LoginService {
             return Err(auth::error::TooManyAttempts.into());
         }
         let user = match login.user_oid {
-            Some(user_oid) => {
-                self.user_repo
-                    .find_by_oid(UserOid::from_uuid(user_oid))
-                    .await?
-            }
+            Some(user_oid) => self.user_repo.find_by_oid(user_oid).await?,
             None => None,
         };
         let challenge = match &user {
             Some(user) => {
                 dependencies
                     .challenges
-                    .latest(challenge_context(EMAIL.purpose, user.oid.into(), login.oid))
+                    .latest(challenge_context(EMAIL.purpose, user.oid, login.oid))
                     .await?
             }
             None => None,
@@ -269,8 +247,8 @@ impl LoginService {
         if dependencies
             .challenges
             .take(
-                challenge_context(EMAIL.purpose, user.oid.into(), login.oid),
-                challenge.id,
+                challenge_context(EMAIL.purpose, user.oid, login.oid),
+                challenge.oid,
             )
             .await?
             .is_none()
@@ -303,7 +281,7 @@ impl LoginService {
             match self
                 .user_repo
                 .increment_failed_attempts(
-                    UserOid::from_uuid(user_oid),
+                    user_oid,
                     max_failed_attempts,
                     self.failed_attempt_lock_until(),
                 )
@@ -343,7 +321,7 @@ async fn matches(
     challenge: &AuthenticationChallenge,
     credential: &str,
 ) -> Result<bool, AppError> {
-    let Some(verifier) = live_verifier::<EmailChallengeVerifier>(challenge) else {
+    let Some(DeliveryVerifier::EmailOtp { code, link }) = live_verifier(challenge) else {
         return Ok(false);
     };
     let is_code =
@@ -351,7 +329,7 @@ async fn matches(
     if is_code {
         return match dependencies
             .protector
-            .unprotect(EMAIL_CODE_PURPOSE, &verifier.code)
+            .unprotect(EMAIL_CODE_PURPOSE, code)
             .await
         {
             Ok(code) => Ok(bool::from(code.as_slice().ct_eq(credential.as_bytes()))),
@@ -365,5 +343,5 @@ async fn matches(
             }
         };
     }
-    Ok(link_matches(credential, &verifier.link))
+    Ok(link_matches(credential, link))
 }

@@ -6,7 +6,7 @@ use std::{
 
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use identity_domain::auth::{SessionOid, SessionStatus, model::Session};
+use identity_domain::authentication::{SessionOid, SessionStatus, model::Session};
 use jiff::Timestamp;
 use josekit::{
     jws::{JwsHeader, RS256},
@@ -494,7 +494,7 @@ async fn returns_logged_out_page_when_no_redirect_is_requested() {
 #[tokio::test]
 async fn returns_frontchannel_logout_notifications_for_session_clients() {
     let client_oid = Uuid::new_v4();
-    let session_oid = SessionOid(Uuid::new_v4());
+    let session_oid = SessionOid::generate();
     let service = service_with_clients(vec![test_client(
         client_oid,
         None,
@@ -536,14 +536,14 @@ async fn returns_frontchannel_logout_notifications_for_session_clients() {
         !notifications[0]
             .logout_uri
             .as_str()
-            .contains(&session_oid.0.to_string())
+            .contains(&session_oid.as_uuid().to_string())
     );
 }
 
 #[tokio::test]
 async fn frontchannel_logout_preserves_post_logout_redirect_uri() {
     let client_oid = Uuid::new_v4();
-    let session_oid = SessionOid(Uuid::new_v4());
+    let session_oid = SessionOid::generate();
     let (service, signing) = service_with_clients_and_signing(vec![test_client(
         client_oid,
         Some("https://rp.example.com/logout/callback"),
@@ -585,7 +585,10 @@ async fn frontchannel_logout_preserves_post_logout_redirect_uri() {
     );
 }
 
-fn session_repo_with(session_oid: SessionOid, user_oid: Uuid) -> Arc<MockSessionRepository> {
+fn session_repo_with(
+    session_oid: SessionOid,
+    user_oid: identity_domain::user::UserOid,
+) -> Arc<MockSessionRepository> {
     let session = Session {
         oid: session_oid,
         user_oid,
@@ -616,7 +619,7 @@ fn session_repo_with(session_oid: SessionOid, user_oid: Uuid) -> Arc<MockSession
 #[tokio::test]
 async fn builds_backchannel_logout_token_with_sid_and_subject() {
     let client_oid = Uuid::new_v4();
-    let session_oid = SessionOid(Uuid::new_v4());
+    let session_oid = SessionOid::generate();
     let user_oid = Uuid::new_v4();
     let sid = identity_domain::openid_connect::identifier::session_id(session_oid);
     let (service, signing) = service_with_clients_and_signing(vec![test_client(
@@ -625,7 +628,10 @@ async fn builds_backchannel_logout_token_with_sid_and_subject() {
         None,
         Some("https://rp.example.com/backchannel_logout"),
     )]);
-    let service = service.with_session_repo(session_repo_with(session_oid, user_oid));
+    let service = service.with_session_repo(session_repo_with(
+        session_oid,
+        identity_domain::user::UserOid::from_uuid(user_oid),
+    ));
 
     let notifications = service
         .backchannel_logout_notifications(Some(session_oid), Some(&sid))
@@ -685,7 +691,7 @@ async fn builds_backchannel_logout_token_with_sid_and_subject() {
 
 #[tokio::test]
 async fn backchannel_logout_uses_subject_when_sid_is_unavailable_and_client_allows_it() {
-    let session_oid = SessionOid(Uuid::new_v4());
+    let session_oid = SessionOid::generate();
     let user_oid = Uuid::new_v4();
     let client_without_sid = test_client(
         Uuid::new_v4(),
@@ -711,7 +717,10 @@ async fn backchannel_logout_uses_subject_when_sid_is_unavailable_and_client_allo
     let expected_client_oid = client_without_sid.client().oid;
     let (service, signing) =
         service_with_clients_and_signing(vec![client_without_sid, client_requiring_sid]);
-    let service = service.with_session_repo(session_repo_with(session_oid, user_oid));
+    let service = service.with_session_repo(session_repo_with(
+        session_oid,
+        identity_domain::user::UserOid::from_uuid(user_oid),
+    ));
 
     let notifications = service
         .backchannel_logout_notifications(Some(session_oid), None)
@@ -890,11 +899,11 @@ fn unsigned_id_token_hint_for_test(issuer: &str, audience: Uuid) -> String {
 
 #[tokio::test]
 async fn rp_initiated_logout_aborts_before_backchannel_delivery_when_session_revocation_fails() {
-    use identity_domain::auth::repository::SessionRepositoryError;
+    use identity_domain::authentication::repository::SessionRepositoryError;
     use std::io::Error;
 
     let client_oid = Uuid::new_v4();
-    let session_oid = SessionOid(Uuid::new_v4());
+    let session_oid = SessionOid::generate();
     let sender = Arc::new(RecordingBackChannelLogoutSender {
         delivery: BackChannelLogoutDelivery::Delivered,
         notifications: Mutex::new(Vec::new()),

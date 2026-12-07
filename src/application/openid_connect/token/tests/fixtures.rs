@@ -369,7 +369,7 @@ pub(super) fn build_token_service_with_device_repo(
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
 
     TokenService::new(TokenServiceDependencies {
-        session_repo: sessions_of(user_oid),
+        session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo,

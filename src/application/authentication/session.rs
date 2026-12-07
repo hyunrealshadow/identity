@@ -1,11 +1,13 @@
 use std::{collections::HashMap, sync::Arc};
 
-use identity_domain::auth::{
-    SessionOid,
-    repository::{SessionPage, SessionPageDirection, SessionSortKey},
+use identity_domain::{
+    authentication::{
+        ActiveSession, Session, SessionOid, SessionPage, SessionPageDirection, SessionRepository,
+        SessionSortKey, SessionStatus,
+    },
+    user::UserOid,
 };
 use jiff::Timestamp;
-use uuid::Uuid;
 
 use crate::{
     application::{
@@ -14,11 +16,6 @@ use crate::{
         pagination::{
             Cursor, Page, PageDirection, ValidatedPage, cursor_kind, prepare_validated_page,
         },
-    },
-    domain::auth::{
-        SessionStatus,
-        model::{ActiveSession, Session},
-        repository::SessionRepository,
     },
     observability::{BusinessEvent, EventSeverity, EventSink, EventValue, NoopEventSink},
 };
@@ -152,7 +149,7 @@ impl SessionService {
     pub async fn revoke_for_client(
         &self,
         session_oid: SessionOid,
-        client_oid: Option<Uuid>,
+        client_oid: Option<uuid::Uuid>,
     ) -> Result<Session, AppError> {
         let result = self
             .session_repo
@@ -171,14 +168,14 @@ impl SessionService {
                     "session_oid",
                     EventValue::Pseudonymized {
                         purpose: "session_oid",
-                        value: session.oid.0.to_string(),
+                        value: session.oid.as_uuid().to_string(),
                     },
                 )
                 .attribute(
                     "user_oid",
                     EventValue::Pseudonymized {
                         purpose: "user_oid",
-                        value: session.user_oid.to_string(),
+                        value: session.user_oid.as_uuid().to_string(),
                     },
                 ),
         );
@@ -190,7 +187,7 @@ impl SessionService {
     pub async fn find_owned(
         &self,
         session_oid: SessionOid,
-        user_oid: Uuid,
+        user_oid: UserOid,
     ) -> Result<Option<Session>, AppError> {
         let session = self.session_repo.find_by_oid(session_oid).await?;
         Ok(session.filter(|session| session.user_oid == user_oid))
@@ -200,7 +197,7 @@ impl SessionService {
     pub async fn revoke_for_user(
         &self,
         session_oid: SessionOid,
-        user_oid: Uuid,
+        user_oid: UserOid,
     ) -> Result<Session, AppError> {
         let session = self
             .find_owned(session_oid, user_oid)
@@ -214,7 +211,7 @@ impl SessionService {
     /// Revoke every active session of the user except `keep`.
     pub async fn revoke_other_sessions(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
         keep: SessionOid,
     ) -> Result<BatchRevocation, AppError> {
         let outcome =
@@ -233,7 +230,7 @@ impl SessionService {
                     "user_oid",
                     EventValue::Pseudonymized {
                         purpose: "user_oid",
-                        value: user_oid.to_string(),
+                        value: user_oid.as_uuid().to_string(),
                     },
                 )
                 .attribute(
@@ -251,7 +248,7 @@ impl SessionService {
     /// Cursor page over the user's active sessions for the session list view.
     pub async fn list_active_sessions_page(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
         after: Option<SessionSortKey>,
         before: Option<SessionSortKey>,
         limit: usize,
@@ -266,7 +263,7 @@ impl SessionService {
     /// Protected Relay cursor connection over `user_oid`'s active sessions.
     pub async fn list_active_sessions_connection(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
         page: ValidatedPage<'_>,
     ) -> Result<SessionConnectionPage, AppError> {
         let protector = self
@@ -274,7 +271,8 @@ impl SessionService {
             .as_deref()
             .ok_or_else(|| crate::error::codes::common::error::InternalError.into_error())?;
         let prepared =
-            prepare_validated_page::<cursor_kind::Session, _>(protector, &user_oid, page).await?;
+            prepare_validated_page::<cursor_kind::Session, _>(protector, &user_oid.as_uuid(), page)
+                .await?;
         let direction = match prepared.window.direction {
             PageDirection::Forward => SessionPageDirection::Forward,
             PageDirection::Backward => SessionPageDirection::Backward,
@@ -307,14 +305,14 @@ fn validate_selectable_session(session: &Session) -> Result<(), AppError> {
 }
 
 fn session_not_found(session_oid: SessionOid) -> AppError {
-    crate::error::codes::auth::error::SessionNotFound::new(session_oid.0).into()
+    crate::error::codes::auth::error::SessionNotFound::new(session_oid.as_uuid()).into()
 }
 
 /// Shared implementation used by session management and password changes.
 /// Individual revocation failures are collected instead of aborting the batch.
 pub(crate) async fn revoke_other_sessions_with(
     repo: &dyn SessionRepository,
-    user_oid: Uuid,
+    user_oid: UserOid,
     keep: SessionOid,
 ) -> Result<BatchRevocation, AppError> {
     let sessions = repo.list_by_user_oid(user_oid).await?;
@@ -342,16 +340,18 @@ mod tests {
     use std::io::Error;
 
     use async_trait::async_trait;
-    use identity_domain::auth::{
-        AuthenticationContextClass, SessionOid, SessionStatus,
-        model::{ActiveSession, Session},
-        repository::{
-            CreateSessionInput, SessionPage, SessionPageDirection, SessionRepository,
-            SessionRepositoryError, SessionSortKey,
+    use identity_domain::{
+        authentication::{
+            AuthenticationContextClass, LoginOid, SessionOid, SessionStatus,
+            model::{ActiveSession, Session},
+            repository::{
+                CreateSessionInput, SessionPage, SessionPageDirection, SessionRepository,
+                SessionRepositoryError, SessionSortKey,
+            },
         },
+        user::UserOid,
     };
     use jiff::Timestamp;
-    use uuid::Uuid;
 
     use super::{BatchRevocation, SessionService, revoke_other_sessions_with};
     use crate::{
@@ -362,7 +362,9 @@ mod tests {
                 json_filter_fingerprint, validate_page_arguments,
             },
         },
-        domain::{auth::repository::SessionPageItem, data_protection::DataProtectionError},
+        domain::{
+            authentication::repository::SessionPageItem, data_protection::DataProtectionError,
+        },
     };
     use std::sync::{Arc, Mutex};
 
@@ -401,7 +403,7 @@ mod tests {
         last_after: Mutex<Option<SessionSortKey>>,
     }
 
-    fn active_session(oid: SessionOid, user_oid: Uuid) -> Session {
+    fn active_session(oid: SessionOid, user_oid: UserOid) -> Session {
         Session {
             oid,
             user_oid,
@@ -428,7 +430,7 @@ mod tests {
     impl SessionRepository for StubSessionRepo {
         async fn complete_authentication(
             &self,
-            _login: Uuid,
+            _login: LoginOid,
             _existing: Option<SessionOid>,
             _input: CreateSessionInput,
         ) -> Result<Session, SessionRepositoryError> {
@@ -465,7 +467,7 @@ mod tests {
         async fn reauthenticate_by_oid(
             &self,
             _oid: SessionOid,
-            _expected_user_oid: Uuid,
+            _expected_user_oid: UserOid,
             _acr: AuthenticationContextClass,
             _acr_expires_at: Timestamp,
             _expires_at: Timestamp,
@@ -487,7 +489,7 @@ mod tests {
             &self,
             oid: SessionOid,
             _revoked_at: Timestamp,
-            _client_oid: Option<Uuid>,
+            _client_oid: Option<uuid::Uuid>,
         ) -> Result<Option<Session>, SessionRepositoryError> {
             if self.failing_oid == Some(oid) {
                 return Err(SessionRepositoryError::RevokeFailed(Box::new(
@@ -503,7 +505,7 @@ mod tests {
 
         async fn list_by_user_oid(
             &self,
-            user_oid: Uuid,
+            user_oid: UserOid,
         ) -> Result<Vec<Session>, SessionRepositoryError> {
             Ok(self
                 .sessions
@@ -515,7 +517,7 @@ mod tests {
 
         async fn list_active_page_by_user_oid(
             &self,
-            _user_oid: Uuid,
+            _user_oid: UserOid,
             after: Option<SessionSortKey>,
             _before: Option<SessionSortKey>,
             _limit: usize,
@@ -541,10 +543,10 @@ mod tests {
 
     #[tokio::test]
     async fn partial_revocation_reports_successes_and_failures_separately() {
-        let user_oid = Uuid::new_v4();
-        let current = SessionOid(Uuid::new_v4());
-        let revoked = SessionOid(Uuid::new_v4());
-        let failing = SessionOid(Uuid::new_v4());
+        let user_oid = UserOid::generate();
+        let current = SessionOid::generate();
+        let revoked = SessionOid::generate();
+        let failing = SessionOid::generate();
         let repo = StubSessionRepo {
             sessions: vec![
                 active_session(current, user_oid),
@@ -567,8 +569,8 @@ mod tests {
 
     #[tokio::test]
     async fn revocation_skips_the_current_and_unknown_sessions() {
-        let user_oid = Uuid::new_v4();
-        let current = SessionOid(Uuid::new_v4());
+        let user_oid = UserOid::generate();
+        let current = SessionOid::generate();
         let repo = StubSessionRepo {
             sessions: vec![active_session(current, user_oid)],
             failing_oid: None,
@@ -586,9 +588,9 @@ mod tests {
 
     #[tokio::test]
     async fn session_connection_protects_sort_keys_and_binds_cursors_to_user() {
-        let alice = Uuid::new_v4();
-        let bob = Uuid::new_v4();
-        let session = active_session(SessionOid(Uuid::new_v4()), alice);
+        let alice = UserOid::generate();
+        let bob = UserOid::generate();
+        let session = active_session(SessionOid::generate(), alice);
         let sort_key = SessionSortKey {
             last_active_at: Timestamp::from_microsecond(1_800_000_000_123_456).unwrap(),
             id: 42,
@@ -656,7 +658,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_connection_rejects_non_positive_cursor_id() {
-        let user_oid = Uuid::new_v4();
+        let user_oid = UserOid::generate();
         let protector = Arc::new(TestProtector);
         let repo = Arc::new(StubSessionRepo {
             sessions: Vec::new(),
@@ -666,7 +668,7 @@ mod tests {
         });
         let service = SessionService::new(repo).with_data_protector(protector.clone());
         let forged_bytes = forge_envelope_bytes(
-            &json_filter_fingerprint(&user_oid),
+            &json_filter_fingerprint(&user_oid.as_uuid()),
             SessionSortKey {
                 last_active_at: Timestamp::now(),
                 id: 0,

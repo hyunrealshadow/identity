@@ -4,7 +4,7 @@ use std::{
 };
 
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     client_authorization::AccessTokenPrincipal,
     key::{
         JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, Key, KeyData, KeyJwk, KeyJwkRepository,

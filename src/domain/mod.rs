@@ -1,7 +1,7 @@
 extern crate self as domain;
 
 pub mod audit;
-pub mod auth;
+pub mod authentication;
 pub mod authorization;
 pub mod client;
 pub mod client_authorization;

@@ -4,7 +4,7 @@ use super::*;
 async fn otp_rejects_when_attempt_limit_already_reached() {
     let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     let user = test_user();
-    let login = test_login(Uuid::from(user.oid), max_attempts);
+    let login = test_login(user.oid, max_attempts);
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
@@ -44,7 +44,7 @@ async fn otp_rejects_when_attempt_limit_already_reached() {
 async fn otp_invalid_code_returns_invalid_otp_before_limit() {
     let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     let user = test_user();
-    let login = test_login(Uuid::from(user.oid), max_attempts - 2);
+    let login = test_login(user.oid, max_attempts - 2);
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
@@ -88,7 +88,7 @@ async fn otp_invalid_code_returns_invalid_otp_before_limit() {
 #[tokio::test]
 async fn otp_last_allowed_failure_returns_too_many_attempts() {
     let user = test_user();
-    let login = test_login(Uuid::from(user.oid), 2);
+    let login = test_login(user.oid, 2);
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
@@ -132,7 +132,7 @@ async fn otp_last_allowed_failure_returns_too_many_attempts() {
 async fn otp_failures_across_fresh_logins_lock_the_user() {
     let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
     let user = test_user();
-    let user_oid = Uuid::from(user.oid);
+    let user_oid = user.oid;
     let logins: Vec<_> = (0..=max_attempts)
         .map(|_| test_login(user_oid, 0))
         .collect();
@@ -225,7 +225,7 @@ fn unidentified_login() -> Login {
     Login {
         user_oid: None,
         status: LoginStatus::CREATED,
-        ..test_login(Uuid::nil(), 0)
+        ..test_login(UserOid::from_uuid(Uuid::nil()), 0)
     }
 }
 
@@ -234,8 +234,8 @@ async fn identify_rejection(
     identifier: &str,
 ) -> (
     AppError,
-    Vec<(Uuid, Option<Uuid>, AuditFailureReason)>,
-    Uuid,
+    Vec<(LoginOid, Option<UserOid>, AuditFailureReason)>,
+    LoginOid,
 ) {
     let login = unidentified_login();
     let login_oid = login.oid;
@@ -280,7 +280,7 @@ async fn identify_audits_locked_and_disabled_accounts_against_the_account() {
         locked_until: Some(Timestamp::now() + SignedDuration::from_mins(10)),
         ..test_user()
     };
-    let locked_oid = Uuid::from(locked.oid);
+    let locked_oid = locked.oid;
     let (error, failures, login_oid) = identify_rejection(locked, "user").await;
     assert!(error.validation().is_none());
     assert_error_code(error, AuthErrorCode::UserLocked);
@@ -297,7 +297,7 @@ async fn identify_audits_locked_and_disabled_accounts_against_the_account() {
         enabled: false,
         ..test_user()
     };
-    let disabled_oid = Uuid::from(disabled.oid);
+    let disabled_oid = disabled.oid;
     let (error, failures, login_oid) = identify_rejection(disabled, "user").await;
     assert_error_code(error, AuthErrorCode::UserLocked);
     assert_eq!(

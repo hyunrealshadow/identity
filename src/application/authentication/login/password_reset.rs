@@ -12,17 +12,14 @@
 //! whether or not the identifier matched one.
 
 use identity_domain::{
-    auth::{
+    authentication::{
+        AuthenticationChallenge, ChallengeOid, ChallengePurpose, DeliveryVerifier, Login, LoginOid,
         LoginStatus,
-        challenge::{AuthenticationChallenge, ChallengePurpose},
-        model::Login,
     },
     user::User,
 };
 use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uuid::Uuid;
 
 use super::{
     LoginService,
@@ -51,20 +48,12 @@ const EMAIL: LoginEmailKind = LoginEmailKind {
 
 /// A request to email a password reset link for one login.
 pub struct PasswordResetRequest {
-    pub login_oid: Uuid,
+    pub login_oid: LoginOid,
     /// Locales the browser asked for, most preferred first. The account's
     /// own locale preference comes before them.
     pub locales: Vec<String>,
     /// The reset page up to its token: the token is appended as is.
     pub link_prefix: String,
-}
-
-/// Verifier state kept inside the delivery challenge state.
-/// Never sent to a browser or written to logs.
-#[derive(Serialize, Deserialize)]
-struct PasswordResetVerifier {
-    /// SHA-256 of the link token, base64url.
-    link: String,
 }
 
 /// Whether password reset is turned on and email can be sent.
@@ -112,10 +101,7 @@ impl LoginService {
             return Ok(true);
         }
         match login.user_oid {
-            Some(user_oid) => {
-                self.account_accepts_reset(UserOid::from_uuid(user_oid))
-                    .await
-            }
+            Some(user_oid) => self.account_accepts_reset(user_oid).await,
             None => Ok(false),
         }
     }
@@ -173,14 +159,8 @@ impl LoginService {
         };
         let concealed = login.concealed_identifier().is_some();
         let recipient = match login.user_oid {
-            Some(user_oid)
-                if self
-                    .account_accepts_reset(UserOid::from_uuid(user_oid))
-                    .await? =>
-            {
-                self.user_repo
-                    .find_by_oid(UserOid::from_uuid(user_oid))
-                    .await?
+            Some(user_oid) if self.account_accepts_reset(user_oid).await? => {
+                self.user_repo.find_by_oid(user_oid).await?
             }
             _ => None,
         };
@@ -190,8 +170,7 @@ impl LoginService {
 
         let (token, verifier) = if recipient.is_some() {
             let link = LinkToken::generate();
-            let verifier = serde_json::to_value(PasswordResetVerifier { link: link.digest })
-                .map_err(AppError::internal)?;
+            let verifier = DeliveryVerifier::PasswordReset { link: link.digest };
             (Some(link.token), Some(verifier))
         } else {
             (None, None)
@@ -235,7 +214,7 @@ impl LoginService {
     /// Lets the reset page refuse a stale link before a new password is typed.
     pub async fn check_password_reset_link(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         token: &str,
     ) -> Result<(), AppError> {
         self.matching_reset(login_oid, token).await.map(|_| ())
@@ -250,7 +229,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.password_reset.complete")]
     pub async fn reset_password(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         token: &str,
         new_password: &str,
     ) -> Result<(), AppError> {
@@ -272,11 +251,11 @@ impl LoginService {
 
     async fn reset_password_inner(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         token: &str,
         new_password: &str,
     ) -> Result<u32, AppError> {
-        let (dependencies, login, user_oid, challenge_id) =
+        let (dependencies, login, user_oid, challenge_oid) =
             self.matching_reset(login_oid, token).await?;
         if !self.account_accepts_reset(user_oid).await? {
             return Err(unavailable());
@@ -286,8 +265,8 @@ impl LoginService {
         if dependencies
             .challenges
             .take(
-                challenge_context(EMAIL.purpose, user_oid.into(), login.oid),
-                challenge_id,
+                challenge_context(EMAIL.purpose, user_oid, login.oid),
+                challenge_oid,
             )
             .await?
             .is_none()
@@ -305,9 +284,9 @@ impl LoginService {
     /// The login, account and challenge of a reset link that is still valid.
     async fn matching_reset(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         token: &str,
-    ) -> Result<(LoginEmailDependencies, Login, UserOid, Uuid), AppError> {
+    ) -> Result<(LoginEmailDependencies, Login, UserOid, ChallengeOid), AppError> {
         let login = self.get(login_oid).await?;
         if login.expires_at <= Timestamp::now() {
             return Err(auth::error::LoginExpired.into());
@@ -331,12 +310,7 @@ impl LoginService {
         if !matches(&challenge, token.trim()) {
             return Err(link_invalid());
         }
-        Ok((
-            dependencies,
-            login,
-            UserOid::from_uuid(user_oid),
-            challenge.id,
-        ))
+        Ok((dependencies, login, user_oid, challenge.oid))
     }
 }
 
@@ -350,6 +324,8 @@ fn link_invalid() -> AppError {
 
 /// Whether `token` is the challenge's link token and the link is still valid.
 fn matches(challenge: &AuthenticationChallenge, token: &str) -> bool {
-    live_verifier::<PasswordResetVerifier>(challenge)
-        .is_some_and(|verifier| !token.is_empty() && link_matches(token, &verifier.link))
+    matches!(
+        live_verifier(challenge),
+        Some(DeliveryVerifier::PasswordReset { link }) if !token.is_empty() && link_matches(token, link)
+    )
 }

@@ -1,26 +1,23 @@
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use crate::{
+    global_id::{GlobalId, kind},
+    user::UserOid,
+};
+
 use super::{AuthenticationContextClass, LoginStatus, SessionStatus, required_acr};
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    derive_more::From,
-    derive_more::Into,
-)]
-pub struct SessionOid(pub Uuid);
+pub type SessionOid = GlobalId<kind::Session>;
+pub type LoginOid = GlobalId<kind::Login>;
+pub type ChallengeOid = GlobalId<kind::Challenge>;
+pub type PasskeyChallengeOid = GlobalId<kind::PasskeyChallenge>;
+pub type EmailVerificationOid = GlobalId<kind::EmailVerification>;
 
 #[derive(Debug, Clone)]
 pub struct Session {
     pub oid: SessionOid,
-    pub user_oid: Uuid,
+    pub user_oid: UserOid,
     pub status: SessionStatus,
     pub device_name: Option<String>,
     pub device_type: Option<String>,
@@ -47,7 +44,7 @@ pub struct Session {
 #[derive(Debug, Clone)]
 pub struct ActiveSession {
     pub session_oid: SessionOid,
-    pub user_oid: Uuid,
+    pub user_oid: UserOid,
     pub user_name: String,
     pub user_email: String,
     pub user_picture: Option<String>,
@@ -91,14 +88,14 @@ pub fn effective_acr(
 
 #[derive(Debug, Clone)]
 pub struct Login {
-    pub oid: Uuid,
+    pub oid: LoginOid,
     pub client_oid: Uuid,
     pub client_authorization_oid: Uuid,
     pub session_oid: Option<SessionOid>,
     /// The user this login attempt belongs to.  Set at creation (identifier
     /// step) so that subsequent challenge steps do not need to re-resolve the
     /// identifier string into a user.
-    pub user_oid: Option<Uuid>,
+    pub user_oid: Option<UserOid>,
     /// The identifier as entered at the identifier step, kept only when the
     /// instance conceals whether accounts exist. Until the first factor
     /// succeeds, the interaction presents this instead of the account, and

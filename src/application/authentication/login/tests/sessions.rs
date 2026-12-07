@@ -3,10 +3,10 @@ use super::*;
 #[tokio::test]
 async fn repeated_fresh_logins_for_different_clients_reuse_the_browser_session() {
     let user = test_user();
-    let user_oid = Uuid::from(user.oid);
+    let user_oid = user.oid;
     let existing = browser_session(user_oid);
     // An account with identical display data must not be matched by email.
-    let foreign = browser_session(Uuid::new_v4());
+    let foreign = browser_session(UserOid::generate());
     let presented = vec![foreign.session_oid, existing.session_oid];
     let mut logins = vec![test_login(user_oid, 0), test_login(user_oid, 0)];
     for login in &mut logins {
@@ -85,11 +85,11 @@ async fn repeated_fresh_logins_for_different_clients_reuse_the_browser_session()
 async fn fresh_login_creates_a_session_when_no_valid_same_user_session_is_presented() {
     for missing in [false, true] {
         let user = test_user();
-        let user_oid = Uuid::from(user.oid);
+        let user_oid = user.oid;
         let login = test_login(user_oid, 0);
         let mut expired = browser_session(user_oid);
         expired.expires_at = Some(Timestamp::now() - SignedDuration::from_secs(1));
-        let foreign = browser_session(Uuid::new_v4());
+        let foreign = browser_session(UserOid::generate());
         let presented = vec![expired.session_oid, foreign.session_oid];
         let mut service = sign_in_service(user, vec![login.clone()], false);
         let mut repo = MockSessionRepository::new();
@@ -108,7 +108,7 @@ async fn fresh_login_creates_a_session_when_no_valid_same_user_session_is_presen
                 assert!(existing.is_none());
                 // Match the normal creation contract without a database.
                 Ok(Session {
-                    oid: SessionOid(Uuid::new_v4()),
+                    oid: SessionOid::generate(),
                     user_oid: input.user_oid,
                     status: SessionStatus::ACTIVE,
                     device_name: input.device_name,

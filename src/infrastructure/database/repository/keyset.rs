@@ -3,7 +3,7 @@
 use crate::database::timestamp::ToDb;
 use identity_domain::{
     audit::AuditEventSortKey,
-    auth::repository::SessionSortKey,
+    authentication::repository::SessionSortKey,
     pagination::{
         CursorComparison, Page, PageItem, PageWindow, SortKey, Tie, TimestampOidKey,
         finalize_keyset_page,

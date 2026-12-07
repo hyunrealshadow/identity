@@ -4,7 +4,7 @@ use std::{
     fmt::{Display, Formatter, Result as FmtResult},
 };
 
-use identity_domain::auth::AuthenticationContextClass;
+use identity_domain::authentication::AuthenticationContextClass;
 
 use super::{
     code::AppErrorCode,

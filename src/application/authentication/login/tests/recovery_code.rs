@@ -3,7 +3,7 @@ use crate::authentication::{
     mfa::{hash_recovery_codes, test_hasher::SaltedHasher},
     password::PasswordHasher,
 };
-use identity_domain::auth::{AMR_MFA, AMR_RECOVERY_CODE};
+use identity_domain::authentication::{AMR_MFA, AMR_RECOVERY_CODE};
 
 /// A password and TOTP account with two stored recovery codes, hashed the
 /// way the login service verifies them.
@@ -54,7 +54,7 @@ fn remaining_codes(repo: &TestCredentialRepo) -> usize {
 #[tokio::test]
 async fn a_recovery_code_completes_a_multi_factor_sign_in_once() {
     let user = test_user();
-    let mut login = test_login(user.oid.into(), 0);
+    let mut login = test_login(user.oid, 0);
     login.status = LoginStatus::IDENTIFIER_VERIFIED;
     login.requested_acr_values = vec![AuthenticationContextClass::MultiFactor];
     let (service, repo, codes) = recovery_code_service(user, login.clone()).await;

@@ -6,9 +6,20 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use identity_domain::{
+    authentication::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengeOid,
+        ChallengePurpose, ChallengeRepository, ChallengeRepositoryError,
+        DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
+        DeliveryChallengeStatus, EmailVerification, EmailVerificationAdmission,
+        EmailVerificationOutcome, EmailVerificationRequest, LoginOid, NewAccount,
+        RegistrationOutcome,
+    },
+    user::{Password, UserOid},
+};
+
 use super::{
-    InvitationAcceptance, InvitationDelivery, InvitationService, Invitee, UserInvitationRepository,
-    UserInvitationStatus,
+    InvitationAcceptance, InvitationDelivery, InvitationService, Invitee, UserInvitationStatus,
 };
 use crate::{
     authentication::{
@@ -23,7 +34,7 @@ use crate::{
     setting::{
         AppSettings, EmailDeliverySettings, EmailRuntimeSettings, PasswordSettings, Setting,
     },
-    user::{Argon2Password, Password, User, UserOid},
+    user::{Argon2Password, User},
 };
 
 /// Stores the plain password as its "hash", so tests can see what was set.
@@ -66,28 +77,102 @@ struct OneInvitation {
 }
 
 #[async_trait]
-impl UserInvitationRepository for OneInvitation {
-    async fn find_for_user(&self, _: UserOid) -> Result<Option<UserInvitationStatus>, AppError> {
+impl ChallengeRepository for OneInvitation {
+    async fn store(
+        &self,
+        _context: ChallengeContext,
+        _challenge: AuthenticationChallenge,
+    ) -> Result<(), ChallengeRepositoryError> {
+        unreachable!("unused in invitation tests")
+    }
+
+    async fn admit_delivery(
+        &self,
+        _context: DeliveryChallengeContext,
+        _request: DeliveryChallengeRequest,
+        _email: Option<identity_domain::email::OutboundEmail>,
+    ) -> Result<DeliveryChallengeAdmission, ChallengeRepositoryError> {
+        unreachable!("unused in invitation tests")
+    }
+
+    async fn delivery_status(
+        &self,
+        _binding: ChallengeBinding,
+        _method: ChallengeMethod,
+        _purpose: ChallengePurpose,
+    ) -> Result<Option<DeliveryChallengeStatus>, ChallengeRepositoryError> {
         Ok(None)
     }
 
-    async fn find_by_token(
+    async fn take(
+        &self,
+        _context: ChallengeContext,
+        _oid: ChallengeOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn latest(
+        &self,
+        _context: ChallengeContext,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn admit_email_verification(
+        &self,
+        _request: EmailVerificationRequest,
+    ) -> Result<EmailVerificationAdmission, ChallengeRepositoryError> {
+        unreachable!("unused in invitation tests")
+    }
+
+    async fn pending_email_verification(
+        &self,
+        _user_oid: UserOid,
+        _now: Timestamp,
+    ) -> Result<Option<EmailVerification>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn cancel_email_verification(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        Ok(false)
+    }
+
+    async fn confirm_email_verification(
+        &self,
+        _token_digest: &str,
+        _now: Timestamp,
+    ) -> Result<EmailVerificationOutcome, ChallengeRepositoryError> {
+        Ok(EmailVerificationOutcome::Invalid)
+    }
+
+    async fn find_invitation_for_user(
+        &self,
+        _: UserOid,
+    ) -> Result<Option<UserInvitationStatus>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn find_invitation_by_token(
         &self,
         token_digest: &str,
         _now: Timestamp,
-    ) -> Result<Option<User>, AppError> {
+    ) -> Result<Option<User>, ChallengeRepositoryError> {
         Ok(
             (token_digest == self.digest && self.accepted.lock().unwrap().is_none())
                 .then(|| self.user.clone()),
         )
     }
 
-    async fn accept(
+    async fn accept_invitation(
         &self,
         token_digest: &str,
         password: &Password,
         _now: Timestamp,
-    ) -> Result<InvitationAcceptance, AppError> {
+    ) -> Result<InvitationAcceptance, ChallengeRepositoryError> {
         let mut accepted = self.accepted.lock().unwrap();
         if token_digest != self.digest || accepted.is_some() {
             return Ok(InvitationAcceptance::Invalid);
@@ -97,6 +182,27 @@ impl UserInvitationRepository for OneInvitation {
         Ok(InvitationAcceptance::Accepted {
             user_oid: self.user.oid,
         })
+    }
+
+    async fn registration_email_exists(
+        &self,
+        _email_normalized: &str,
+    ) -> Result<bool, ChallengeRepositoryError> {
+        Ok(false)
+    }
+
+    async fn latest_registration(
+        &self,
+        _login_oid: LoginOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError> {
+        Ok(None)
+    }
+
+    async fn complete_registration(
+        &self,
+        _account: NewAccount,
+    ) -> Result<RegistrationOutcome, ChallengeRepositoryError> {
+        unreachable!("unused in invitation tests")
     }
 }
 
@@ -152,7 +258,7 @@ fn service() -> (InvitationService, Arc<OneInvitation>, String) {
         ..PasswordSettings::default()
     });
     let service = InvitationService::new(
-        Arc::clone(&repository) as Arc<dyn UserInvitationRepository>,
+        Arc::clone(&repository) as Arc<dyn ChallengeRepository>,
         Arc::new(PlainHasher),
         Arc::new(NeverBreached),
         password,

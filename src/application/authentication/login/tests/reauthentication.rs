@@ -3,9 +3,9 @@ use super::*;
 #[tokio::test]
 async fn bound_mfa_reauthentication_rejects_password_without_consuming_attempts() {
     let user = test_user();
-    let mut login = test_login(user.oid.into(), 0);
+    let mut login = test_login(user.oid, 0);
     login.status = LoginStatus::IDENTIFIER_VERIFIED;
-    login.session_oid = Some(SessionOid(Uuid::new_v4()));
+    login.session_oid = Some(SessionOid::generate());
     let service = sign_in_service(user.clone(), vec![login.clone()], true);
 
     assert_eq!(
@@ -34,9 +34,9 @@ async fn bound_mfa_reauthentication_rejects_password_without_consuming_attempts(
 #[tokio::test]
 async fn password_only_account_can_reauthenticate_at_aal1() {
     let user = test_user();
-    let mut login = test_login(user.oid.into(), 0);
+    let mut login = test_login(user.oid, 0);
     login.status = LoginStatus::IDENTIFIER_VERIFIED;
-    login.session_oid = Some(SessionOid(Uuid::new_v4()));
+    login.session_oid = Some(SessionOid::generate());
     let service = sign_in_service(user, vec![login.clone()], false);
     let outcome = service
         .challenge(
@@ -57,8 +57,8 @@ async fn password_only_account_can_reauthenticate_at_aal1() {
 #[tokio::test]
 async fn forced_reauthentication_reuses_the_bound_session() {
     let user = test_user();
-    let mut login = test_login(Uuid::from(user.oid), 0);
-    let bound_session_oid = SessionOid(Uuid::new_v4());
+    let mut login = test_login(user.oid, 0);
+    let bound_session_oid = SessionOid::generate();
     login.session_oid = Some(bound_session_oid);
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
@@ -101,8 +101,8 @@ async fn forced_reauthentication_reuses_the_bound_session() {
 async fn browser_session_does_not_bypass_password_or_mfa() {
     for mfa in [false, true] {
         let user = test_user();
-        let existing = browser_session(user.oid.into());
-        let mut login = test_login(user.oid.into(), 0);
+        let existing = browser_session(user.oid);
+        let mut login = test_login(user.oid, 0);
         login.status = LoginStatus::IDENTIFIER_VERIFIED;
         let login_oid = login.oid;
         let mut service = sign_in_service(user, vec![login], mfa);
@@ -137,9 +137,9 @@ async fn browser_session_does_not_bypass_password_or_mfa() {
 #[tokio::test]
 async fn bound_reauthentication_can_challenge_otp_without_password() {
     let user = test_user();
-    let mut login = test_login(Uuid::from(user.oid), 0);
+    let mut login = test_login(user.oid, 0);
     login.status = LoginStatus::IDENTIFIER_VERIFIED;
-    login.session_oid = Some(SessionOid(Uuid::new_v4()));
+    login.session_oid = Some(SessionOid::generate());
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
         state: Arc::new(Mutex::new(TestLoginRepoState {
@@ -175,7 +175,7 @@ async fn bound_reauthentication_can_challenge_otp_without_password() {
 #[tokio::test]
 async fn unbound_login_cannot_use_otp_as_a_password_replacement() {
     let user = test_user();
-    let mut login = test_login(Uuid::from(user.oid), 0);
+    let mut login = test_login(user.oid, 0);
     login.status = LoginStatus::IDENTIFIER_VERIFIED;
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
@@ -212,7 +212,7 @@ async fn unbound_login_cannot_use_otp_as_a_password_replacement() {
 #[tokio::test]
 async fn expired_challenge_transitions_login_to_expired() {
     let user = test_user();
-    let mut login = test_login(Uuid::from(user.oid), 0);
+    let mut login = test_login(user.oid, 0);
     login.expires_at = Timestamp::now() - SignedDuration::from_secs(1);
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {
@@ -256,18 +256,18 @@ async fn expired_challenge_transitions_login_to_expired() {
 async fn bound_step_up_to_aal2_counts_only_a_password_session_as_the_first_factor() {
     for (session_amr, expected_status) in [
         (
-            vec![identity_domain::auth::AMR_EMAIL.to_owned()],
+            vec![identity_domain::authentication::AMR_EMAIL.to_owned()],
             LoginStatus::IDENTIFIER_VERIFIED,
         ),
         (
-            vec![identity_domain::auth::AMR_PASSWORD.to_owned()],
+            vec![identity_domain::authentication::AMR_PASSWORD.to_owned()],
             LoginStatus::MFA_REQUIRED,
         ),
     ] {
         let user = test_user();
-        let mut login = test_login(user.oid.into(), 0);
+        let mut login = test_login(user.oid, 0);
         login.status = LoginStatus::IDENTIFIER_VERIFIED;
-        login.session_oid = Some(SessionOid(Uuid::new_v4()));
+        login.session_oid = Some(SessionOid::generate());
         login.requested_acr_values = vec![AuthenticationContextClass::MultiFactor];
         login.amr = session_amr.clone();
         let mut service = sign_in_service(user, vec![login.clone()], true);
@@ -309,7 +309,7 @@ async fn bound_step_up_to_aal2_counts_only_a_password_session_as_the_first_facto
         assert!(
             session
                 .amr
-                .contains(&identity_domain::auth::AMR_MFA.to_owned())
+                .contains(&identity_domain::authentication::AMR_MFA.to_owned())
         );
     }
 }

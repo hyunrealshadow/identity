@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::scope;
 use crate::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     client::model::{Client, ClientProtocol},
     key::{JwaEncryptionAlgorithm, JweContentEncryption, JwsAlgorithm},
     openid_connect::{

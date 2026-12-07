@@ -209,7 +209,7 @@ fn address(model: &user::Model) -> [&Option<String>; 6] {
 // ─── Credential JSONB DTOs ───────────────────────────────────────────────────
 
 #[derive(Serialize, Deserialize)]
-enum Argon2VariantRowDto {
+pub(crate) enum Argon2VariantRowDto {
     #[serde(rename = "id")]
     Argon2id,
     #[serde(rename = "i")]
@@ -217,7 +217,7 @@ enum Argon2VariantRowDto {
 }
 
 #[derive(Serialize, Deserialize)]
-enum Argon2VersionRowDto {
+pub(crate) enum Argon2VersionRowDto {
     #[serde(rename = "1.3")]
     Argon2013,
     #[serde(rename = "1.0")]
@@ -225,7 +225,7 @@ enum Argon2VersionRowDto {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Argon2OptionsRowDto {
+pub(crate) struct Argon2OptionsRowDto {
     variant: Argon2VariantRowDto,
     version: Argon2VersionRowDto,
     time_cost: u32,
@@ -235,7 +235,7 @@ struct Argon2OptionsRowDto {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "algorithm")]
-enum PasswordRowDto {
+pub(crate) enum PasswordRowDto {
     #[serde(rename = "argon2")]
     Argon2 {
         hash: String,

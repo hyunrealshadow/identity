@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use identity_domain::auth::challenge::DeliveryPolicy;
+use identity_domain::authentication::challenge::DeliveryPolicy;
 use serde::{Deserialize, Serialize};
 
 use crate::{

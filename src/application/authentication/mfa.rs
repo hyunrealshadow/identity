@@ -20,7 +20,7 @@ use crate::{
         security_notification::{SecurityEvent, SecurityNotifier, notify},
     },
 };
-use identity_domain::user::repository::UserCredentialRepository;
+use identity_domain::{authentication::LoginOid, user::repository::UserCredentialRepository};
 
 const ENROLLMENT_PURPOSE: &str = "identity.mfa.totp-enrollment.v1";
 const ENROLLMENT_LIFETIME: SignedDuration = SignedDuration::from_mins(10);
@@ -374,7 +374,7 @@ impl MfaService {
         user_oid: UserOid,
         enrollment_token: &str,
         code: &str,
-        login_oid: Uuid,
+        login_oid: LoginOid,
     ) -> Result<ConfirmTotpEnrollment, AppError> {
         self.confirm_pending_totp(user_oid, enrollment_token, code, Some(login_oid))
             .await
@@ -385,7 +385,7 @@ impl MfaService {
         user_oid: UserOid,
         enrollment_token: &str,
         code: &str,
-        enrolling_login: Option<Uuid>,
+        enrolling_login: Option<LoginOid>,
     ) -> Result<ConfirmTotpEnrollment, AppError> {
         if self.status(user_oid).await?.totp_enabled {
             return Err(auth::error::TotpAlreadyEnabled.into());
@@ -666,8 +666,7 @@ mod tests {
 
     use async_trait::async_trait;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use identity_domain::data_protection::DataProtectionError;
-    use uuid::Uuid;
+    use identity_domain::{authentication::LoginOid, data_protection::DataProtectionError};
 
     use super::{
         GeneratedTotpEnrollment, MfaService, TotpEnrollmentGenerator, find_recovery_code,
@@ -867,7 +866,7 @@ mod tests {
             _user_oid: UserOid,
             otp: OtpCredentialData,
             recovery_codes: Vec<RecoveryCodeCredentialData>,
-            _enrolling_login: Option<Uuid>,
+            _enrolling_login: Option<LoginOid>,
         ) -> Result<bool, UserCredentialRepositoryError> {
             let mut credentials = self.credentials.lock().unwrap();
             if credentials

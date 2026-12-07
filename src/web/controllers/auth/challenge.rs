@@ -39,11 +39,9 @@ pub(super) async fn challenge(
         ChallengeOutcome::MfaRequired { login } => {
             let mut pending = login;
             pending.status = LoginStatus::MFA_REQUIRED;
-            let user_oid = UserOid::from_uuid(
-                pending
-                    .user_oid
-                    .ok_or_else(|| auth::error::InvalidLoginState.into_error())?,
-            );
+            let user_oid = pending
+                .user_oid
+                .ok_or_else(|| auth::error::InvalidLoginState.into_error())?;
             let user = ctx.services().login().get_user(user_oid).await?;
             let credentials = ctx.services().login().credential_types(user.oid).await?;
             let next_method =
@@ -158,7 +156,7 @@ pub(super) async fn render_authenticated(
     ctx: &crate::infrastructure::AppState,
     headers: &HeaderMap,
     login_id: &str,
-    session: &identity_domain::auth::model::Session,
+    session: &identity_domain::authentication::model::Session,
     res: &mut Response,
 ) -> JsonWebResult<()> {
     let selected = build_selected_session_state(ctx, headers, session.oid).await?;
@@ -184,7 +182,7 @@ pub(super) async fn render_authenticated(
             .record_selection_by_login(
                 login_id,
                 session.oid,
-                session.user_oid,
+                session.user_oid.as_uuid(),
                 Some(selected.protected_session_id.clone()),
                 SelectionSource::FreshLogin,
             )
@@ -193,7 +191,7 @@ pub(super) async fn render_authenticated(
     let continue_uri = Some(if is_device {
         format!("/device?login_id={}", encode(login_id))
     } else {
-        protocol_continue_uri_with_handoff(ctx, login_id, login.oid, session.oid).await?
+        protocol_continue_uri_with_handoff(ctx, login_id, login.oid.as_uuid(), session.oid).await?
     });
 
     render_json(

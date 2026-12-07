@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use identity_domain::auth::{
-    AuthenticationContextClass, SessionOid, SessionStatus, model::Session,
+use identity_domain::{
+    authentication::{AuthenticationContextClass, SessionOid, SessionStatus, model::Session},
+    user::UserOid,
 };
 use jiff::Timestamp;
-use uuid::Uuid;
 
 use super::mocks::session::MockSessionRepository;
 
-pub(in crate::openid_connect) fn active_session(oid: SessionOid, user_oid: Uuid) -> Session {
+pub(in crate::openid_connect) fn active_session(oid: SessionOid, user_oid: UserOid) -> Session {
     Session {
         oid,
         user_oid,
@@ -32,13 +32,13 @@ pub(in crate::openid_connect) fn active_session(oid: SessionOid, user_oid: Uuid)
 }
 
 /// Every session is an active one of `user_oid`.
-pub(in crate::openid_connect) fn sessions_of(user_oid: Uuid) -> Arc<MockSessionRepository> {
+pub(in crate::openid_connect) fn sessions_of(user_oid: UserOid) -> Arc<MockSessionRepository> {
     sessions_with(user_oid, None, &[])
 }
 
 /// Every session is an active one of `user_oid`, authenticated as given.
 pub(in crate::openid_connect) fn sessions_with(
-    user_oid: Uuid,
+    user_oid: UserOid,
     acr: Option<AuthenticationContextClass>,
     amr: &[&str],
 ) -> Arc<MockSessionRepository> {
@@ -67,7 +67,7 @@ pub(in crate::openid_connect) fn own_sessions() -> Arc<MockSessionRepository> {
     let mut sessions = MockSessionRepository::new();
     sessions
         .expect_find_by_oid()
-        .returning(|oid| Ok(Some(active_session(oid, oid.0))));
+        .returning(|oid| Ok(Some(active_session(oid, UserOid::from_uuid(oid.as_uuid())))));
     Arc::new(sessions)
 }
 

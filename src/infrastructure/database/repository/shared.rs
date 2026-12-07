@@ -1,5 +1,5 @@
 use crate::database::timestamp::DbTimestamp;
-use identity_domain::{auth::SessionOid, user::UserOid};
+use identity_domain::{authentication::SessionOid, user::UserOid};
 use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,

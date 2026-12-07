@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use async_trait::async_trait;
 use base64::Engine;
 use identity_domain::{
-    auth::{SessionOid, repository::LoginRepository},
+    authentication::{SessionOid, repository::LoginRepository},
     client_authorization::{ClientAuthorization, ClientAuthorizationType},
     key::{
         JwaSigningAlgorithm, Key, KeyData, KeyJwk, KeyJwkOid, KeyOid, KeyType, PublicJwk,

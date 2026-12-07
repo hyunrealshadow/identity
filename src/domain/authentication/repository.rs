@@ -6,12 +6,23 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::audit::AuditFailureReason;
-use crate::auth::{
+use super::{
     AuthenticationContextClass, LoginFailureReason, LoginStatus,
-    model::{ActiveSession, Login, Session, SessionOid},
+    challenge::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
+        ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
+        DeliveryChallengeRequest, DeliveryChallengeStatus, EmailVerification,
+        EmailVerificationAdmission, EmailVerificationOutcome, EmailVerificationRequest,
+        InvitationAcceptance, NewAccount, RegistrationOutcome,
+    },
+    model::{ActiveSession, ChallengeOid, Login, LoginOid, Session, SessionOid},
 };
-use crate::pagination::{Page, PageDirection, PageItem};
+use crate::{
+    audit::AuditFailureReason,
+    email::OutboundEmail,
+    pagination::{Page, PageDirection, PageItem},
+    user::{Password, User, UserInvitationStatus, UserOid},
+};
 
 #[derive(Debug, Error)]
 pub enum SessionRepositoryError {
@@ -47,6 +58,9 @@ pub enum SessionRepositoryError {
 }
 
 /// Stable sort key for session pagination.
+///
+/// Retains `Serialize` / `Deserialize` until Commit 7 moves `CursorKind::Key`
+/// wire serialization into `application::pagination::codec`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionSortKey {
     #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
@@ -98,9 +112,24 @@ pub enum LoginRepositoryError {
     ResetFailedAttempts(#[source] Box<dyn StdError + Send + Sync>),
 }
 
+#[derive(Debug, Error)]
+pub enum ChallengeRepositoryError {
+    #[error("challenge owner not found")]
+    OwnerNotFound,
+
+    #[error("email delivery queue unavailable")]
+    EmailQueueUnavailable,
+
+    #[error("corrupted challenge data: {0}")]
+    CorruptedData(String),
+
+    #[error("failed to query challenge")]
+    QueryFailed(#[source] Box<dyn StdError + Send + Sync>),
+}
+
 #[derive(Debug)]
 pub struct CreateSessionInput {
-    pub user_oid: Uuid,
+    pub user_oid: UserOid,
     /// Client application whose login established the session.
     pub client_oid: Option<Uuid>,
     pub device_name: Option<String>,
@@ -125,7 +154,7 @@ pub trait SessionRepository: Send + Sync {
     /// Persistent adapters serialize this with account credential changes.
     async fn complete_authentication(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         existing: Option<SessionOid>,
         input: CreateSessionInput,
     ) -> Result<Session, SessionRepositoryError>;
@@ -139,13 +168,13 @@ pub trait SessionRepository: Send + Sync {
     /// application use case that consumes this list.
     async fn list_by_user_oid(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
     ) -> Result<Vec<Session>, SessionRepositoryError>;
 
     /// Cursor page over the user's active sessions.
     async fn list_active_page_by_user_oid(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
         after: Option<SessionSortKey>,
         before: Option<SessionSortKey>,
         limit: usize,
@@ -169,7 +198,7 @@ pub trait SessionRepository: Send + Sync {
     async fn reauthenticate_by_oid(
         &self,
         oid: SessionOid,
-        expected_user_oid: Uuid,
+        expected_user_oid: UserOid,
         acr: AuthenticationContextClass,
         acr_expires_at: Timestamp,
         expires_at: Timestamp,
@@ -199,7 +228,7 @@ pub trait SessionRepository: Send + Sync {
 #[async_trait]
 pub trait LoginRepository: Send + Sync {
     /// Find a login by its OID.
-    async fn find_by_oid(&self, oid: Uuid) -> Result<Option<Login>, LoginRepositoryError>;
+    async fn find_by_oid(&self, oid: LoginOid) -> Result<Option<Login>, LoginRepositoryError>;
 
     /// Create a new login record linked to the identified user, and return it.
     async fn create_pending(
@@ -214,8 +243,8 @@ pub trait LoginRepository: Send + Sync {
     /// it to `identifier_verified`.
     async fn bind_user(
         &self,
-        login_oid: Uuid,
-        user_oid: Uuid,
+        login_oid: LoginOid,
+        user_oid: UserOid,
     ) -> Result<Login, LoginRepositoryError>;
 
     /// Move a newly-created login to `identifier_verified` without revealing
@@ -223,16 +252,16 @@ pub trait LoginRepository: Send + Sync {
     /// matching account, if any, and `identifier` is kept for presentation.
     async fn bind_concealed_identifier(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         identifier: &str,
-        user_oid: Option<Uuid>,
+        user_oid: Option<UserOid>,
     ) -> Result<Login, LoginRepositoryError>;
 
     /// Bind the session selected for this login interaction. The login
     /// starts from the methods (`amr`) that session already satisfied.
     async fn bind_session(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         session_oid: SessionOid,
     ) -> Result<(), LoginRepositoryError>;
 
@@ -242,7 +271,7 @@ pub trait LoginRepository: Send + Sync {
     /// the granted ACR is recorded on the login row for audit purposes.
     async fn update_status(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         status: LoginStatus,
         session_oid: Option<SessionOid>,
         acr: Option<AuthenticationContextClass>,
@@ -250,29 +279,125 @@ pub trait LoginRepository: Send + Sync {
 
     /// Roll an unfinished credential challenge back to identifier entry while
     /// preserving the login record and its original expiration time.
-    async fn reset_identity(&self, login_oid: Uuid) -> Result<(), LoginRepositoryError>;
+    async fn reset_identity(&self, login_oid: LoginOid) -> Result<(), LoginRepositoryError>;
 
     /// Atomically increment login `failed_attempts`, record a failure reason,
     /// and return the resulting count.
     async fn increment_failed_attempts(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         failure_reason: Option<LoginFailureReason>,
     ) -> Result<i32, LoginRepositoryError>;
 
     /// Reset login `failed_attempts` to zero.
-    async fn reset_failed_attempts(&self, login_oid: Uuid) -> Result<(), LoginRepositoryError>;
+    async fn reset_failed_attempts(&self, login_oid: LoginOid) -> Result<(), LoginRepositoryError>;
 
     /// Persist the authentication methods satisfied so far for this login.
-    async fn record_amr(&self, login_oid: Uuid, amr: &[String])
-    -> Result<(), LoginRepositoryError>;
+    async fn record_amr(
+        &self,
+        login_oid: LoginOid,
+        amr: &[String],
+    ) -> Result<(), LoginRepositoryError>;
 
     /// Audit a sign-in rejected at identifier entry: no account matched
     /// (`user_oid` is `None`), or the account cannot sign in.
     async fn record_identification_failure(
         &self,
-        login_oid: Uuid,
-        user_oid: Option<Uuid>,
+        login_oid: LoginOid,
+        user_oid: Option<UserOid>,
         reason: AuditFailureReason,
     ) -> Result<(), LoginRepositoryError>;
+}
+
+// ─── ChallengeRepository ─────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait ChallengeRepository: Send + Sync {
+    async fn store(
+        &self,
+        context: ChallengeContext,
+        challenge: AuthenticationChallenge,
+    ) -> Result<(), ChallengeRepositoryError>;
+
+    async fn admit_delivery(
+        &self,
+        context: DeliveryChallengeContext,
+        request: DeliveryChallengeRequest,
+        email: Option<OutboundEmail>,
+    ) -> Result<DeliveryChallengeAdmission, ChallengeRepositoryError>;
+
+    async fn delivery_status(
+        &self,
+        binding: ChallengeBinding,
+        method: ChallengeMethod,
+        purpose: ChallengePurpose,
+    ) -> Result<Option<DeliveryChallengeStatus>, ChallengeRepositoryError>;
+
+    /// Atomically claim and remove an unexpired challenge matching the context.
+    async fn take(
+        &self,
+        context: ChallengeContext,
+        oid: ChallengeOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError>;
+
+    /// Look up the latest unexpired challenge without consuming it.
+    async fn latest(
+        &self,
+        context: ChallengeContext,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError>;
+
+    async fn admit_email_verification(
+        &self,
+        request: EmailVerificationRequest,
+    ) -> Result<EmailVerificationAdmission, ChallengeRepositoryError>;
+
+    async fn pending_email_verification(
+        &self,
+        user_oid: UserOid,
+        now: Timestamp,
+    ) -> Result<Option<EmailVerification>, ChallengeRepositoryError>;
+
+    async fn cancel_email_verification(
+        &self,
+        user_oid: UserOid,
+    ) -> Result<bool, ChallengeRepositoryError>;
+
+    async fn confirm_email_verification(
+        &self,
+        token_digest: &str,
+        now: Timestamp,
+    ) -> Result<EmailVerificationOutcome, ChallengeRepositoryError>;
+
+    async fn find_invitation_for_user(
+        &self,
+        user_oid: UserOid,
+    ) -> Result<Option<UserInvitationStatus>, ChallengeRepositoryError>;
+
+    async fn find_invitation_by_token(
+        &self,
+        token_digest: &str,
+        now: Timestamp,
+    ) -> Result<Option<User>, ChallengeRepositoryError>;
+
+    async fn accept_invitation(
+        &self,
+        token_digest: &str,
+        password: &Password,
+        now: Timestamp,
+    ) -> Result<InvitationAcceptance, ChallengeRepositoryError>;
+
+    async fn registration_email_exists(
+        &self,
+        email_normalized: &str,
+    ) -> Result<bool, ChallengeRepositoryError>;
+
+    async fn latest_registration(
+        &self,
+        login_oid: LoginOid,
+    ) -> Result<Option<AuthenticationChallenge>, ChallengeRepositoryError>;
+
+    async fn complete_registration(
+        &self,
+        account: NewAccount,
+    ) -> Result<RegistrationOutcome, ChallengeRepositoryError>;
 }

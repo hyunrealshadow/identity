@@ -7,14 +7,31 @@ pub use acr::{
     AuthenticationContextClass, UnsupportedAuthenticationContextClass, acr_satisfies_any,
     reported_acr, required_acr,
 };
-pub use model::SessionOid;
+pub use challenge::{
+    AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengePayload,
+    ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
+    DeliveryChallengeRequest, DeliveryChallengeState, DeliveryChallengeStatus, DeliveryCounter,
+    DeliveryDecision, DeliveryPolicy, DeliveryVerifier, EMAIL_VERIFICATION_DELIVERY,
+    EMAIL_VERIFICATION_RESEND_INTERVAL, EMAIL_VERIFICATION_SEND_WINDOW, EmailVerification,
+    EmailVerificationAdmission, EmailVerificationOutcome, EmailVerificationRequest,
+    InvitationAcceptance, MAX_EMAIL_VERIFICATION_SENDS, NewAccount, PasskeyAuthenticationPayload,
+    PasskeyRegistrationPayload, RegistrationOutcome, TotpEnrollmentPayload,
+};
+pub use model::{
+    ActiveSession, ChallengeOid, EmailVerificationOid, Login, LoginOid, PasskeyChallengeOid,
+    Session, SessionOid, effective_acr,
+};
 pub mod repository;
+pub use repository::{
+    ChallengeRepository, ChallengeRepositoryError, CreateSessionInput, LoginRepository,
+    LoginRepositoryError, SessionPage, SessionPageDirection, SessionPageItem, SessionRepository,
+    SessionRepositoryError, SessionSortKey,
+};
 
 // ─── Login Status ────────────────────────────────────────────────────────────
 
 /// Lifecycle state of a login interaction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LoginStatus {
     Created,
     IdentifierVerified,

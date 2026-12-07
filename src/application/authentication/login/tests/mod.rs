@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use identity_domain::{
     audit::AuditFailureReason,
-    auth::{
+    authentication::{
         AMR_MFA, AMR_OTP, AMR_PASSWORD, AuthenticationContextClass, LoginFailureReason,
         LoginStatus, SessionStatus,
-        model::{ActiveSession, Login, Session, SessionOid},
+        model::{ActiveSession, Login, LoginOid, Session, SessionOid},
         repository::{
             CreateSessionInput, LoginRepository, LoginRepositoryError, SessionPage,
             SessionPageDirection, SessionRepository, SessionRepositoryError, SessionSortKey,
@@ -174,9 +174,9 @@ fn test_user() -> User {
     }
 }
 
-fn test_login(user_oid: Uuid, failed_attempts: i32) -> Login {
+fn test_login(user_oid: UserOid, failed_attempts: i32) -> Login {
     Login {
-        oid: Uuid::new_v4(),
+        oid: LoginOid::generate(),
         client_oid: Uuid::new_v4(),
         client_authorization_oid: Uuid::new_v4(),
         session_oid: None,
@@ -228,10 +228,10 @@ fn assert_error_code(error: AppError, expected: AuthErrorCode) {
     assert_eq!(error.code(), expected.code());
 }
 
-fn browser_session(user_oid: Uuid) -> ActiveSession {
+fn browser_session(user_oid: UserOid) -> ActiveSession {
     let now = Timestamp::now();
     ActiveSession {
-        session_oid: SessionOid(Uuid::new_v4()),
+        session_oid: SessionOid::generate(),
         user_oid,
         user_name: "user".to_owned(),
         user_email: "user@example.com".to_owned(),

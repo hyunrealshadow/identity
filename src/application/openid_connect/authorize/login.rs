@@ -2,7 +2,7 @@ use super::AuthorizeService;
 use crate::error::codes::auth;
 use crate::error::{AppError, codes::authorize};
 use identity_domain::{
-    auth::{AuthenticationContextClass, LoginStatus, SessionOid, model::Login},
+    authentication::{AuthenticationContextClass, LoginStatus, SessionOid, model::Login},
     client_authorization::{SelectionSource, StoredAuthorizationRequest},
     openid_connect::OpenIdConnectClient,
 };
@@ -137,7 +137,10 @@ impl AuthorizeService {
 
         if let Some((user_oid, session_oid)) = reauthentication {
             self.login_repo
-                .bind_user(login.oid, user_oid)
+                .bind_user(
+                    login.oid,
+                    identity_domain::user::UserOid::from_uuid(user_oid),
+                )
                 .await
                 .map_err(authorize::error::StoreLoginFailed::map_source())?;
             self.login_repo
@@ -239,7 +242,10 @@ impl AuthorizeService {
         if source == SelectionSource::Reauthentication && login.status != LoginStatus::AUTHENTICATED
         {
             self.login_repo
-                .bind_user(login.oid, user_oid)
+                .bind_user(
+                    login.oid,
+                    identity_domain::user::UserOid::from_uuid(user_oid),
+                )
                 .await
                 .map_err(authorize::error::StoreLoginFailed::map_source())?;
         }

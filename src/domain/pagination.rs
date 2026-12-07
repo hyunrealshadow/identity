@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
-use crate::auth::repository::SessionSortKey;
+use crate::authentication::repository::SessionSortKey;
 
 /// Default Relay connection page size when neither `first` nor `last` is supplied.
 pub const DEFAULT_PAGE_SIZE: usize = 20;

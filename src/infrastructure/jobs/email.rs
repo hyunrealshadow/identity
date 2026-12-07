@@ -27,7 +27,7 @@ use super::{BackgroundWorkers, spawn_until_shutdown};
 use identity_domain::email::{EmailDeliveryFailure, EmailDeliveryReport, EmailMessage};
 
 use crate::{
-    database::repository::account_challenge::record_delivery,
+    database::repository::authentication::record_delivery,
     email::{EMAIL_QUEUE, EmailJob},
     state::AppState,
 };

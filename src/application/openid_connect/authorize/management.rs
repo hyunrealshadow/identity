@@ -17,7 +17,7 @@ use crate::{
     },
 };
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     openid_connect::{AuthorizationRequestData, CodeChallengeMethod, ResponseType, ScopeSet},
     user::UserOid,
 };

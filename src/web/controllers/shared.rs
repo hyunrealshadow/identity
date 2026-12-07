@@ -24,7 +24,7 @@ use crate::{
         },
     },
     controllers::response::redirect_to_response,
-    domain::auth::model::{ActiveSession, SessionOid},
+    domain::authentication::model::{ActiveSession, SessionOid},
     infrastructure::AppState,
 };
 
@@ -133,7 +133,7 @@ pub async fn unprotect_session_id(
         .map_err(common::error::InvalidRequest::map_source())?;
 
     let uuid = Uuid::from_slice(&bytes).map_err(common::error::InvalidRequest::map_source())?;
-    Ok(SessionOid(uuid))
+    Ok(SessionOid::from_uuid(uuid))
 }
 
 /// The session an OpenID Connect `sid` names. A `sid` is the session's Global
@@ -141,7 +141,7 @@ pub async fn unprotect_session_id(
 pub fn parse_oidc_sid(sid: &str) -> Option<SessionOid> {
     identity_domain::openid_connect::identifier::parse_session_id(sid)
         .ok()
-        .map(SessionOid)
+        .map(SessionOid::from_uuid)
 }
 
 /// Resolve data-protected session IDs, dropping any that cannot be read.

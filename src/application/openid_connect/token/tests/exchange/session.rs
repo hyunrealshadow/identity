@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use identity_domain::{
-    auth::{SessionOid, SessionStatus, model::Session},
+    authentication::{SessionOid, SessionStatus, model::Session},
     client_authorization::{AuthorizationCodeData, ClientAuthorizationData, RefreshTokenData},
 };
 use jiff::{SignedDuration, Timestamp};
@@ -25,7 +25,10 @@ fn session(
         status,
         expires_at,
         revoked_at,
-        ..active_session(session_oid, user_oid)
+        ..active_session(
+            session_oid,
+            identity_domain::user::UserOid::from_uuid(user_oid),
+        )
     }
 }
 
@@ -79,7 +82,7 @@ fn code_params(oid: Uuid) -> AuthorizationCodeGrantParams {
 async fn assert_code_session_rejected(session_result: Option<Session>, expected_code: u32) {
     let repo = Arc::new(mock_client_auth_repo());
     let user_oid = Uuid::new_v4();
-    let session_oid = SessionOid::from(Uuid::new_v4());
+    let session_oid = SessionOid::generate();
     let code_oid = authorization_code_for(&repo, user_oid, session_oid).await;
 
     let mut mock = MockSessionRepository::new();
@@ -107,7 +110,7 @@ async fn assert_code_session_rejected(session_result: Option<Session>, expected_
 #[tokio::test]
 async fn authorization_code_requires_a_matching_live_session() {
     let user_oid = Uuid::new_v4();
-    let session_oid = SessionOid::from(Uuid::new_v4());
+    let session_oid = SessionOid::generate();
 
     assert_code_session_rejected(None, 24054).await;
     assert_code_session_rejected(
@@ -132,7 +135,14 @@ async fn authorization_code_requires_a_matching_live_session() {
         24057,
     )
     .await;
-    assert_code_session_rejected(Some(active_session(session_oid, Uuid::new_v4())), 24058).await;
+    assert_code_session_rejected(
+        Some(active_session(
+            session_oid,
+            identity_domain::user::UserOid::generate(),
+        )),
+        24058,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -140,7 +150,7 @@ async fn authorization_code_rejects_disabled_and_locked_users() {
     for (enabled, locked) in [(false, false), (true, true)] {
         let repo = Arc::new(mock_client_auth_repo());
         let user_oid = Uuid::new_v4();
-        let session_oid = SessionOid::from(Uuid::new_v4());
+        let session_oid = SessionOid::generate();
         let code_oid = authorization_code_for(&repo, user_oid, session_oid).await;
 
         let mut service = build_token_service(repo, user_oid);
@@ -205,7 +215,7 @@ async fn refresh_record_for(
 async fn assert_refresh_session_rejected(session_result: Option<Session>) {
     let repo = Arc::new(mock_client_auth_repo());
     let user_oid = Uuid::new_v4();
-    let session_oid = SessionOid::from(Uuid::new_v4());
+    let session_oid = SessionOid::generate();
     let refresh_oid = refresh_record_for(&repo, user_oid, Some(session_oid), None).await;
 
     let mut mock = MockSessionRepository::new();
@@ -233,7 +243,7 @@ async fn assert_refresh_session_rejected(session_result: Option<Session>) {
 #[tokio::test]
 async fn refresh_requires_a_matching_live_session_for_human_tokens() {
     let user_oid = Uuid::new_v4();
-    let session_oid = SessionOid::from(Uuid::new_v4());
+    let session_oid = SessionOid::generate();
 
     assert_refresh_session_rejected(None).await;
     assert_refresh_session_rejected(Some(session(
@@ -252,7 +262,11 @@ async fn refresh_requires_a_matching_live_session_for_human_tokens() {
         Some(Timestamp::now()),
     )))
     .await;
-    assert_refresh_session_rejected(Some(active_session(session_oid, Uuid::new_v4()))).await;
+    assert_refresh_session_rejected(Some(active_session(
+        session_oid,
+        identity_domain::user::UserOid::generate(),
+    )))
+    .await;
 }
 
 #[tokio::test]
@@ -277,7 +291,7 @@ async fn refresh_rejects_disabled_or_locked_users_without_consuming_the_token() 
         let repo = Arc::new(mock_client_auth_repo());
         let user_oid = Uuid::new_v4();
         let refresh_oid =
-            refresh_record_for(&repo, user_oid, Some(SessionOid(Uuid::new_v4())), None).await;
+            refresh_record_for(&repo, user_oid, Some(SessionOid::generate()), None).await;
 
         let mut user = test_user(user_oid);
         user.enabled = enabled;

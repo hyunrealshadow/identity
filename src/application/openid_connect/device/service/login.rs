@@ -9,7 +9,7 @@ use super::{
 };
 use crate::error::{AppError, codes::device};
 use identity_domain::{
-    auth::{LoginStatus, SessionOid, model::Login},
+    authentication::{LoginStatus, SessionOid, model::Login},
     client_authorization::ClientAuthorization,
 };
 use jiff::Timestamp;
@@ -48,7 +48,7 @@ impl DeviceAuthorizationService {
             .device_repo
             .claim_device_request(
                 login.client_authorization_oid,
-                login.oid,
+                login.oid.as_uuid(),
                 session_oid,
                 Timestamp::now(),
             )
@@ -66,7 +66,7 @@ impl DeviceAuthorizationService {
             .await?
             .ok_or_else(|| device::error::UserCodeNotFound.into_error())?;
         let data = request_data(&record)?;
-        if data.claimed_login_oid != Some(login.oid)
+        if data.claimed_login_oid != Some(login.oid.as_uuid())
             || login.session_oid.is_none()
             || login.status != LoginStatus::AUTHENTICATED
         {
@@ -98,7 +98,7 @@ impl DeviceAuthorizationService {
         decision: DeviceVerificationDecision,
     ) -> Result<(), AppError> {
         let record = self.bound_request(login).await?;
-        if login.user_oid != Some(user.user_oid) {
+        if login.user_oid.map(Uuid::from) != Some(user.user_oid) {
             return Err(device::error::VerificationLoginRequired.into_error());
         }
         self.record_decision(&record, &request_data(&record)?, user, decision)

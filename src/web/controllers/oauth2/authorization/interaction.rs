@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
 use identity_application::{error::codes::authorize, openid_connect::authorize::ContinueContext};
-use identity_domain::auth::SessionOid;
+use identity_domain::authentication::SessionOid;
 use jiff::Timestamp;
 
 pub(crate) use crate::application::openid_connect::authorize::FlowDecision;
 use crate::{
     application::{error::AppError, openid_connect::authorize::AuthorizeService},
-    domain::{auth::model::ActiveSession, openid_connect::AuthorizationRequest},
+    domain::{authentication::model::ActiveSession, openid_connect::AuthorizationRequest},
     infrastructure::AppState,
 };
 

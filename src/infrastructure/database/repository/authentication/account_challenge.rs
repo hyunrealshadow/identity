@@ -6,9 +6,8 @@
 //! Callers lock the account row first, so admissions, uses and address
 //! changes of one account are serialized.
 
-use crate::database::timestamp::ToDb;
 use identity_domain::{
-    auth::challenge::{ChallengeMethod, ChallengePurpose, DeliveryCounter},
+    authentication::{ChallengeMethod, ChallengePurpose, DeliveryCounter},
     email::EmailDeliveryReport,
 };
 use jiff::Timestamp;
@@ -25,6 +24,7 @@ use crate::database::{
         self, Column as ChallengeColumn, Entity as ChallengeEntity,
     },
     query::{json_path_text, jsonb_set},
+    timestamp::ToDb,
 };
 
 /// One stored account challenge with its decoded purpose state.

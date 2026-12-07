@@ -1,6 +1,6 @@
 use async_graphql::{Context, Object, Result};
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     openid_connect::ApiScope,
     pagination::{MAX_PAGE_SIZE, cursor_kind},
 };
@@ -73,7 +73,10 @@ pub(crate) async fn session_connection(
     let page = request
         .services()
         .session()
-        .list_active_sessions_connection(user_oid, validated)
+        .list_active_sessions_connection(
+            identity_domain::user::UserOid::from_uuid(user_oid),
+            validated,
+        )
         .await
         .map_err(|error| app_error(ctx, error))?;
 

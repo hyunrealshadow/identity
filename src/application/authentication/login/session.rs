@@ -7,14 +7,11 @@ use crate::{
     setting::SessionSettings,
     user::{User, UserOid},
 };
-use identity_domain::auth::{
-    AuthenticationContextClass, LoginStatus,
-    model::{Login, Session},
-    repository::CreateSessionInput,
+use identity_domain::authentication::{
+    AuthenticationContextClass, CreateSessionInput, Login, LoginStatus, Session,
 };
 use jiff::{SignedDuration, Timestamp};
 use tracing::error;
-use uuid::Uuid;
 
 impl LoginService {
     /// Finish a verified second factor short of `phr` at `acr`: multi-factor
@@ -24,7 +21,7 @@ impl LoginService {
     pub(super) async fn complete_second_factor(
         &self,
         login: Login,
-        user_oid: Uuid,
+        user_oid: UserOid,
         ctx: SessionContext,
         acr: AuthenticationContextClass,
         amr: &[String],
@@ -53,15 +50,12 @@ impl LoginService {
     pub(super) async fn complete_authentication(
         &self,
         login: Login,
-        user_oid: Uuid,
+        user_oid: UserOid,
         ctx: SessionContext,
         acr: AuthenticationContextClass,
         amr: &[String],
     ) -> Result<ChallengeOutcome, AppError> {
-        if self
-            .password_change_due(UserOid::from_uuid(user_oid))
-            .await?
-        {
+        if self.password_change_due(user_oid).await? {
             self.require_password_change(&login, acr, amr).await?;
             return Ok(ChallengeOutcome::PasswordChangeRequired { login });
         }
@@ -89,7 +83,7 @@ impl LoginService {
     pub(super) async fn complete_session(
         &self,
         login: &Login,
-        user_oid: Uuid,
+        user_oid: UserOid,
         ctx: SessionContext,
         acr: AuthenticationContextClass,
         amr: &[String],

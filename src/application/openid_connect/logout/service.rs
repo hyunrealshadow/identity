@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::SystemTime};
 
-use identity_domain::{auth::SessionOid, openid_connect::identifier};
+use identity_domain::{authentication::SessionOid, openid_connect::identifier};
 use josekit::{
     jws::JwsHeader,
     jwt::{self, JwtPayload},
@@ -22,7 +22,7 @@ use crate::{
         },
     },
     domain::{
-        auth::repository::SessionRepository,
+        authentication::repository::SessionRepository,
         key::{JwaSigningAlgorithm, KeyData, KeyJwkRepository, repository::KeyRepository},
         openid_connect::{OpenIdConnectClient, OpenIdConnectClientRepository},
     },
@@ -219,7 +219,7 @@ impl LogoutService {
                 "session_oid",
                 EventValue::Pseudonymized {
                     purpose: "session_oid",
-                    value: session_oid.0.to_string(),
+                    value: session_oid.as_uuid().to_string(),
                 },
             );
         }
@@ -313,14 +313,14 @@ impl LogoutService {
                         "session_oid",
                         EventValue::Pseudonymized {
                             purpose: "session_oid",
-                            value: session.oid.0.to_string(),
+                            value: session.oid.as_uuid().to_string(),
                         },
                     )
                     .attribute(
                         "user_oid",
                         EventValue::Pseudonymized {
                             purpose: "user_oid",
-                            value: session.user_oid.to_string(),
+                            value: session.user_oid.as_uuid().to_string(),
                         },
                     ),
             );
@@ -441,7 +441,7 @@ impl LogoutService {
         candidates
             .into_iter()
             .map(|(client, logout_uri)| {
-                let subject = user_oid.map(|oid| client.subject_identifier(oid, &issuer));
+                let subject = user_oid.map(|oid| client.subject_identifier(oid.as_uuid(), &issuer));
                 let logout_token = Self::sign_logout_token(
                     &key_id,
                     &private_key,

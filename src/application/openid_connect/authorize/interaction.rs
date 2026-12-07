@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::AuthorizeService;
 use crate::{
     domain::{
-        auth::{
+        authentication::{
             AuthenticationContextClass, LoginStatus, acr_satisfies_any, authentication_is_fresh,
             model::{ActiveSession, Login, SessionOid},
         },
@@ -104,7 +104,7 @@ fn continue_login_or_error(stored: &StoredAuthorizationRequest) -> ContinueActio
 fn approve_action(selected_session: &ActiveSession) -> ContinueAction {
     ContinueAction::Approve {
         session_oid: selected_session.session_oid,
-        user_oid: selected_session.user_oid,
+        user_oid: selected_session.user_oid.as_uuid(),
         auth_time: Some(selected_session.authenticated_at.as_second()),
         acr: selected_session.acr,
         amr: selected_session.amr.clone(),
@@ -269,7 +269,7 @@ where
         }
         record_selection(
             selected_session.session_oid,
-            selected_session.user_oid,
+            selected_session.user_oid.as_uuid(),
             SelectionSource::Reauthentication,
         )
         .await?;
@@ -289,7 +289,7 @@ where
             }
             record_selection(
                 selected_session.session_oid,
-                selected_session.user_oid,
+                selected_session.user_oid.as_uuid(),
                 SelectionSource::Reauthentication,
             )
             .await?;
@@ -299,7 +299,7 @@ where
 
     record_selection(
         selected_session.session_oid,
-        selected_session.user_oid,
+        selected_session.user_oid.as_uuid(),
         SelectionSource::Auto,
     )
     .await?;

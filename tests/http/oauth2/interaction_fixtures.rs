@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
-    auth::{LoginStatus, SessionStatus},
+    authentication::{LoginStatus, SessionStatus},
     client_authorization::{
         AuthorizationInteractionState, ClientAuthorizationType, StoredAuthorizationRequest,
     },

@@ -12,7 +12,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
+    client_authorization::model::transitional_auth_serde,
     openid_connect::{GrantType, ScopeSet},
 };
 
@@ -392,6 +393,7 @@ pub struct AuthorizationRequestData {
     pub login_hint: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<CodeChallengeMethod>,
+    #[serde(default, with = "transitional_auth_serde::opt_vec_acr")]
     pub acr_values: Option<Vec<AuthenticationContextClass>>,
     pub claims: Option<String>,
     #[serde(default)]

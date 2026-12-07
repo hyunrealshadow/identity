@@ -14,13 +14,12 @@ use crate::{
     },
 };
 use identity_domain::{
-    auth::{AuthenticationContextClass, LoginStatus, SessionOid},
+    authentication::{AuthenticationContextClass, Login, LoginOid, LoginStatus, SessionOid},
     user::repository::{PasswordReplacement, PasswordReplacementKind},
 };
 use jiff::{SignedDuration, Timestamp};
 use std::sync::Arc;
 use tracing::error;
-use uuid::Uuid;
 
 /// A new password that passed the policy, hashed and ready to replace the
 /// current one.
@@ -220,7 +219,7 @@ impl LoginService {
                 "user_oid",
                 EventValue::Pseudonymized {
                     purpose: "user_oid",
-                    value: Uuid::from(user_oid).to_string(),
+                    value: user_oid.as_uuid().to_string(),
                 },
             );
         self.events.emit(event);
@@ -236,7 +235,7 @@ impl LoginService {
     /// its account requires, keeping what it established for when it finishes.
     pub(super) async fn require_password_change(
         &self,
-        login: &identity_domain::auth::model::Login,
+        login: &Login,
         acr: AuthenticationContextClass,
         amr: &[String],
     ) -> Result<(), AppError> {
@@ -259,7 +258,7 @@ impl LoginService {
     #[tracing::instrument(skip_all, name = "authentication.password_change.required")]
     pub async fn complete_required_password_change(
         &self,
-        login_oid: Uuid,
+        login_oid: LoginOid,
         new_password: &str,
         ctx: SessionContext,
     ) -> Result<ChallengeOutcome, AppError> {
@@ -273,7 +272,7 @@ impl LoginService {
         let (Some(user_oid), Some(acr)) = (login.user_oid, login.acr) else {
             return Err(auth::error::InvalidLoginState.into());
         };
-        let user = self.get_user(UserOid::from_uuid(user_oid)).await?;
+        let user = self.get_user(user_oid).await?;
         self.ensure_user_can_authenticate(&user).await?;
         let prepared = self.prepare_password_change(user.oid, new_password).await?;
         self.replace_prepared_password(

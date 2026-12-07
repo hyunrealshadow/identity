@@ -330,7 +330,7 @@ mod tests {
 
     use http::StatusCode;
     use identity_application::error::{ErrorDiagnostics, StepUpChallenge};
-    use identity_domain::auth::AuthenticationContextClass;
+    use identity_domain::authentication::AuthenticationContextClass;
     use salvo::{
         Depot, Router, Service,
         affix_state::inject,

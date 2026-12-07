@@ -7,7 +7,7 @@
 //! publishes only what the active keys can honour.
 
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     key::{JwaEncryptionAlgorithm, JwkAlgorithm, JwsAlgorithm},
 };
 

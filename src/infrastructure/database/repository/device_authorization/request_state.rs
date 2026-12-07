@@ -19,7 +19,7 @@ use crate::database::{
 };
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use identity_domain::{
-    auth::SessionOid,
+    authentication::SessionOid,
     client_authorization::{
         DeviceAuthorizationApproval, DeviceAuthorizationData, DeviceAuthorizationRepositoryError,
         DevicePollOutcome, SLOW_DOWN_INCREMENT_SECONDS,
@@ -84,7 +84,7 @@ pub(super) async fn claim_device_request(
         return Ok(false);
     }
     let Some(session) = SessionEntity::find()
-        .filter(SessionColumn::Oid.eq(session_oid.0))
+        .filter(SessionColumn::Oid.eq(session_oid.as_uuid()))
         .filter(SessionColumn::Status.eq("active"))
         .filter(SessionColumn::RevokedAt.is_null())
         .filter(SessionColumn::ExpiresAt.gt(now.to_db()))

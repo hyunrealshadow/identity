@@ -1,4 +1,4 @@
-use identity_domain::auth::SessionOid;
+use identity_domain::authentication::SessionOid;
 use identity_web::controllers::shared;
 use serde_json::from_str;
 
@@ -8,9 +8,10 @@ async fn sessions_header(
     state: &identity_infrastructure::AppState,
     session_oid: uuid::Uuid,
 ) -> String {
-    let protected_session_id = shared::protect_session_id(state, SessionOid(session_oid))
-        .await
-        .unwrap();
+    let protected_session_id =
+        shared::protect_session_id(state, SessionOid::from_uuid(session_oid))
+            .await
+            .unwrap();
     serde_json::to_string(&vec![protected_session_id]).unwrap()
 }
 
@@ -281,9 +282,10 @@ pub(super) async fn device_code_check_does_not_choose_an_account() {
 #[tokio::test]
 pub(super) async fn device_decision_is_recorded_against_the_bound_login() {
     let (state, protected_login_id, session_oid, db) = device_decision_test_state_with_db().await;
-    let protected_session_id = shared::protect_session_id(&state, SessionOid(session_oid))
-        .await
-        .unwrap();
+    let protected_session_id =
+        shared::protect_session_id(&state, SessionOid::from_uuid(session_oid))
+            .await
+            .unwrap();
     let service = app_router(state, &consent_test_config());
 
     // The page is addressed by the login the device request was claimed with,

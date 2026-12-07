@@ -6,7 +6,7 @@ async fn passkey_completes_mfa_without_password_and_protects_password_fallback()
     for password_first in [false, true] {
         let user = test_user();
         let user_oid = user.oid;
-        let mut login = test_login(user.oid.into(), 0);
+        let mut login = test_login(user.oid, 0);
         login.status = LoginStatus::IDENTIFIER_VERIFIED;
         let login_oid = login.oid;
         let (passkeys, sign) = tests::enrolled_passkey(user_oid).await;
@@ -73,7 +73,7 @@ async fn has_second_factor_reports_otp_and_passkey_enrollment() {
 async fn only_a_rejected_assertion_counts_as_a_failed_attempt() {
     let user = test_user();
     let user_oid = user.oid;
-    let mut login = test_login(user.oid.into(), 0);
+    let mut login = test_login(user.oid, 0);
     login.status = LoginStatus::IDENTIFIER_VERIFIED;
     let login_oid = login.oid;
     let login_repo = Arc::new(TestLoginRepo {

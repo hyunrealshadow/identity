@@ -13,13 +13,12 @@
 
 use std::{sync::Arc, time::Duration};
 
-use async_trait::async_trait;
 use jiff::Timestamp;
 use serde_json::json;
 
-use identity_domain::auth::challenge::DeliveryPolicy;
+use identity_domain::authentication::{ChallengeRepository, DeliveryPolicy};
 
-use super::{Password, User, UserOid};
+use super::User;
 use crate::{
     authentication::{
         password::{PasswordHasher, run_password_hashing},
@@ -50,42 +49,10 @@ pub const USER_INVITATION_DELIVERY: DeliveryPolicy = DeliveryPolicy {
 /// Login route that accepts an invitation.
 const INVITATION_ROUTE: &str = "invitation";
 
-pub use identity_domain::user::{InvitationIssue, UserInvitationStatus};
-
-/// Outcome of accepting an invitation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InvitationAcceptance {
-    Accepted {
-        user_oid: UserOid,
-    },
-    /// Unknown, expired, already used, or no longer matching the account.
-    Invalid,
-}
-
-#[async_trait]
-pub trait UserInvitationRepository: Send + Sync {
-    /// The account's outstanding invitation, expired or not.
-    async fn find_for_user(
-        &self,
-        user_oid: UserOid,
-    ) -> Result<Option<UserInvitationStatus>, AppError>;
-
-    /// The account a still usable invitation link belongs to.
-    async fn find_by_token(
-        &self,
-        token_digest: &str,
-        now: Timestamp,
-    ) -> Result<Option<User>, AppError>;
-
-    /// Use the invitation up: set the account's first password, mark its
-    /// address verified, and audit the acceptance, all in one transaction.
-    async fn accept(
-        &self,
-        token_digest: &str,
-        password: &Password,
-        now: Timestamp,
-    ) -> Result<InvitationAcceptance, AppError>;
-}
+pub use identity_domain::{
+    authentication::InvitationAcceptance,
+    user::{InvitationIssue, UserInvitationStatus},
+};
 
 /// Composes invitation emails.
 #[derive(Clone)]
@@ -173,7 +140,7 @@ pub struct InvitationAccount {
 /// Accepting invitations, for someone who is not signed in.
 #[derive(Clone)]
 pub struct InvitationService {
-    repository: Arc<dyn UserInvitationRepository>,
+    repository: Arc<dyn ChallengeRepository>,
     password_hasher: Arc<dyn PasswordHasher>,
     breach_checker: Arc<dyn BreachedPasswordChecker>,
     password: Setting<PasswordSettings>,
@@ -183,7 +150,7 @@ pub struct InvitationService {
 impl InvitationService {
     #[must_use]
     pub fn new(
-        repository: Arc<dyn UserInvitationRepository>,
+        repository: Arc<dyn ChallengeRepository>,
         password_hasher: Arc<dyn PasswordHasher>,
         breach_checker: Arc<dyn BreachedPasswordChecker>,
         password: Setting<PasswordSettings>,
@@ -217,7 +184,7 @@ impl InvitationService {
             return Err(link_invalid());
         }
         self.repository
-            .find_by_token(&link_digest(token), Timestamp::now())
+            .find_invitation_by_token(&link_digest(token), Timestamp::now())
             .await?
             .ok_or_else(link_invalid)
     }
@@ -261,7 +228,7 @@ impl InvitationService {
         let password = run_password_hashing(move || hasher.hash(&password, &options)).await?;
         match self
             .repository
-            .accept(&link_digest(token), &password, Timestamp::now())
+            .accept_invitation(&link_digest(token), &password, Timestamp::now())
             .await?
         {
             InvitationAcceptance::Accepted { .. } => Ok(()),

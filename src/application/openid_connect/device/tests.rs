@@ -4,7 +4,7 @@ use std::{
     time::{Duration as TimeDuration, SystemTime},
 };
 
-use identity_domain::auth::AuthenticationContextClass;
+use identity_domain::authentication::AuthenticationContextClass;
 use jiff::{SignedDuration, Timestamp};
 use josekit::{
     jws::{JwsHeader, RS256},
@@ -23,7 +23,7 @@ use crate::{
         kind::ErrorKind,
     },
     domain::{
-        auth::{LoginStatus, SessionOid, model::Login},
+        authentication::{LoginStatus, SessionOid, model::Login},
         client::model::ClientOid,
         client_authorization::{
             ClientAuthorization, ClientAuthorizationData, ClientAuthorizationRepositoryError,
@@ -740,11 +740,13 @@ fn pending_record(user_code: &str, scope: &str, expires_at: Timestamp) -> Client
 /// The authenticated login of [`verification_user`] that `record` is bound to.
 fn bound_login(record: &mut ClientAuthorization) -> Login {
     let login = Login {
-        oid: Uuid::new_v4(),
+        oid: identity_domain::authentication::LoginOid::generate(),
         client_oid: CLIENT_ID,
         client_authorization_oid: record.oid,
-        session_oid: Some(SessionOid(Uuid::new_v4())),
-        user_oid: Some(verification_user().user_oid),
+        session_oid: Some(SessionOid::generate()),
+        user_oid: Some(identity_domain::user::UserOid::from_uuid(
+            verification_user().user_oid,
+        )),
         submitted_identifier: None,
         status: LoginStatus::AUTHENTICATED,
         failed_attempts: 0,
@@ -757,7 +759,7 @@ fn bound_login(record: &mut ClientAuthorization) -> Login {
     let ClientAuthorizationData::DeviceAuthorizationRequest(data) = &mut record.data else {
         panic!("a device request");
     };
-    data.claimed_login_oid = Some(login.oid);
+    data.claimed_login_oid = Some(login.oid.as_uuid());
     login
 }
 
@@ -958,11 +960,11 @@ async fn only_the_login_bound_to_the_request_can_decide_it() {
     );
 
     let mut other_login = login.clone();
-    other_login.oid = Uuid::new_v4();
+    other_login.oid = identity_domain::authentication::LoginOid::generate();
     let mut unauthenticated = login.clone();
     unauthenticated.status = LoginStatus::IDENTIFIER_VERIFIED;
     let mut other_user = login;
-    other_user.user_oid = Some(Uuid::new_v4());
+    other_user.user_oid = Some(identity_domain::user::UserOid::generate());
     for login in [other_login, unauthenticated, other_user] {
         let error = service
             .decide_login(

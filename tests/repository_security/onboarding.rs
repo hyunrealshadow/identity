@@ -3,23 +3,14 @@
 //! and self-registration that creates the account in the same transaction
 //! that uses up the login's link and binds the login to it.
 
-use identity_application::{
-    authentication::{
-        challenge::ChallengeRepository,
-        login::{NewAccount, RegistrationOutcome, RegistrationRepository},
-    },
-    user::invitation::{InvitationAcceptance, UserInvitationRepository},
-};
 use identity_domain::email::{EmailDeliveryFailure, EmailDeliveryReport, EmailDeliveryStatus};
 use identity_domain::{
     audit::AuditAction,
-    auth::{
-        LoginStatus,
-        challenge::{
-            ChallengeBinding, ChallengeMethod, ChallengePurpose, DeliveryChallengeAdmission,
-            DeliveryChallengeContext, DeliveryChallengeRequest,
-        },
-        repository::LoginRepository,
+    authentication::{
+        ChallengeBinding, ChallengeMethod, ChallengePurpose, ChallengeRepository,
+        DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
+        DeliveryVerifier, InvitationAcceptance, LoginRepository, LoginStatus, NewAccount,
+        RegistrationOutcome,
     },
     user::{
         InvitationIssue, UserOid,
@@ -31,9 +22,8 @@ use identity_domain::{
 };
 use identity_infrastructure::database::{
     repository::{
-        account_challenge::record_delivery, challenge::ChallengeRepositoryImpl,
-        login::LoginRepositoryImpl, registration::RegistrationRepositoryImpl,
-        user::PgUserRepository, user_invitation::UserInvitationRepositoryImpl,
+        authentication::{PgChallengeRepository, PgLoginRepository, record_delivery},
+        user::PgUserRepository,
     },
     seed,
 };
@@ -144,7 +134,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         client_management::owner(&db).await;
         let users = PgUserRepository::new(db.clone())
             .with_email_queue(common::email_queue(&db).await);
-        let invitations = UserInvitationRepositoryImpl::new(db.clone());
+        let invitations = PgChallengeRepository::new(db.clone());
 
         // Created without a password, with an invitation, in one write.
         let outcome = users
@@ -170,9 +160,9 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
             scalar(&db, &format!("SELECT count(*)::bigint n FROM audit WHERE target_oid='{invitee}' AND action IN ('user_create','user_invite')")).await,
             2
         );
-        assert!(invitations.find_for_user(UserOid::from_uuid(invitee)).await.unwrap().is_some());
+        assert!(invitations.find_invitation_for_user(UserOid::from_uuid(invitee)).await.unwrap().is_some());
         let shown = invitations
-            .find_by_token("digest-first", Timestamp::now())
+            .find_invitation_by_token("digest-first", Timestamp::now())
             .await
             .unwrap()
             .expect("the link shows its account");
@@ -194,7 +184,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
             UserInvitationOutcome::Sent { .. }
         ));
         assert_eq!(common::queued_emails(&db).await, 2);
-        assert!(invitations.find_by_token("digest-first", Timestamp::now()).await.unwrap().is_none());
+        assert!(invitations.find_invitation_by_token("digest-first", Timestamp::now()).await.unwrap().is_none());
 
         // Each queued email names the invitation it carries; the worker's
         // outcome shows on the invitation. A late outcome of the replaced
@@ -202,8 +192,8 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         let reported = queued_reports(&db).await;
         assert_eq!(reported.len(), 2);
         let status = |db: DatabaseConnection| async move {
-            UserInvitationRepositoryImpl::new(db)
-                .find_for_user(UserOid::from_uuid(invitee))
+            PgChallengeRepository::new(db)
+                .find_invitation_for_user(UserOid::from_uuid(invitee))
                 .await
                 .unwrap()
                 .expect("an invitation is pending")
@@ -240,8 +230,8 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
             .unwrap();
         assert!(matches!(stale, UserInvitationOutcome::AddressChanged { .. }));
         assert_eq!(common::queued_emails(&db).await, 2);
-        assert!(invitations.find_by_token("digest-stale-address", Timestamp::now()).await.unwrap().is_none());
-        assert!(invitations.find_by_token("digest-second", Timestamp::now()).await.unwrap().is_some());
+        assert!(invitations.find_invitation_by_token("digest-stale-address", Timestamp::now()).await.unwrap().is_none());
+        assert!(invitations.find_invitation_by_token("digest-second", Timestamp::now()).await.unwrap().is_some());
 
         // Disabling the account ends its logins and sessions with their
         // challenges, but not the invitation, which needs neither. It works
@@ -260,10 +250,10 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
                 .unwrap();
             assert!(matches!(outcome, UserManagementMutationOutcome::Success(_)));
         }
-        assert!(invitations.find_by_token("digest-second", Timestamp::now()).await.unwrap().is_some());
+        assert!(invitations.find_invitation_by_token("digest-second", Timestamp::now()).await.unwrap().is_some());
         assert_eq!(
             invitations
-                .accept("digest-first", &password("STALE"), Timestamp::now())
+                .accept_invitation("digest-first", &password("STALE"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -271,10 +261,10 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
 
         // A changed address voids the link.
         sql(&db, &format!("UPDATE \"user\" SET email_normalized='moved@example.test' WHERE oid='{invitee}'")).await;
-        assert!(invitations.find_for_user(UserOid::from_uuid(invitee)).await.unwrap().is_none());
+        assert!(invitations.find_invitation_for_user(UserOid::from_uuid(invitee)).await.unwrap().is_none());
         assert_eq!(
             invitations
-                .accept("digest-second", &password("MOVED"), Timestamp::now())
+                .accept_invitation("digest-second", &password("MOVED"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -284,7 +274,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         // Accepting sets the password, verifies the address, and is audited.
         assert_eq!(
             invitations
-                .accept("digest-second", &password("FIRST"), Timestamp::now())
+                .accept_invitation("digest-second", &password("FIRST"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Accepted {
@@ -305,7 +295,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         assert_eq!(audit.actor_oid, Some(invitee));
         assert_eq!(
             invitations
-                .accept("digest-second", &password("AGAIN"), Timestamp::now())
+                .accept_invitation("digest-second", &password("AGAIN"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -327,7 +317,7 @@ async fn an_administrator_password_replaces_an_outstanding_invitation() {
         client_management::owner(&db).await;
         let users =
             PgUserRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
-        let invitations = UserInvitationRepositoryImpl::new(db.clone());
+        let invitations = PgChallengeRepository::new(db.clone());
         users
             .create_user(CreateUserTransaction {
                 username: "pending".to_owned(),
@@ -357,14 +347,14 @@ async fn an_administrator_password_replaces_an_outstanding_invitation() {
         assert!(matches!(outcome, UserManagementMutationOutcome::Success(_)));
         assert!(
             invitations
-                .find_for_user(UserOid::from_uuid(pending))
+                .find_invitation_for_user(UserOid::from_uuid(pending))
                 .await
                 .unwrap()
                 .is_none()
         );
         assert_eq!(
             invitations
-                .accept("digest-pending", &password("LATE"), Timestamp::now())
+                .accept_invitation("digest-pending", &password("LATE"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -386,7 +376,7 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
             INSERT INTO client_authorization (oid,client_id,type,data,expires_at)
               SELECT '{relation}',id,'authorization_request','{{}}'::jsonb,now()+interval '1 hour' FROM client WHERE oid='{client}';
         "#)).await;
-        let logins = LoginRepositoryImpl::new(db.clone());
+        let logins = PgLoginRepository::new(db.clone());
         let login = logins
             .create_pending(
                 client,
@@ -396,11 +386,11 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
             )
             .await
             .unwrap();
-        let challenges = ChallengeRepositoryImpl::new(db.clone());
-        let registrations = RegistrationRepositoryImpl::new(db.clone());
+        let challenges = PgChallengeRepository::new(db.clone());
+        let registrations = PgChallengeRepository::new(db.clone());
 
-        assert!(registrations.email_registered("someone@example.test").await.unwrap());
-        assert!(!registrations.email_registered("new@example.test").await.unwrap());
+        assert!(registrations.registration_email_exists("someone@example.test").await.unwrap());
+        assert!(!registrations.registration_email_exists("new@example.test").await.unwrap());
 
         // The login has no account yet, so the challenge has none either.
         let now = Timestamp::now();
@@ -418,11 +408,11 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
                         .login_delivery_policy(),
                     code_expires_at: now + SignedDuration::from_mins(15),
                     required_login_status: Some(LoginStatus::CREATED),
-                    verifier: Some(serde_json::json!({
-                        "link": "digest",
-                        "email": "New@example.test",
-                        "email_normalized": "new@example.test",
-                    })),
+                    verifier: Some(DeliveryVerifier::Registration {
+                        link: Some("digest".to_owned()),
+                        email: "New@example.test".to_owned(),
+                        email_normalized: "new@example.test".to_owned(),
+                    }),
                     preserve_verifier: false,
                     expected_email_normalized: None,
                 },
@@ -432,14 +422,14 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
             .unwrap();
         assert!(matches!(admitted, DeliveryChallengeAdmission::Admitted { .. }));
         let challenge = registrations
-            .latest(login.oid)
+            .latest_registration(login.oid)
             .await
             .unwrap()
             .expect("the registration challenge");
 
         let account = |username: &str| NewAccount {
             login_oid: login.oid,
-            challenge_oid: challenge.id,
+            challenge_oid: challenge.oid,
             username: username.to_owned(),
             username_normalized: username.to_lowercase(),
             email: "New@example.test".to_owned(),
@@ -448,13 +438,13 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
         };
         // A taken username rolls back, so the link stays usable.
         assert_eq!(
-            registrations.register(account("Taken-Name")).await.unwrap(),
+            registrations.complete_registration(account("Taken-Name")).await.unwrap(),
             RegistrationOutcome::UsernameExists
         );
-        assert!(registrations.latest(login.oid).await.unwrap().is_some());
+        assert!(registrations.latest_registration(login.oid).await.unwrap().is_some());
 
         assert_eq!(
-            registrations.register(account("Newcomer")).await.unwrap(),
+            registrations.complete_registration(account("Newcomer")).await.unwrap(),
             RegistrationOutcome::Registered
         );
         let newcomer = user_oid(&db, "newcomer").await;
@@ -468,15 +458,15 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
         );
         let bound = logins.find_by_oid(login.oid).await.unwrap().unwrap();
         assert_eq!(bound.status, LoginStatus::IDENTIFIER_VERIFIED);
-        assert_eq!(bound.user_oid, Some(newcomer));
+        assert_eq!(bound.user_oid, Some(UserOid::from_uuid(newcomer)));
         let audit = latest_semantic_audit(&db, newcomer).await.unwrap();
         assert_eq!(audit.action, AuditAction::AccountRegister.to_string());
         assert_eq!(audit.actor_oid, Some(newcomer));
 
         // The link was used up with the account.
-        assert!(registrations.latest(login.oid).await.unwrap().is_none());
+        assert!(registrations.latest_registration(login.oid).await.unwrap().is_none());
         assert_eq!(
-            registrations.register(account("Second")).await.unwrap(),
+            registrations.complete_registration(account("Second")).await.unwrap(),
             RegistrationOutcome::LinkInvalid
         );
         assert_eq!(scalar(&db, "SELECT count(*)::bigint n FROM \"user\" WHERE name_normalized='second'").await, 0);
@@ -492,7 +482,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         client_management::owner(&db).await;
         let users =
             PgUserRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
-        let invitations = UserInvitationRepositoryImpl::new(db.clone());
+        let invitations = PgChallengeRepository::new(db.clone());
         users
             .create_user(CreateUserTransaction {
                 username: "invite-guard".to_owned(),
@@ -526,7 +516,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         .await
         .unwrap();
         let delivery = invitations
-            .find_for_user(UserOid::from_uuid(target))
+            .find_invitation_for_user(UserOid::from_uuid(target))
             .await
             .unwrap()
             .expect("invitation remains pending")
@@ -560,14 +550,14 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         assert!(matches!(updated, UserManagementMutationOutcome::Success(_)));
         assert!(
             invitations
-                .find_for_user(UserOid::from_uuid(target))
+                .find_invitation_for_user(UserOid::from_uuid(target))
                 .await
                 .unwrap()
                 .is_none()
         );
         assert_eq!(
             invitations
-                .accept("digest-guard-1", &password("MOVED"), Timestamp::now())
+                .accept_invitation("digest-guard-1", &password("MOVED"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Invalid
@@ -629,7 +619,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         assert!(matches!(resent, UserInvitationOutcome::Sent { .. }));
         assert_eq!(
             invitations
-                .accept("digest-guard-2", &password("ACCEPTED"), Timestamp::now())
+                .accept_invitation("digest-guard-2", &password("ACCEPTED"), Timestamp::now())
                 .await
                 .unwrap(),
             InvitationAcceptance::Accepted {

@@ -7,7 +7,7 @@
 //! administrator removes it explicitly.
 
 use identity_domain::{
-    auth::AuthenticationContextClass,
+    authentication::AuthenticationContextClass,
     openid_connect::{OpenIdConnectClientPlatformType, SubjectType},
 };
 use url::Url;
@@ -342,7 +342,7 @@ mod tests {
             provider::ClientMetadataOptions, remote::UnconfiguredRemoteDocumentFetcher,
         },
     };
-    use identity_domain::auth::AuthenticationContextClass;
+    use identity_domain::authentication::AuthenticationContextClass;
 
     /// What a provider with one ES256 and one PS256 signing key and an RSA
     /// encryption key would offer.

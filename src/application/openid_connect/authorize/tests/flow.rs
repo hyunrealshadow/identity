@@ -8,7 +8,7 @@ use std::{collections::HashMap, str};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
-    auth::{AuthenticationContextClass, LoginStatus, model::Login},
+    authentication::{AuthenticationContextClass, LoginStatus, model::Login},
     client_authorization::{ConsentState, SelectionSource},
     key::material::AsymmetricKeyData,
     openid_connect::{
@@ -241,7 +241,7 @@ fn hybrid_key_repos(
 /// Approval by the session that [`own_sessions`] knows for `user_oid`.
 fn approval(user_oid: Uuid) -> AuthorizationApproval {
     AuthorizationApproval {
-        session_oid: SessionOid(user_oid),
+        session_oid: SessionOid::from_uuid(user_oid),
         user_oid,
         op_browser_state: None,
         auth_time: None,
@@ -308,13 +308,13 @@ async fn restart_login_flow_creates_fresh_login_for_same_authorization() {
         .create_authorization_request(&request)
         .await
         .unwrap();
-    let old_login_oid = Uuid::new_v4();
+    let old_login_oid = identity_domain::authentication::LoginOid::generate();
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: old_login_oid,
         client_oid: request.client_id,
         client_authorization_oid: authorization_oid,
         session_oid: None,
-        user_oid: Some(Uuid::new_v4()),
+        user_oid: Some(identity_domain::user::UserOid::generate()),
         status: LoginStatus::EXPIRED,
         failed_attempts: 0,
         created_at: Timestamp::now() - SignedDuration::from_mins(6),
@@ -351,14 +351,14 @@ async fn switch_login_account_resets_the_same_login_for_same_authorization() {
         .create_authorization_request(&request)
         .await
         .unwrap();
-    let old_login_oid = Uuid::new_v4();
+    let old_login_oid = identity_domain::authentication::LoginOid::generate();
     let original_expires_at = Timestamp::now() + SignedDuration::from_mins(5);
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: old_login_oid,
         client_oid: request.client_id,
         client_authorization_oid: authorization_oid,
-        session_oid: Some(SessionOid(Uuid::new_v4())),
-        user_oid: Some(Uuid::new_v4()),
+        session_oid: Some(SessionOid::generate()),
+        user_oid: Some(identity_domain::user::UserOid::generate()),
         status: LoginStatus::IDENTIFIER_VERIFIED,
         failed_attempts: 2,
         created_at: Timestamp::now(),
@@ -417,7 +417,7 @@ async fn switch_login_account_rejects_forced_reauthentication() {
         .create_authorization_request(&request)
         .await
         .unwrap();
-    let selected_session_oid = SessionOid(Uuid::new_v4());
+    let selected_session_oid = SessionOid::generate();
     let selected_user_oid = Uuid::new_v4();
     service
         .record_authorization_selection(
@@ -429,13 +429,13 @@ async fn switch_login_account_rejects_forced_reauthentication() {
         )
         .await
         .unwrap();
-    let login_oid = Uuid::new_v4();
+    let login_oid = identity_domain::authentication::LoginOid::generate();
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: login_oid,
         client_oid: request.client_id,
         client_authorization_oid: authorization_oid,
         session_oid: Some(selected_session_oid),
-        user_oid: Some(selected_user_oid),
+        user_oid: Some(identity_domain::user::UserOid::from_uuid(selected_user_oid)),
         status: LoginStatus::IDENTIFIER_VERIFIED,
         failed_attempts: 0,
         created_at: Timestamp::now(),
@@ -476,7 +476,7 @@ async fn restart_login_flow_preserves_reauthentication_subject_and_session() {
         .create_authorization_request(&request)
         .await
         .unwrap();
-    let selected_session_oid = SessionOid(Uuid::new_v4());
+    let selected_session_oid = SessionOid::generate();
     let selected_user_oid = Uuid::new_v4();
     service
         .record_authorization_selection(
@@ -488,13 +488,13 @@ async fn restart_login_flow_preserves_reauthentication_subject_and_session() {
         )
         .await
         .unwrap();
-    let old_login_oid = Uuid::new_v4();
+    let old_login_oid = identity_domain::authentication::LoginOid::generate();
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: old_login_oid,
         client_oid: request.client_id,
         client_authorization_oid: authorization_oid,
         session_oid: Some(selected_session_oid),
-        user_oid: Some(selected_user_oid),
+        user_oid: Some(identity_domain::user::UserOid::from_uuid(selected_user_oid)),
         status: LoginStatus::EXPIRED,
         failed_attempts: 0,
         created_at: Timestamp::now() - SignedDuration::from_mins(6),
@@ -534,13 +534,13 @@ async fn restart_login_flow_rejects_a_login_that_is_still_in_progress() {
         .create_authorization_request(&request)
         .await
         .unwrap();
-    let old_login_oid = Uuid::new_v4();
+    let old_login_oid = identity_domain::authentication::LoginOid::generate();
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: old_login_oid,
         client_oid: request.client_id,
         client_authorization_oid: authorization_oid,
         session_oid: None,
-        user_oid: Some(Uuid::new_v4()),
+        user_oid: Some(identity_domain::user::UserOid::generate()),
         status: LoginStatus::IDENTIFIER_VERIFIED.to_owned(),
         failed_attempts: 0,
         created_at: Timestamp::now(),
@@ -689,7 +689,7 @@ async fn record_selected_session_upgrades_auto_to_fresh_login() {
     service
         .record_authorization_selection(
             authorization_oid,
-            SessionOid(Uuid::new_v4()),
+            SessionOid::generate(),
             Uuid::new_v4(),
             None,
             SelectionSource::Auto,
@@ -697,7 +697,7 @@ async fn record_selected_session_upgrades_auto_to_fresh_login() {
         .await
         .unwrap();
 
-    let fresh_session = SessionOid(Uuid::new_v4());
+    let fresh_session = SessionOid::generate();
     let fresh_user = Uuid::new_v4();
     service
         .record_authorization_selection(
@@ -1265,7 +1265,7 @@ async fn deny_authorization_request_failure_does_not_burn_interaction() {
 mod session_validation_tests {
     use std::sync::Arc;
 
-    use identity_domain::auth::{SessionStatus, model::Session};
+    use identity_domain::authentication::{SessionStatus, model::Session};
     use jiff::Timestamp;
 
     use crate::openid_connect::tests::fixtures::mocks::session::MockSessionRepository;
@@ -1275,8 +1275,8 @@ mod session_validation_tests {
     #[tokio::test]
     async fn approval_rejects_a_revoked_session() {
         let (service, _) = default_authorize_service_with_request_repo();
-        let session_oid = SessionOid::from(Uuid::new_v4());
-        let user_oid = Uuid::new_v4();
+        let session_oid = SessionOid::generate();
+        let user_oid = identity_domain::user::UserOid::generate();
         let mut session_repo = MockSessionRepository::new();
         let stored_session = Session {
             oid: session_oid,
@@ -1317,7 +1317,7 @@ mod session_validation_tests {
                 oid,
                 AuthorizationApproval {
                     session_oid,
-                    ..approval(user_oid)
+                    ..approval(user_oid.as_uuid())
                 },
             )
             .await
