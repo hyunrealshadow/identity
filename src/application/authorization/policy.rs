@@ -4,11 +4,9 @@
 //! use cases. It does not depend on SeaORM, HTTP or GraphQL. Adapters load the
 //! current authority and pass it here.
 
-use std::{
-    collections::BTreeSet,
-    fmt::{Debug as FmtDebug, Display, Formatter, Result as FmtResult},
-    time::Duration,
-};
+pub use identity_domain::authorization::ManagementAuthorizationError;
+
+use std::{collections::BTreeSet, time::Duration};
 
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -72,7 +70,7 @@ impl ManagementTarget {
     pub const fn user(user: UserOid, is_instance_owner: bool) -> Self {
         Self {
             kind: ManagementTargetKind::User,
-            oid: user.0,
+            oid: user.as_uuid(),
             is_instance_owner,
         }
     }
@@ -93,7 +91,7 @@ impl CurrentManagementAuthority {
     #[must_use]
     pub fn oid(&self) -> Uuid {
         match self {
-            Self::UserPermissions(authority) => authority.user_oid.0,
+            Self::UserPermissions(authority) => authority.user_oid.as_uuid(),
             Self::ClientScopes(authority) => authority.client_oid,
         }
     }
@@ -115,44 +113,6 @@ pub struct ManagementAuthorizationDecision {
     pub scope: ManagementScope,
     pub grant_oid: Uuid,
     pub required_authentication: HumanAuthenticationRequirement,
-}
-
-#[derive(Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ManagementAuthorizationError {
-    #[error("a user or client principal is required")]
-    MissingPrincipal,
-    #[error("the token does not carry the required management scope: {required}")]
-    InsufficientScope { required: ManagementScope },
-    #[error("no current management grant authorizes this actor")]
-    NoCurrentGrant,
-    #[error(
-        "the management scope is human-only and cannot be used by a machine principal: {scope}"
-    )]
-    HumanOnlyCapability { scope: ManagementScope },
-    #[error("the user does not have the required management permission: {permission}")]
-    PermissionNotAuthorized { permission: ManagementScope },
-    #[error("this management scope requires AAL2 human authentication")]
-    AuthenticationRequired {
-        required: HumanAuthenticationRequirement,
-    },
-    #[error("this management scope requires recent AAL2 human authentication")]
-    RecentAuthenticationRequired,
-    #[error("the target is not permitted for this actor or scope")]
-    TargetForbidden,
-    #[error("the target describing an owner is invalid for this target kind")]
-    InvalidTarget,
-    #[error("the token contains an unknown reserved management scope: {scope}")]
-    InvalidTokenScope { scope: String },
-    #[error("the management authority record is internally inconsistent")]
-    InconsistentAuthority,
-    #[error("the token scope could not be authorized")]
-    TokenScopeNotAuthorized,
-}
-
-impl FmtDebug for ManagementAuthorizationError {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-        Display::fmt(self, formatter)
-    }
 }
 
 /// Exact-match conversion of token scope names. Non-management scopes are
@@ -225,7 +185,7 @@ pub fn evaluate_management_authority(
             )?;
             Ok(ManagementAuthorizationDecision {
                 scope: request.required,
-                grant_oid: authority.user_oid.0,
+                grant_oid: authority.user_oid.as_uuid(),
                 required_authentication: definition.human_authentication,
             })
         }
@@ -342,7 +302,7 @@ mod tests {
 
     #[test]
     fn read_permission_with_aal2_can_read_but_not_write() {
-        let user = UserOid(Uuid::new_v4());
+        let user = UserOid::generate();
         let authority = authority(user, [ManagementScope::UsersRead]);
         let current = CurrentManagementAuthority::UserPermissions(authority);
         let actor = actor(user, HumanAuthenticationContext::aal2(Some(at(990))));
@@ -374,7 +334,7 @@ mod tests {
 
     #[test]
     fn recent_aal2_is_strict_for_sensitive_scope() {
-        let user = UserOid(Uuid::new_v4());
+        let user = UserOid::generate();
         let authority = authority(user, [ManagementScope::SettingsWrite]);
         let current = CurrentManagementAuthority::UserPermissions(authority);
         let token = scopes(&[ManagementScope::SettingsWrite]);
@@ -448,7 +408,7 @@ mod tests {
 
     #[test]
     fn missing_token_scope_is_rejected() {
-        let user = UserOid(Uuid::new_v4());
+        let user = UserOid::generate();
         let authority = authority(user, [ManagementScope::UsersRead]);
         let current = CurrentManagementAuthority::UserPermissions(authority);
         let actor = actor(user, HumanAuthenticationContext::aal2(Some(at(999))));
@@ -470,7 +430,7 @@ mod tests {
 
     #[test]
     fn a_scope_the_user_no_longer_holds_is_not_challenged_for() {
-        let user = UserOid(Uuid::new_v4());
+        let user = UserOid::generate();
         let current = CurrentManagementAuthority::UserPermissions(authority(user, []));
         let actor = actor(user, HumanAuthenticationContext::aal2(Some(at(999))));
         assert_eq!(
@@ -492,8 +452,8 @@ mod tests {
     fn permission_holder_can_modify_recoverable_target_without_a_role_name() {
         // The actor's authority comes from an ordinary permission set. There is
         // no Owner/Admin role gate and no built-in group membership check.
-        let actor_user = UserOid(Uuid::new_v4());
-        let target = UserOid(Uuid::new_v4());
+        let actor_user = UserOid::generate();
+        let target = UserOid::generate();
         let authority = authority(actor_user, [ManagementScope::UsersWrite]);
         let current = CurrentManagementAuthority::UserPermissions(authority);
         let actor = actor(actor_user, HumanAuthenticationContext::aal2(Some(at(999))));
@@ -513,7 +473,7 @@ mod tests {
 
     #[test]
     fn a_token_follows_the_permissions_its_user_holds_now() {
-        let user = UserOid(Uuid::new_v4());
+        let user = UserOid::generate();
         let actor = actor(user, HumanAuthenticationContext::aal2(Some(at(999))));
         let token = scopes(&[ManagementScope::UsersRead]);
         let evaluate = |permissions: &[ManagementScope]| {

@@ -12,14 +12,7 @@ mod instance_management;
 mod onboarding;
 #[path = "repository_security/token_replay.rs"]
 mod token_replay;
-use identity_application::{
-    authorization::ManagementAuthority,
-    user::{
-        CredentialData, CredentialType,
-        model::{Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password},
-        repository::{PasswordReplacement, PasswordReplacementKind, UserCredentialRepository},
-    },
-};
+use identity_application::authorization::ManagementAuthority;
 use identity_domain::{
     audit::AuditAction,
     auth::{
@@ -27,13 +20,19 @@ use identity_domain::{
         repository::{CreateSessionInput, LoginRepository, SessionRepository},
     },
     authorization::{ActorContext, HumanAuthenticationContext, RequestId},
-    user::UserOid,
+    user::{
+        Argon2Options, Argon2Password, Argon2Variant, Argon2Version, CredentialData,
+        CredentialType, Password, UserCredentialOid, UserOid,
+        repository::{PasswordReplacement, PasswordReplacementKind, UserCredentialRepository},
+    },
 };
 use identity_infrastructure::database::{
     audit,
     repository::{
-        login::LoginRepositoryImpl, session::SessionRepositoryImpl, shared,
-        user::UserRepositoryImpl, user_credential::UserCredentialRepositoryImpl,
+        login::LoginRepositoryImpl,
+        session::SessionRepositoryImpl,
+        shared,
+        user::{PgUserCredentialRepository, PgUserRepository},
     },
 };
 use jiff::{SignedDuration, Timestamp};
@@ -132,6 +131,22 @@ fn password(hash: &str) -> Password {
         },
     })
 }
+fn password_json(hash: &str) -> String {
+    serde_json::json!({
+        "algorithm": "argon2",
+        "hash": hash,
+        "salt": "test-salt",
+        "options": {
+            "variant": "id",
+            "version": "1.3",
+            "time_cost": 1,
+            "memory_cost": 8,
+            "parallelism": 1
+        }
+    })
+    .to_string()
+}
+
 fn input(user_oid: Uuid) -> CreateSessionInput {
     CreateSessionInput {
         user_oid,
@@ -164,7 +179,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
     let relation = Uuid::new_v4();
     let old = password("OLD-HASH");
     let new = password("NEW-HASH");
-    let repo = Arc::new(UserCredentialRepositoryImpl::new(db.clone()));
+    let repo = Arc::new(PgUserCredentialRepository::new(db.clone()));
     sql(&db, &format!(r#"
         INSERT INTO "user" (oid,name,name_normalized,email,email_normalized) VALUES ('{user}','{user}','{user}','{user}@example.test','{user}@example.test');
         INSERT INTO client (oid,name,protocol) VALUES ('{client}','security-test','openid_connect');
@@ -180,7 +195,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
         INSERT INTO login (oid,client_id,client_authorization_id,user_id,status,expires_at)
           SELECT '{pending_login}',c.id,a.id,u.id,'identifier_verified',now()+interval '5 minutes' FROM client c,client_authorization a,"user" u
           WHERE c.oid='{client}' AND a.oid='{relation}' AND u.oid='{user}';
-    "#, serde_json::to_string(&old).unwrap())).await;
+    "#, password_json("OLD-HASH"))).await;
 
     // The production completion path creates/renews sessions and consumes its login.
     let fresh_login = Uuid::new_v4();
@@ -310,8 +325,8 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
 
     assert!(
         repo.replace_password(
-user.into(),
-credential.into(),
+            UserOid::from_uuid(user),
+            UserCredentialOid::from_uuid(credential),
 &old,
 &new,
 PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid(Uuid::new_v4())) }, keep_history: 0 },
@@ -333,7 +348,7 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
     )
     .await;
     let actor = ActorContext::for_user(
-        UserOid(user),
+        UserOid::from_uuid(user),
         HumanAuthenticationContext::aal1(None),
         RequestId::new(audit_failure_request.clone()).unwrap(),
         None,
@@ -341,12 +356,17 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
     let audit_failed = audit::with_actor(
         actor,
         repo.replace_password(
-user.into(),
-credential.into(),
-&old,
-&new,
-PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid(keep)) }, keep_history: 0 },
-),
+            UserOid::from_uuid(user),
+            UserCredentialOid::from_uuid(credential),
+            &old,
+            &new,
+            PasswordReplacement {
+                kind: PasswordReplacementKind::Change {
+                    keep: Some(SessionOid(keep)),
+                },
+                keep_history: 0,
+            },
+        ),
     )
     .await;
     assert!(audit_failed.is_err());
@@ -355,12 +375,10 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
         0
     );
     let unchanged = repo
-        .find_by_user_oid_and_type(user.into(), CredentialType::Password)
+        .find_by_user_oid_and_type(UserOid::from_uuid(user), CredentialType::Password)
         .await
         .unwrap();
-    assert!(
-        matches!(&unchanged[0].data, CredentialData::Password(p) if serde_json::to_value(p).unwrap() == serde_json::to_value(&old).unwrap())
-    );
+    assert!(matches!(&unchanged[0].data, CredentialData::Password(p) if *p == old));
     sql(
         &db,
         "ALTER TABLE audit DROP CONSTRAINT security_test_audit_failure",
@@ -380,7 +398,7 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
     .await;
     let late_failure_request = format!("late-fail-{credential}");
     let actor = ActorContext::for_user(
-        UserOid(user),
+        UserOid::from_uuid(user),
         HumanAuthenticationContext::aal1(None),
         RequestId::new(late_failure_request.clone()).unwrap(),
         None,
@@ -388,26 +406,25 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
     let late_failed = audit::with_actor(
         actor,
         repo.replace_password(
-user.into(),
-credential.into(),
-&old,
-&new,
-PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid(keep)) }, keep_history: 0 },
-),
+            UserOid::from_uuid(user),
+            UserCredentialOid::from_uuid(credential),
+            &old,
+            &new,
+            PasswordReplacement {
+                kind: PasswordReplacementKind::Change {
+                    keep: Some(SessionOid(keep)),
+                },
+                keep_history: 0,
+            },
+        ),
     )
     .await;
     assert!(late_failed.is_err());
     let stored = repo
-        .find_by_user_oid_and_type(user.into(), CredentialType::Password)
+        .find_by_user_oid_and_type(UserOid::from_uuid(user), CredentialType::Password)
         .await
         .unwrap();
-    assert_eq!(
-        serde_json::to_value(&stored[0].data).unwrap(),
-        serde_json::to_value(CredentialData::Password(
-            old.clone()
-        ))
-        .unwrap()
-    );
+    assert_eq!(stored[0].data, CredentialData::Password(old.clone()));
     assert_eq!(
         semantic_count_for_request(&db, &late_failure_request).await,
         0
@@ -420,7 +437,7 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
 
     // Queue password replacement before login completion on the same account lock.
     let blocker = db.begin().await.unwrap();
-    shared::lock_user_credentials(&blocker, user.into())
+    shared::lock_user_credentials(&blocker, UserOid::from_uuid(user))
         .await
         .unwrap();
     let change = tokio::spawn({
@@ -429,8 +446,8 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
         let new = new.clone();
         async move {
             repo.replace_password(
-user.into(),
-credential.into(),
+            UserOid::from_uuid(user),
+            UserCredentialOid::from_uuid(credential),
 &old,
 &new,
 PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid(keep)) }, keep_history: 0 },
@@ -482,14 +499,18 @@ PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(Session
     assert_eq!(scalar(&db, &format!("SELECT count(*)::bigint n FROM client_authorization WHERE revoked_at IS NULL AND (data->>'session_oid'='{old_session}' OR data->>'device_authorization_oid'='{relation}' OR oid='{relation}')")).await, 0);
     // Rehashing a stale credential may never resurrect the old password.
     assert!(
-        repo.update_password_by_oid(credential.into(), &old, &password("STALE-REHASH"))
+        repo.update_password_by_oid(
+            UserCredentialOid::from_uuid(credential),
+            &old,
+            &password("STALE-REHASH"),
+        )
             .await
             .is_err()
     );
     assert!(
         repo.replace_password(
-user.into(),
-credential.into(),
+            UserOid::from_uuid(user),
+            UserCredentialOid::from_uuid(credential),
 &old,
 &new,
 PasswordReplacement { kind: PasswordReplacementKind::Change { keep: Some(SessionOid(keep)) }, keep_history: 0 },
@@ -517,10 +538,10 @@ async fn profile_audit_survives_dropped_events_and_rolls_back_with_the_write() {
     db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
         "INSERT INTO \"user\"(oid,name,name_normalized,email,email_normalized) VALUES($1,$2,$2,$3,$3)",
         [oid.into(),name.clone().into(),format!("{name}@example.test").into()])).await.unwrap();
-    let service = AccountService::new(Arc::new(UserRepositoryImpl::new(db.clone()))); // NoopEventSink
+    let service = AccountService::new(Arc::new(PgUserRepository::new(db.clone()))); // NoopEventSink
     let request_id = format!("audit-{oid}");
     let actor = ActorContext::for_user(
-        UserOid(oid),
+        UserOid::from_uuid(oid),
         HumanAuthenticationContext::aal1(None),
         RequestId::new(request_id.clone()).unwrap(),
         None,
@@ -528,7 +549,7 @@ async fn profile_audit_survives_dropped_events_and_rolls_back_with_the_write() {
     audit::with_actor(
         actor,
         service.update_profile(
-            UserOid(oid),
+            UserOid::from_uuid(oid),
             UserProfilePatch {
                 nickname: Some(Some("durable".into())),
                 ..Default::default()
@@ -552,7 +573,7 @@ async fn profile_audit_survives_dropped_events_and_rolls_back_with_the_write() {
     let failed_id = format!("fail-{oid}");
     db.execute_unprepared(&format!("ALTER TABLE audit ADD CONSTRAINT identity_test_fail_audit CHECK (request_id IS DISTINCT FROM '{failed_id}') NOT VALID")).await.unwrap();
     let actor = ActorContext::for_user(
-        UserOid(oid),
+        UserOid::from_uuid(oid),
         HumanAuthenticationContext::aal1(None),
         RequestId::new(failed_id).unwrap(),
         None,
@@ -560,7 +581,7 @@ async fn profile_audit_survives_dropped_events_and_rolls_back_with_the_write() {
     let result = audit::with_actor(
         actor,
         service.update_profile(
-            UserOid(oid),
+            UserOid::from_uuid(oid),
             UserProfilePatch {
                 nickname: Some(Some("must-rollback".into())),
                 ..Default::default()
@@ -675,11 +696,10 @@ async fn mfa_enrollment_login_keeps_its_registration_until_authenticated() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
-    use identity_application::user::{
-        OtpAlgorithm, OtpCredentialData,
-        credential::{PasskeyCredentialData, StoredPasskey},
-        recovery_code::RecoveryCodeCredentialData,
-        repository::PasskeyCredentialRepository,
+    use identity_domain::user::{
+        OpaquePasskeyKey, OtpAlgorithm, OtpCredentialData, PasskeyCredentialId, PasskeyName,
+        PasskeyOid, PasskeyRecord, PasskeySummary, RecoveryCodeCredentialData,
+        repository::UserCredentialRepository,
     };
 
     for credential in ["totp", "passkey"] {
@@ -715,12 +735,12 @@ async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
                       WHERE c.oid='{client}' AND u.oid='{user}' AND a.oid=l.request;
                 "#, data(enrolling), data(elsewhere))).await;
 
-                let repo = UserCredentialRepositoryImpl::new(db.clone());
+                let repo = PgUserCredentialRepository::new(db.clone());
                 let recovery = vec![RecoveryCodeCredentialData { secret: password("recovery") }];
                 if credential == "totp" {
                     let enabled = repo
                         .enable_totp_if_disabled(
-                            UserOid(user),
+                            UserOid::from_uuid(user),
                             OtpCredentialData {
                                 secret: "JBSWY3DPEHPK3PXP".to_owned(),
                                 digits: 6,
@@ -735,16 +755,18 @@ async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
                         .unwrap();
                     assert!(enabled, "{case}");
                 } else {
-                    PasskeyCredentialRepository::insert(
-                        &repo,
-                        UserOid(user),
-                        StoredPasskey {
-                            id: Uuid::new_v4(),
-                            data: PasskeyCredentialData {
-                                name: "Laptop".to_owned(),
-                                credential_id: user.simple().to_string(),
-                                key: serde_json::json!({}),
+                    repo.insert_passkey(
+                        UserOid::from_uuid(user),
+                        PasskeyRecord {
+                            summary: PasskeySummary {
+                                oid: PasskeyOid::generate(),
+                                name: PasskeyName::new("Laptop").unwrap(),
+                                credential_id: PasskeyCredentialId::new(
+                                    user.simple().to_string(),
+                                )
+                                .unwrap(),
                             },
+                            key: OpaquePasskeyKey::new(b"{}".to_vec()),
                         },
                         recovery,
                         Some(enrolling),
@@ -1449,13 +1471,13 @@ async fn required_password_change_keeps_active_interaction() {
                     (VALUES ('{kept_login}'::uuid,'{kept_request}'::uuid),('{other_login}'::uuid,'{other_request}'::uuid)) l(oid,request),
                     client_authorization a
                   WHERE c.oid='{client}' AND u.oid='{user}' AND s.oid='{kept_session}' AND a.oid=l.request;
-            "#, serde_json::to_string(&old).unwrap(), data(kept_login), data(other_login))).await;
+            "#, password_json("OLD-HASH"), data(kept_login), data(other_login))).await;
 
-            let repo = UserCredentialRepositoryImpl::new(db.clone());
+            let repo = PgUserCredentialRepository::new(db.clone());
             let revoked = repo
                 .replace_password(
-                    user.into(),
-                    credential.into(),
+                    UserOid::from_uuid(user),
+                    UserCredentialOid::from_uuid(credential),
                     &old,
                     &new,
                     PasswordReplacement {
@@ -1520,11 +1542,12 @@ async fn user_mgmt_authority(db: &DatabaseConnection, request_id: &str) -> Manag
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
-    use identity_application::user::management::{
-        UserManagementMutationOutcome, UserManagementRepository, UserStateTransaction,
+    use identity_domain::user::repository::{
+        UserManagementMutationOutcome, UserRepository, UserStateTransaction,
     };
     use identity_infrastructure::database::{
-        repository::user_management::UserManagementRepositoryImpl, seed,
+        repository::user::{PgUserCredentialRepository, PgUserRepository},
+        seed,
     };
 
     common::isolated(|db| async move {
@@ -1545,22 +1568,30 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
               VALUES ('{target}','policy-target','policy-target','policy-target@example.test','policy-target@example.test');
             INSERT INTO user_credential (oid,user_id,type,data,created_at,updated_at)
               SELECT '{cred}',id,'password','{}'::jsonb,now() - interval '60 days',NULL FROM "user" WHERE oid='{target}';
-        "#, serde_json::to_string(&p1).unwrap())).await;
+        "#, password_json("P1"))).await;
 
-        let cred_repo = UserCredentialRepositoryImpl::new(db.clone());
-        let before_age = cred_repo.password_set_at(target.into()).await.unwrap().unwrap();
+        let cred_repo = PgUserCredentialRepository::new(db.clone());
+        let before_age = cred_repo
+            .password_set_at(UserOid::from_uuid(target))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(before_age < Timestamp::now() - SignedDuration::from_hours(24 * 59));
 
         // Transparent Argon2 rehash must not reset password age.
         cred_repo
-            .update_password_by_oid(cred.into(), &p1, &p1_rehash)
+            .update_password_by_oid(UserCredentialOid::from_uuid(cred), &p1, &p1_rehash)
             .await
             .unwrap();
-        let after_age = cred_repo.password_set_at(target.into()).await.unwrap().unwrap();
+        let after_age = cred_repo
+            .password_set_at(UserOid::from_uuid(target))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(after_age < Timestamp::now() - SignedDuration::from_hours(24 * 59));
 
         // Admin reset archives the real password and marks the temporary one.
-        let users = UserManagementRepositoryImpl::new(db.clone());
+        let users = PgUserRepository::new(db.clone());
         let version: Uuid = db
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -1576,7 +1607,7 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
         let outcome = users
             .reset_user_password(
                 UserStateTransaction {
-                    user_oid: target.into(),
+                    user_oid: UserOid::from_uuid(target),
                     expected_version: version,
                     authority,
                 },
@@ -1588,14 +1619,14 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
         assert!(matches!(outcome, UserManagementMutationOutcome::Success(_)));
 
         let active_cred = cred_repo
-            .find_by_user_oid_and_type(target.into(), CredentialType::Password)
+            .find_by_user_oid_and_type(UserOid::from_uuid(target), CredentialType::Password)
             .await
             .unwrap();
         assert_eq!(active_cred.len(), 1);
         assert_eq!(
             scalar(
                 &db,
-                &format!("SELECT count(*)::bigint n FROM user_credential WHERE oid='{}' AND data->>'temporary'='true'", active_cred[0].oid.0),
+                &format!("SELECT count(*)::bigint n FROM user_credential WHERE oid='{}' AND data->>'temporary'='true'", active_cred[0].oid.as_uuid()),
             )
             .await,
             1
@@ -1609,7 +1640,7 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
         assert_eq!(
             scalar(
                 &db,
-                &format!("SELECT count(*)::bigint n FROM user_credential WHERE oid='{}' AND data->>'temporary'='true'", active_cred[0].oid.0),
+                &format!("SELECT count(*)::bigint n FROM user_credential WHERE oid='{}' AND data->>'temporary'='true'", active_cred[0].oid.as_uuid()),
             )
             .await,
             1
@@ -1630,7 +1661,7 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
 
         cred_repo
             .replace_password(
-                target.into(),
+                UserOid::from_uuid(target),
                 active_cred[0].oid,
                 &temp_rehash,
                 &p2,
@@ -1644,22 +1675,22 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
             )
             .await
             .unwrap();
-        let history = cred_repo.password_history(target.into(), 5).await.unwrap();
+        let history = cred_repo
+            .password_history(UserOid::from_uuid(target), 5)
+            .await
+            .unwrap();
         assert_eq!(history.len(), 1);
-        assert_eq!(
-            serde_json::to_value(&history[0]).unwrap(),
-            serde_json::to_value(&p1_rehash).unwrap()
-        );
+        assert_eq!(history[0], p1_rehash);
 
         // Subsequent changes archive real passwords and prune past `keep_history = 2`.
         for (expected, next) in [(&p2, &p3), (&p3, &p4)] {
             let current = cred_repo
-                .find_by_user_oid_and_type(target.into(), CredentialType::Password)
+                .find_by_user_oid_and_type(UserOid::from_uuid(target), CredentialType::Password)
                 .await
                 .unwrap();
             cred_repo
                 .replace_password(
-                    target.into(),
+                    UserOid::from_uuid(target),
                     current[0].oid,
                     expected,
                     next,
@@ -1671,7 +1702,10 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
                 .await
                 .unwrap();
         }
-        let history = cred_repo.password_history(target.into(), 5).await.unwrap();
+        let history = cred_repo
+            .password_history(UserOid::from_uuid(target), 5)
+            .await
+            .unwrap();
         assert_eq!(history.len(), 2);
         let hashes: Vec<_> = history
             .iter()
@@ -1687,13 +1721,11 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn user_management_credential_and_delete_transactions() {
-    use identity_application::user::management::{
-        RevokeUserSessionsTransaction, UserManagementMutationOutcome, UserManagementRepository,
-        UserManagementRepositoryError, UserStateTransaction,
+    use identity_domain::user::repository::{
+        RevokeUserSessionsTransaction, UserManagementMutationOutcome, UserRepository,
+        UserRepositoryError, UserStateTransaction,
     };
-    use identity_infrastructure::database::{
-        repository::user_management::UserManagementRepositoryImpl, seed,
-    };
+    use identity_infrastructure::database::{repository::user::PgUserRepository, seed};
 
     common::isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
@@ -1741,14 +1773,19 @@ async fn user_management_credential_and_delete_transactions() {
               SELECT gen_random_uuid(),gp.id,u.id,g.id,'' FROM user_group gp,"user" u,"user" g WHERE gp.oid='{group}' AND u.oid='{third}' AND g.oid='{target}';
         "#)).await;
 
-        let users = UserManagementRepositoryImpl::new(db.clone());
+        let users = PgUserRepository::new(db.clone());
         let authority = user_mgmt_authority(&db, "user-mgmt-creds").await;
 
         // Passwordless user refuses MFA clear.
-        let pwl_version = users.find_user(passwordless.into()).await.unwrap().unwrap().version;
+        let pwl_version = users
+            .find_by_oid(UserOid::from_uuid(passwordless))
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
         let outcome = users
             .reset_user_mfa(UserStateTransaction {
-                user_oid: passwordless.into(),
+                user_oid: UserOid::from_uuid(passwordless),
                 expected_version: pwl_version,
                 authority: authority.clone(),
             })
@@ -1757,10 +1794,15 @@ async fn user_management_credential_and_delete_transactions() {
         assert!(matches!(outcome, UserManagementMutationOutcome::NoPassword));
 
         // Reset MFA removes otp/recovery/passkey, keeps password, revokes sessions/tokens.
-        let target_version = users.find_user(target.into()).await.unwrap().unwrap().version;
+        let target_version = users
+            .find_by_oid(UserOid::from_uuid(target))
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
         let outcome = users
             .reset_user_mfa(UserStateTransaction {
-                user_oid: target.into(),
+                user_oid: UserOid::from_uuid(target),
                 expected_version: target_version,
                 authority: authority.clone(),
             })
@@ -1805,7 +1847,7 @@ async fn user_management_credential_and_delete_transactions() {
 
         let outcome = users
             .revoke_user_sessions(RevokeUserSessionsTransaction {
-                user_oid: target.into(),
+                user_oid: UserOid::from_uuid(target),
                 sessions: Some(vec![s3]),
                 authority: authority.clone(),
             })
@@ -1819,7 +1861,7 @@ async fn user_management_credential_and_delete_transactions() {
 
         let outcome = users
             .revoke_user_sessions(RevokeUserSessionsTransaction {
-                user_oid: target.into(),
+                user_oid: UserOid::from_uuid(target),
                 sessions: None,
                 authority: authority.clone(),
             })
@@ -1831,10 +1873,15 @@ async fn user_management_credential_and_delete_transactions() {
         assert_eq!(semantic_count_for_target(&db, target, Some(AuditAction::UserSessionRevoke)).await, 2);
 
         // Delete requires disabled user; audit failure rolls back deletion.
-        let version = users.find_user(target.into()).await.unwrap().unwrap().version;
+        let version = users
+            .find_by_oid(UserOid::from_uuid(target))
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
         let outcome = users
             .delete_user(UserStateTransaction {
-                user_oid: target.into(),
+                user_oid: UserOid::from_uuid(target),
                 expected_version: version,
                 authority: authority.clone(),
             })
@@ -1845,7 +1892,7 @@ async fn user_management_credential_and_delete_transactions() {
         let outcome = users
             .set_user_enabled(
                 UserStateTransaction {
-                    user_oid: target.into(),
+                    user_oid: UserOid::from_uuid(target),
                     expected_version: version,
                     authority: authority.clone(),
                 },
@@ -1868,19 +1915,19 @@ async fn user_management_credential_and_delete_transactions() {
         let failing_authority = user_mgmt_authority(&db, failing_request).await;
         let failed = users
             .delete_user(UserStateTransaction {
-                user_oid: target.into(),
+                user_oid: UserOid::from_uuid(target),
                 expected_version: disabled.version,
                 authority: failing_authority,
             })
             .await
             .unwrap_err();
-        assert!(matches!(failed, UserManagementRepositoryError::AuditFailed(_)));
+        assert!(matches!(failed, UserRepositoryError::AuditFailed(_)));
         assert_eq!(scalar(&db, &format!("SELECT count(*)::bigint n FROM \"user\" WHERE oid='{target}'")).await, 1);
         sql(&db, "ALTER TABLE audit DROP CONSTRAINT user_delete_audit_failure").await;
 
         let outcome = users
             .delete_user(UserStateTransaction {
-                user_oid: target.into(),
+                user_oid: UserOid::from_uuid(target),
                 expected_version: disabled.version,
                 authority: authority.clone(),
             })
@@ -1903,11 +1950,16 @@ async fn user_management_credential_and_delete_transactions() {
             .unwrap()
             .try_get("", "oid")
             .unwrap();
-        let owner_version = users.find_user(owner_oid.into()).await.unwrap().unwrap().version;
+        let owner_version = users
+            .find_by_oid(UserOid::from_uuid(owner_oid))
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
         let protected = users
             .set_user_enabled(
                 UserStateTransaction {
-                    user_oid: owner_oid.into(),
+                    user_oid: UserOid::from_uuid(owner_oid),
                     expected_version: owner_version,
                     authority,
                 },

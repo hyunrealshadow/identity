@@ -139,7 +139,7 @@ async fn load_user<C: ConnectionTrait>(
     user_oid: UserOid,
 ) -> Result<CurrentUser, RbacAuthorizationError> {
     let user = user::Entity::find()
-        .filter(user::Column::Oid.eq(user_oid.0))
+        .filter(user::Column::Oid.eq(user_oid.as_uuid()))
         .one(db)
         .await
         .map_err(storage)?
@@ -151,7 +151,7 @@ async fn load_user<C: ConnectionTrait>(
 
     Ok(CurrentUser {
         id: user.id,
-        oid: UserOid(user.oid),
+        oid: UserOid::from_uuid(user.oid),
         enabled: user.enabled,
         locked,
     })
@@ -216,7 +216,7 @@ async fn load_bindings<C: ConnectionTrait>(
                     oid: UserRoleOid(oid),
                     user_oid: user.oid,
                     role_oid: RoleOid(role),
-                    granted_by_user_oid: granted_by.map(UserOid),
+                    granted_by_user_oid: granted_by.map(UserOid::from_uuid),
                     reason,
                     enabled,
                     revoked_at: revoked_at.map(utc),

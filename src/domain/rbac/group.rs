@@ -334,7 +334,6 @@ mod tests {
         rbac::ids::{GroupMembershipOid, GroupOid, GroupRoleOid, RoleOid},
         user::UserOid,
     };
-    use uuid::Uuid;
 
     fn metadata(names: &[(&str, &str)], descriptions: &[(&str, &str)]) -> LocalizedMetadata {
         LocalizedMetadata::canonicalize(
@@ -390,7 +389,7 @@ mod tests {
         let membership = GroupMembership::new(
             GroupMembershipOid::new(),
             GroupOid::new(),
-            UserOid(Uuid::new_v4()),
+            UserOid::generate(),
             None,
             "   ",
             Timestamp::now(),

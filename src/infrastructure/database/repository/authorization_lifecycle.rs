@@ -317,7 +317,8 @@ pub(crate) async fn ensure_recoverable_authorization_administrator(
     txn: &DatabaseTransaction,
 ) -> Result<(), RecoverableAdminError> {
     for oid in recoverable_candidates(txn).await? {
-        let authority = authorization::load_user_permission_authority(txn, UserOid(oid)).await?;
+        let authority =
+            authorization::load_user_permission_authority(txn, UserOid::from_uuid(oid)).await?;
         if authority
             .as_ref()
             .is_some_and(is_recoverable_full_authority)
@@ -338,7 +339,7 @@ pub(crate) async fn recoverable_authorization_snapshot_in_txn(
     target: UserOid,
 ) -> Result<OwnerAccessSnapshot, DbErr> {
     let target_row = UserEntity::find()
-        .filter(UserColumn::Oid.eq(target.0))
+        .filter(UserColumn::Oid.eq(target.as_uuid()))
         .one(txn)
         .await?
         .ok_or_else(|| DbErr::Custom("recoverable authorization target is missing".to_owned()))?;
@@ -352,10 +353,11 @@ pub(crate) async fn recoverable_authorization_snapshot_in_txn(
     let mut other_active_owner_count = 0u64;
     let mut other_usable_owner_count = 0u64;
     for oid in recoverable_candidates(txn).await? {
-        if oid == target.0 {
+        if oid == target.as_uuid() {
             continue;
         }
-        let authority = authorization::load_user_permission_authority(txn, UserOid(oid)).await?;
+        let authority =
+            authorization::load_user_permission_authority(txn, UserOid::from_uuid(oid)).await?;
         if authority
             .as_ref()
             .is_some_and(|authority| authority.has_full_management_permissions())

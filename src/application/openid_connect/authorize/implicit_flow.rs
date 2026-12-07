@@ -75,7 +75,7 @@ impl AuthorizeService {
             return Err(authorize::error::SerializeCodeFailed.into_error());
         }
 
-        let user_oid_obj = UserOid(user_oid);
+        let user_oid_obj = UserOid::from_uuid(user_oid);
         let user = self
             .user_repo
             .find_by_oid(user_oid_obj)
@@ -270,7 +270,7 @@ impl AuthorizeService {
 
         let user = self
             .user_repo
-            .find_by_oid(UserOid(user_oid))
+            .find_by_oid(UserOid::from_uuid(user_oid))
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ImplicitUserNotFound.into_error())?;

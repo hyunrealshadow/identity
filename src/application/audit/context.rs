@@ -59,7 +59,6 @@ mod tests {
         },
         user::UserOid,
     };
-    use uuid::Uuid;
 
     use super::{
         AuditRequestContext, as_system, current_actor, current_request, is_system, with_actor,
@@ -74,7 +73,7 @@ mod tests {
 
         let actor = ActorContext {
             principal: ActorPrincipal::User {
-                user_oid: UserOid(Uuid::new_v4()),
+                user_oid: UserOid::generate(),
                 authentication: HumanAuthenticationContext::aal1(None),
             },
             request_id: RequestId::new("req-1").unwrap(),

@@ -1,5 +1,7 @@
 use async_graphql::{Context, ID, Object, Result};
-use identity_application::error::codes::graphql;
+use identity_application::{
+    authentication::passkey::WebAuthnClientResponse, error::codes::graphql,
+};
 use identity_domain::{
     global_id::{GlobalId, kind},
     openid_connect::ApiScope,
@@ -112,6 +114,8 @@ impl SecurityMutation {
             )
             .await
             .map_err(|error| app_error(ctx, error))?;
+        let options = crate::views::auth::PasskeyOptions::try_from(options)
+            .map_err(|_| app_error(ctx, graphql::error::SerializationFailed))?;
         Ok(async_graphql::Json(serde_json::to_value(options).map_err(
             |_| app_error(ctx, graphql::error::SerializationFailed),
         )?))
@@ -137,6 +141,8 @@ impl SecurityMutation {
         let challenge = GlobalId::<kind::PasskeyChallenge>::decode(challenge_id.as_str())
             .map_err(|_| app_error(ctx, graphql::error::InvalidPasskeyChallenge))?
             .oid();
+        let raw = serde_json::to_string(&credential.0)
+            .map_err(|_| app_error(ctx, graphql::error::SerializationFailed))?;
         request
             .services()
             .passkey()
@@ -145,7 +151,7 @@ impl SecurityMutation {
                 session.0,
                 challenge,
                 &name,
-                credential.0,
+                WebAuthnClientResponse::new(raw),
             )
             .await
             .map_err(|error| app_error(ctx, error))?;
@@ -160,8 +166,7 @@ impl SecurityMutation {
     async fn delete_passkey(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let request = request_context(ctx)?;
         let id = GlobalId::<PasskeyGlobalId>::decode(id.as_str())
-            .map_err(|_| app_error(ctx, graphql::error::InvalidPasskeyId))?
-            .oid();
+            .map_err(|_| app_error(ctx, graphql::error::InvalidPasskeyId))?;
         request
             .services()
             .passkey()

@@ -180,7 +180,7 @@ pub(crate) mod test_support {
 
     pub(crate) fn user(verified: bool) -> User {
         User {
-            oid: UserOid(Uuid::new_v4()),
+            oid: UserOid::generate(),
             version: Uuid::new_v4(),
             email: "ada@example.com".to_owned(),
             email_normalized: "ada@example.com".to_owned(),

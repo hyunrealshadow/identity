@@ -12,7 +12,7 @@ use identity_domain::{
         model::Login,
     },
     data_protection::DataProtectionError,
-    user::User,
+    user::{User, UserOid},
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::RngExt;
@@ -144,7 +144,11 @@ impl LoginService {
         };
         let concealed = login.concealed_identifier().is_some();
         let user = match login.user_oid {
-            Some(user_oid) => self.user_repo.find_by_oid(user_oid.into()).await?,
+            Some(user_oid) => {
+                self.user_repo
+                    .find_by_oid(UserOid::from_uuid(user_oid))
+                    .await?
+            }
             None => None,
         };
         let recipient = user.filter(can_receive_email_code);
@@ -238,7 +242,11 @@ impl LoginService {
             return Err(auth::error::TooManyAttempts.into());
         }
         let user = match login.user_oid {
-            Some(user_oid) => self.user_repo.find_by_oid(user_oid.into()).await?,
+            Some(user_oid) => {
+                self.user_repo
+                    .find_by_oid(UserOid::from_uuid(user_oid))
+                    .await?
+            }
             None => None,
         };
         let challenge = match &user {
@@ -295,7 +303,7 @@ impl LoginService {
             match self
                 .user_repo
                 .increment_failed_attempts(
-                    user_oid.into(),
+                    UserOid::from_uuid(user_oid),
                     max_failed_attempts,
                     self.failed_attempt_lock_until(),
                 )

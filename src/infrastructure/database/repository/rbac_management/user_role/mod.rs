@@ -98,9 +98,9 @@ impl BindingRow {
     fn into_record(self) -> UserRoleRecord {
         UserRoleRecord {
             oid: UserRoleOid(self.oid),
-            user_oid: UserOid(self.user_oid),
+            user_oid: UserOid::from_uuid(self.user_oid),
             role_oid: RoleOid(self.role_oid),
-            granted_by_user_oid: self.granted_by_user_oid.map(UserOid),
+            granted_by_user_oid: self.granted_by_user_oid.map(UserOid::from_uuid),
             reason: self.reason,
             enabled: self.enabled,
             revoked_at: self.revoked_at.map(utc),

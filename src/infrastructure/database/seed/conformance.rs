@@ -16,7 +16,7 @@ use identity_application::{
     setting::{
         DynamicRegistrationSettings, OpenIdConnectSettings, PasswordSettings, SettingChanges,
     },
-    user::password::{Argon2Options, Argon2Variant, Argon2Version},
+    user::{Argon2Options, Argon2Variant, Argon2Version},
 };
 use identity_domain::openid_connect::{
     GrantType, OpenIdConnectCredentialData, ResponseType, TokenEndpointAuthMethod,
@@ -762,7 +762,7 @@ fn hash_conformance_password(password: &str) -> Result<Value, AppError> {
         )
         .map_err(AppError::internal)?;
 
-    to_value(&password).map_err(AppError::internal)
+    crate::database::repository::user::encode_password(&password).map_err(AppError::internal)
 }
 
 /// Conformance clients receive the base OpenID Connect scope set only.

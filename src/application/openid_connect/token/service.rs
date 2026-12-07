@@ -149,7 +149,7 @@ impl TokenService {
                 provider: &self.provider_service,
             },
             client,
-            ScopeSubject::User(UserOid(user_oid)),
+            ScopeSubject::User(UserOid::from_uuid(user_oid)),
             resources,
             granted,
         )

@@ -13,7 +13,7 @@
 use argon2::{extract_opts, hash, verify};
 use identity_application::{
     auth::password::{HashOptions, PasswordHashError, PasswordHasher, VerifyResult},
-    user::model::Password,
+    user::Password,
 };
 
 mod argon2;
@@ -53,7 +53,7 @@ impl PasswordHasher for PasswordHasherImpl {
 mod tests {
     use identity_application::{
         auth::password::{HashOptions, VerifyResult},
-        user::model::{Argon2Options, Argon2Variant, Argon2Version},
+        user::{Argon2Options, Argon2Variant, Argon2Version},
     };
 
     use super::*;

@@ -5,7 +5,7 @@ use crate::{
         codes::auth::{self, AuthErrorCode},
     },
     observability::{BusinessEvent, EventValue, error_outcome},
-    user::model::CredentialType,
+    user::CredentialType,
 };
 use identity_domain::auth::LoginStatus;
 use jiff::Timestamp;

@@ -18,8 +18,9 @@ pub use actor::{
     HumanAuthenticationContext, PrincipalKind, RequestId, TraceId,
 };
 pub use authority::{
-    ClientScopeAuthority, UserPermissionAuthority, full_management_permissions,
-    is_trusted_management_permission, trusted_built_in_permission_oid,
+    ClientScopeAuthority, ManagementAuthority, ManagementAuthorizationError,
+    UserPermissionAuthority, full_management_permissions, is_trusted_management_permission,
+    trusted_built_in_permission_oid,
 };
 pub use catalog::{
     HUMAN_ONLY_SCOPES, HumanAuthenticationRequirement, MANAGEMENT_SCOPE_COUNT,

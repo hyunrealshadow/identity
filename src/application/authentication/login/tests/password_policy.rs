@@ -224,7 +224,7 @@ async fn an_account_without_a_password_is_never_held() {
     assert!(
         !flow
             .service
-            .password_change_due(flow.login().user_oid.unwrap().into())
+            .password_change_due(UserUserOid::from_uuid(flow.login().user_oid.unwrap()))
             .await
             .unwrap()
     );

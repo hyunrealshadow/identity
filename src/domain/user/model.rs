@@ -3,42 +3,65 @@ use std::{collections::BTreeSet, fmt, str::FromStr};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    derive_more::From,
-    derive_more::Into,
-)]
-pub struct UserOid(pub Uuid);
+use crate::{
+    email::{EmailDeliveryReport, OutboundEmail},
+    global_id::{GlobalId, kind},
+};
+
+pub type UserOid = GlobalId<kind::User>;
 
 /// Something the account must do at its next sign-in before a session is
 /// issued. Stored as a set, so new policies add a variant rather than a column.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RequiredAction {
     /// Replace the password.
     ChangePassword,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("invalid required action")]
+pub struct ParseRequiredActionError;
+
+impl RequiredAction {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ChangePassword => "change_password",
+        }
+    }
+}
+
+impl fmt::Display for RequiredAction {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for RequiredAction {
+    type Err = ParseRequiredActionError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "change_password" => Ok(Self::ChangePassword),
+            _ => Err(ParseRequiredActionError),
+        }
+    }
 }
 
 /// The actions an account must complete at its next sign-in.
 pub type RequiredActions = BTreeSet<RequiredAction>;
 
 /// Account-wide ordering preference. It never changes which factors are required.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum MfaMethod {
     #[default]
     Passkey,
     Otp,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("invalid MFA method")]
+pub struct ParseMfaMethodError;
 
 impl MfaMethod {
     #[must_use]
@@ -48,6 +71,49 @@ impl MfaMethod {
             Self::Otp => "otp",
         }
     }
+}
+
+impl fmt::Display for MfaMethod {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for MfaMethod {
+    type Err = ParseMfaMethodError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "passkey" => Ok(Self::Passkey),
+            "otp" => Ok(Self::Otp),
+            _ => Err(ParseMfaMethodError),
+        }
+    }
+}
+
+/// When the account's outstanding invitation was sent and until when its
+/// link works. An expired invitation stays listed until it is sent again or
+/// the account gets a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserInvitationStatus {
+    pub sent_at: Timestamp,
+    pub expires_at: Timestamp,
+    /// Where the latest invitation email stands.
+    pub delivery: EmailDeliveryReport,
+}
+
+/// A new invitation link, ready to store with the account.
+#[derive(Debug, Clone)]
+pub struct InvitationIssue {
+    /// SHA-256 of the link token, base64url.
+    pub token_digest: String,
+    /// The invitation email, queued with the link.
+    pub email: OutboundEmail,
+    /// The normalized address the email goes to. The link is stored only
+    /// while the account still has this address.
+    pub recipient_normalized: String,
+    pub sent_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -156,7 +222,7 @@ mod tests {
     fn sample_user(locked: bool, locked_until: Option<Timestamp>) -> User {
         let now = Timestamp::now();
         User {
-            oid: UserOid(Uuid::new_v4()),
+            oid: UserOid::generate(),
             version: Uuid::new_v4(),
             email: "user@example.com".to_owned(),
             email_normalized: "user@example.com".to_owned(),

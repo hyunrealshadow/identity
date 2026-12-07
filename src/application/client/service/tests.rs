@@ -441,7 +441,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
 
     let authority = ManagementAuthority::new(
         ActorContext::for_user(
-            UserOid(Uuid::new_v4()),
+            UserOid::generate(),
             HumanAuthenticationContext::aal2(Some(Timestamp::now())),
             RequestId::new("req-client-cors-test").unwrap(),
             None,

@@ -1,111 +1,80 @@
-//! Transactional persistence for P2 instance user management.
-//!
-//! Every write re-locks the issuing client and reloads the actor's
-//! authoritative binding/grant with a row lock and the target's owner state
-//! inside the same transaction. The write also rotates the core `user.version`
-//! UUID, writes the semantic audit fact and commits all of it together.
+//! Management operations for [`PgUserRepository`].
 
-use crate::database::timestamp::DbTimestamp;
-use async_trait::async_trait;
-use identity_application::{
-    authorization::ManagementAuthority,
-    user::{
-        Password,
-        invitation::{USER_INVITATION_DELIVERY, UserInvitationStatus},
-        management::{
-            CreateUserTransaction, SendUserInvitationTransaction, UpdateUserTransaction,
-            UserFilter, UserInvitationOutcome, UserManagementMutationOutcome,
-            UserManagementPageData, UserManagementQuery, UserManagementRepository,
-            UserManagementRepositoryError, UserOrder as ManagementUserOrder, UserStateTransaction,
-            repository::RevokeUserSessionsTransaction,
-        },
-    },
-};
+use identity_application::user::invitation::USER_INVITATION_DELIVERY;
 use identity_domain::{
     audit::{AuditAction, AuditField, AuditRecord},
     auth::SessionStatus,
-    authorization::ManagementScope,
+    authorization::{ManagementAuthority, ManagementScope},
+    email::EmailDeliveryReport,
     pagination::{PageItem, SortKey},
-    user::{RequiredAction, User, UserOid, repository::UserRepositoryError},
+    user::{
+        Password, RequiredAction, User, UserInvitationStatus, UserOid,
+        repository::{
+            CreateUserTransaction, RevokeUserSessionsTransaction, SendUserInvitationTransaction,
+            UpdateUserTransaction, UserFilter, UserInvitationOutcome,
+            UserManagementMutationOutcome, UserManagementPageData, UserManagementQuery,
+            UserOrder as ManagementUserOrder, UserRepositoryError, UserStateTransaction,
+        },
+    },
 };
 use jiff::Timestamp;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, DbErr, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
-use serde_json::{json, to_value};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::{
-    authorization_graph::user_version,
-    authorization_lifecycle::{
-        RecoverableAdminError, ensure_recoverable_authorization_administrator,
-        renew_user_version_in_txn, sync_user_authority_in_txn,
+    codec::{
+        encode_password, encode_temporary_password, required_actions_value,
+        stored_required_actions, to_domain, update_theme_preference, user_attribute_changes,
     },
-    email_verification::discard_for_user_in_txn,
-    keyset::{KeysetOrder, KeysetRows, KeysetSelect},
-    management_authority::{
-        append_semantic_audit, lock_management_write, recheck_actor_authority, recheck_authority,
+    credential::prune_password_history,
+    support::{
+        apply_profile, authorization_data, filtered_users, identifier_exists, insert_password,
+        invalidate_access_in_txn, keeps_recoverable_administrator, revoke_sessions, storage,
+        storage_any,
     },
-    session_security::lock_account_sessions,
-    shared::lock_user_credentials,
-    user::{
-        required_actions_value, stored_required_actions, to_domain, update_theme_preference,
-        user_attribute_changes,
-    },
-    user_credential::prune_password_history,
-    user_invitation::{
-        InvitationIssueOutcome, discard_invitation_in_txn, has_password, issue_in_txn,
-        live_passwords,
-    },
+    user_repo::PgUserRepository,
 };
-use crate::{
-    database::{
-        client_authorization_boundary::withdraw_artifacts,
-        entity::{
-            authentication_challenge, client_authorization, group_membership, group_role, login,
-            session, user,
-            user::{Column as UserColumn, Entity as UserEntity},
-            user_credential, user_role,
+use crate::database::{
+    client_authorization_boundary::withdraw_artifacts,
+    entity::{
+        authentication_challenge, client_authorization, group_membership, group_role, session,
+        user::{self, Column as UserColumn, Entity as UserEntity},
+        user_credential, user_role,
+    },
+    repository::{
+        authorization_graph::user_version,
+        authorization_lifecycle::{renew_user_version_in_txn, sync_user_authority_in_txn},
+        email_verification::discard_for_user_in_txn,
+        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        management_authority::{
+            append_semantic_audit, lock_management_write, recheck_actor_authority,
+            recheck_authority,
         },
-        query::json_text,
+        session_security::lock_account_sessions,
+        shared::lock_user_credentials,
+        user_invitation::{
+            InvitationIssueOutcome, discard_invitation_in_txn, has_password, issue_in_txn,
+            live_passwords,
+        },
     },
-    email::EmailQueue,
+    timestamp::DbTimestamp,
 };
 
-pub struct UserManagementRepositoryImpl {
-    db: DatabaseConnection,
-    email_queue: Option<EmailQueue>,
+async fn finish_user_write(
+    txn: DatabaseTransaction,
+    updated: user::Model,
+) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
+    let user = to_domain(updated)?;
+    txn.commit().await.map_err(storage)?;
+    Ok(UserManagementMutationOutcome::Success(Box::new(user)))
 }
 
-impl UserManagementRepositoryImpl {
-    #[must_use]
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self {
-            db,
-            email_queue: None,
-        }
-    }
-
-    /// Let invitations queue their email.
-    #[must_use]
-    pub fn with_email_queue(mut self, email_queue: EmailQueue) -> Self {
-        self.email_queue = Some(email_queue);
-        self
-    }
-
-    fn email_queue(&self) -> Result<&EmailQueue, UserManagementRepositoryError> {
-        self.email_queue.as_ref().ok_or_else(|| {
-            storage(DbErr::Custom(
-                "user management repository has no email queue".to_owned(),
-            ))
-        })
-    }
-}
-
-impl UserManagementRepositoryImpl {
+impl PgUserRepository {
     /// Open a user write: lifecycle, client, credential and user locks in the
     /// documented order, then live authority for the target. `None` when the
     /// user does not exist.
@@ -113,7 +82,7 @@ impl UserManagementRepositoryImpl {
         &self,
         authority: &ManagementAuthority,
         user_oid: UserOid,
-    ) -> Result<Option<(DatabaseTransaction, user::Model)>, UserManagementRepositoryError> {
+    ) -> Result<Option<(DatabaseTransaction, user::Model)>, UserRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
         lock_management_write(&txn, authority).await?;
         // Issuance takes the credential lock before the user row lock.
@@ -121,7 +90,7 @@ impl UserManagementRepositoryImpl {
             .await
             .map_err(storage)?;
         let Some(model) = UserEntity::find()
-            .filter(UserColumn::Oid.eq(Uuid::from(user_oid)))
+            .filter(UserColumn::Oid.eq(user_oid.as_uuid()))
             .lock_exclusive()
             .one(&txn)
             .await
@@ -143,7 +112,7 @@ impl UserManagementRepositoryImpl {
         expected_version: Uuid,
     ) -> Result<
         Result<(DatabaseTransaction, user::Model), UserManagementMutationOutcome>,
-        UserManagementRepositoryError,
+        UserRepositoryError,
     > {
         let Some((txn, model)) = self.lock_user_write(authority, user_oid).await? else {
             return Ok(Err(UserManagementMutationOutcome::UserNotFound));
@@ -155,33 +124,21 @@ impl UserManagementRepositoryImpl {
         }
         Ok(Ok((txn, model)))
     }
-}
 
-async fn finish_user_write(
-    txn: DatabaseTransaction,
-    updated: user::Model,
-) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
-    let user = to_domain(updated).map_err(map_domain_user)?;
-    txn.commit().await.map_err(storage)?;
-    Ok(UserManagementMutationOutcome::Success(Box::new(user)))
-}
-
-#[async_trait]
-impl UserManagementRepository for UserManagementRepositoryImpl {
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.count"))]
-    async fn count_users(&self, filter: UserFilter) -> Result<u64, UserManagementRepositoryError> {
-        use sea_orm::PaginatorTrait;
+    pub(super) async fn count_users_impl(
+        &self,
+        filter: UserFilter,
+    ) -> Result<u64, UserRepositoryError> {
         filtered_users(&filter)
             .count(&self.db)
             .await
             .map_err(storage)
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.list"))]
-    async fn list_users(
+    pub(super) async fn list_users_impl(
         &self,
         query: UserManagementQuery,
-    ) -> Result<UserManagementPageData, UserManagementRepositoryError> {
+    ) -> Result<UserManagementPageData, UserRepositoryError> {
         let column = match query.order {
             ManagementUserOrder::CreatedAtAsc | ManagementUserOrder::CreatedAtDesc => {
                 UserColumn::CreatedAt
@@ -210,32 +167,15 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                     SortKey::text_id(model.name_normalized.clone(), model.id)
                 }
             };
-            let item = to_domain(model).map_err(map_domain_user)?;
+            let item = to_domain(model)?;
             Ok(PageItem { cursor, item })
         })
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.find"))]
-    async fn find_user(
-        &self,
-        user_oid: UserOid,
-    ) -> Result<Option<User>, UserManagementRepositoryError> {
-        let model = UserEntity::find()
-            .filter(UserColumn::Oid.eq(Uuid::from(user_oid)))
-            .one(&self.db)
-            .await
-            .map_err(storage)?;
-        match model {
-            Some(model) => to_domain(model).map(Some).map_err(map_domain_user),
-            None => Ok(None),
-        }
-    }
-
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.find_many"))]
-    async fn find_users(
+    pub(super) async fn find_users_impl(
         &self,
         user_oids: Vec<UserOid>,
-    ) -> Result<Vec<User>, UserManagementRepositoryError> {
+    ) -> Result<Vec<User>, UserRepositoryError> {
         if user_oids.is_empty() {
             return Ok(Vec::new());
         }
@@ -245,15 +185,14 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             .await
             .map_err(storage)?
             .into_iter()
-            .map(|model| to_domain(model).map_err(map_domain_user))
+            .map(to_domain)
             .collect()
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.create"))]
-    async fn create_user(
+    pub(super) async fn create_user_impl(
         &self,
         command: CreateUserTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         let txn = self.db.begin().await.map_err(storage)?;
         recheck_authority(&txn, &command.authority, ManagementScope::UsersWrite, None).await?;
         if identifier_exists(
@@ -328,7 +267,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         };
 
         if let Some(password) = &command.password {
-            let data = to_value(password).map_err(storage_any)?;
+            let data = encode_password(password).map_err(storage_any)?;
             insert_password(&txn, model.id, data).await?;
         }
 
@@ -339,8 +278,6 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         )
         .await?;
         if let Some(invitation) = &command.invitation {
-            // A new account has no earlier invitation to wait for, and the
-            // email was written for the address it is created with.
             match issue_in_txn(
                 &txn,
                 self.email_queue()?,
@@ -369,11 +306,10 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         finish_user_write(txn, model).await
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.update"))]
-    async fn update_user(
+    pub(super) async fn update_user_impl(
         &self,
         command: UpdateUserTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         let (txn, model) = match self
             .begin_user_write(
                 &command.authority,
@@ -467,8 +403,6 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         let version = renew_user_version_in_txn(&txn, updated.id)
             .await
             .map_err(storage)?;
-        // A changed address voids any verification of the previous one and any
-        // outstanding invitation; an address marked verified needs none.
         if updated.email_normalized != model.email_normalized
             || (updated.email_verified && !model.email_verified)
         {
@@ -486,19 +420,18 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         append_semantic_audit(
             &txn,
             &command.authority,
-            AuditRecord::success(AuditAction::UserUpdate, Uuid::from(command.user_oid))
+            AuditRecord::success(AuditAction::UserUpdate, command.user_oid.as_uuid())
                 .with_changes(|changes| user_attribute_changes(changes, &model, &updated)),
         )
         .await?;
         finish_user_write(txn, updated).await
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.state"))]
-    async fn set_user_enabled(
+    pub(super) async fn set_user_enabled_impl(
         &self,
         command: UserStateTransaction,
         enabled: bool,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         let (txn, model) = match self
             .begin_user_write(
                 &command.authority,
@@ -514,14 +447,10 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         let action =
             AuditAction::toggle(enabled, AuditAction::UserEnable, AuditAction::UserDisable);
         if model.enabled == enabled {
-            // An explicit request that changes nothing still passed authority
-            // re-verification and the expected-version CAS above. Preserve the
-            // semantic audit fact but leave the user UUID and every issued
-            // artifact untouched: there was no authority transition.
             append_semantic_audit(
                 &txn,
                 &command.authority,
-                AuditRecord::success(action, Uuid::from(command.user_oid)),
+                AuditRecord::success(action, command.user_oid.as_uuid()),
             )
             .await?;
             return finish_user_write(txn, model).await;
@@ -538,8 +467,6 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                 .as_uuid();
         } else {
             invalidate_access_in_txn(&txn, command.user_oid, updated.id).await?;
-            // Capability-based last recoverable authorization administrator:
-            // the proposed disablement is already visible in this transaction.
             if !keeps_recoverable_administrator(&txn).await? {
                 return Ok(UserManagementMutationOutcome::LastOwnerProtected);
             }
@@ -548,17 +475,16 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         append_semantic_audit(
             &txn,
             &command.authority,
-            AuditRecord::success(action, Uuid::from(command.user_oid)),
+            AuditRecord::success(action, command.user_oid.as_uuid()),
         )
         .await?;
         finish_user_write(txn, updated).await
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.unlock"))]
-    async fn unlock_user(
+    pub(super) async fn unlock_user_impl(
         &self,
         command: UserStateTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         let (txn, model) = match self
             .begin_user_write(
                 &command.authority,
@@ -572,14 +498,10 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         };
 
         if !model.locked && model.locked_until.is_none() && model.failed_attempts == 0 {
-            // Already fully unlocked. Authority re-verification and the
-            // expected-version CAS still ran, but there is no transition to
-            // record beyond the explicit request's semantic audit fact. Do not
-            // rotate the UUID or withdraw existing artifacts.
             append_semantic_audit(
                 &txn,
                 &command.authority,
-                AuditRecord::success(AuditAction::UserUnlock, Uuid::from(command.user_oid)),
+                AuditRecord::success(AuditAction::UserUnlock, command.user_oid.as_uuid()),
             )
             .await?;
             return finish_user_write(txn, model).await;
@@ -606,19 +528,18 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         append_semantic_audit(
             &txn,
             &command.authority,
-            AuditRecord::success(AuditAction::UserUnlock, Uuid::from(command.user_oid)),
+            AuditRecord::success(AuditAction::UserUnlock, command.user_oid.as_uuid()),
         )
         .await?;
         finish_user_write(txn, updated).await
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.reset_password"))]
-    async fn reset_user_password(
+    pub(super) async fn reset_user_password_impl(
         &self,
         command: UserStateTransaction,
         password: Password,
         keep_history: u32,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         let (txn, model) = match self
             .begin_user_write(
                 &command.authority,
@@ -630,10 +551,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             Ok(locked) => locked,
             Err(outcome) => return Ok(outcome),
         };
-        let mut data = to_value(&password).map_err(storage_any)?;
-        if let Some(object) = data.as_object_mut() {
-            object.insert("temporary".to_owned(), json!(true));
-        }
+        let data = encode_temporary_password(&password).map_err(storage_any)?;
         let current = live_passwords(model.id)
             .order_by_desc(user_credential::Column::Id)
             .one(&txn)
@@ -656,7 +574,6 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
                     .await
                     .map_err(storage)?;
                 }
-                // A new credential OID marks a semantic replacement.
                 let mut active: user_credential::ActiveModel = current.into();
                 active.oid = Set(Uuid::new_v4());
                 active.data = Set(data);
@@ -670,12 +587,10 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         prune_password_history(&txn, model.id, keep_history)
             .await
             .map_err(storage)?;
-        // A password replaces any outstanding invitation to set one.
         discard_invitation_in_txn(&txn, model.id)
             .await
             .map_err(storage)?;
-        let mut required_actions =
-            stored_required_actions(&model.required_actions).map_err(map_domain_user)?;
+        let mut required_actions = stored_required_actions(&model.required_actions)?;
         let newly_required = required_actions.insert(RequiredAction::ChangePassword);
         let mut active: user::ActiveModel = model.clone().into();
         active.required_actions = Set(required_actions_value(&required_actions));
@@ -691,14 +606,14 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         append_semantic_audit(
             &txn,
             &command.authority,
-            AuditRecord::success(AuditAction::UserPasswordReset, Uuid::from(command.user_oid))
+            AuditRecord::success(AuditAction::UserPasswordReset, command.user_oid.as_uuid())
                 .with_changes(|changes| {
                     changes.secret(AuditField::Password);
                     if newly_required {
                         changes.delta(
                             AuditField::RequiredActions,
-                            &[RequiredAction::ChangePassword],
-                            &[] as &[RequiredAction],
+                            &[RequiredAction::ChangePassword.as_str()],
+                            &[] as &[&str],
                         );
                     }
                 }),
@@ -707,11 +622,10 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         finish_user_write(txn, updated).await
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.reset_mfa"))]
-    async fn reset_user_mfa(
+    pub(super) async fn reset_user_mfa_impl(
         &self,
         command: UserStateTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         let (txn, model) = match self
             .begin_user_write(
                 &command.authority,
@@ -744,7 +658,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         append_semantic_audit(
             &txn,
             &command.authority,
-            AuditRecord::success(AuditAction::UserMfaReset, Uuid::from(command.user_oid))
+            AuditRecord::success(AuditAction::UserMfaReset, command.user_oid.as_uuid())
                 .with_changes(|changes| {
                     for (kind, field) in [
                         ("otp", AuditField::Totp),
@@ -761,11 +675,10 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         finish_user_write(txn, updated).await
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.revoke_sessions"))]
-    async fn revoke_user_sessions(
+    pub(super) async fn revoke_user_sessions_impl(
         &self,
         command: RevokeUserSessionsTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         let Some((txn, model)) = self
             .lock_user_write(&command.authority, command.user_oid)
             .await?
@@ -815,18 +728,17 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         append_semantic_audit(
             &txn,
             &command.authority,
-            AuditRecord::success(AuditAction::UserSessionRevoke, Uuid::from(command.user_oid))
+            AuditRecord::success(AuditAction::UserSessionRevoke, command.user_oid.as_uuid())
                 .label(model.name.clone()),
         )
         .await?;
         finish_user_write(txn, model).await
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.send_invitation"))]
-    async fn send_user_invitation(
+    pub(super) async fn send_user_invitation_impl(
         &self,
         command: SendUserInvitationTransaction,
-    ) -> Result<UserInvitationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserInvitationOutcome, UserRepositoryError> {
         let Some((txn, model)) = self
             .lock_user_write(&command.authority, command.user_oid)
             .await?
@@ -863,28 +775,25 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         append_semantic_audit(
             &txn,
             &command.authority,
-            AuditRecord::success(AuditAction::UserInvite, Uuid::from(command.user_oid)),
+            AuditRecord::success(AuditAction::UserInvite, command.user_oid.as_uuid()),
         )
         .await?;
-        let user = to_domain(model).map_err(map_domain_user)?;
+        let user = to_domain(model)?;
         txn.commit().await.map_err(storage)?;
         Ok(UserInvitationOutcome::Sent {
             user: Box::new(user),
             invitation: UserInvitationStatus {
                 sent_at: command.invitation.sent_at,
                 expires_at: command.invitation.expires_at,
-                delivery: identity_domain::email::EmailDeliveryReport::queued(
-                    command.invitation.sent_at,
-                ),
+                delivery: EmailDeliveryReport::queued(command.invitation.sent_at),
             },
         })
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_management.delete"))]
-    async fn delete_user(
+    pub(super) async fn delete_user_impl(
         &self,
         command: UserStateTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         let (txn, model) = match self
             .begin_user_write(
                 &command.authority,
@@ -900,7 +809,6 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
             return Ok(UserManagementMutationOutcome::NotDisabled);
         }
         invalidate_access_in_txn(&txn, command.user_oid, model.id).await?;
-        // Grants this user made to others stay; only the granter is dropped.
         macro_rules! drop_granter {
             ($($relation:ident),+) => {$(
                 $relation::Entity::update_many()
@@ -928,7 +836,7 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         append_semantic_audit(
             &txn,
             &command.authority,
-            AuditRecord::success(AuditAction::UserDelete, Uuid::from(command.user_oid))
+            AuditRecord::success(AuditAction::UserDelete, command.user_oid.as_uuid())
                 .label(model.name.clone()),
         )
         .await?;
@@ -942,6 +850,3 @@ impl UserManagementRepository for UserManagementRepositoryImpl {
         finish_user_write(txn, model).await
     }
 }
-
-mod support;
-use support::*;

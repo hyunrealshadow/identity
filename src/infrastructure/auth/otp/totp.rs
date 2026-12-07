@@ -5,7 +5,7 @@ use identity_application::{
         mfa::{GeneratedTotpEnrollment, TotpEnrollmentGenerator},
         totp::{TotpError, TotpVerifier},
     },
-    user::model::{OtpAlgorithm, OtpCredentialData},
+    user::{OtpAlgorithm, OtpCredentialData},
 };
 use subtle::ConstantTimeEq as _;
 use totp_rs::{Algorithm, Builder, Secret, Totp};

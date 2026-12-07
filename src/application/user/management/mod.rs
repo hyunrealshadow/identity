@@ -5,19 +5,18 @@
 //! internal file layout.
 
 pub mod model;
-pub mod repository;
 pub mod service;
 
+pub use identity_domain::user::repository::{
+    CreateUserTransaction, RevokeUserSessionsTransaction, SendUserInvitationTransaction,
+    UpdateUserTransaction, UserFilter, UserIdentifierValue, UserInvitationOutcome,
+    UserManagementMutationOutcome, UserManagementPageData, UserManagementQuery, UserOrder,
+    UserRepository, UserRepositoryError, UserStateTransaction,
+};
 pub use model::{
     CreateUserCommand, RevokeUserSessionsCommand, SendUserInvitationCommand, UpdateUserCommand,
-    UserFilter, UserManagementPage, UserManagementPageItem, UserOrder, UserPageRequest,
-    UserPassword, UserPasswordResetResult, UserStateCommand,
-};
-pub use repository::{
-    CreateUserTransaction, RevokeUserSessionsTransaction, SendUserInvitationTransaction,
-    UpdateUserTransaction, UserIdentifierValue, UserInvitationOutcome,
-    UserManagementMutationOutcome, UserManagementPageData, UserManagementQuery,
-    UserManagementRepository, UserManagementRepositoryError, UserStateTransaction,
+    UserManagementPage, UserManagementPageItem, UserPageRequest, UserPassword,
+    UserPasswordResetResult, UserStateCommand,
 };
 pub use service::{
     DEFAULT_PAGE_SIZE, MAX_CLIENT_MUTATION_ID_LENGTH, MAX_EMAIL_FILTER_LENGTH, MAX_PAGE_SIZE,

@@ -1,24 +1,45 @@
 //! Account security transition: all mutations commit or roll back together.
-use super::*;
-use crate::database::timestamp::{DbTimestamp, ToDb};
-use identity_application::{setting::SessionSettings, user::repository::PasswordReplacementKind};
-use sea_orm::{DbErr, sea_query::Query};
-use user::Column as UserColumn;
-use uuid::Uuid as UuidUuid;
 
-use crate::database::entity::{
-    authentication_challenge::{Column as ChallengeColumn, Entity as ChallengeEntity},
-    client_authorization::{self, Column as AuthorizationColumn, Entity as AuthorizationEntity},
-    login::{Column as LoginColumn, Entity as LoginEntity},
-    session::{Column as SessionColumn, Entity as SessionEntity},
+use identity_application::setting::SessionSettings;
+use identity_domain::{
+    audit::{AuditAction, AuditActor, AuditField, AuditRecord},
+    user::{
+        Password, UserCredentialOid, UserOid,
+        repository::{PasswordReplacement, PasswordReplacementKind, UserCredentialRepositoryError},
+    },
+};
+use jiff::Timestamp;
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait, TransactionTrait,
+    sea_query::{Expr, ExprTrait, Func, Query},
+};
+use uuid::Uuid;
+
+use super::{
+    super::codec::encode_password, PgUserCredentialRepository, current_password, replaced_passwords,
+};
+use crate::database::{
+    audit,
+    entity::{
+        authentication_challenge::{Column as ChallengeColumn, Entity as ChallengeEntity},
+        client_authorization::{
+            self, Column as AuthorizationColumn, Entity as AuthorizationEntity,
+        },
+        login::{Column as LoginColumn, Entity as LoginEntity},
+        session::{Column as SessionColumn, Entity as SessionEntity},
+        user::{self, Column as UserColumn, Entity as UserEntity},
+        user_credential::{self, Column as UserCredentialColumn, Entity as UserCredentialEntity},
+    },
+    query::{json_text, jsonb_exists},
+    repository::{
+        authorization_lifecycle::withdraw_user_authority_for_login_in_txn, session,
+        setting::read_section, shared::lock_user_credentials,
+    },
+    timestamp::{DbTimestamp, ToDb},
 };
 
-use super::super::{
-    authorization_lifecycle::withdraw_user_authority_for_login_in_txn, session,
-    setting::read_section,
-};
-
-impl UserCredentialRepositoryImpl {
+impl PgUserCredentialRepository {
     pub(super) async fn change_password_transaction(
         &self,
         user: UserOid,
@@ -38,12 +59,11 @@ impl UserCredentialRepositoryImpl {
         let txn = self.db.begin().await.map_err(fail)?;
         lock_user_credentials(&txn, user).await.map_err(fail)?;
         let owner = UserEntity::find()
-            .filter(UserColumn::Oid.eq(Uuid::from(user)))
+            .filter(UserColumn::Oid.eq(user.as_uuid()))
             .one(&txn)
             .await
             .map_err(fail)?
             .ok_or(UserCredentialRepositoryError::CredentialNotFound)?;
-        // Match token issuance's session advisory locks before touching grants.
         let sessions = session::lock_account_sessions(&txn, owner.id)
             .await
             .map_err(fail)?;
@@ -57,10 +77,6 @@ impl UserCredentialRepositoryImpl {
         {
             return Err(UserCredentialRepositoryError::CredentialNotFound);
         }
-        // The replaced hash stays as an expired password credential for the
-        // history check: every credential read ignores expired rows. Admin
-        // temporary passwords are not recorded so they never displace a user
-        // password from history.
         if replacement.keep_history > 0 {
             let mut record = Query::insert()
                 .into_table(UserCredentialEntity)
@@ -78,7 +94,7 @@ impl UserCredentialRepositoryImpl {
                 .select_from(
                     UserCredentialEntity::find()
                         .select_only()
-                        .expr(Expr::value(UuidUuid::new_v4()))
+                        .expr(Expr::value(Uuid::new_v4()))
                         .expr(Expr::current_timestamp())
                         .columns([
                             UserCredentialColumn::UserId,
@@ -87,7 +103,7 @@ impl UserCredentialRepositoryImpl {
                             UserCredentialColumn::CreatedAt,
                             UserCredentialColumn::UpdatedAt,
                         ])
-                        .filter(UserCredentialColumn::Oid.eq(Uuid::from(credential)))
+                        .filter(UserCredentialColumn::Oid.eq(credential.as_uuid()))
                         .filter(UserCredentialColumn::UserId.eq(owner.id))
                         .filter(UserCredentialColumn::Type.eq("password"))
                         .filter(
@@ -108,17 +124,14 @@ impl UserCredentialRepositoryImpl {
         prune_password_history(&txn, owner.id, replacement.keep_history)
             .await
             .map_err(fail)?;
-        // A semantic password replacement receives a new stable credential OID
-        // in the same transaction. Credential usage-only paths keep their OID.
-        let replacement_oid = UuidUuid::new_v4();
-        let new_data = to_value(password).map_err(UserCredentialRepositoryError::Serialization)?;
-        let expected_data =
-            to_value(expected).map_err(UserCredentialRepositoryError::Serialization)?;
+        let replacement_oid = Uuid::new_v4();
+        let new_data = encode_password(password)?;
+        let expected_data = encode_password(expected)?;
         let changed = UserCredentialEntity::update_many()
             .col_expr(UserCredentialColumn::Oid, Expr::value(replacement_oid))
             .col_expr(UserCredentialColumn::Data, Expr::value(new_data))
             .col_expr(UserCredentialColumn::UpdatedAt, Expr::current_timestamp())
-            .filter(UserCredentialColumn::Oid.eq(Uuid::from(credential)))
+            .filter(UserCredentialColumn::Oid.eq(credential.as_uuid()))
             .filter(UserCredentialColumn::UserId.eq(owner.id))
             .filter(current_password(expected_data))
             .exec(&txn)
@@ -142,9 +155,6 @@ impl UserCredentialRepositoryImpl {
             .exec(&txn)
             .await
             .map_err(fail)?;
-        // Invalidating pending flows also closes an already-verified password/MFA race.
-        // A reset or a required change keeps the login it came from, so the
-        // account can finish signing in with the new password.
         let mut pending_logins = LoginEntity::update_many()
             .col_expr(LoginColumn::Status, Expr::value("failed"))
             .col_expr(LoginColumn::UpdatedAt, Expr::current_timestamp())
@@ -201,7 +211,6 @@ impl UserCredentialRepositoryImpl {
                 .await
                 .map_err(fail)?;
         }
-        // A new password fulfils a required password change.
         let required_actions = (user::Entity, UserColumn::RequiredActions);
         UserEntity::update_many()
             .col_expr(
@@ -214,7 +223,6 @@ impl UserCredentialRepositoryImpl {
             .await
             .map_err(fail)?;
         if matches!(replacement.kind, PasswordReplacementKind::Reset { .. }) {
-            // Proving the email address ends a lockout caused by wrong passwords.
             UserEntity::update_many()
                 .col_expr(UserColumn::FailedAttempts, Expr::value(0i32))
                 .col_expr(UserColumn::Locked, Expr::value(false))
@@ -232,8 +240,6 @@ impl UserCredentialRepositoryImpl {
                 .await
                 .map_err(fail)?;
         }
-        // Challenges of the account's logins and sessions; an email
-        // verification or invitation followed without either stays.
         ChallengeEntity::delete_many()
             .filter(ChallengeColumn::UserId.eq(owner.id))
             .filter(
@@ -244,12 +250,10 @@ impl UserCredentialRepositoryImpl {
             .exec(&txn)
             .await
             .map_err(fail)?;
-        // Device grants are withdrawn first: redemption locks this relation before
-        // inserting tokens. Tokens already redeemed are covered by the next update.
         let data = (client_authorization::Entity, AuthorizationColumn::Data);
         let device_grants = Condition::all()
             .add(AuthorizationColumn::Type.eq("device_authorization"))
-            .add(json_text(data, "user_oid").eq(Uuid::from(user).to_string()));
+            .add(json_text(data, "user_oid").eq(user.as_uuid().to_string()));
         let revoke = || {
             AuthorizationEntity::update_many()
                 .col_expr(AuthorizationColumn::RevokedAt, Expr::current_timestamp())
@@ -287,11 +291,6 @@ impl UserCredentialRepositoryImpl {
             .exec(&txn)
             .await
             .map_err(fail)?;
-        // A password change is a permanent authority boundary even when a
-        // caller intentionally keeps one session: rotate the CAS token and mark
-        // every subject artifact (including already consumed single-use
-        // parents) withdrawn, sparing only the pending request of the active
-        // reset or required-password-change login so it can finish.
         withdraw_user_authority_for_login_in_txn(
             &txn,
             owner.id,
@@ -307,9 +306,9 @@ impl UserCredentialRepositoryImpl {
                 } else {
                     AuditAction::AccountPasswordChange
                 },
-                Uuid::from(user),
+                user.as_uuid(),
             )
-            .default_actor(AuditActor::user(Uuid::from(user)))
+            .default_actor(AuditActor::user(user.as_uuid()))
             .with_changes(|changes| {
                 changes.secret(AuditField::Password);
             }),

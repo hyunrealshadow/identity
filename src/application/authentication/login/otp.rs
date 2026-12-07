@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     error::{AppError, codes::auth},
-    user::model::{CredentialData, CredentialType, OtpCredentialData},
+    user::{CredentialData, CredentialType, OtpCredentialData, UserOid},
 };
 use identity_domain::auth::{AMR_OTP, LoginFailureReason, LoginStatus, model::Login};
 use tracing::error;
@@ -34,7 +34,9 @@ impl LoginService {
         // Resolve user from the login record — no identifier string needed.
         let user = self
             .user_repo
-            .find_by_oid(login.user_oid.ok_or(auth::error::InvalidLoginState)?.into())
+            .find_by_oid(UserOid::from_uuid(
+                login.user_oid.ok_or(auth::error::InvalidLoginState)?,
+            ))
             .await?
             .ok_or(auth::error::UserNotFound)?;
         self.ensure_user_can_authenticate(&user).await?;

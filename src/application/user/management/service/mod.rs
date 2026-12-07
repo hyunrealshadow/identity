@@ -42,16 +42,14 @@ use crate::{
     user::{
         invitation::{InvitationDelivery, Invitee, UserInvitationRepository, UserInvitationStatus},
         management::{
+            CreateUserTransaction, RevokeUserSessionsTransaction, SendUserInvitationTransaction,
+            UpdateUserTransaction, UserFilter, UserIdentifierValue, UserInvitationOutcome,
+            UserManagementMutationOutcome, UserManagementQuery, UserRepository,
+            UserRepositoryError, UserStateTransaction,
             model::{
                 CreateUserCommand, RevokeUserSessionsCommand, SendUserInvitationCommand,
-                UpdateUserCommand, UserFilter, UserManagementPage, UserPageRequest,
-                UserPasswordResetResult, UserStateCommand, normalize_profile_patch,
-            },
-            repository::{
-                CreateUserTransaction, RevokeUserSessionsTransaction,
-                SendUserInvitationTransaction, UpdateUserTransaction, UserIdentifierValue,
-                UserInvitationOutcome, UserManagementMutationOutcome, UserManagementQuery,
-                UserManagementRepository, UserManagementRepositoryError, UserStateTransaction,
+                UpdateUserCommand, UserManagementPage, UserPageRequest, UserPasswordResetResult,
+                UserStateCommand, normalize_profile_patch,
             },
         },
         security_notification::{SecurityEvent, SecurityNotifier, notify},
@@ -65,7 +63,7 @@ pub const MAX_USERNAME_FILTER_LENGTH: usize = 64;
 pub const MAX_EMAIL_FILTER_LENGTH: usize = 320;
 
 pub struct UserManagementService {
-    repository: Arc<dyn UserManagementRepository>,
+    repository: Arc<dyn UserRepository>,
     password_hasher: Arc<dyn PasswordHasher>,
     breach_checker: Arc<dyn BreachedPasswordChecker>,
     password: Setting<PasswordSettings>,
@@ -86,7 +84,7 @@ pub struct UserInvitations {
 impl UserManagementService {
     #[must_use]
     pub fn new(
-        repository: Arc<dyn UserManagementRepository>,
+        repository: Arc<dyn UserRepository>,
         password_hasher: Arc<dyn PasswordHasher>,
         breach_checker: Arc<dyn BreachedPasswordChecker>,
         password: Setting<PasswordSettings>,
@@ -174,7 +172,7 @@ impl UserManagementService {
         let now = jiff::Timestamp::now();
         let Some(user) = self
             .repository
-            .find_user(command.user_oid)
+            .find_by_oid(command.user_oid)
             .await
             .map_err(map_repository_error)?
         else {
@@ -244,7 +242,7 @@ impl UserManagementService {
     #[tracing::instrument(skip_all, name = "user.management.find")]
     pub async fn find_user(&self, user_oid: UserOid) -> Result<Option<User>, AppError> {
         self.repository
-            .find_user(user_oid)
+            .find_by_oid(user_oid)
             .await
             .map_err(map_repository_error)
     }
@@ -261,7 +259,7 @@ impl UserManagementService {
             return Err(user_management::error::ValidationFailed::new().into());
         }
         self.repository
-            .find_users(user_oids.into_iter().map(UserOid).collect())
+            .find_users(user_oids.into_iter().map(UserOid::from_uuid).collect())
             .await
             .map_err(map_repository_error)
     }
@@ -275,14 +273,16 @@ impl UserManagementService {
     ) -> Result<UserManagementPage, AppError> {
         let filter = normalize_filter(request.filter)?;
         let order = request.order;
+        let scope = (order.as_u8(), UserFilterFingerprint::from(&filter));
+        let filter_for_fetch = filter.clone();
         paginate::<cursor_kind::User, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), filter),
+            scope,
             request.page,
-            |(_, filter), window| async move {
+            |_, window| async move {
                 self.repository
                     .list_users(UserManagementQuery {
-                        filter,
+                        filter: filter_for_fetch,
                         order,
                         window,
                     })

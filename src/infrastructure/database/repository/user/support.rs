@@ -1,20 +1,48 @@
 //! Locks, live-authority rechecks, cursor conditions and access invalidation shared by user writes.
 
-use crate::database::timestamp::ToDb;
-use identity_domain::user::repository::UserProfilePatch;
+use identity_domain::user::{
+    UserOid,
+    repository::{UserFilter, UserProfilePatch, UserRepositoryError},
+};
+use jiff::Timestamp;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr,
+    EntityTrait, QueryFilter, Set,
+    sea_query::{Expr, ExprTrait},
+};
+use uuid::Uuid;
 
-use super::*;
-use crate::database::repository::sql_support::contains_pattern;
+use crate::database::{
+    entity::{
+        authentication_challenge, client_authorization,
+        session::{self, Column as SessionColumn},
+        user::{self, Column as UserColumn, Entity as UserEntity},
+        user_credential,
+    },
+    query::json_text,
+    repository::{
+        authorization_lifecycle::{
+            RecoverableAdminError, ensure_recoverable_authorization_administrator,
+            sync_user_authority_in_txn,
+        },
+        session_security::lock_account_sessions,
+        shared::lock_user_credentials,
+        sql_support::contains_pattern,
+    },
+    timestamp::ToDb,
+};
+use identity_domain::auth::SessionStatus;
 
-pub(super) fn storage(error: DbErr) -> UserManagementRepositoryError {
-    UserManagementRepositoryError::Storage(Box::new(error))
+use crate::database::client_authorization_boundary::withdraw_artifacts;
+
+pub(super) fn storage(error: DbErr) -> UserRepositoryError {
+    UserRepositoryError::QueryFailed(Box::new(error))
 }
 
-pub(super) fn map_domain_user(error: UserRepositoryError) -> UserManagementRepositoryError {
-    match error {
-        UserRepositoryError::QueryFailed(source) => UserManagementRepositoryError::Storage(source),
-        _ => UserManagementRepositoryError::CorruptRecord,
-    }
+pub(super) fn storage_any(
+    error: impl std::error::Error + Send + Sync + 'static,
+) -> UserRepositoryError {
+    UserRepositoryError::QueryFailed(Box::new(error))
 }
 
 pub(super) async fn identifier_exists<C: ConnectionTrait>(
@@ -22,7 +50,7 @@ pub(super) async fn identifier_exists<C: ConnectionTrait>(
     column: user::Column,
     normalized: &str,
     except_id: Option<i64>,
-) -> Result<bool, UserManagementRepositoryError> {
+) -> Result<bool, UserRepositoryError> {
     let mut query = UserEntity::find().filter(column.eq(normalized));
     if let Some(exclude) = except_id {
         query = query.filter(UserColumn::Id.ne(exclude));
@@ -48,11 +76,11 @@ pub(super) fn authorization_data(key: &str) -> Expr {
 pub(super) async fn revoke_sessions(
     txn: &DatabaseTransaction,
     condition: impl sea_orm::sea_query::IntoCondition,
-) -> Result<(), UserManagementRepositoryError> {
+) -> Result<(), UserRepositoryError> {
     session::Entity::update_many()
-        .col_expr(session::Column::Status, Expr::value("revoked"))
-        .col_expr(session::Column::RevokedAt, Expr::current_timestamp())
-        .col_expr(session::Column::UpdatedAt, Expr::current_timestamp())
+        .col_expr(SessionColumn::Status, Expr::value("revoked"))
+        .col_expr(SessionColumn::RevokedAt, Expr::current_timestamp())
+        .col_expr(SessionColumn::UpdatedAt, Expr::current_timestamp())
         .filter(condition)
         .exec(txn)
         .await
@@ -64,7 +92,7 @@ pub(super) async fn insert_password(
     txn: &DatabaseTransaction,
     user_id: i64,
     data: serde_json::Value,
-) -> Result<(), UserManagementRepositoryError> {
+) -> Result<(), UserRepositoryError> {
     user_credential::ActiveModel {
         oid: Set(Uuid::new_v4()),
         user_id: Set(user_id),
@@ -82,7 +110,7 @@ pub(super) async fn insert_password(
 /// recoverable authorization administrator.
 pub(super) async fn keeps_recoverable_administrator(
     txn: &DatabaseTransaction,
-) -> Result<bool, UserManagementRepositoryError> {
+) -> Result<bool, UserRepositoryError> {
     match ensure_recoverable_authorization_administrator(txn).await {
         Ok(()) => Ok(true),
         Err(RecoverableAdminError::LastRecoverableAdministrator) => Ok(false),
@@ -124,7 +152,7 @@ pub(super) async fn invalidate_access_in_txn(
     txn: &DatabaseTransaction,
     user_oid: UserOid,
     user_id: i64,
-) -> Result<(), UserManagementRepositoryError> {
+) -> Result<(), UserRepositoryError> {
     // Lock order: owner lifecycle (held by caller), credential, sessions.
     lock_user_credentials(txn, user_oid)
         .await
@@ -134,16 +162,22 @@ pub(super) async fn invalidate_access_in_txn(
     revoke_sessions(
         txn,
         Condition::all()
-            .add(session::Column::UserId.eq(user_id))
-            .add(session::Column::Status.eq(SessionStatus::ACTIVE.as_str()))
-            .add(session::Column::RevokedAt.is_null()),
+            .add(SessionColumn::UserId.eq(user_id))
+            .add(SessionColumn::Status.eq(SessionStatus::ACTIVE.as_str()))
+            .add(SessionColumn::RevokedAt.is_null()),
     )
     .await?;
-    login::Entity::update_many()
-        .col_expr(login::Column::Status, Expr::value("failed"))
-        .col_expr(login::Column::UpdatedAt, Expr::current_timestamp())
-        .filter(login::Column::UserId.eq(user_id))
-        .filter(login::Column::Status.is_in([
+    crate::database::entity::login::Entity::update_many()
+        .col_expr(
+            crate::database::entity::login::Column::Status,
+            Expr::value("failed"),
+        )
+        .col_expr(
+            crate::database::entity::login::Column::UpdatedAt,
+            Expr::current_timestamp(),
+        )
+        .filter(crate::database::entity::login::Column::UserId.eq(user_id))
+        .filter(crate::database::entity::login::Column::Status.is_in([
             "created",
             "identifier_verified",
             "mfa_required",
@@ -170,7 +204,7 @@ pub(super) async fn invalidate_access_in_txn(
         txn,
         Condition::all()
             .add(client_authorization::Column::Type.eq("device_authorization"))
-            .add(authorization_data("user_oid").eq(Uuid::from(user_oid).to_string())),
+            .add(authorization_data("user_oid").eq(user_oid.as_uuid().to_string())),
     )
     .await
     .map_err(storage)?;
@@ -227,10 +261,4 @@ pub(super) fn filtered_users(filter: &UserFilter) -> sea_orm::Select<UserEntity>
         select = select.filter(UserColumn::CreatedAt.lt(before.to_db()));
     }
     select
-}
-
-pub(super) fn storage_any(
-    error: impl std::error::Error + Send + Sync + 'static,
-) -> UserManagementRepositoryError {
-    UserManagementRepositoryError::Storage(Box::new(error))
 }

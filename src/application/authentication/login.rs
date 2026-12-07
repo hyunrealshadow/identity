@@ -9,12 +9,7 @@ use crate::{
     error::{AppError, codes::auth},
     observability::{EventSink, NoopEventSink},
     setting::{EmailRuntimeSettings, PasswordSettings, SessionSettings, Setting, SignInSettings},
-    user::{
-        UserOid,
-        model::{CredentialType, User},
-        repository::UserCredentialRepository,
-        security_notification::SecurityNotifier,
-    },
+    user::{CredentialType, User, UserOid, security_notification::SecurityNotifier},
 };
 use identity_domain::{
     audit::AuditFailureReason,
@@ -25,7 +20,7 @@ use identity_domain::{
     },
     user::{
         MfaMethod as UserMfaMethod,
-        repository::{UserRepository, UserRepositoryError},
+        repository::{UserCredentialRepository, UserRepository, UserRepositoryError},
     },
 };
 use jiff::{SignedDuration, Timestamp};
@@ -243,7 +238,7 @@ impl LoginService {
         if !established_by_session && !awaiting_enrollment {
             return Ok(login);
         }
-        let credentials = self.credential_types(user_oid.into()).await?;
+        let credentials = self.credential_types(UserOid::from_uuid(user_oid)).await?;
         let has_second_factor = if awaiting_enrollment {
             // A `phr` enrollment is left only by registering a passkey in
             // this interaction or by asserting an existing one.

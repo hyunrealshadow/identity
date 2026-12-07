@@ -65,10 +65,10 @@ pub(super) async fn lock_subject(
     // its protocol registration before persistence. Machine tokens carry no user
     // subject and are never mapped to a fake user.
     if let Some(user_oid) = user_oid {
-        lock_user_credentials(transaction, UserOid(user_oid))
+        lock_user_credentials(transaction, UserOid::from_uuid(user_oid))
             .await
             .map_err(query_error("client_authorization.create"))?;
-        if !lock_available_user(transaction, UserOid(user_oid))
+        if !lock_available_user(transaction, UserOid::from_uuid(user_oid))
             .await
             .map_err(query_error("client_authorization.create"))?
         {

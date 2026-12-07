@@ -634,7 +634,6 @@ mod tests {
     use std::slice;
 
     use jiff::Timestamp;
-    use uuid::Uuid;
 
     use super::{
         EffectivePermissionSources, PermissionCode, RbacLifecycleError, RbacValidationError,
@@ -661,7 +660,7 @@ mod tests {
     fn user_role_accepts_blank_reason_as_empty_annotation() {
         let binding = UserRole::new(
             UserRoleOid::new(),
-            UserOid(Uuid::new_v4()),
+            UserOid::generate(),
             RoleOid::new(),
             None,
             "   ",
@@ -686,7 +685,7 @@ mod tests {
         let role = Role::new(RoleOid::new(), "Orders", "", at()).unwrap();
         let binding = UserRole::new(
             UserRoleOid::new(),
-            UserOid(Uuid::new_v4()),
+            UserOid::generate(),
             role.oid,
             None,
             "assign",
@@ -724,7 +723,7 @@ mod tests {
 
     #[test]
     fn revoked_binding_and_disabled_role_or_permission_do_not_contribute() {
-        let user = UserOid(Uuid::new_v4());
+        let user = UserOid::generate();
         let resource = ResourceOid::new();
         let permission = permission(resource, "orders.read");
         let mut role = Role::new(RoleOid::new(), "Orders", "", at()).unwrap();
@@ -808,7 +807,7 @@ mod tests {
 
     #[test]
     fn unions_are_deduplicated_and_explained_by_sources() {
-        let user = UserOid(Uuid::new_v4());
+        let user = UserOid::generate();
         let resource = ResourceOid::new();
         let permission = permission(resource, "orders.read");
         let role_a = Role::new(RoleOid::new(), "Reader", "", at()).unwrap();

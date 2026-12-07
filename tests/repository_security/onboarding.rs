@@ -8,13 +8,7 @@ use identity_application::{
         challenge::ChallengeRepository,
         login::{NewAccount, RegistrationOutcome, RegistrationRepository},
     },
-    user::{
-        invitation::{InvitationAcceptance, InvitationIssue, UserInvitationRepository},
-        management::{
-            CreateUserTransaction, SendUserInvitationTransaction, UserInvitationOutcome,
-            UserManagementMutationOutcome, UserManagementRepository, UserStateTransaction,
-        },
-    },
+    user::invitation::{InvitationAcceptance, UserInvitationRepository},
 };
 use identity_domain::email::{EmailDeliveryFailure, EmailDeliveryReport, EmailDeliveryStatus};
 use identity_domain::{
@@ -27,13 +21,19 @@ use identity_domain::{
         },
         repository::LoginRepository,
     },
+    user::{
+        InvitationIssue, UserOid,
+        repository::{
+            CreateUserTransaction, SendUserInvitationTransaction, UserInvitationOutcome,
+            UserManagementMutationOutcome, UserRepository, UserStateTransaction,
+        },
+    },
 };
 use identity_infrastructure::database::{
     repository::{
         account_challenge::record_delivery, challenge::ChallengeRepositoryImpl,
         login::LoginRepositoryImpl, registration::RegistrationRepositoryImpl,
-        user_invitation::UserInvitationRepositoryImpl,
-        user_management::UserManagementRepositoryImpl,
+        user::PgUserRepository, user_invitation::UserInvitationRepositoryImpl,
     },
     seed,
 };
@@ -119,7 +119,7 @@ async fn version(db: &DatabaseConnection, user: Uuid) -> Uuid {
 }
 
 async fn send(
-    users: &UserManagementRepositoryImpl,
+    users: &PgUserRepository,
     db: &DatabaseConnection,
     user: Uuid,
     digest: &str,
@@ -127,7 +127,7 @@ async fn send(
 ) -> UserInvitationOutcome {
     users
         .send_user_invitation(SendUserInvitationTransaction {
-            user_oid: user.into(),
+            user_oid: UserOid::from_uuid(user),
             invitation: issue(digest, "invitee@example.test"),
             delivery: identity_application::user::invitation::USER_INVITATION_DELIVERY,
             authority: user_mgmt_authority(db, request).await,
@@ -142,7 +142,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
     common::isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         client_management::owner(&db).await;
-        let users = UserManagementRepositoryImpl::new(db.clone())
+        let users = PgUserRepository::new(db.clone())
             .with_email_queue(common::email_queue(&db).await);
         let invitations = UserInvitationRepositoryImpl::new(db.clone());
 
@@ -170,7 +170,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
             scalar(&db, &format!("SELECT count(*)::bigint n FROM audit WHERE target_oid='{invitee}' AND action IN ('user_create','user_invite')")).await,
             2
         );
-        assert!(invitations.find_for_user(invitee.into()).await.unwrap().is_some());
+        assert!(invitations.find_for_user(UserOid::from_uuid(invitee)).await.unwrap().is_some());
         let shown = invitations
             .find_by_token("digest-first", Timestamp::now())
             .await
@@ -203,7 +203,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         assert_eq!(reported.len(), 2);
         let status = |db: DatabaseConnection| async move {
             UserInvitationRepositoryImpl::new(db)
-                .find_for_user(invitee.into())
+                .find_for_user(UserOid::from_uuid(invitee))
                 .await
                 .unwrap()
                 .expect("an invitation is pending")
@@ -231,7 +231,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
         sql(&db, "UPDATE authentication_challenge SET sent_at = sent_at - interval '2 minutes' WHERE purpose = 'invitation'").await;
         let stale = users
             .send_user_invitation(SendUserInvitationTransaction {
-                user_oid: invitee.into(),
+                user_oid: UserOid::from_uuid(invitee),
                 invitation: issue("digest-stale-address", "old@example.test"),
                 delivery: identity_application::user::invitation::USER_INVITATION_DELIVERY,
                 authority: user_mgmt_authority(&db, "invite-stale-address").await,
@@ -250,7 +250,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
             let outcome = users
                 .set_user_enabled(
                     UserStateTransaction {
-                        user_oid: invitee.into(),
+                        user_oid: UserOid::from_uuid(invitee),
                         expected_version: version(&db, invitee).await,
                         authority: user_mgmt_authority(&db, request).await,
                     },
@@ -271,7 +271,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
 
         // A changed address voids the link.
         sql(&db, &format!("UPDATE \"user\" SET email_normalized='moved@example.test' WHERE oid='{invitee}'")).await;
-        assert!(invitations.find_for_user(invitee.into()).await.unwrap().is_none());
+        assert!(invitations.find_for_user(UserOid::from_uuid(invitee)).await.unwrap().is_none());
         assert_eq!(
             invitations
                 .accept("digest-second", &password("MOVED"), Timestamp::now())
@@ -288,7 +288,7 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
                 .await
                 .unwrap(),
             InvitationAcceptance::Accepted {
-                user_oid: invitee.into()
+                user_oid: UserOid::from_uuid(invitee)
             }
         );
         assert_eq!(
@@ -325,8 +325,8 @@ async fn an_administrator_password_replaces_an_outstanding_invitation() {
     common::isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         client_management::owner(&db).await;
-        let users = UserManagementRepositoryImpl::new(db.clone())
-            .with_email_queue(common::email_queue(&db).await);
+        let users =
+            PgUserRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
         let invitations = UserInvitationRepositoryImpl::new(db.clone());
         users
             .create_user(CreateUserTransaction {
@@ -345,7 +345,7 @@ async fn an_administrator_password_replaces_an_outstanding_invitation() {
         let outcome = users
             .reset_user_password(
                 UserStateTransaction {
-                    user_oid: pending.into(),
+                    user_oid: UserOid::from_uuid(pending),
                     expected_version: version(&db, pending).await,
                     authority: user_mgmt_authority(&db, "pending-reset").await,
                 },
@@ -357,7 +357,7 @@ async fn an_administrator_password_replaces_an_outstanding_invitation() {
         assert!(matches!(outcome, UserManagementMutationOutcome::Success(_)));
         assert!(
             invitations
-                .find_for_user(pending.into())
+                .find_for_user(UserOid::from_uuid(pending))
                 .await
                 .unwrap()
                 .is_none()
@@ -490,8 +490,8 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
     common::isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         client_management::owner(&db).await;
-        let users = UserManagementRepositoryImpl::new(db.clone())
-            .with_email_queue(common::email_queue(&db).await);
+        let users =
+            PgUserRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
         let invitations = UserInvitationRepositoryImpl::new(db.clone());
         users
             .create_user(CreateUserTransaction {
@@ -526,7 +526,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         .await
         .unwrap();
         let delivery = invitations
-            .find_for_user(target.into())
+            .find_for_user(UserOid::from_uuid(target))
             .await
             .unwrap()
             .expect("invitation remains pending")
@@ -538,7 +538,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         let updated = users
             .update_user(
                 identity_application::user::management::UpdateUserTransaction {
-                    user_oid: target.into(),
+                    user_oid: UserOid::from_uuid(target),
                     username: None,
                     email: Some(
                         identity_application::user::management::UserIdentifierValue {
@@ -560,7 +560,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         assert!(matches!(updated, UserManagementMutationOutcome::Success(_)));
         assert!(
             invitations
-                .find_for_user(target.into())
+                .find_for_user(UserOid::from_uuid(target))
                 .await
                 .unwrap()
                 .is_none()
@@ -577,7 +577,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         let disabled = users
             .set_user_enabled(
                 UserStateTransaction {
-                    user_oid: target.into(),
+                    user_oid: UserOid::from_uuid(target),
                     expected_version: version(&db, target).await,
                     authority: user_mgmt_authority(&db, "guard-disable").await,
                 },
@@ -591,7 +591,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         ));
         let disabled_outcome = users
             .send_user_invitation(SendUserInvitationTransaction {
-                user_oid: target.into(),
+                user_oid: UserOid::from_uuid(target),
                 invitation: issue("digest-guard-disabled", "moved-guard@example.test"),
                 delivery: identity_application::user::invitation::USER_INVITATION_DELIVERY,
                 authority: user_mgmt_authority(&db, "guard-send-disabled").await,
@@ -608,7 +608,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         let enabled = users
             .set_user_enabled(
                 UserStateTransaction {
-                    user_oid: target.into(),
+                    user_oid: UserOid::from_uuid(target),
                     expected_version: version(&db, target).await,
                     authority: user_mgmt_authority(&db, "guard-enable").await,
                 },
@@ -619,7 +619,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
         assert!(matches!(enabled, UserManagementMutationOutcome::Success(_)));
         let resent = users
             .send_user_invitation(SendUserInvitationTransaction {
-                user_oid: target.into(),
+                user_oid: UserOid::from_uuid(target),
                 invitation: issue("digest-guard-2", "moved-guard@example.test"),
                 delivery: identity_application::user::invitation::USER_INVITATION_DELIVERY,
                 authority: user_mgmt_authority(&db, "guard-resend").await,
@@ -633,7 +633,7 @@ async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_
                 .await
                 .unwrap(),
             InvitationAcceptance::Accepted {
-                user_oid: target.into()
+                user_oid: UserOid::from_uuid(target)
             }
         );
         assert_eq!(

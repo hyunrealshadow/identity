@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn binding_cursor_fingerprints_are_bound_to_the_requested_target_and_filter() {
-        let user_oid = UserOid(Uuid::new_v4());
+        let user_oid = UserOid::generate();
         let role_oid = RoleOid(Uuid::new_v4());
         let user_page = user_request(user_oid, None);
         let role_page = role_request(role_oid, None);
@@ -347,18 +347,22 @@ mod tests {
 
         let user_fingerprint = json_filter_fingerprint(&(
             order.as_u8(),
-            Some(user_page.user_oid),
+            Some(user_page.user_oid.as_uuid()),
             None::<RoleOid>,
             user_page.enabled,
         ));
         let role_fingerprint = json_filter_fingerprint(&(
             order.as_u8(),
-            None::<UserOid>,
+            None::<Uuid>,
             Some(role_page.role_oid),
             role_page.enabled,
         ));
-        let user_disabled_fingerprint =
-            json_filter_fingerprint(&(order.as_u8(), Some(user_oid), None::<RoleOid>, Some(false)));
+        let user_disabled_fingerprint = json_filter_fingerprint(&(
+            order.as_u8(),
+            Some(user_oid.as_uuid()),
+            None::<RoleOid>,
+            Some(false),
+        ));
 
         assert_ne!(user_fingerprint, role_fingerprint);
         assert_ne!(user_fingerprint, user_disabled_fingerprint);

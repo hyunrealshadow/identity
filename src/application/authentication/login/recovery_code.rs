@@ -6,7 +6,7 @@ use crate::{
     authentication::mfa::find_recovery_code,
     error::{AppError, codes::auth},
     user::{
-        model::{CredentialData, CredentialType},
+        CredentialData, CredentialType, UserOid,
         security_notification::{SecurityEvent, notify},
     },
 };
@@ -28,7 +28,7 @@ impl LoginService {
             self.fail_login_for_too_many_otp_attempts(login.oid).await;
             return Err(auth::error::TooManyAttempts.into());
         }
-        let user_oid = login.user_oid.ok_or(auth::error::InvalidLoginState)?.into();
+        let user_oid = UserOid::from_uuid(login.user_oid.ok_or(auth::error::InvalidLoginState)?);
         let user = self
             .user_repo
             .find_by_oid(user_oid)

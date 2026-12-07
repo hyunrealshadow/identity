@@ -38,10 +38,8 @@ fn with_business_resource_ceiling(mut service: TokenService, client_granted: boo
         resources.with_delegated_client_ceiling(Uuid::nil(), "urn:orders", &["orders.read"])
     };
     let resource = business_resource("urn:orders", &["orders.read"]);
-    let rbac = TestRbacRepository::shared(vec![delegated_user_state(
-        &resource,
-        UserOid(Uuid::new_v4()),
-    )]);
+    let rbac =
+        TestRbacRepository::shared(vec![delegated_user_state(&resource, UserOid::generate())]);
     let provider = Arc::try_unwrap(provider_service())
         .ok()
         .unwrap()

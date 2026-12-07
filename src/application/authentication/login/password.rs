@@ -2,10 +2,7 @@ use super::{ChallengeOutcome, LoginService, SessionContext, combine_amr, require
 use crate::{
     authentication::password::{HashOptions, VerifyResult, run_password_hashing},
     error::{AppError, codes::auth},
-    user::{
-        UserCredentialOid,
-        model::{CredentialData, CredentialType, Password, User},
-    },
+    user::{CredentialData, CredentialType, Password, User, UserCredentialOid, UserOid},
 };
 use identity_domain::auth::{
     AMR_PASSWORD, AuthenticationContextClass, LoginFailureReason, LoginStatus, model::Login,
@@ -37,7 +34,9 @@ impl LoginService {
         // string needed from the client.
         let user = self
             .user_repo
-            .find_by_oid(login.user_oid.ok_or(auth::error::InvalidLoginState)?.into())
+            .find_by_oid(UserOid::from_uuid(
+                login.user_oid.ok_or(auth::error::InvalidLoginState)?,
+            ))
             .await?
             .ok_or(auth::error::UserNotFound)?;
 
@@ -103,7 +102,11 @@ impl LoginService {
         ctx: SessionContext,
     ) -> Result<ChallengeOutcome, AppError> {
         let user = match login.user_oid {
-            Some(user_oid) => self.user_repo.find_by_oid(user_oid.into()).await?,
+            Some(user_oid) => {
+                self.user_repo
+                    .find_by_oid(UserOid::from_uuid(user_oid))
+                    .await?
+            }
             None => None,
         };
         let stored = match &user {

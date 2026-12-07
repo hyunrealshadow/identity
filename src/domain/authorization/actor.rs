@@ -185,7 +185,7 @@ impl ActorPrincipal {
     #[must_use]
     pub fn oid(&self) -> Uuid {
         match self {
-            Self::User { user_oid, .. } => user_oid.0,
+            Self::User { user_oid, .. } => user_oid.as_uuid(),
             Self::Client { client_oid } => *client_oid,
         }
     }

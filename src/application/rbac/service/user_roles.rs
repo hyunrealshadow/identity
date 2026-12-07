@@ -16,7 +16,7 @@ impl RbacManagementService {
             self.data_protector.as_ref(),
             (
                 order.as_u8(),
-                request.user_oid,
+                request.user_oid.as_uuid(),
                 request.source,
                 request.enabled,
             ),
@@ -47,7 +47,7 @@ impl RbacManagementService {
             self.data_protector.as_ref(),
             (
                 order.as_u8(),
-                None::<UserOid>,
+                None::<uuid::Uuid>,
                 Some(request.role_oid),
                 request.enabled,
             ),
@@ -100,7 +100,7 @@ impl RbacManagementService {
         let order = request.order;
         paginate::<cursor_kind::AccountRole, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), request.user_oid, request.source),
+            (order.as_u8(), request.user_oid.as_uuid(), request.source),
             request.page,
             |_, window| async move {
                 self.repository
@@ -140,7 +140,7 @@ impl RbacManagementService {
             self.data_protector.as_ref(),
             (
                 order.as_u8(),
-                request.user_oid,
+                request.user_oid.as_uuid(),
                 request.resource_oid,
                 request.source,
             ),
@@ -184,7 +184,7 @@ impl RbacManagementService {
             self.data_protector.as_ref(),
             (
                 order.as_u8(),
-                request.user_oid,
+                request.user_oid.as_uuid(),
                 request.resource_oid,
                 request.source,
             ),

@@ -20,7 +20,7 @@ async fn recovery_code_service(
     let mut credentials = sign_in_credentials(true);
     credentials.retain(|credential| credential.r#type == CredentialType::Otp);
     credentials.push(UserCredential {
-        oid: UserCredentialOid(Uuid::new_v4()),
+        oid: UserCredentialOid::generate(),
         r#type: CredentialType::Password,
         data: CredentialData::Password(password),
     });
@@ -30,7 +30,7 @@ async fn recovery_code_service(
             .unwrap()
             .into_iter()
             .map(|code| UserCredential {
-                oid: UserCredentialOid(Uuid::new_v4()),
+                oid: UserCredentialOid::generate(),
                 r#type: CredentialType::RecoveryCode,
                 data: CredentialData::RecoveryCode(code),
             }),

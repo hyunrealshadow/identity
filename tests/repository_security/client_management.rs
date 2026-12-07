@@ -828,8 +828,9 @@ pub(super) async fn administrator(
     scopes: &[ManagementScope],
 ) -> ManagementAuthority {
     let machine = machine(db, scopes).await;
-    let user =
-        UserOid(scalar::<Uuid>(db, r#"SELECT oid AS value FROM "user" WHERE name='owner'"#).await);
+    let user = UserOid::from_uuid(
+        scalar::<Uuid>(db, r#"SELECT oid AS value FROM "user" WHERE name='owner'"#).await,
+    );
     ManagementAuthority::new(
         ActorContext::for_user(
             user,

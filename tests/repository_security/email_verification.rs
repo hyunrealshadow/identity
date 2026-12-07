@@ -13,11 +13,11 @@ use identity_domain::{
             EMAIL_VERIFICATION_DELIVERY, EmailVerificationAdmission, EmailVerificationOutcome,
             EmailVerificationRepository, EmailVerificationRequest, MAX_EMAIL_VERIFICATION_SENDS,
         },
-        repository::UserIdentifierUpdate,
+        repository::{UserIdentifierUpdate, UserRepository},
     },
 };
 use identity_infrastructure::database::repository::{
-    email_verification::EmailVerificationRepositoryImpl, user::UserRepositoryImpl,
+    email_verification::EmailVerificationRepositoryImpl, user::PgUserRepository,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
@@ -41,7 +41,7 @@ async fn insert_user(db: &DatabaseConnection, email: &str, verified: bool) -> Us
     ))
     .await
     .unwrap();
-    UserOid(oid)
+    UserOid::from_uuid(oid)
 }
 
 fn request(user: UserOid, email: &str, token: &str) -> EmailVerificationRequest {
@@ -267,7 +267,7 @@ async fn later_changes_void_older_links() {
     common::isolated(|db| async move {
         let repository =
             EmailVerificationRepositoryImpl::new(db.clone(), common::email_queue(&db).await);
-        let users = UserRepositoryImpl::new(db.clone());
+        let users = PgUserRepository::new(db.clone());
         let user = insert_user(&db, "ada@example.test", false).await;
 
         // A newer request replaces the older link.

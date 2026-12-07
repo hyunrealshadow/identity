@@ -1,14 +1,13 @@
 use crate::{
     application::error::{
         AppError,
-        codes::{auth, common},
+        codes::{auth, authorization, common},
     },
     authentication::{password::PasswordHashError, totp::TotpError},
     domain::{
         auth::repository::{LoginRepositoryError, SessionRepositoryError},
-        user::repository::UserRepositoryError,
+        user::repository::{UserCredentialRepositoryError, UserRepositoryError},
     },
-    user::repository::UserCredentialRepositoryError,
 };
 
 impl From<UserRepositoryError> for AppError {
@@ -28,6 +27,12 @@ impl From<UserCredentialRepositoryError> for AppError {
             }
             UserCredentialRepositoryError::CredentialNotFound => {
                 auth::error::CredentialTypeUnsupported::new("unknown").into()
+            }
+            UserCredentialRepositoryError::PasskeyLimitReached { max } => {
+                auth::error::PasskeyLimitReached::new(max).into()
+            }
+            UserCredentialRepositoryError::LastOwnerProtected => {
+                authorization::error::LastOwnerProtected.into()
             }
             other => common::error::InternalError.with_source(other),
         }

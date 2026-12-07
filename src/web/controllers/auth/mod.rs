@@ -17,7 +17,10 @@
 //!    when the request requires `phr`
 
 use http::{HeaderMap, StatusCode};
-use identity_domain::auth::LoginStatus;
+use identity_domain::{
+    auth::LoginStatus,
+    user::{CredentialType, model::UserOid},
+};
 use salvo::{Depot, Request, Response, Router, handler};
 use url::form_urlencoded::Serializer;
 use urlencoding::encode;
@@ -35,23 +38,20 @@ use crate::{
         authentication::{login, login::ChallengeOutcome},
         error::{
             AppError,
-            codes::{auth, authorize_http},
+            codes::{auth, authorize_http, common},
         },
         openid_connect::authorize::stored_request_has_prompt,
-        user::CredentialType,
     },
-    domain::{
-        client_authorization::SelectionSource, openid_connect::PromptValue, user::model::UserOid,
-    },
+    domain::{client_authorization::SelectionSource, openid_connect::PromptValue},
     middleware::resolved_client_ip,
     views::auth::{
         AccountItem, ActiveAccountsResponse, ChallengeRequest, ChallengeResponse,
         EmailCodeRequest as EmailCodeRequestBody, EmailCodeResponse, IdentifierRequest,
         IdentifierResponse, LoginClientDisplay, LoginStatusResponse, MfaEnrollmentAlgorithmRequest,
         MfaEnrollmentConfirmRequest, MfaEnrollmentRequest, MfaEnrollmentResponse,
-        PasskeyEnrollmentConfirmRequest, PasskeyEnrollmentResponse, PasswordResetCheckRequest,
-        PasswordResetConfirmRequest, PasswordResetStatusResponse, RegistrationCheckRequest,
-        RegistrationCheckResponse, RegistrationConfirmRequest,
+        PasskeyEnrollmentConfirmRequest, PasskeyEnrollmentResponse, PasskeyOptions,
+        PasswordResetCheckRequest, PasswordResetConfirmRequest, PasswordResetStatusResponse,
+        RegistrationCheckRequest, RegistrationCheckResponse, RegistrationConfirmRequest,
         RegistrationRequest as RegistrationRequestBody, RequiredPasswordChangeRequest,
         RestartLoginRequest, RestartLoginResponse, SelectAccountRequest, SelectAccountResponse,
         SessionInfo, SwitchLoginRequest, SwitchLoginResponse, UserDisplayInfo,

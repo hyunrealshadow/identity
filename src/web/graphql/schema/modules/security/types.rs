@@ -1,18 +1,17 @@
 use async_graphql::{Enum, ID, InputObject, Object};
-use identity_application::user::{OtpAlgorithm, credential::StoredPasskey};
 pub(crate) use identity_domain::global_id::kind::Passkey as PasskeyGlobalId;
-use identity_domain::{global_id::GlobalId, user::MfaMethod};
+use identity_domain::user::{MfaMethod, OtpAlgorithm, PasskeySummary};
 
 pub(crate) struct PasskeyNode {
     id: ID,
     name: String,
 }
 
-impl From<StoredPasskey> for PasskeyNode {
-    fn from(passkey: StoredPasskey) -> Self {
+impl From<PasskeySummary> for PasskeyNode {
+    fn from(passkey: PasskeySummary) -> Self {
         Self {
-            id: ID(GlobalId::<PasskeyGlobalId>::new(passkey.id).encode()),
-            name: passkey.data.name,
+            id: crate::graphql::schema::global_id::encode_global_id(passkey.oid),
+            name: passkey.name.into_inner(),
         }
     }
 }

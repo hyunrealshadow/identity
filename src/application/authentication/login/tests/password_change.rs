@@ -23,7 +23,7 @@ fn password_change_service() -> (LoginService, UserUserOid) {
             user: Arc::new(Mutex::new(user)),
         }),
         Arc::new(TestCredentialRepo::new(vec![UserCredential {
-            oid: UserCredentialOid(Uuid::new_v4()),
+            oid: UserCredentialOid::generate(),
             r#type: CredentialType::Password,
             data: CredentialData::Password(Password::Argon2(Argon2Password {
                 hash: "stored-hash".to_owned(),
@@ -38,7 +38,7 @@ fn password_change_service() -> (LoginService, UserUserOid) {
         fixed_hash_options(options),
     );
 
-    (service, UserUserOid(user_oid))
+    (service, UserUserOid::from_uuid(user_oid))
 }
 
 struct Breaches(bool);

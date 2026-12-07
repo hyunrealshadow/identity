@@ -13,13 +13,12 @@ use identity_application::{
     key::management::KeyManagementRepositoryError,
     rbac::{GroupManagementRepositoryError, RbacManagementRepositoryError},
     setting::{SessionSettings, management::InstanceSettingRepositoryError},
-    user::management::UserManagementRepositoryError,
 };
 use identity_domain::{
     audit::AuditRecord,
     authorization::{ActorPrincipal, ManagementScope, authority::UserPermissionAuthority},
     openid_connect::API_RESOURCE,
-    user::UserOid,
+    user::{UserOid, repository::UserRepositoryError},
 };
 use jiff::Timestamp;
 use sea_orm::{
@@ -71,8 +70,17 @@ impl_from_management_authority_error!(
     InstanceSettingRepositoryError,
     KeyManagementRepositoryError,
     RbacManagementRepositoryError,
-    UserManagementRepositoryError,
 );
+
+impl From<ManagementAuthorityError> for UserRepositoryError {
+    fn from(error: ManagementAuthorityError) -> Self {
+        match error {
+            ManagementAuthorityError::Storage(source) => Self::QueryFailed(Box::new(source)),
+            ManagementAuthorityError::Authorization(source) => Self::Authorization(source),
+            ManagementAuthorityError::AuditFailed(source) => Self::AuditFailed(Box::new(source)),
+        }
+    }
+}
 
 /// Failure of [`append_guarded_audit`].
 pub(crate) enum GuardedAuditError {

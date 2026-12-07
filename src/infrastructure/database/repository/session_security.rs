@@ -60,9 +60,12 @@ impl SessionRepositoryImpl {
     ) -> Result<Session, SessionRepositoryError> {
         let fail = |e| SessionRepositoryError::CreateFailed(Box::new(e));
         let txn = self.db.begin().await.map_err(fail)?;
-        lock_user_credentials(&txn, input.user_oid.into())
-            .await
-            .map_err(fail)?;
+        lock_user_credentials(
+            &txn,
+            identity_domain::user::UserOid::from_uuid(input.user_oid),
+        )
+        .await
+        .map_err(fail)?;
         if let Some(oid) = existing {
             lock_session(&txn, oid).await.map_err(fail)?;
         }

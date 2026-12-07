@@ -151,7 +151,7 @@ pub(crate) async fn record_owner_membership_audit(
         record.actor(AuditActor::system()).with_changes(|changes| {
             changes.delta(
                 AuditField::Members,
-                &[AuditRef::new(AuditTargetKind::User, user.0, None)],
+                &[AuditRef::new(AuditTargetKind::User, user.as_uuid(), None)],
                 &[] as &[AuditRef],
             );
         }),

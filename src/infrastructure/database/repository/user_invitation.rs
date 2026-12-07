@@ -26,7 +26,6 @@ use sea_orm::{
     sea_query::{Expr, ExprTrait},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::to_value;
 use uuid::Uuid;
 
 use super::{
@@ -270,7 +269,7 @@ impl UserInvitationRepository for UserInvitationRepositoryImpl {
             return Ok(InvitationAcceptance::Invalid);
         };
         // Lock order of every credential write: credentials, then the row.
-        lock_user_credentials(&txn, account.oid.into())
+        lock_user_credentials(&txn, UserOid::from_uuid(account.oid))
             .await
             .map_err(internal)?;
         let Some(account) = UserEntity::find()
@@ -299,7 +298,7 @@ impl UserInvitationRepository for UserInvitationRepositoryImpl {
             return Ok(InvitationAcceptance::Invalid);
         }
 
-        let data = to_value(password).map_err(internal)?;
+        let data = super::user::encode_password(password).map_err(internal)?;
         user_credential::ActiveModel {
             oid: Set(Uuid::new_v4()),
             user_id: Set(account.id),
@@ -361,7 +360,7 @@ impl UserInvitationRepository for UserInvitationRepositoryImpl {
         .map_err(internal)?;
         txn.commit().await.map_err(internal)?;
         Ok(InvitationAcceptance::Accepted {
-            user_oid: model.oid.into(),
+            user_oid: UserOid::from_uuid(model.oid),
         })
     }
 }

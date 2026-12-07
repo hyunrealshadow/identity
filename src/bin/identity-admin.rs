@@ -27,7 +27,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(i18n.fallback_locale().clone());
-    let user = UserOid(args[2].parse()?);
+    let user = UserOid::from_uuid(args[2].parse()?);
     let reason = GrantReason::new(args[4].clone())?;
     match owner_bootstrap::bootstrap_owner(&db, user, reason, request_id.clone()).await {
         Ok(membership) => {

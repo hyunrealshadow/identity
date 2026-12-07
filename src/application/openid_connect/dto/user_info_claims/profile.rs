@@ -53,7 +53,7 @@ impl UserInfoClaims {
 
     pub fn from_user_with_profile_base(user: &User, profile_base_url: &str) -> Self {
         Self {
-            sub: user.oid.0.to_string(),
+            sub: user.oid.as_uuid().to_string(),
             name: Some(user.name.clone()),
             given_name: user.given_name.clone(),
             family_name: user.family_name.clone(),

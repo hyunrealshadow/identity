@@ -26,9 +26,9 @@ impl std::fmt::Debug for RecoveryCodeEnrollment {
 
 #[derive(Serialize, Deserialize)]
 struct PendingRecoveryCodeEnrollment {
-    user_oid: UserOid,
+    user_oid: Uuid,
     expires_at: Timestamp,
-    credentials: Vec<RecoveryCodeCredentialData>,
+    credentials: Vec<RecoveryCodeDto>,
 }
 
 impl MfaService {
@@ -46,9 +46,9 @@ impl MfaService {
         }
         let (recovery_codes, credentials) = self.generate_recovery_codes().await?;
         let pending = PendingRecoveryCodeEnrollment {
-            user_oid,
+            user_oid: user_oid.as_uuid(),
             expires_at: Timestamp::now() + ENROLLMENT_LIFETIME,
-            credentials,
+            credentials: credentials.iter().map(RecoveryCodeDto::from).collect(),
         };
         let token = self
             .data_protector
@@ -85,9 +85,13 @@ impl MfaService {
             .map_err(|_| invalid())?;
         let pending: PendingRecoveryCodeEnrollment =
             from_slice(&plaintext).map_err(|_| invalid())?;
-        if pending.user_oid != user_oid || pending.expires_at <= Timestamp::now() {
+        if pending.user_oid != user_oid.as_uuid() || pending.expires_at <= Timestamp::now() {
             return Err(invalid());
         }
-        Ok(pending.credentials)
+        Ok(pending
+            .credentials
+            .into_iter()
+            .map(RecoveryCodeCredentialData::from)
+            .collect())
     }
 }

@@ -329,7 +329,7 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
         key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
         user_repo: Arc::new(InMemoryUserRepository {
             user: User {
-                oid: UserOid(user_oid),
+                oid: UserOid::from_uuid(user_oid),
                 version: Uuid::new_v4(),
                 email: "es256-refresh@example.com".to_string(),
                 email_normalized: "es256-refresh@example.com".to_string(),
@@ -481,7 +481,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
         key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
         user_repo: Arc::new(InMemoryUserRepository {
             user: User {
-                oid: UserOid(user_oid),
+                oid: UserOid::from_uuid(user_oid),
                 version: Uuid::new_v4(),
                 email: "auth-time@example.com".to_string(),
                 email_normalized: "auth-time@example.com".to_string(),

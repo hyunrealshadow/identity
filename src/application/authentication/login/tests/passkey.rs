@@ -1,5 +1,5 @@
 use super::*;
-use crate::authentication::passkey::{PasskeyOptions, tests};
+use crate::authentication::passkey::{PasskeyChallengeOptions, tests};
 
 #[tokio::test]
 async fn passkey_completes_mfa_without_password_and_protects_password_fallback() {
@@ -87,7 +87,7 @@ async fn only_a_rejected_assertion_counts_as_a_failed_attempt() {
     service.credential_repo = Arc::new(TestCredentialRepo::new(sign_in_credentials(false)));
     let service = service.with_passkeys(passkeys);
     let failed_attempts = || login_repo.state.lock().unwrap().logins[0].failed_attempts;
-    let assertion = |options: &PasskeyOptions, credential: serde_json::Value| {
+    let assertion = |options: &PasskeyChallengeOptions, credential: serde_json::Value| {
         serde_json::json!({
             "challenge_id": identity_domain::global_id::encode::<
                 identity_domain::global_id::kind::PasskeyChallenge,

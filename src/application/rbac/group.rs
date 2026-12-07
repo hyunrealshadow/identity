@@ -77,6 +77,7 @@ pub struct GroupFilter {
     pub enabled: Option<bool>,
     pub built_in: Option<bool>,
     /// Restricts the result to groups with an active membership for this user.
+    #[serde(serialize_with = "serialize_opt_user_oid")]
     pub user_oid: Option<UserOid>,
     /// Restricts the result to groups with an active binding for this role.
     pub role_oid: Option<RoleOid>,
@@ -117,7 +118,15 @@ pub type GroupPage = Page<GroupRecord, Cursor<cursor_kind::Group>>;
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct GroupMembershipFilter {
     pub enabled: Option<bool>,
+    #[serde(serialize_with = "serialize_opt_user_oid")]
     pub user_oid: Option<UserOid>,
+}
+
+fn serialize_opt_user_oid<S>(value: &Option<UserOid>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    value.map(|oid| oid.as_uuid()).serialize(serializer)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

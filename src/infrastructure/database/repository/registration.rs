@@ -20,7 +20,7 @@ use sea_orm::{
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
-use serde_json::{json, to_value};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::challenge::challenge_to_domain;
@@ -199,7 +199,7 @@ impl RegistrationRepository for RegistrationRepositoryImpl {
             oid: Set(Uuid::new_v4()),
             user_id: Set(model.id),
             r#type: Set("password".to_owned()),
-            data: Set(to_value(&account.password).map_err(internal)?),
+            data: Set(super::user::encode_password(&account.password).map_err(internal)?),
             expires_at: Set(None),
             created_at: Set(now.into()),
             ..Default::default()

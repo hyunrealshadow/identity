@@ -1,5 +1,6 @@
 pub mod account;
 pub mod challenge;
+mod credential_dto;
 pub mod email_verification;
 pub mod error;
 pub mod hash;

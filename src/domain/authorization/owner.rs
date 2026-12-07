@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn reader_scope_on_owner_is_not_treated_as_high_risk() {
         let actor = ActorContext::for_user(
-            UserOid(Uuid::new_v4()),
+            UserOid::generate(),
             HumanAuthenticationContext::aal2(None),
             RequestId::new("request-1").unwrap(),
             None,

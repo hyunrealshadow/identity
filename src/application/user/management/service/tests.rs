@@ -29,12 +29,10 @@ use crate::{
     user::{
         Password,
         management::{
-            model::{UserFilter, UserPageRequest, UserStateCommand},
-            repository::{
-                CreateUserTransaction, UpdateUserTransaction, UserManagementMutationOutcome,
-                UserManagementPageData, UserManagementQuery, UserManagementRepository,
-                UserManagementRepositoryError, UserStateTransaction,
-            },
+            CreateUserTransaction, UpdateUserTransaction, UserFilter,
+            UserManagementMutationOutcome, UserManagementPageData, UserManagementQuery,
+            UserPageRequest, UserRepository, UserRepositoryError, UserStateCommand,
+            UserStateTransaction,
         },
     },
 };
@@ -44,15 +42,52 @@ struct StubRepository {
 }
 
 #[async_trait]
-impl UserManagementRepository for StubRepository {
-    async fn count_users(&self, _filter: UserFilter) -> Result<u64, UserManagementRepositoryError> {
+impl UserRepository for StubRepository {
+    async fn find_by_identifier(&self, _identifier: &str) -> Result<User, UserRepositoryError> {
+        Err(UserRepositoryError::UserNotFound)
+    }
+
+    async fn find_by_oid(&self, _oid: UserOid) -> Result<Option<User>, UserRepositoryError> {
+        Ok(None)
+    }
+
+    async fn increment_failed_attempts(
+        &self,
+        _user_oid: UserOid,
+        _lock_threshold: i32,
+        _lock_until: Timestamp,
+    ) -> Result<i32, UserRepositoryError> {
+        Ok(0)
+    }
+
+    async fn reset_failed_attempts(&self, _user_oid: UserOid) -> Result<(), UserRepositoryError> {
+        Ok(())
+    }
+
+    async fn update_identifier(
+        &self,
+        _oid: UserOid,
+        _update: identity_domain::user::UserIdentifierUpdate,
+    ) -> Result<Option<User>, UserRepositoryError> {
+        Ok(None)
+    }
+
+    async fn update_profile(
+        &self,
+        _oid: UserOid,
+        _patch: identity_domain::user::UserProfilePatch,
+    ) -> Result<Option<User>, UserRepositoryError> {
+        Ok(None)
+    }
+
+    async fn count_users(&self, _filter: UserFilter) -> Result<u64, UserRepositoryError> {
         Ok(0)
     }
 
     async fn list_users(
         &self,
         _query: UserManagementQuery,
-    ) -> Result<UserManagementPageData, UserManagementRepositoryError> {
+    ) -> Result<UserManagementPageData, UserRepositoryError> {
         Ok(UserManagementPageData {
             items: Vec::new(),
             has_previous_page: false,
@@ -60,24 +95,14 @@ impl UserManagementRepository for StubRepository {
         })
     }
 
-    async fn find_user(
-        &self,
-        _user_oid: UserOid,
-    ) -> Result<Option<User>, UserManagementRepositoryError> {
-        Ok(None)
-    }
-
-    async fn find_users(
-        &self,
-        _user_oids: Vec<UserOid>,
-    ) -> Result<Vec<User>, UserManagementRepositoryError> {
+    async fn find_users(&self, _user_oids: Vec<UserOid>) -> Result<Vec<User>, UserRepositoryError> {
         Ok(Vec::new())
     }
 
     async fn create_user(
         &self,
         _command: CreateUserTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         Ok(self
             .outcome
             .clone()
@@ -87,7 +112,7 @@ impl UserManagementRepository for StubRepository {
     async fn update_user(
         &self,
         _command: UpdateUserTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         Ok(self
             .outcome
             .clone()
@@ -98,7 +123,7 @@ impl UserManagementRepository for StubRepository {
         &self,
         _command: UserStateTransaction,
         _enabled: bool,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         Ok(self
             .outcome
             .clone()
@@ -108,7 +133,7 @@ impl UserManagementRepository for StubRepository {
     async fn unlock_user(
         &self,
         _command: UserStateTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         Ok(self
             .outcome
             .clone()
@@ -120,7 +145,7 @@ impl UserManagementRepository for StubRepository {
         _command: UserStateTransaction,
         _password: crate::user::Password,
         _keep_history: u32,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         Ok(self
             .outcome
             .clone()
@@ -130,7 +155,7 @@ impl UserManagementRepository for StubRepository {
     async fn reset_user_mfa(
         &self,
         _command: UserStateTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         Ok(self
             .outcome
             .clone()
@@ -140,7 +165,7 @@ impl UserManagementRepository for StubRepository {
     async fn revoke_user_sessions(
         &self,
         _command: crate::user::management::RevokeUserSessionsTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         Ok(self
             .outcome
             .clone()
@@ -150,7 +175,7 @@ impl UserManagementRepository for StubRepository {
     async fn delete_user(
         &self,
         _command: UserStateTransaction,
-    ) -> Result<UserManagementMutationOutcome, UserManagementRepositoryError> {
+    ) -> Result<UserManagementMutationOutcome, UserRepositoryError> {
         Ok(self
             .outcome
             .clone()
@@ -160,7 +185,7 @@ impl UserManagementRepository for StubRepository {
     async fn send_user_invitation(
         &self,
         _command: crate::user::management::SendUserInvitationTransaction,
-    ) -> Result<crate::user::management::UserInvitationOutcome, UserManagementRepositoryError> {
+    ) -> Result<crate::user::management::UserInvitationOutcome, UserRepositoryError> {
         Ok(crate::user::management::UserInvitationOutcome::UserNotFound)
     }
 }
@@ -223,7 +248,7 @@ fn service(outcome: UserManagementMutationOutcome) -> UserManagementService {
 fn authority() -> ManagementAuthority {
     ManagementAuthority::new(
         ActorContext::for_user(
-            UserOid(Uuid::new_v4()),
+            UserOid::generate(),
             HumanAuthenticationContext::aal2(None),
             RequestId::new("request-1").unwrap(),
             None,
@@ -274,7 +299,7 @@ async fn invitations_need_email_delivery() {
         .send_user_invitation(
             &authority(),
             model::SendUserInvitationCommand {
-                user_oid: UserOid(Uuid::new_v4()),
+                user_oid: UserOid::generate(),
                 reason: String::new(),
                 client_mutation_id: None,
             },
@@ -333,7 +358,7 @@ async fn a_stale_version_becomes_a_localized_conflict() {
         .unlock_user(
             &authority(),
             UserStateCommand {
-                user_oid: UserOid(Uuid::new_v4()),
+                user_oid: UserOid::generate(),
                 expected_version: Uuid::new_v4(),
                 reason: "unlock".to_owned(),
                 client_mutation_id: None,
@@ -388,7 +413,7 @@ fn temporary_passwords_are_long_unambiguous_and_distinct() {
 #[tokio::test]
 async fn refused_admin_operations_become_their_own_errors() {
     let command = || model::UserStateCommand {
-        user_oid: UserOid(Uuid::new_v4()),
+        user_oid: UserOid::generate(),
         expected_version: Uuid::new_v4(),
         reason: String::new(),
         client_mutation_id: None,
@@ -413,7 +438,7 @@ async fn refused_admin_operations_become_their_own_errors() {
         .revoke_user_sessions(
             &authority(),
             model::RevokeUserSessionsCommand {
-                user_oid: UserOid(Uuid::new_v4()),
+                user_oid: UserOid::generate(),
                 sessions: Some(vec![Uuid::new_v4()]),
                 reason: String::new(),
                 client_mutation_id: None,

@@ -1,9 +1,35 @@
 //! Recovery-code invariants shared by all credential mutations.
-use super::*;
-use crate::database::timestamp::ToDb;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, Select};
-use user::Column as UserColumn;
-use user_credential::{Column as UserCredentialColumn, Relation as UserCredentialRelation};
+use identity_domain::{
+    audit::{AuditAction, AuditActor, AuditField, AuditRecord},
+    user::{
+        CredentialType, RecoveryCodeCredentialData, UserCredentialOid, UserOid,
+        repository::UserCredentialRepositoryError,
+    },
+};
+use jiff::Timestamp;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, JoinType, QueryFilter, QuerySelect, RelationTrait, Select,
+    Set, TransactionTrait,
+};
+use uuid::Uuid;
+
+use super::super::codec::{decode_recovery_code, encode_recovery_code};
+use crate::database::{
+    audit,
+    entity::{
+        user::Column as UserColumn,
+        user::Entity as UserEntity,
+        user_credential::{
+            self, Column as UserCredentialColumn, Entity as UserCredentialEntity,
+            Relation as UserCredentialRelation,
+        },
+    },
+    repository::{
+        authorization_lifecycle::withdraw_user_authority_in_txn, shared::lock_user_credentials,
+    },
+    timestamp::ToDb,
+};
 
 #[cfg(test)]
 mod tests;
@@ -48,9 +74,8 @@ pub(super) async fn install_recovery_codes(
         .await
         .map_err(|error| UserCredentialRepositoryError::QueryFailed(Box::new(error)))?
         .into_iter()
-        .map(from_value::<RecoveryCodeCredentialData>)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(UserCredentialRepositoryError::Deserialization)?;
+        .map(decode_recovery_code)
+        .collect::<Result<Vec<_>, _>>()?;
     if !existing.is_empty() {
         if !prepared.is_empty()
             && existing
@@ -75,7 +100,7 @@ pub(super) async fn install_recovery_codes(
             oid: Set(Uuid::new_v4()),
             user_id: Set(user_id),
             r#type: Set(CredentialType::RecoveryCode.to_string()),
-            data: Set(to_value(code).map_err(UserCredentialRepositoryError::Serialization)?),
+            data: Set(encode_recovery_code(code)?),
             expires_at: Set(None),
             created_at: Set(Timestamp::now().into()),
             ..Default::default()
@@ -115,7 +140,7 @@ pub(super) async fn disable_totp(
     let user_id = UserEntity::find()
         .select_only()
         .column(UserColumn::Id)
-        .filter(UserColumn::Oid.eq(Uuid::from(user_oid)))
+        .filter(UserColumn::Oid.eq(user_oid.as_uuid()))
         .into_tuple::<i64>()
         .one(&txn)
         .await
@@ -131,16 +156,13 @@ pub(super) async fn disable_totp(
         > 0;
     if deleted {
         clear_recovery_codes_without_mfa(&txn, user_id).await?;
-        // Permanently withdraw authority when removing the OTP credential so a
-        // later re-enable cannot resurrect artifacts issued under the previous
-        // credential set.
         withdraw_user_authority_in_txn(&txn, user_id)
             .await
             .map_err(failure)?;
         audit::record(
             &txn,
-            AuditRecord::success(AuditAction::AccountTotpDisable, Uuid::from(user_oid))
-                .default_actor(AuditActor::user(Uuid::from(user_oid)))
+            AuditRecord::success(AuditAction::AccountTotpDisable, user_oid.as_uuid())
+                .default_actor(AuditActor::user(user_oid.as_uuid()))
                 .with_changes(|changes| {
                     changes.secret(AuditField::Totp);
                 }),
@@ -156,14 +178,13 @@ pub(super) async fn consume_recovery_code(
     db: &DatabaseConnection,
     credential: UserCredentialOid,
 ) -> Result<bool, UserCredentialRepositoryError> {
-    use sea_orm::{JoinType, RelationTrait};
     let failure = |error| UserCredentialRepositoryError::DeleteFailed(Box::new(error));
     let txn = db.begin().await.map_err(failure)?;
     let owner = UserCredentialEntity::find()
         .select_only()
         .column(UserColumn::Oid)
         .join(JoinType::InnerJoin, UserCredentialRelation::User.def())
-        .filter(UserCredentialColumn::Oid.eq(Uuid::from(credential)))
+        .filter(UserCredentialColumn::Oid.eq(credential.as_uuid()))
         .filter(UserCredentialColumn::Type.eq(CredentialType::RecoveryCode.as_ref()))
         .into_tuple::<Uuid>()
         .one(&txn)
@@ -173,11 +194,11 @@ pub(super) async fn consume_recovery_code(
         txn.commit().await.map_err(failure)?;
         return Ok(false);
     };
-    lock_user_credentials(&txn, UserOid(owner))
+    lock_user_credentials(&txn, UserOid::from_uuid(owner))
         .await
         .map_err(failure)?;
     let deleted = UserCredentialEntity::delete_many()
-        .filter(UserCredentialColumn::Oid.eq(Uuid::from(credential)))
+        .filter(UserCredentialColumn::Oid.eq(credential.as_uuid()))
         .filter(UserCredentialColumn::Type.eq(CredentialType::RecoveryCode.as_ref()))
         .filter(
             Condition::any()

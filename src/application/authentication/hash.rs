@@ -2,10 +2,11 @@
 //!
 //! Concrete implementations live in the infrastructure crate.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
-use crate::user::model::{Argon2Options, Argon2Variant, Argon2Version, Password};
+use super::credential_dto::Argon2OptionsDto;
+use crate::user::{Argon2Options, Argon2Variant, Argon2Version, Password};
 
 #[derive(Debug, Error)]
 pub enum PasswordHashError {
@@ -26,10 +27,32 @@ pub enum VerifyResult {
     NeedsRehash,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HashOptions {
     Argon2(Argon2Options),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum HashOptionsDto {
+    Argon2(Argon2OptionsDto),
+}
+
+impl Serialize for HashOptions {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let dto = match self {
+            Self::Argon2(options) => HashOptionsDto::Argon2(Argon2OptionsDto::from(options)),
+        };
+        dto.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for HashOptions {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match HashOptionsDto::deserialize(deserializer)? {
+            HashOptionsDto::Argon2(options) => Ok(Self::Argon2(Argon2Options::from(options))),
+        }
+    }
 }
 
 impl HashOptions {
@@ -55,4 +78,33 @@ pub trait PasswordHasher: Send + Sync {
         stored: &Password,
         options: &HashOptions,
     ) -> Result<VerifyResult, PasswordHashError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::HashOptions;
+
+    #[test]
+    fn hash_options_json_round_trips_with_legacy_schema() {
+        let options = HashOptions::argon2id(3, 65_536, 4);
+        let value = serde_json::to_value(&options).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "argon2": {
+                    "variant": "id",
+                    "version": "1.3",
+                    "time_cost": 3,
+                    "memory_cost": 65_536,
+                    "parallelism": 4
+                }
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<HashOptions>(value).unwrap(),
+            options
+        );
+    }
 }

@@ -12,8 +12,8 @@ use crate::{
         MockOpenIdConnectCredentialRepository,
     },
     setting::Setting,
-    user::repository::{UserIdentifierUpdate, UserProfilePatch},
 };
+use identity_domain::user::repository::{UserIdentifierUpdate, UserProfilePatch};
 
 use super::*;
 
@@ -282,7 +282,7 @@ pub(super) fn locked_test_user(
     locked_until: Option<Timestamp>,
 ) -> User {
     User {
-        oid: UserOid(user_oid),
+        oid: UserOid::from_uuid(user_oid),
         version: Uuid::new_v4(),
         email: "a@example.com".to_string(),
         email_normalized: "a@example.com".to_string(),
@@ -324,7 +324,7 @@ pub(super) fn build_token_service_with_user(
     repo: Arc<MockClientAuthorizationRepository>,
     user: User,
 ) -> TokenService {
-    let user_oid = user.oid.0;
+    let user_oid = user.oid.as_uuid();
     let mut service =
         build_token_service_with_client_repo(repo, user_oid, Arc::new(InMemoryClientRepository));
     service.user_repo = Arc::new(InMemoryUserRepository { user });
@@ -378,7 +378,7 @@ pub(super) fn build_token_service_with_device_repo(
         key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
         user_repo: Arc::new(InMemoryUserRepository {
             user: User {
-                oid: UserOid(user_oid),
+                oid: UserOid::from_uuid(user_oid),
                 version: Uuid::new_v4(),
                 email: "a@example.com".to_string(),
                 email_normalized: "a@example.com".to_string(),

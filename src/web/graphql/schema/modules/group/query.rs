@@ -162,9 +162,9 @@ pub(crate) async fn load_group_members(
         .find_users(page.items.iter().map(|edge| edge.item.user_oid).collect())
         .await
         .map_err(|error| app_error(ctx, error))?;
-    let mut users = index_by(users, |user| user.oid.0);
+    let mut users = index_by(users, |user| user.oid);
     Ok(page.into_edge_connection(EmptyFields, |record| {
-        let user = users.remove(&record.user_oid.0)?;
+        let user = users.remove(&record.user_oid)?;
         Some((
             UserNode::managed(user),
             RelationFacts {

@@ -30,14 +30,14 @@ use crate::{
     openid_connect::tests::fixtures::mocks::session::MockSessionRepository,
     setting::{EmailRuntimeSettings, PasswordSettings, Setting},
     user::{
-        CredentialData, CredentialType, OtpAlgorithm, OtpCredentialData,
-        RecoveryCodeCredentialData, UserCredential, UserCredentialOid, UserOid as UserUserOid,
-        model::{Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password},
-        repository::{
-            PasswordReplacement, PasswordReplacementKind, UserCredentialRepository,
-            UserCredentialRepositoryError, UserIdentifierUpdate, UserProfilePatch,
-        },
+        Argon2Options, Argon2Password, Argon2Variant, Argon2Version, CredentialData,
+        CredentialType, OtpAlgorithm, OtpCredentialData, Password, RecoveryCodeCredentialData,
+        UserCredential, UserCredentialOid, UserOid as UserUserOid,
     },
+};
+use identity_domain::user::repository::{
+    PasswordReplacement, PasswordReplacementKind, UserCredentialRepository,
+    UserCredentialRepositoryError, UserIdentifierUpdate, UserProfilePatch,
 };
 
 fn fixed_hash_options(options: HashOptions) -> LoginSettings {
@@ -136,7 +136,7 @@ impl PasswordHasher for StubPasswordHasher {
 
 fn test_user() -> User {
     User {
-        oid: UserOid(Uuid::new_v4()),
+        oid: UserOid::generate(),
         version: Uuid::new_v4(),
         email: "user@example.com".to_owned(),
         email_normalized: "user@example.com".to_owned(),
@@ -199,7 +199,7 @@ fn otp_service(login_repo: Arc<TestLoginRepo>, user: User) -> (LoginService, Arc
             user: Arc::clone(&user),
         }),
         Arc::new(TestCredentialRepo::new(vec![UserCredential {
-            oid: UserCredentialOid(Uuid::new_v4()),
+            oid: UserCredentialOid::generate(),
             r#type: CredentialType::Otp,
             data: CredentialData::Otp(OtpCredentialData {
                 secret: "secret".to_owned(),
@@ -262,7 +262,7 @@ fn sign_in_service(user: User, logins: Vec<Login>, mfa: bool) -> LoginService {
 fn sign_in_credentials(mfa: bool) -> Vec<UserCredential> {
     let mut credentials = if mfa {
         vec![UserCredential {
-            oid: UserCredentialOid(Uuid::new_v4()),
+            oid: UserCredentialOid::generate(),
             r#type: CredentialType::Otp,
             data: CredentialData::Otp(OtpCredentialData {
                 secret: "secret".to_owned(),
@@ -276,7 +276,7 @@ fn sign_in_credentials(mfa: bool) -> Vec<UserCredential> {
         Vec::new()
     };
     credentials.push(UserCredential {
-        oid: UserCredentialOid(Uuid::new_v4()),
+        oid: UserCredentialOid::generate(),
         r#type: CredentialType::Password,
         data: CredentialData::Password(Password::Argon2(Argon2Password {
             hash: "stored-hash".to_owned(),

@@ -102,7 +102,7 @@ impl UserInvitationRepository for OneInvitation {
 
 fn invited_user() -> User {
     User {
-        oid: UserOid(Uuid::new_v4()),
+        oid: UserOid::generate(),
         version: Uuid::new_v4(),
         email: "invited@example.com".to_owned(),
         email_normalized: "invited@example.com".to_owned(),

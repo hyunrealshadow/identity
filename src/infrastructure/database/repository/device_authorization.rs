@@ -232,12 +232,15 @@ impl DeviceAuthorizationRepositoryImpl {
         transaction: &C,
         user: Uuid,
     ) -> Result<(), DeviceAuthorizationRepositoryError> {
-        shared::lock_user_credentials(transaction, user.into())
+        shared::lock_user_credentials(transaction, identity_domain::user::UserOid::from_uuid(user))
             .await
             .map_err(query_failed)?;
-        if !shared::lock_available_user(transaction, user.into())
-            .await
-            .map_err(query_failed)?
+        if !shared::lock_available_user(
+            transaction,
+            identity_domain::user::UserOid::from_uuid(user),
+        )
+        .await
+        .map_err(query_failed)?
         {
             return Err(query_failed(DbErr::RecordNotFound(
                 "user is inactive".into(),

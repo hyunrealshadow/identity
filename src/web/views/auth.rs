@@ -2,11 +2,13 @@
 //!
 //! All external `id` fields are encrypted login.oid values.
 
-use identity_application::{
-    authentication::passkey::{PasskeyAssertion, PasskeyOptions},
+use identity_application::authentication::passkey::{
+    PasskeyChallengeOptions, WebAuthnClientResponse,
+};
+use identity_domain::{
+    auth::LoginStatus,
     user::{CredentialType, OtpAlgorithm},
 };
-use identity_domain::auth::LoginStatus;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -131,7 +133,9 @@ pub struct IdentifierResponse {
     /// Current login flow status.
     pub status: LoginStatus,
     /// Credential types available for this user, e.g. `["password"]`.
+    #[serde(with = "serde_vec_credential_type")]
     pub credential_types: Vec<CredentialType>,
+    #[serde(with = "serde_opt_credential_type")]
     pub preferred_credential_type: Option<CredentialType>,
     /// User display info. Absent while the interaction conceals whether an
     /// account exists; `identifier` is presented instead.
@@ -165,8 +169,12 @@ pub struct LoginStatusResponse {
     pub identifier: Option<String>,
     /// Credential types available to the bound user. Empty before an account
     /// has been selected.
+    #[serde(with = "serde_vec_credential_type")]
     pub credential_types: Vec<CredentialType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "serde_opt_credential_type"
+    )]
     pub preferred_credential_type: Option<CredentialType>,
     /// Prompt value from the original authorization request (`"login"`,
     /// `"consent"`, `"select_account"`, or `"none"`).  Clients use this to
@@ -187,7 +195,10 @@ pub struct LoginStatusResponse {
     /// Credentials the user may add in the `mfa_enrollment_required` phase,
     /// most recommended first: `passkey` and `otp`, or only `passkey` when
     /// the request requires `phr`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        with = "serde_vec_credential_type"
+    )]
     pub enrollment_methods: Vec<CredentialType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ui_locales: Option<Vec<String>>,
@@ -352,6 +363,7 @@ pub struct ChallengeRequest {
     /// Encrypted login.oid from the identifier step.
     pub id: String,
     /// Credential type, e.g. `"password"`.
+    #[serde(with = "serde_credential_type")]
     pub credential_type: CredentialType,
     /// Credential value (plaintext password, etc.).
     pub credential: String,
@@ -367,14 +379,20 @@ pub struct ChallengeRequest {
 /// the `sessions` field contains the updated protected session ID list.
 #[derive(Debug, Serialize)]
 pub struct ChallengeResponse {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "serde_opt_credential_type"
+    )]
     pub preferred_credential_type: Option<CredentialType>,
     /// `"authenticated"`, `"mfa_required"`, `"mfa_enrollment_required"` or
     /// `"password_change_required"` (then `continue_uri` leads to the change).
     pub status: LoginStatus,
     /// Credentials that may be enrolled, most recommended first; present
     /// only when `status == "mfa_enrollment_required"`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        with = "serde_vec_credential_type"
+    )]
     pub enrollment_methods: Vec<CredentialType>,
     /// Present only when `status == "authenticated"`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -404,6 +422,7 @@ pub struct MfaEnrollmentRequest {
 #[derive(Debug, Deserialize)]
 pub struct MfaEnrollmentAlgorithmRequest {
     pub id: String,
+    #[serde(with = "serde_otp_algorithm")]
     pub algorithm: OtpAlgorithm,
 }
 
@@ -424,8 +443,114 @@ pub struct MfaEnrollmentResponse {
     /// One-time recovery codes to save before confirming; empty when the
     /// user already has recovery codes.
     pub recovery_codes: Vec<String>,
+    #[serde(with = "serde_otp_algorithm")]
     pub algorithm: OtpAlgorithm,
     pub expires_at: Timestamp,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PasskeyOptions {
+    #[serde(
+        serialize_with = "identity_domain::global_id::serialize_oid::<identity_domain::global_id::kind::PasskeyChallenge, _>"
+    )]
+    pub challenge_id: uuid::Uuid,
+    pub public_key: serde_json::Value,
+}
+
+impl TryFrom<PasskeyChallengeOptions> for PasskeyOptions {
+    type Error = serde_json::Error;
+
+    fn try_from(value: PasskeyChallengeOptions) -> Result<Self, Self::Error> {
+        Ok(Self {
+            challenge_id: value.challenge_id,
+            public_key: serde_json::from_str(value.public_key.as_str())?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PasskeyAssertion {
+    #[serde(
+        deserialize_with = "identity_domain::global_id::deserialize_oid::<identity_domain::global_id::kind::PasskeyChallenge, _>"
+    )]
+    pub challenge_id: uuid::Uuid,
+    pub credential: serde_json::Value,
+}
+
+impl PasskeyAssertion {
+    pub fn into_client_response(
+        self,
+    ) -> Result<(uuid::Uuid, WebAuthnClientResponse), serde_json::Error> {
+        let raw = serde_json::to_string(&self.credential)?;
+        Ok((self.challenge_id, WebAuthnClientResponse::new(raw)))
+    }
+}
+
+mod serde_credential_type {
+    use super::CredentialType;
+    use serde::{Deserialize, Deserializer, de::Error};
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<CredentialType, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse().map_err(D::Error::custom)
+    }
+}
+
+mod serde_opt_credential_type {
+    use super::CredentialType;
+    use serde::Serializer;
+
+    pub(super) fn serialize<S>(
+        value: &Option<CredentialType>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match value {
+            Some(v) => serializer.serialize_some(v.as_ref()),
+            None => serializer.serialize_none(),
+        }
+    }
+}
+
+mod serde_vec_credential_type {
+    use super::CredentialType;
+    use serde::{Serializer, ser::SerializeSeq};
+
+    pub(super) fn serialize<S>(values: &[CredentialType], serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut seq = serializer.serialize_seq(Some(values.len()))?;
+        for value in values {
+            seq.serialize_element(value.as_ref())?;
+        }
+        seq.end()
+    }
+}
+
+mod serde_otp_algorithm {
+    use super::OtpAlgorithm;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub(super) fn serialize<S>(value: &OtpAlgorithm, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(value.as_ref())
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<OtpAlgorithm, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse().map_err(D::Error::custom)
+    }
 }
 
 /// `POST /api/auth/login/passkey-enrollment` response: registration options

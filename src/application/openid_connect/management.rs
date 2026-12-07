@@ -68,7 +68,6 @@ pub(crate) fn clipped_scope(
 
 #[cfg(test)]
 mod tests {
-    use uuid::Uuid;
 
     use identity_domain::{
         authorization::{authority::UserPermissionAuthority, catalog::ManagementScope},
@@ -84,7 +83,7 @@ mod tests {
     fn authority(
         permissions: impl IntoIterator<Item = ManagementScope>,
     ) -> UserPermissionAuthority {
-        UserPermissionAuthority::new(UserOid(Uuid::new_v4()), permissions)
+        UserPermissionAuthority::new(UserOid::generate(), permissions)
     }
 
     #[test]

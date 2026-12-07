@@ -164,17 +164,37 @@ pub(super) fn temporary_password() -> String {
     chars.into_iter().map(char::from).collect()
 }
 
-pub(super) fn map_repository_error(error: UserManagementRepositoryError) -> AppError {
+#[derive(serde::Serialize)]
+pub(super) struct UserFilterFingerprint<'a> {
+    pub query: &'a Option<String>,
+    pub username: &'a Option<String>,
+    pub email: &'a Option<String>,
+    pub enabled: Option<bool>,
+    pub locked: Option<bool>,
+    pub created_from: Option<jiff::Timestamp>,
+    pub created_before: Option<jiff::Timestamp>,
+}
+
+impl<'a> From<&'a UserFilter> for UserFilterFingerprint<'a> {
+    fn from(filter: &'a UserFilter) -> Self {
+        Self {
+            query: &filter.query,
+            username: &filter.username,
+            email: &filter.email,
+            enabled: filter.enabled,
+            locked: filter.locked,
+            created_from: filter.created_from,
+            created_before: filter.created_before,
+        }
+    }
+}
+
+pub(super) fn map_repository_error(error: UserRepositoryError) -> AppError {
     match error {
-        UserManagementRepositoryError::Storage(source) => user_management::error::StorageFailed
-            .with_source(UserManagementRepositoryError::Storage(source)),
-        UserManagementRepositoryError::Authorization(source) => AppError::from(source),
-        UserManagementRepositoryError::AuditFailed(source) => {
-            authorization::error::AuditWriteFailed
-                .with_source(UserManagementRepositoryError::AuditFailed(source))
-        }
-        UserManagementRepositoryError::CorruptRecord => {
-            user_management::error::StorageFailed.into()
-        }
+        UserRepositoryError::Authorization(source) => AppError::from(source),
+        UserRepositoryError::AuditFailed(source) => authorization::error::AuditWriteFailed
+            .with_source(UserRepositoryError::AuditFailed(source)),
+        UserRepositoryError::CorruptRecord => user_management::error::StorageFailed.into(),
+        other => user_management::error::StorageFailed.with_source(other),
     }
 }

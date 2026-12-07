@@ -30,7 +30,7 @@ use crate::{
     key::runtime::RuntimeKeyRingProvider,
     observability::{BusinessEvent, EventValue, error_outcome, event_sink},
     setting::{AppSettings, InstallationSettings, PasswordSettings, Setting, SettingChanges},
-    user::model::Password,
+    user::Password,
 };
 
 #[derive(Clone)]

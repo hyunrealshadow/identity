@@ -4,11 +4,12 @@ use std::result::Result as StdResult;
 use async_graphql::{
     Context, Enum, ID, InputObject, MaybeUndefined, Object, Result as GraphqlResult,
 };
-use identity_application::{authorization::ManagementTarget, user::CredentialType};
+use identity_application::authorization::ManagementTarget;
 use identity_domain::{
     authorization::ManagementScope,
     user::{
-        ParseUserThemeError, RequiredAction, User, UserOid, UserTheme, repository::UserProfilePatch,
+        CredentialType, ParseUserThemeError, RequiredAction, User, UserOid, UserTheme,
+        repository::UserProfilePatch,
     },
 };
 use jiff::Timestamp;

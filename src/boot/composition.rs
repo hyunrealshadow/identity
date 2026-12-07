@@ -74,27 +74,33 @@ use identity_infrastructure::{
     },
     database::{
         repository::{
-            audit_query::AuditQueryRepositoryImpl, authorization::AuthorizationRepositoryImpl,
+            audit_query::AuditQueryRepositoryImpl,
+            authorization::AuthorizationRepositoryImpl,
             challenge::ChallengeRepositoryImpl,
             client_authorization::ClientAuthorizationRepositoryImpl,
             client_management::ClientManagementRepositoryImpl,
             device_authorization::DeviceAuthorizationRepositoryImpl,
             email_verification::EmailVerificationRepositoryImpl,
-            group_management::GroupManagementRepositoryImpl, install::InstallRepositoryImpl,
+            group_management::GroupManagementRepositoryImpl,
+            install::InstallRepositoryImpl,
             instance_overview::InstanceOverviewRepositoryImpl,
-            instance_setting::InstanceSettingRepositoryImpl, key::KeyRepositoryImpl,
-            key_jwk::KeyJwkRepositoryImpl, key_management::KeyManagementRepositoryImpl,
-            key_rotation::KeyRotationRepositoryImpl, login::LoginRepositoryImpl,
-            login_runtime::LoginRuntimeRepositoryImpl, oauth_resource::OAuthResourceRepositoryImpl,
+            instance_setting::InstanceSettingRepositoryImpl,
+            key::KeyRepositoryImpl,
+            key_jwk::KeyJwkRepositoryImpl,
+            key_management::KeyManagementRepositoryImpl,
+            key_rotation::KeyRotationRepositoryImpl,
+            login::LoginRepositoryImpl,
+            login_runtime::LoginRuntimeRepositoryImpl,
+            oauth_resource::OAuthResourceRepositoryImpl,
             openid_connect::OpenIdConnectClientRepositoryImpl,
             openid_connect_credential::OpenIdConnectCredentialRepositoryImpl,
             rbac_authorization::RbacAuthorizationRepositoryImpl,
             rbac_management::RbacManagementRepositoryImpl,
-            registration::RegistrationRepositoryImpl, scope_catalog::ScopeCatalogRepositoryImpl,
-            session::SessionRepositoryImpl, user::UserRepositoryImpl,
-            user_credential::UserCredentialRepositoryImpl,
+            registration::RegistrationRepositoryImpl,
+            scope_catalog::ScopeCatalogRepositoryImpl,
+            session::SessionRepositoryImpl,
+            user::{PgUserCredentialRepository, PgUserRepository},
             user_invitation::UserInvitationRepositoryImpl,
-            user_management::UserManagementRepositoryImpl,
         },
         seed::console::ConsoleClientSeedConfig,
     },
@@ -148,8 +154,10 @@ pub fn build_services(
         oidc_client_repo.clone();
     let oauth_resource_repo = Arc::new(OAuthResourceRepositoryImpl::new(db.clone()));
     let oidc_credential_repo = Arc::new(OpenIdConnectCredentialRepositoryImpl::new(db.clone()));
-    let user_credential_repo = Arc::new(UserCredentialRepositoryImpl::new(db.clone()));
-    let user_repo = Arc::new(UserRepositoryImpl::new(db.clone()));
+    let email_queue = identity_infrastructure::email::EmailQueue::new(data_protector.clone());
+    let user_credential_repo = Arc::new(PgUserCredentialRepository::new(db.clone()));
+    let user_repo =
+        Arc::new(PgUserRepository::new(db.clone()).with_email_queue(email_queue.clone()));
     let session_repo = Arc::new(SessionRepositoryImpl::new(db.clone()));
     let login_repo = Arc::new(LoginRepositoryImpl::new(db.clone()));
     let device_repo = Arc::new(DeviceAuthorizationRepositoryImpl::new(db.clone()));
@@ -162,7 +170,6 @@ pub fn build_services(
         Arc::new(identity_infrastructure::email::SmtpEmailSender::new()?);
     let email_renderer: Arc<dyn identity_application::email::EmailTemplateRenderer> =
         Arc::new(identity_infrastructure::email::TeraEmailTemplateRenderer);
-    let email_queue = identity_infrastructure::email::EmailQueue::new(data_protector.clone());
     let security_notifier = Arc::new(SecurityNotifier {
         users: user_repo.clone(),
         renderer: Arc::clone(&email_renderer),
@@ -363,9 +370,7 @@ pub fn build_services(
             InstanceOverviewRepositoryImpl::new(db.clone()),
         )),
         user_management: UserManagementService::new(
-            Arc::new(
-                UserManagementRepositoryImpl::new(db.clone()).with_email_queue(email_queue.clone()),
-            ),
+            user_repo.clone(),
             password_hasher.clone(),
             breach_checker.clone(),
             settings.setting::<PasswordSettings>(),

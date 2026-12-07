@@ -130,11 +130,13 @@ pub(super) async fn passkey_enrollment(
         .decrypt_login_id(&body.id)
         .await?;
     let enrollment = ctx.services().login().passkey_enrollment(login_oid).await?;
+    let options = PasskeyOptions::try_from(enrollment.options)
+        .map_err(|_| common::error::InternalError.into_error())?;
     render_json(
         res,
         StatusCode::OK,
         PasskeyEnrollmentResponse {
-            options: enrollment.options,
+            options,
             recovery_codes: enrollment.recovery_codes,
         },
     );
@@ -158,14 +160,13 @@ pub(super) async fn confirm_passkey_enrollment(
         .oidc_authorize()
         .decrypt_login_id(&body.id)
         .await?;
+    let (challenge_id, credential) = body
+        .registration
+        .into_client_response()
+        .map_err(|_| common::error::InternalError.into_error())?;
     ctx.services()
         .login()
-        .confirm_passkey_enrollment(
-            login_oid,
-            body.registration.challenge_id,
-            &body.name,
-            body.registration.credential,
-        )
+        .confirm_passkey_enrollment(login_oid, challenge_id, &body.name, credential)
         .await?;
     render_json(
         res,

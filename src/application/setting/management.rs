@@ -728,7 +728,7 @@ mod tests {
         };
         ManagementAuthority::new(
             ActorContext::for_user(
-                UserOid(Uuid::new_v4()),
+                UserOid::generate(),
                 HumanAuthenticationContext::aal2(Some(Timestamp::now())),
                 RequestId::new("req-settings-test").unwrap(),
                 None,

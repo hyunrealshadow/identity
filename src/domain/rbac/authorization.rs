@@ -118,7 +118,6 @@ pub trait RbacAuthorizationRepository: Send + Sync {
 #[cfg(test)]
 mod tests {
     use jiff::Timestamp;
-    use uuid::Uuid;
 
     use super::{RbacAuthorizationState, RbacResourceState, effective_scope_names};
     use crate::{
@@ -134,7 +133,7 @@ mod tests {
     }
 
     fn state() -> RbacAuthorizationState {
-        let user = UserOid(Uuid::new_v4());
+        let user = UserOid::generate();
         let resource_oid = ResourceOid::new();
         let permission = ResourcePermission::new(
             ResourcePermissionOid::new(),

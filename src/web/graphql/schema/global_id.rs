@@ -43,8 +43,15 @@ macro_rules! global_ids {
     )+};
 }
 
+pub(crate) fn user_global_id(oid: UserOid) -> ID {
+    encode_global_id(oid)
+}
+
+pub(crate) fn decode_user_oid(ctx: &Context<'_>, id: &ID) -> Result<UserOid> {
+    decode_global_id(ctx, id)
+}
+
 global_ids! {
-    User: UserOid, UserOid, Uuid::from => user_global_id, decode_user_oid;
     Group: GroupOid, GroupOid, Uuid::from => group_global_id, decode_group_oid;
     Role: RoleOid, RoleOid, Uuid::from => role_global_id, decode_role_oid;
     Scope: ScopeOid, ScopeOid, |oid: ScopeOid| oid.0 => scope_global_id, decode_scope_oid;

@@ -2,21 +2,26 @@
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_application::{
-    auth::passkey::{PasskeyAuthenticator, PasskeyCeremony, StoredPasskey, VerifiedPasskey},
+    auth::passkey::{
+        CeremonyState, PasskeyAuthenticator, PasskeyCeremony, VerifiedPasskey,
+        WebAuthnClientResponse, WebAuthnPublicKeyOptions,
+    },
     error::{AppError, codes::auth},
     setting::{AppSettings, Setting},
-    user::UserOid,
+    user::{OpaquePasskeyKey, PasskeyCredentialId, PasskeyRecord, UserOid},
 };
-use serde_json::Value;
+use serde::Serialize;
 use webauthn_rs::prelude::*;
 
 pub struct WebAuthnAuthenticator {
     app: Setting<AppSettings>,
 }
+
 impl WebAuthnAuthenticator {
     pub fn new(app: Setting<AppSettings>) -> Self {
         Self { app }
     }
+
     fn webauthn(&self) -> Result<Webauthn, AppError> {
         let app = self.app.current();
         let origin = app.login_domain.as_deref().ok_or_else(invalid)?;
@@ -29,81 +34,98 @@ impl WebAuthnAuthenticator {
             .map_err(AppError::internal)
     }
 }
-fn keys(credentials: &[StoredPasskey]) -> Result<Vec<Passkey>, AppError> {
+
+fn keys(credentials: &[PasskeyRecord]) -> Result<Vec<Passkey>, AppError> {
     credentials
         .iter()
         .map(|credential| {
-            serde_json::from_value(credential.data.key.clone()).map_err(AppError::internal)
+            serde_json::from_slice(credential.key.as_bytes()).map_err(AppError::internal)
         })
         .collect()
 }
-fn ceremony(options: Value, state: Value) -> Result<PasskeyCeremony, AppError> {
+
+fn ceremony<O: Serialize, S: Serialize>(options: O, state: S) -> Result<PasskeyCeremony, AppError> {
+    let options = serde_json::to_value(options).map_err(AppError::internal)?;
+    let public_key = options.get("publicKey").ok_or_else(invalid)?;
+    let public_key_json = serde_json::to_string(public_key).map_err(AppError::internal)?;
+    let state_bytes = serde_json::to_vec(&state).map_err(AppError::internal)?;
     Ok(PasskeyCeremony {
-        public_key: options.get("publicKey").cloned().ok_or_else(invalid)?,
-        state,
+        public_key: WebAuthnPublicKeyOptions::new(public_key_json),
+        state: CeremonyState::new(state_bytes),
     })
 }
+
 fn invalid() -> AppError {
     auth::error::InvalidCredential.into_error()
 }
+
 impl PasskeyAuthenticator for WebAuthnAuthenticator {
     fn start_registration(
         &self,
         user: UserOid,
         username: &str,
-        credentials: &[StoredPasskey],
+        excluded: &[PasskeyCredentialId],
     ) -> Result<PasskeyCeremony, AppError> {
-        let excluded = keys(credentials)?
+        let excluded: Vec<CredentialID> = excluded
             .iter()
-            .map(|key| key.cred_id().clone())
-            .collect();
+            .map(|id| {
+                URL_SAFE_NO_PAD
+                    .decode(id.as_str().as_bytes())
+                    .map(CredentialID::from)
+                    .map_err(AppError::internal)
+            })
+            .collect::<Result<_, _>>()?;
         let (options, state) = self
             .webauthn()?
-            .start_passkey_registration(user.into(), username, username, Some(excluded))
+            .start_passkey_registration(user.as_uuid(), username, username, Some(excluded))
             .map_err(AppError::internal)?;
-        ceremony(
-            serde_json::to_value(options).map_err(AppError::internal)?,
-            serde_json::to_value(state).map_err(AppError::internal)?,
-        )
+        ceremony(options, state)
     }
+
     fn finish_registration(
         &self,
-        state: Value,
-        credential: Value,
+        state: CeremonyState,
+        credential: WebAuthnClientResponse,
     ) -> Result<VerifiedPasskey, AppError> {
-        let state = serde_json::from_value(state).map_err(AppError::internal)?;
-        let credential = serde_json::from_value(credential).map_err(|_| invalid())?;
+        let state: PasskeyRegistration =
+            serde_json::from_slice(state.as_bytes()).map_err(AppError::internal)?;
+        let credential: RegisterPublicKeyCredential =
+            serde_json::from_str(credential.as_str()).map_err(|_| invalid())?;
         let key = self
             .webauthn()?
             .finish_passkey_registration(&credential, &state)
             .map_err(|_| invalid())?;
+        let credential_id = PasskeyCredentialId::new(URL_SAFE_NO_PAD.encode(key.cred_id()))
+            .map_err(|_| invalid())?;
+        let key_bytes = serde_json::to_vec(&key).map_err(AppError::internal)?;
         Ok(VerifiedPasskey {
-            credential_id: URL_SAFE_NO_PAD.encode(key.cred_id()),
-            key: serde_json::to_value(key).map_err(AppError::internal)?,
+            credential_id,
+            key: OpaquePasskeyKey::new(key_bytes),
             user_verified: true,
         })
     }
+
     fn start_authentication(
         &self,
-        credentials: &[StoredPasskey],
+        credentials: &[PasskeyRecord],
     ) -> Result<PasskeyCeremony, AppError> {
         let (options, state) = self
             .webauthn()?
             .start_passkey_authentication(&keys(credentials)?)
             .map_err(|_| invalid())?;
-        ceremony(
-            serde_json::to_value(options).map_err(AppError::internal)?,
-            serde_json::to_value(state).map_err(AppError::internal)?,
-        )
+        ceremony(options, state)
     }
+
     fn finish_authentication(
         &self,
-        state: Value,
-        credential: Value,
-        credentials: &[StoredPasskey],
+        state: CeremonyState,
+        credential: WebAuthnClientResponse,
+        credentials: &[PasskeyRecord],
     ) -> Result<VerifiedPasskey, AppError> {
-        let state = serde_json::from_value(state).map_err(AppError::internal)?;
-        let credential = serde_json::from_value(credential).map_err(|_| invalid())?;
+        let state: PasskeyAuthentication =
+            serde_json::from_slice(state.as_bytes()).map_err(AppError::internal)?;
+        let credential: PublicKeyCredential =
+            serde_json::from_str(credential.as_str()).map_err(|_| invalid())?;
         let result = self
             .webauthn()?
             .finish_passkey_authentication(&credential, &state)
@@ -113,12 +135,16 @@ impl PasskeyAuthenticator for WebAuthnAuthenticator {
             .find(|key| key.cred_id() == result.cred_id())
             .ok_or_else(invalid)?;
         key.update_credential(&result).ok_or_else(invalid)?;
+        let credential_id = PasskeyCredentialId::new(URL_SAFE_NO_PAD.encode(result.cred_id()))
+            .map_err(|_| invalid())?;
+        let key_bytes = serde_json::to_vec(&key).map_err(AppError::internal)?;
         Ok(VerifiedPasskey {
-            credential_id: URL_SAFE_NO_PAD.encode(result.cred_id()),
-            key: serde_json::to_value(key).map_err(AppError::internal)?,
+            credential_id,
+            key: OpaquePasskeyKey::new(key_bytes),
             user_verified: result.user_verified(),
         })
     }
 }
+
 #[cfg(test)]
 pub(crate) mod tests;

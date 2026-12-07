@@ -10,6 +10,7 @@ use identity_domain::{
     openid_connect::API_RESOURCE,
     pagination::{PageDirection, PageItem, PageWindow, SortKey},
     rbac::{GroupOid, RoleOid, built_in_permission_oid},
+    user::UserOid,
 };
 use identity_infrastructure::database::repository::{
     group_management::GroupManagementRepositoryImpl, rbac_management::RbacManagementRepositoryImpl,
@@ -39,18 +40,18 @@ async fn postgres_effective_permission_totals_follow_live_union_and_relay_pages(
             INSERT INTO group_role(oid,group_id,role_id,reason) VALUES(gen_random_uuid(),1,2,'');
         "#)).await;
         let repo=RbacManagementRepositoryImpl::new(db.clone());
-        assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),None).await.unwrap(),105);
-        assert_eq!(repo.count_effective_permissions(other_user.into(),resource.into(),None).await.unwrap(),0);
-        assert_eq!(repo.count_effective_permissions(user_oid.into(),other_resource.into(),None).await.unwrap(),1);
-        assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),Some(AuthorizationSource::Direct)).await.unwrap(),100);
-        assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),Some(AuthorizationSource::Group)).await.unwrap(),10);
-        let group_only=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:Some(AuthorizationSource::Group),order:EffectivePermissionOrder::CodeAsc,window:PageWindow{direction:PageDirection::Forward,after:None,before:None,limit:3}}).await.unwrap();
+        assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(user_oid),resource.into(),None).await.unwrap(),105);
+        assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(other_user),resource.into(),None).await.unwrap(),0);
+        assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(user_oid),other_resource.into(),None).await.unwrap(),1);
+        assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(user_oid),resource.into(),Some(AuthorizationSource::Direct)).await.unwrap(),100);
+        assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(user_oid),resource.into(),Some(AuthorizationSource::Group)).await.unwrap(),10);
+        let group_only=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:UserOid::from_uuid(user_oid),resource_oid:resource.into(),source:Some(AuthorizationSource::Group),order:EffectivePermissionOrder::CodeAsc,window:PageWindow{direction:PageDirection::Forward,after:None,before:None,limit:3}}).await.unwrap();
         assert_eq!(group_only.page.items.iter().map(|entry|entry.item.code.as_str()).collect::<Vec<_>>(),["read.001","read.002","read.003"]);
         assert!(group_only.page.items.iter().all(|entry|!entry.item.group_sources.is_empty()));
-        let after_overlap=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:Some(AuthorizationSource::Group),order:EffectivePermissionOrder::CodeAsc,window:PageWindow{direction:PageDirection::Forward,after:Some(group_only.page.items.last().unwrap().cursor.clone()),before:None,limit:5}}).await.unwrap();
+        let after_overlap=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:UserOid::from_uuid(user_oid),resource_oid:resource.into(),source:Some(AuthorizationSource::Group),order:EffectivePermissionOrder::CodeAsc,window:PageWindow{direction:PageDirection::Forward,after:Some(group_only.page.items.last().unwrap().cursor.clone()),before:None,limit:5}}).await.unwrap();
         assert_eq!(after_overlap.page.items.iter().map(|entry|entry.item.code.as_str()).collect::<Vec<_>>(),["read.004","read.005","read.101","read.102","read.103"],"group pages skip direct-only scopes");
         for order in [EffectivePermissionOrder::CodeAsc,EffectivePermissionOrder::CodeDesc] {
-            let query=EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:None,order,window:PageWindow{direction:PageDirection::Forward,after:None,before:None,limit:100}};
+            let query=EffectivePermissionQuery {user_oid:UserOid::from_uuid(user_oid),resource_oid:resource.into(),source:None,order,window:PageWindow{direction:PageDirection::Forward,after:None,before:None,limit:100}};
             let first=repo.list_effective_permissions(query.clone()).await.unwrap();
             assert_eq!(first.page.items.len(),100);
             assert!(first.page.has_next_page && !first.page.has_previous_page);
@@ -60,19 +61,19 @@ async fn postgres_effective_permission_totals_follow_live_union_and_relay_pages(
             let previous=repo.list_effective_permissions(EffectivePermissionQuery {window:PageWindow{direction:PageDirection::Backward,before:Some(second.page.items[0].cursor.clone()),..query.window.clone()},..query.clone()}).await.unwrap();
             assert_eq!(previous.page.items.iter().map(|entry|&entry.item.code).collect::<Vec<_>>(),first.page.items.iter().map(|entry|&entry.item.code).collect::<Vec<_>>());
             assert!(!previous.page.has_previous_page && previous.page.has_next_page);
-            assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),None).await.unwrap(),105);
+            assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(user_oid),resource.into(),None).await.unwrap(),105);
         }
-        let first=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:user_oid.into(),resource_oid:resource.into(),source:None,order:EffectivePermissionOrder::CodeAsc,window:PageWindow{direction:PageDirection::Forward,after:None,before:None,limit:100}}).await.unwrap();
+        let first=repo.list_effective_permissions(EffectivePermissionQuery {user_oid:UserOid::from_uuid(user_oid),resource_oid:resource.into(),source:None,order:EffectivePermissionOrder::CodeAsc,window:PageWindow{direction:PageDirection::Forward,after:None,before:None,limit:100}}).await.unwrap();
         assert_eq!(first.page.items[0].item.sources.len(),1);
         assert_eq!(first.page.items[0].item.group_sources.len(),1,"overlapping sources stay visible but do not multiply totals");
         sql(&db,"UPDATE user_group SET enabled=false WHERE id=1").await;
-        assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),None).await.unwrap(),100);
+        assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(user_oid),resource.into(),None).await.unwrap(),100);
         sql(&db,"UPDATE user_group SET enabled=true WHERE id=1; UPDATE role SET enabled=false WHERE id=1").await;
-        assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),None).await.unwrap(),10);
+        assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(user_oid),resource.into(),None).await.unwrap(),10);
         sql(&db,&format!("UPDATE resource SET enabled=false WHERE oid='{resource}'")).await;
-        assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),None).await.unwrap(),0);
+        assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(user_oid),resource.into(),None).await.unwrap(),0);
         sql(&db,&format!(r#"UPDATE resource SET enabled=true WHERE oid='{resource}'; UPDATE "user" SET enabled=false WHERE id={subject}"#)).await;
-        assert_eq!(repo.count_effective_permissions(user_oid.into(),resource.into(),None).await.unwrap(),0);
+        assert_eq!(repo.count_effective_permissions(UserOid::from_uuid(user_oid),resource.into(),None).await.unwrap(),0);
         let count:i64=row(&db,"SELECT count(*)::bigint AS n FROM scope").await.try_get("","n").unwrap();
         assert_eq!(count,108,"disabled and unrelated scopes remain stored");
     }).await;
@@ -94,7 +95,7 @@ async fn postgres_user_role_grants_merge_direct_and_inherited_roles_by_source() 
         "#)).await;
         let repo = RbacManagementRepositoryImpl::new(db.clone());
         let query = |source, enabled, limit| UserRoleGrantQuery {
-            user_oid: user_oid.into(),
+            user_oid: UserOid::from_uuid(user_oid),
             source,
             enabled,
             order: UserRoleOrder::CreatedAtDesc,
@@ -229,12 +230,12 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
         assert!(found_oids.contains(&GroupOid(g1)));
         assert!(found_oids.contains(&GroupOid(g2)));
 
-        assert_eq!(repo.count_account_groups(user_oid.into()).await.unwrap(), 3);
-        assert_eq!(repo.count_account_groups(other_oid.into()).await.unwrap(), 1);
+        assert_eq!(repo.count_account_groups(UserOid::from_uuid(user_oid)).await.unwrap(), 3);
+        assert_eq!(repo.count_account_groups(UserOid::from_uuid(other_oid)).await.unwrap(), 1);
 
         let desc_all = repo
             .list_account_groups(AccountGroupQuery {
-                user_oid: user_oid.into(),
+                user_oid: UserOid::from_uuid(user_oid),
                 order: GroupOrder::CreatedAtDesc,
                 window: PageWindow {
                     direction: PageDirection::Forward,
@@ -263,7 +264,7 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
             (GroupOrder::CreatedAtDesc, ["Gamma", "Beta", "Alpha"]),
         ] {
             let base = AccountGroupQuery {
-                user_oid: user_oid.into(),
+                user_oid: UserOid::from_uuid(user_oid),
                 order,
                 window: PageWindow {
                     direction: PageDirection::Forward,
@@ -329,10 +330,10 @@ async fn postgres_account_groups_list_active_memberships_and_batch_lookup() {
             &format!(r#"UPDATE "user" SET enabled = false WHERE id = {subject}"#),
         )
         .await;
-        assert_eq!(repo.count_account_groups(user_oid.into()).await.unwrap(), 0);
+        assert_eq!(repo.count_account_groups(UserOid::from_uuid(user_oid)).await.unwrap(), 0);
         let disabled_page = repo
             .list_account_groups(AccountGroupQuery {
-                user_oid: user_oid.into(),
+                user_oid: UserOid::from_uuid(user_oid),
                 order: GroupOrder::CreatedAtDesc,
                 window: PageWindow {
                     direction: PageDirection::Forward,
@@ -429,22 +430,22 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
 
         let repo = RbacManagementRepositoryImpl::new(db.clone());
 
-        assert_eq!(repo.count_account_roles(user_oid.into(), None).await.unwrap(), 2);
+        assert_eq!(repo.count_account_roles(UserOid::from_uuid(user_oid), None).await.unwrap(), 2);
         assert_eq!(
-            repo.count_account_roles(user_oid.into(), Some(AuthorizationSource::Direct))
+            repo.count_account_roles(UserOid::from_uuid(user_oid), Some(AuthorizationSource::Direct))
                 .await
                 .unwrap(),
             1
         );
         assert_eq!(
-            repo.count_account_roles(user_oid.into(), Some(AuthorizationSource::Group))
+            repo.count_account_roles(UserOid::from_uuid(user_oid), Some(AuthorizationSource::Group))
                 .await
                 .unwrap(),
             1
         );
 
         let role_base = AccountRoleQuery {
-            user_oid: user_oid.into(),
+            user_oid: UserOid::from_uuid(user_oid),
             source: None,
             order: UserRoleOrder::CreatedAtDesc,
             window: PageWindow {
@@ -496,43 +497,43 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
         assert!(!roles_back.has_previous_page && roles_back.has_next_page);
 
         assert_eq!(
-            repo.count_account_permissions(user_oid.into(), None, None)
+            repo.count_account_permissions(UserOid::from_uuid(user_oid), None, None)
                 .await
                 .unwrap(),
             3
         );
         assert_eq!(
-            repo.count_account_permissions(user_oid.into(), None, Some(AuthorizationSource::Direct))
+            repo.count_account_permissions(UserOid::from_uuid(user_oid), None, Some(AuthorizationSource::Direct))
                 .await
                 .unwrap(),
             2
         );
         assert_eq!(
-            repo.count_account_permissions(user_oid.into(), None, Some(AuthorizationSource::Group))
+            repo.count_account_permissions(UserOid::from_uuid(user_oid), None, Some(AuthorizationSource::Group))
                 .await
                 .unwrap(),
             2
         );
         assert_eq!(
-            repo.count_account_permissions(user_oid.into(), Some(orders_res.into()), None)
+            repo.count_account_permissions(UserOid::from_uuid(user_oid), Some(orders_res.into()), None)
                 .await
                 .unwrap(),
             2
         );
         assert_eq!(
-            repo.count_account_permissions(user_oid.into(), Some(graphql_res.into()), None)
+            repo.count_account_permissions(UserOid::from_uuid(user_oid), Some(graphql_res.into()), None)
                 .await
                 .unwrap(),
             1
         );
         assert_eq!(
-            repo.count_account_permissions(user_oid.into(), Some(disabled_res.into()), None)
+            repo.count_account_permissions(UserOid::from_uuid(user_oid), Some(disabled_res.into()), None)
                 .await
                 .unwrap(),
             0
         );
         assert_eq!(
-            repo.count_account_permissions(user_oid.into(), Some(Uuid::new_v4().into()), None)
+            repo.count_account_permissions(UserOid::from_uuid(user_oid), Some(Uuid::new_v4().into()), None)
                 .await
                 .unwrap(),
             0
@@ -540,7 +541,7 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
 
         let all_perms = repo
             .list_account_permissions(AccountPermissionQuery {
-                user_oid: user_oid.into(),
+                user_oid: UserOid::from_uuid(user_oid),
                 resource_oid: None,
                 source: None,
                 order: EffectivePermissionOrder::CodeAsc,
@@ -589,7 +590,7 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
             ),
         ] {
             let base = AccountPermissionQuery {
-                user_oid: user_oid.into(),
+                user_oid: UserOid::from_uuid(user_oid),
                 resource_oid: None,
                 source: None,
                 order,
@@ -657,10 +658,10 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
             &format!(r#"UPDATE "user" SET enabled = false WHERE id = {subject}"#),
         )
         .await;
-        assert_eq!(repo.count_account_roles(user_oid.into(), None).await.unwrap(), 0);
+        assert_eq!(repo.count_account_roles(UserOid::from_uuid(user_oid), None).await.unwrap(), 0);
         assert!(
             repo.list_account_roles(AccountRoleQuery {
-                user_oid: user_oid.into(),
+                user_oid: UserOid::from_uuid(user_oid),
                 source: None,
                 order: UserRoleOrder::CreatedAtDesc,
                 window: PageWindow {
@@ -676,14 +677,14 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
             .is_empty()
         );
         assert_eq!(
-            repo.count_account_permissions(user_oid.into(), None, None)
+            repo.count_account_permissions(UserOid::from_uuid(user_oid), None, None)
                 .await
                 .unwrap(),
             0
         );
         assert!(
             repo.list_account_permissions(AccountPermissionQuery {
-                user_oid: user_oid.into(),
+                user_oid: UserOid::from_uuid(user_oid),
                 resource_oid: None,
                 source: None,
                 order: EffectivePermissionOrder::CodeAsc,

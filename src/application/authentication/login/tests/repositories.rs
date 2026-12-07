@@ -176,12 +176,12 @@ impl UserCredentialRepository for TestCredentialRepo {
             return Ok(false);
         }
         credentials.push(UserCredential {
-            oid: UserCredentialOid(Uuid::new_v4()),
+            oid: UserCredentialOid::generate(),
             r#type: CredentialType::Otp,
             data: CredentialData::Otp(otp),
         });
         credentials.extend(recovery_codes.into_iter().map(|code| UserCredential {
-            oid: UserCredentialOid(Uuid::new_v4()),
+            oid: UserCredentialOid::generate(),
             r#type: CredentialType::RecoveryCode,
             data: CredentialData::RecoveryCode(code),
         }));

@@ -2,15 +2,22 @@ use async_trait::async_trait;
 use identity_application::{
     auth::{
         challenge::ChallengeRepository,
-        passkey::{PasskeyOptions, PasskeyService, StoredPasskey},
+        passkey::{PasskeyChallengeOptions, PasskeyService, WebAuthnClientResponse},
     },
-    error::{AppError, codes::auth},
-    user::{UserOid, repository::PasskeyCredentialRepository},
+    error::AppError,
+    user::{
+        CredentialData, CredentialType, OtpCredentialData, PasskeyOid, PasskeyRecord,
+        PasskeySummary, Password, RecoveryCodeCredentialData, UserCredential, UserCredentialOid,
+        UserOid,
+    },
 };
-use identity_domain::auth::challenge::{
-    AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengePurpose,
-    DeliveryChallengeAdmission, DeliveryChallengeContext, DeliveryChallengeRequest,
-    DeliveryChallengeStatus,
+use identity_domain::{
+    auth::challenge::{
+        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod,
+        ChallengePurpose, DeliveryChallengeAdmission, DeliveryChallengeContext,
+        DeliveryChallengeRequest, DeliveryChallengeStatus,
+    },
+    user::repository::{UserCredentialRepository, UserCredentialRepositoryError},
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
@@ -20,18 +27,87 @@ use std::{
 };
 use uuid::Uuid;
 
-fn invalid() -> AppError {
-    auth::error::InvalidCredential.into_error()
-}
 type Challenge = (ChallengeContext, Value, Timestamp);
 #[derive(Default)]
 struct MemoryRepo {
-    keys: Mutex<HashMap<UserOid, Vec<StoredPasskey>>>,
+    keys: Mutex<HashMap<UserOid, Vec<PasskeyRecord>>>,
     challenges: Mutex<HashMap<Uuid, Challenge>>,
 }
 #[async_trait]
-impl PasskeyCredentialRepository for MemoryRepo {
-    async fn list(&self, user: UserOid) -> Result<Vec<StoredPasskey>, AppError> {
+impl UserCredentialRepository for MemoryRepo {
+    async fn find_by_user_oid_and_type(
+        &self,
+        _user_oid: UserOid,
+        _credential_type: CredentialType,
+    ) -> Result<Vec<UserCredential>, UserCredentialRepositoryError> {
+        Ok(Vec::new())
+    }
+    async fn update_password_by_oid(
+        &self,
+        _credential_oid: UserCredentialOid,
+        _expected: &Password,
+        _password: &Password,
+    ) -> Result<(), UserCredentialRepositoryError> {
+        Ok(())
+    }
+    async fn consume_totp_counter(
+        &self,
+        _credential_oid: UserCredentialOid,
+        _counter: u64,
+    ) -> Result<bool, UserCredentialRepositoryError> {
+        Ok(true)
+    }
+    async fn replace_by_user_oid(
+        &self,
+        _user_oid: UserOid,
+        _replacements: Vec<(CredentialType, Vec<CredentialData>)>,
+    ) -> Result<(), UserCredentialRepositoryError> {
+        Ok(())
+    }
+    async fn enable_totp_if_disabled(
+        &self,
+        _user_oid: UserOid,
+        _otp: OtpCredentialData,
+        _recovery_codes: Vec<RecoveryCodeCredentialData>,
+        _enrolling_login: Option<Uuid>,
+    ) -> Result<bool, UserCredentialRepositoryError> {
+        Ok(true)
+    }
+    async fn disable_totp(
+        &self,
+        _user_oid: UserOid,
+    ) -> Result<bool, UserCredentialRepositoryError> {
+        Ok(false)
+    }
+    async fn replace_recovery_codes_if_mfa_enabled(
+        &self,
+        _user_oid: UserOid,
+        _recovery_codes: Vec<RecoveryCodeCredentialData>,
+    ) -> Result<bool, UserCredentialRepositoryError> {
+        Ok(false)
+    }
+    async fn consume_recovery_code_by_oid(
+        &self,
+        _credential_oid: UserCredentialOid,
+    ) -> Result<bool, UserCredentialRepositoryError> {
+        Ok(false)
+    }
+    async fn list_passkey_summaries(
+        &self,
+        user: UserOid,
+    ) -> Result<Vec<PasskeySummary>, UserCredentialRepositoryError> {
+        Ok(self
+            .keys
+            .lock()
+            .unwrap()
+            .get(&user)
+            .map(|records| records.iter().map(|r| r.summary.clone()).collect())
+            .unwrap_or_default())
+    }
+    async fn list_passkey_records(
+        &self,
+        user: UserOid,
+    ) -> Result<Vec<PasskeyRecord>, UserCredentialRepositoryError> {
         Ok(self
             .keys
             .lock()
@@ -40,35 +116,37 @@ impl PasskeyCredentialRepository for MemoryRepo {
             .cloned()
             .unwrap_or_default())
     }
-    async fn insert(
+    async fn insert_passkey(
         &self,
         user: UserOid,
-        key: StoredPasskey,
+        record: PasskeyRecord,
         _recovery_codes: Vec<RecoveryCodeCredentialData>,
         _enrolling_login: Option<Uuid>,
-    ) -> Result<(), AppError> {
+    ) -> Result<(), UserCredentialRepositoryError> {
         let mut keys = self.keys.lock().unwrap();
         if keys
             .values()
             .flatten()
-            .any(|existing| existing.data.credential_id == key.data.credential_id)
+            .any(|existing| existing.summary.credential_id == record.summary.credential_id)
         {
-            return Err(invalid());
+            return Err(UserCredentialRepositoryError::ReplaceFailed(Box::new(
+                std::io::Error::other("duplicate credential id"),
+            )));
         }
-        keys.entry(user).or_default().push(key);
+        keys.entry(user).or_default().push(record);
         Ok(())
     }
-    async fn update(
+    async fn update_passkey(
         &self,
         user: UserOid,
-        before: &StoredPasskey,
-        after: &StoredPasskey,
-    ) -> Result<bool, AppError> {
+        before: &PasskeyRecord,
+        after: &PasskeyRecord,
+    ) -> Result<bool, UserCredentialRepositoryError> {
         let mut keys = self.keys.lock().unwrap();
-        let Some(key) = keys
-            .get_mut(&user)
-            .and_then(|keys| keys.iter_mut().find(|key| key.id == before.id))
-        else {
+        let Some(key) = keys.get_mut(&user).and_then(|keys| {
+            keys.iter_mut()
+                .find(|key| key.summary.oid == before.summary.oid)
+        }) else {
             return Ok(false);
         };
         if key != before {
@@ -77,11 +155,15 @@ impl PasskeyCredentialRepository for MemoryRepo {
         *key = after.clone();
         Ok(true)
     }
-    async fn delete(&self, user: UserOid, id: Uuid) -> Result<bool, AppError> {
+    async fn delete_passkey(
+        &self,
+        user: UserOid,
+        id: PasskeyOid,
+    ) -> Result<bool, UserCredentialRepositoryError> {
         let mut keys = self.keys.lock().unwrap();
         let keys = keys.entry(user).or_default();
         let len = keys.len();
-        keys.retain(|key| key.id != id);
+        keys.retain(|key| key.summary.oid != id);
         Ok(keys.len() != len)
     }
 }
@@ -155,10 +237,7 @@ impl ChallengeRepository for MemoryRepo {
 
 use super::WebAuthnAuthenticator;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use identity_application::{
-    setting::{AppSettings, Setting},
-    user::RecoveryCodeCredentialData,
-};
+use identity_application::setting::{AppSettings, Setting};
 use openssl::{
     bn::BigNumContext,
     ec::{EcGroup, EcKey, PointConversionForm},
@@ -182,8 +261,9 @@ impl Authenticator {
             id: Uuid::new_v4().as_bytes().to_vec(),
         }
     }
-    fn client_data(options: &PasskeyOptions, kind: &str, origin: &str) -> Vec<u8> {
-        serde_json::to_vec(&json!({"type": kind, "challenge": options.public_key["challenge"], "origin": origin, "crossOrigin": false})).unwrap()
+    fn client_data(options: &PasskeyChallengeOptions, kind: &str, origin: &str) -> Vec<u8> {
+        let public_key: Value = serde_json::from_str(options.public_key.as_str()).unwrap();
+        serde_json::to_vec(&json!({"type": kind, "challenge": public_key["challenge"], "origin": origin, "crossOrigin": false})).unwrap()
     }
     fn authenticator_data(&self, flags: u8, counter: u32) -> Vec<u8> {
         let mut bytes = Sha256::digest(b"login.example.com").to_vec();
@@ -191,7 +271,7 @@ impl Authenticator {
         bytes.extend(counter.to_be_bytes());
         bytes
     }
-    pub(crate) fn registration(&self, options: &PasskeyOptions) -> Value {
+    pub(crate) fn registration(&self, options: &PasskeyChallengeOptions) -> WebAuthnClientResponse {
         let ec = self.key.ec_key().unwrap();
         let point = ec
             .public_key()
@@ -218,11 +298,12 @@ impl Authenticator {
         attestation.push(0x68);
         attestation.extend(b"authData");
         cbor_bytes(&mut attestation, &auth);
-        json!({"id": URL_SAFE_NO_PAD.encode(&self.id), "rawId": URL_SAFE_NO_PAD.encode(&self.id), "type": "public-key", "clientExtensionResults": {}, "response": {"clientDataJSON": URL_SAFE_NO_PAD.encode(Self::client_data(options, "webauthn.create", "https://login.example.com")), "attestationObject": URL_SAFE_NO_PAD.encode(attestation), "transports": ["internal"]}})
+        let json = json!({"id": URL_SAFE_NO_PAD.encode(&self.id), "rawId": URL_SAFE_NO_PAD.encode(&self.id), "type": "public-key", "clientExtensionResults": {}, "response": {"clientDataJSON": URL_SAFE_NO_PAD.encode(Self::client_data(options, "webauthn.create", "https://login.example.com")), "attestationObject": URL_SAFE_NO_PAD.encode(attestation), "transports": ["internal"]}});
+        WebAuthnClientResponse::new(json.to_string())
     }
     pub(crate) fn assertion(
         &self,
-        options: &PasskeyOptions,
+        options: &PasskeyChallengeOptions,
         origin: &str,
         uv: bool,
         counter: u32,
@@ -267,7 +348,7 @@ fn fixture() -> (
             Arc::new(WebAuthnAuthenticator::new(settings)),
         ),
         repo,
-        UserOid(Uuid::new_v4()),
+        UserOid::generate(),
         Uuid::new_v4(),
         Authenticator::new(),
     )
@@ -395,8 +476,9 @@ async fn registration_and_signed_login_are_bound_and_single_use() {
     );
     let login = Uuid::new_v4();
     let options = service.begin_authentication(user, login).await.unwrap();
+    let allow_credentials: Value = serde_json::from_str(options.public_key.as_str()).unwrap();
     assert_eq!(
-        options.public_key["allowCredentials"]
+        allow_credentials["allowCredentials"]
             .as_array()
             .unwrap()
             .len(),
@@ -405,7 +487,7 @@ async fn registration_and_signed_login_are_bound_and_single_use() {
     let assertion = authenticator.assertion(&options, "https://login.example.com", true, 1);
     assert!(
         service
-            .authenticate(UserOid(Uuid::new_v4()), login, &assertion)
+            .authenticate(UserOid::generate(), login, &assertion)
             .await
             .is_err()
     );
@@ -420,13 +502,13 @@ async fn registration_and_signed_login_are_bound_and_single_use() {
     let stored = service.list(user).await.unwrap().pop().unwrap();
     assert!(
         !service
-            .delete(UserOid(Uuid::new_v4()), stored.id)
+            .delete(UserOid::generate(), stored.oid)
             .await
             .unwrap()
     );
     assert_eq!(service.list(user).await.unwrap().len(), 1);
     let options = service.begin_authentication(user, login).await.unwrap();
-    service.delete(user, stored.id).await.unwrap();
+    service.delete(user, stored.oid).await.unwrap();
     assert!(
         service
             .authenticate(

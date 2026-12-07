@@ -10,7 +10,6 @@ use identity_domain::{
     time_zone::TimeZone,
     user::{RequiredActions, User, UserOid, repository::UserProfilePatch},
 };
-use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::error::{
@@ -110,55 +109,7 @@ pub struct UserPasswordResetResult {
     pub temporary_password: String,
 }
 
-/// List filter. All strings are free-form and treated literally, never as SQL
-/// wildcards.
-#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct UserFilter {
-    pub query: Option<String>,
-    pub username: Option<String>,
-    pub email: Option<String>,
-    pub enabled: Option<bool>,
-    pub locked: Option<bool>,
-    pub created_from: Option<Timestamp>,
-    pub created_before: Option<Timestamp>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum UserOrder {
-    CreatedAtAsc,
-    #[default]
-    CreatedAtDesc,
-    UsernameAsc,
-    UsernameDesc,
-}
-
-impl UserOrder {
-    #[must_use]
-    pub const fn as_u8(self) -> u8 {
-        match self {
-            Self::CreatedAtAsc => 0,
-            Self::CreatedAtDesc => 1,
-            Self::UsernameAsc => 2,
-            Self::UsernameDesc => 3,
-        }
-    }
-
-    #[must_use]
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::CreatedAtAsc),
-            1 => Some(Self::CreatedAtDesc),
-            2 => Some(Self::UsernameAsc),
-            3 => Some(Self::UsernameDesc),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub const fn is_descending(self) -> bool {
-        matches!(self, Self::CreatedAtDesc | Self::UsernameDesc)
-    }
-}
+pub use identity_domain::user::repository::{UserFilter, UserOrder};
 
 /// Normalized page request. `first`/`last` accept only 1..=100 and default to
 /// 20 when neither is supplied.

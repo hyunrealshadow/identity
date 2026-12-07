@@ -73,7 +73,7 @@ fn query_failed(
 fn to_domain(row: &Verification, user_oid: Uuid) -> EmailVerification {
     EmailVerification {
         oid: row.model.oid,
-        user_oid: user_oid.into(),
+        user_oid: UserOid::from_uuid(user_oid),
         email: row.state.email.clone(),
         email_normalized: row.state.email_normalized.clone(),
         changes_email: row.state.email_normalized != row.state.current_email_normalized,
@@ -317,7 +317,7 @@ impl EmailVerificationRepository for EmailVerificationRepositoryImpl {
         .map_err(query_failed)?;
         txn.commit().await.map_err(query_failed)?;
         Ok(EmailVerificationOutcome::Verified {
-            user_oid: model.oid.into(),
+            user_oid: UserOid::from_uuid(model.oid),
             email: model.email,
             changed,
         })

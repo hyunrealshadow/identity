@@ -111,7 +111,7 @@ impl GroupManagementService {
         let user_oid = request.user_oid;
         paginate::<cursor_kind::AccountGroup, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), user_oid),
+            (order.as_u8(), user_oid.as_uuid()),
             request.page,
             |_, window| async move {
                 self.repository

@@ -133,7 +133,7 @@ impl AuthorizeService {
     async fn ensure_front_channel_user_enabled(&self, user_oid: Uuid) -> Result<(), AppError> {
         let user = self
             .user_repo
-            .find_by_oid(UserOid(user_oid))
+            .find_by_oid(UserOid::from_uuid(user_oid))
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ImplicitUserNotFound.into_error())?;

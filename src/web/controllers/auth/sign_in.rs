@@ -61,7 +61,7 @@ pub(super) async fn login_status(
             Default::default(),
         ),
         Some(user_oid) => {
-            let user_oid = UserOid::from(user_oid);
+            let user_oid = UserOid::from_uuid(user_oid);
             let credential_types = ctx.services().login().credential_types(user_oid).await?;
             let user = ctx.services().login().get_user(user_oid).await?;
             (
@@ -429,6 +429,8 @@ pub(super) async fn passkey_options(
         .decrypt_login_id(&body.id)
         .await?;
     let options = ctx.services().login().passkey_options(login_oid).await?;
+    let options =
+        PasskeyOptions::try_from(options).map_err(|_| common::error::InternalError.into_error())?;
     render_json(res, StatusCode::OK, options);
     Ok(())
 }
@@ -548,7 +550,7 @@ fn login_link_prefix(
 
 #[cfg(test)]
 mod tests {
-    use identity_application::user::CredentialType;
+    use identity_domain::user::CredentialType;
 
     use super::login_enrollment_uri;
 

@@ -109,7 +109,7 @@ impl RbacManagementRepositoryImpl {
                     oid: UserRoleOid(row.tie_oid),
                     user_oid: query.user_oid,
                     role_oid,
-                    granted_by_user_oid: row.granted_by_user_oid.map(UserOid),
+                    granted_by_user_oid: row.granted_by_user_oid.map(UserOid::from_uuid),
                     reason: row.reason.ok_or_else(corrupt)?,
                     enabled: row.enabled.ok_or_else(corrupt)?,
                     revoked_at: row.revoked_at.map(utc),

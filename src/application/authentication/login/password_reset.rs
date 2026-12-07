@@ -36,8 +36,9 @@ use crate::{
     error::{AppError, codes::auth},
     observability::{BusinessEvent, EventValue},
     setting::{EmailDeliverySettings, SignInSettings},
-    user::{CredentialType, UserOid, repository::PasswordReplacementKind},
+    user::{CredentialType, UserOid},
 };
+use identity_domain::user::repository::PasswordReplacementKind;
 
 /// Emails sent for this flow.
 const EMAIL: LoginEmailKind = LoginEmailKind {
@@ -111,7 +112,10 @@ impl LoginService {
             return Ok(true);
         }
         match login.user_oid {
-            Some(user_oid) => self.account_accepts_reset(user_oid.into()).await,
+            Some(user_oid) => {
+                self.account_accepts_reset(UserOid::from_uuid(user_oid))
+                    .await
+            }
             None => Ok(false),
         }
     }
@@ -169,8 +173,14 @@ impl LoginService {
         };
         let concealed = login.concealed_identifier().is_some();
         let recipient = match login.user_oid {
-            Some(user_oid) if self.account_accepts_reset(user_oid.into()).await? => {
-                self.user_repo.find_by_oid(user_oid.into()).await?
+            Some(user_oid)
+                if self
+                    .account_accepts_reset(UserOid::from_uuid(user_oid))
+                    .await? =>
+            {
+                self.user_repo
+                    .find_by_oid(UserOid::from_uuid(user_oid))
+                    .await?
             }
             _ => None,
         };
@@ -321,7 +331,12 @@ impl LoginService {
         if !matches(&challenge, token.trim()) {
             return Err(link_invalid());
         }
-        Ok((dependencies, login, user_oid.into(), challenge.id))
+        Ok((
+            dependencies,
+            login,
+            UserOid::from_uuid(user_oid),
+            challenge.id,
+        ))
     }
 }
 

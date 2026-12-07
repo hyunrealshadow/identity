@@ -334,9 +334,9 @@ pub(crate) async fn load_role_users(
         )
         .await
         .map_err(|error| app_error(ctx, error))?;
-    let mut users = index_by(users, |user| user.oid.0);
+    let mut users = index_by(users, |user| user.oid);
     Ok(page.page.into_edge_connection(EmptyFields, |record| {
-        let user = users.remove(&record.user_oid.0)?;
+        let user = users.remove(&record.user_oid)?;
         Some((UserNode::managed(user), facts(&record)))
     }))
 }

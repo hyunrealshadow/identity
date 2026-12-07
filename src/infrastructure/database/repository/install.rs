@@ -96,7 +96,8 @@ impl InstallRepository for InstallRepositoryImpl {
             .ok_or_else(|| install::error::UsernameRequired.into_error())?;
         let normalized_email =
             normalize_email(&data.email).map_err(|_| install::error::EmailInvalid.into_error())?;
-        let password_json = to_value(&data.password).map_err(AppError::internal)?;
+        let password_json =
+            super::user::encode_password(&data.password).map_err(AppError::internal)?;
         let key_json =
             to_value(KeyData::Asymmetric(data.key_data.clone())).map_err(AppError::internal)?;
 
@@ -200,7 +201,7 @@ impl InstallRepository for InstallRepositoryImpl {
         .map_err(AppError::internal)?;
         owner_bootstrap::record_owner_membership_audit(
             &txn,
-            identity_domain::user::UserOid(created_user.oid),
+            identity_domain::user::UserOid::from_uuid(created_user.oid),
             None,
         )
         .await?;

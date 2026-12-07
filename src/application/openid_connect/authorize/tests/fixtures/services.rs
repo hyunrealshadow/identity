@@ -21,8 +21,8 @@ use crate::{
         },
     },
     setting::Setting,
-    user::repository::UserRepositoryError,
 };
+use identity_domain::user::repository::UserRepositoryError;
 
 use super::*;
 

@@ -130,7 +130,7 @@ impl AuthorizeService {
 
         let state = self
             .rbac_authorization_repo
-            .authorization_state(UserOid(user_oid), resource_uri)
+            .authorization_state(UserOid::from_uuid(user_oid), resource_uri)
             .await
             .map_err(rbac_authorization_error)?;
         if !state.user_enabled || state.user_locked {

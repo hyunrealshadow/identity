@@ -306,7 +306,7 @@ impl AuditActorNode<'_> {
         let user = request
             .services()
             .user_management()
-            .find_user(UserOid(oid))
+            .find_user(UserOid::from_uuid(oid))
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(user.map(UserNode::managed))

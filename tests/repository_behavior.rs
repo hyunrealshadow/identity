@@ -40,7 +40,7 @@ use identity_infrastructure::database::{
         rbac_management::RbacManagementRepositoryImpl,
         session::SessionRepositoryImpl,
         setting::{read_section, write_settings},
-        user::UserRepositoryImpl,
+        user::PgUserRepository,
     },
 };
 
@@ -334,16 +334,60 @@ async fn postgres_settings_upsert_preserves_distinct_keys_without_duplicates() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_account_updates_preserve_preferences_and_reverify_changed_email() {
+    use identity_domain::user::{UserOid, UserRepository};
+
     isolated(|db| async move {
         let (_, oid)=user(&db,"owner").await;
-        let repo=UserRepositoryImpl::new(db.clone());
-        let updated=repo.update_profile(oid.into(),UserProfilePatch {preferred_mfa_method:Some(MfaMethod::Otp),..Default::default()}).await.unwrap().unwrap();
-        assert_eq!(updated.preferred_mfa_method,MfaMethod::Otp);
-        let prefs:serde_json::Value=row(&db,&format!("SELECT preferences FROM \"user\" WHERE oid='{oid}'")).await.try_get("","preferences").unwrap();
-        assert_eq!(prefs,serde_json::json!({"theme":"dark","compact_navigation":true,"preferred_mfa_method":"otp"}));
-        let unchanged=repo.update_identifier(oid.into(),UserIdentifierUpdate::Email { value:"OWNER@example.test".into(),normalized:"owner@example.test".into() }).await.unwrap().unwrap();
-        assert!(unchanged.email_verified,"normalization-only changes keep verification");
-        let changed=repo.update_identifier(oid.into(),UserIdentifierUpdate::Email {value:"new@example.test".into(),normalized:"new@example.test".into()}).await.unwrap().unwrap();
+        let repo = PgUserRepository::new(db.clone());
+        let updated = repo
+            .update_profile(
+                UserOid::from_uuid(oid),
+                UserProfilePatch {
+                    preferred_mfa_method: Some(MfaMethod::Otp),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.preferred_mfa_method, MfaMethod::Otp);
+        let prefs: serde_json::Value = row(
+            &db,
+            &format!("SELECT preferences FROM \"user\" WHERE oid='{oid}'"),
+        )
+        .await
+        .try_get("", "preferences")
+        .unwrap();
+        assert_eq!(
+            prefs,
+            serde_json::json!({"theme":"dark","compact_navigation":true,"preferred_mfa_method":"otp"})
+        );
+        let unchanged = repo
+            .update_identifier(
+                UserOid::from_uuid(oid),
+                UserIdentifierUpdate::Email {
+                    value: "OWNER@example.test".into(),
+                    normalized: "owner@example.test".into(),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            unchanged.email_verified,
+            "normalization-only changes keep verification"
+        );
+        let changed = repo
+            .update_identifier(
+                UserOid::from_uuid(oid),
+                UserIdentifierUpdate::Email {
+                    value: "new@example.test".into(),
+                    normalized: "new@example.test".into(),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(changed.name,"owner");assert_eq!(changed.email,"new@example.test");assert!(!changed.email_verified);
         assert_ne!(changed.version,unchanged.version);
     }).await;
@@ -352,13 +396,12 @@ async fn postgres_account_updates_preserve_preferences_and_reverify_changed_emai
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_collection_totals_match_filters_without_page_limits_or_join_duplicates() {
-    use identity_application::{
-        rbac::{GroupFilter, GroupManagementRepository, ScopeFilter, ScopeOrder, ScopeQuery},
-        user::management::{UserFilter, UserManagementRepository},
+    use identity_application::rbac::{
+        GroupFilter, GroupManagementRepository, ScopeFilter, ScopeOrder, ScopeQuery,
     };
+    use identity_domain::user::{UserFilter, UserRepository};
     use identity_infrastructure::database::repository::{
-        group_management::GroupManagementRepositoryImpl,
-        user_management::UserManagementRepositoryImpl,
+        group_management::GroupManagementRepositoryImpl, user::PgUserRepository,
     };
 
     isolated(|db| async move {
@@ -366,7 +409,7 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
         let (second_user, _) = user(&db, "totalXone").await;
         let (disabled_user, _) = user(&db, "total_two").await;
         sql(&db, &format!("UPDATE \"user\" SET enabled=false WHERE id={disabled_user}")).await;
-        let users = UserManagementRepositoryImpl::new(db.clone());
+        let users = PgUserRepository::new(db.clone());
         assert_eq!(users.count_users(UserFilter { query: Some("total_".into()), ..Default::default() }).await.unwrap(), 2);
         assert_eq!(users.count_users(UserFilter { query: Some("total_".into()), enabled: Some(true), ..Default::default() }).await.unwrap(), 1);
         assert_eq!(users.count_users(UserFilter { email: Some("missing@example.test".into()), ..Default::default() }).await.unwrap(), 0);
@@ -450,7 +493,7 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
           Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4())).await;
         let groups = GroupManagementRepositoryImpl::new(db.clone());
         assert_eq!(groups.count_groups(GroupFilter { query:Some("Totals".into()),..Default::default() }).await.unwrap(), 2);
-        assert_eq!(groups.count_groups(GroupFilter { user_oid:Some(user_oid.into()),role_oid:Some(role.into()),..Default::default() }).await.unwrap(), 1);
+        assert_eq!(groups.count_groups(GroupFilter { user_oid:Some(identity_domain::user::UserOid::from_uuid(user_oid)),role_oid:Some(role.into()),..Default::default() }).await.unwrap(), 1);
 
         let (app_id, app_oid) = client(&db, "count-app").await;
         let (other_app_id, other_app_oid) = client(&db, "count-other-app").await;
@@ -509,9 +552,11 @@ async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_relation_node_batches_return_only_existing_records() {
-    use identity_application::user::management::UserManagementRepository;
-    use identity_domain::{rbac::RoleOid, user::UserOid};
-    use identity_infrastructure::database::repository::user_management::UserManagementRepositoryImpl;
+    use identity_domain::{
+        rbac::RoleOid,
+        user::{UserOid, UserRepository},
+    };
+    use identity_infrastructure::database::repository::user::PgUserRepository;
 
     isolated(|db| async move {
         let (_, first_user) = user(&db, "batch_one").await;
@@ -534,13 +579,17 @@ async fn postgres_relation_node_batches_return_only_existing_records() {
         assert_eq!(roles, expected);
         assert!(rbac.find_roles(Vec::new()).await.unwrap().is_empty());
 
-        let users = UserManagementRepositoryImpl::new(db.clone());
+        let users = PgUserRepository::new(db.clone());
         let mut found = users
-            .find_users(vec![UserOid(second_user), UserOid(missing), UserOid(first_user)])
+            .find_users(vec![
+                UserOid::from_uuid(second_user),
+                UserOid::from_uuid(missing),
+                UserOid::from_uuid(first_user),
+            ])
             .await
             .unwrap()
             .into_iter()
-            .map(|record| record.oid.0)
+            .map(|record| record.oid.as_uuid())
             .collect::<Vec<_>>();
         found.sort();
         let mut expected = vec![first_user, second_user];

@@ -5,7 +5,7 @@ use super::{
 use crate::{
     error::{AppError, codes::auth},
     setting::SessionSettings,
-    user::model::User,
+    user::{User, UserOid},
 };
 use identity_domain::auth::{
     AuthenticationContextClass, LoginStatus,
@@ -58,7 +58,10 @@ impl LoginService {
         acr: AuthenticationContextClass,
         amr: &[String],
     ) -> Result<ChallengeOutcome, AppError> {
-        if self.password_change_due(user_oid.into()).await? {
+        if self
+            .password_change_due(UserOid::from_uuid(user_oid))
+            .await?
+        {
             self.require_password_change(&login, acr, amr).await?;
             return Ok(ChallengeOutcome::PasswordChangeRequired { login });
         }

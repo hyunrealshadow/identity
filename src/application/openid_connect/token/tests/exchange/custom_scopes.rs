@@ -19,7 +19,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
     let mut service =
         build_token_service_with_key(repo.clone(), key_for_algorithm("RS256"), user_oid);
     let resource = business_resource("urn:orders", &["orders.read", "orders.write"]);
-    let user_state = delegated_user_state(&resource, UserOid(user_oid));
+    let user_state = delegated_user_state(&resource, UserOid::from_uuid(user_oid));
     let rbac = TestRbacRepository::shared(vec![user_state]);
     let provider = Arc::try_unwrap(provider_service())
         .ok()
@@ -177,7 +177,10 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     let mut service =
         build_token_service_with_key(repo.clone(), key_for_algorithm("RS256"), user_oid);
     let resource = business_resource("urn:orders", &["orders.read"]);
-    let rbac = TestRbacRepository::shared(vec![delegated_user_state(&resource, UserOid(user_oid))]);
+    let rbac = TestRbacRepository::shared(vec![delegated_user_state(
+        &resource,
+        UserOid::from_uuid(user_oid),
+    )]);
     let resources = Arc::new(
         TestOAuthResources::new(vec![oauth_resource("urn:orders", &["orders.read"])])
             .with_client_ceiling(
@@ -242,7 +245,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
         .unwrap();
     let user = service
         .user_repo
-        .find_by_oid(UserOid(user_oid))
+        .find_by_oid(UserOid::from_uuid(user_oid))
         .await
         .unwrap()
         .unwrap();

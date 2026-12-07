@@ -18,8 +18,8 @@ fn provider_with_business_catalog() -> Arc<OpenIdProviderService> {
     let orders = business_resource(ORDERS, &["orders.read", "orders.write"]);
     let billing = business_resource(BILLING, &["billing.read"]);
     let rbac = TestRbacRepository::shared(vec![
-        delegated_user_state(&orders, UserOid(Uuid::new_v4())),
-        delegated_user_state(&billing, UserOid(Uuid::new_v4())),
+        delegated_user_state(&orders, UserOid::generate()),
+        delegated_user_state(&billing, UserOid::generate()),
     ]);
     Arc::new(
         Arc::try_unwrap(provider_service())
@@ -169,7 +169,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
     };
     let mut service = build_token_service_with_key(repo.clone(), key, user_oid);
     let resource = business_resource(ORDERS, &["orders.read", "orders.write"]);
-    let user_state = delegated_user_state(&resource, UserOid(user_oid));
+    let user_state = delegated_user_state(&resource, UserOid::from_uuid(user_oid));
     let rbac = TestRbacRepository::shared(vec![user_state]);
     let provider = Arc::try_unwrap(provider_service())
         .ok()

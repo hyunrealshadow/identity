@@ -1,13 +1,24 @@
-use super::*;
-use crate::database::timestamp::ToDb;
-use identity_domain::{authorization::ManagementScope, rbac};
-use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
 use std::collections::BTreeMap;
 
+use identity_domain::{
+    authorization::ManagementScope,
+    rbac,
+    user::{
+        Argon2Options, Argon2Password, Argon2Variant, Argon2Version, CredentialType, PasskeyOid,
+        Password, RecoveryCodeCredentialData, UserCredentialOid, UserOid,
+        repository::{UserCredentialRepository, UserCredentialRepositoryError},
+    },
+};
+use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, TransactionTrait, Value};
+use uuid::Uuid;
+
+use super::{consume_recovery_code, install_recovery_codes};
+use crate::database::{
+    repository::user::{PgUserCredentialRepository, codec::encode_recovery_code},
+    timestamp::ToDb,
+};
+
 fn recovery_code(hash: &str) -> RecoveryCodeCredentialData {
-    use identity_application::user::model::{
-        Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password,
-    };
     RecoveryCodeCredentialData {
         secret: Password::Argon2(Argon2Password {
             hash: hash.to_owned(),
@@ -24,7 +35,7 @@ fn recovery_code(hash: &str) -> RecoveryCodeCredentialData {
 }
 
 fn recovery_code_row(hash: &str) -> Value {
-    Value::from(serde_json::to_value(recovery_code(hash)).unwrap())
+    Value::from(encode_recovery_code(&recovery_code(hash)).unwrap())
 }
 
 fn id_row(id: i64) -> BTreeMap<String, Value> {
@@ -71,7 +82,7 @@ async fn recovery_consumption_uses_the_same_account_lock_as_mfa_mutations() {
         ])
         .into_connection();
     assert!(
-        consume_recovery_code(&db, UserCredentialOid(Uuid::new_v4()))
+        consume_recovery_code(&db, UserCredentialOid::generate())
             .await
             .unwrap()
     );
@@ -93,14 +104,11 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
             let mut query_results = vec![vec![id_row(1)]];
             let mut exec_results = Vec::new();
             if kind == CredentialType::Passkey {
-                // Lifecycle advisory lock before the credential lock and delete.
                 exec_results.push(MockExecResult {
                     rows_affected: 0,
                     last_insert_id: 0,
                 });
                 let recovery_user = Uuid::new_v4();
-                // Recovery candidates, then the candidate's id and held scopes.
-                // Mock rows order their columns by name.
                 query_results.push(vec![BTreeMap::from([(
                     "oid".to_owned(),
                     Value::from(recovery_user),
@@ -126,8 +134,6 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                 last_insert_id: 0,
             });
             if kind == CredentialType::Passkey {
-                // The passkey delete returns the removed row so its name can
-                // label the audit record; it runs right after the user lookup.
                 query_results.insert(1, vec![deleted_passkey_row()]);
             } else {
                 exec_results.push(MockExecResult {
@@ -136,20 +142,16 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                 });
             }
             query_results.push(if remains { vec![id_row(2)] } else { Vec::new() });
-            // The subject whose artifacts are withdrawn.
             query_results.push(vec![BTreeMap::from([(
                 "oid".to_owned(),
                 Value::from(Uuid::new_v4()),
             )])]);
             if !remains {
-                // Recovery codes go with the last method.
                 exec_results.push(MockExecResult {
                     rows_affected: 10,
                     last_insert_id: 0,
                 });
             }
-            // Authority withdrawal rotates the user CAS UUID and tombstones
-            // existing artifacts before the semantic audit insert.
             exec_results.push(MockExecResult {
                 rows_affected: 1,
                 last_insert_id: 0,
@@ -158,7 +160,6 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                 rows_affected: 0,
                 last_insert_id: 0,
             });
-            // Semantic audit insert appended after the successful mutation.
             exec_results.push(MockExecResult {
                 rows_affected: 1,
                 last_insert_id: 0,
@@ -167,13 +168,12 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                 .append_query_results(query_results)
                 .append_exec_results(exec_results)
                 .into_connection();
-            let user = UserOid(Uuid::new_v4());
-            let repo = UserCredentialRepositoryImpl::new(db.clone());
+            let user = UserOid::generate();
+            let repo = PgUserCredentialRepository::new(db.clone());
             let deleted = match kind {
-                CredentialType::Otp => UserCredentialRepository::disable_totp(&repo, user)
-                    .await
-                    .unwrap(),
-                _ => PasskeyCredentialRepository::delete(&repo, user, Uuid::new_v4())
+                CredentialType::Otp => repo.disable_totp(user).await.unwrap(),
+                _ => repo
+                    .delete_passkey(user, PasskeyOid::generate())
                     .await
                     .unwrap(),
             };

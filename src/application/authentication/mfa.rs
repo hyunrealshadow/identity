@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{from_slice, to_vec};
 use uuid::Uuid;
 
+use super::credential_dto::RecoveryCodeDto;
 use crate::{
     authentication::{
         password::{HashOptions, PasswordHasher, VerifyResult, run_password_hashing},
@@ -16,10 +17,10 @@ use crate::{
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
     user::{
         CredentialType, OtpAlgorithm, OtpCredentialData, RecoveryCodeCredentialData, UserOid,
-        repository::UserCredentialRepository,
         security_notification::{SecurityEvent, SecurityNotifier, notify},
     },
 };
+use identity_domain::user::repository::UserCredentialRepository;
 
 const ENROLLMENT_PURPOSE: &str = "identity.mfa.totp-enrollment.v1";
 const ENROLLMENT_LIFETIME: SignedDuration = SignedDuration::from_mins(10);
@@ -118,8 +119,66 @@ impl fmt::Debug for RegenerateRecoveryCodes {
 }
 
 #[derive(Serialize, Deserialize)]
+enum OtpAlgorithmDto {
+    #[serde(rename = "SHA1")]
+    Sha1,
+    #[serde(rename = "SHA256")]
+    Sha256,
+    #[serde(rename = "SHA512")]
+    Sha512,
+}
+
+#[derive(Serialize, Deserialize)]
+struct OtpCredentialDto {
+    secret: String,
+    digits: u8,
+    period: u32,
+    algorithm: OtpAlgorithmDto,
+    last_used_counter: Option<u64>,
+}
+
+impl From<&OtpCredentialData> for OtpCredentialDto {
+    fn from(value: &OtpCredentialData) -> Self {
+        Self {
+            secret: value.secret.clone(),
+            digits: value.digits,
+            period: value.period,
+            algorithm: match value.algorithm {
+                OtpAlgorithm::Sha1 => OtpAlgorithmDto::Sha1,
+                OtpAlgorithm::Sha256 => OtpAlgorithmDto::Sha256,
+                OtpAlgorithm::Sha512 => OtpAlgorithmDto::Sha512,
+            },
+            last_used_counter: value.last_used_counter,
+        }
+    }
+}
+
+impl From<OtpCredentialDto> for OtpCredentialData {
+    fn from(dto: OtpCredentialDto) -> Self {
+        Self {
+            secret: dto.secret,
+            digits: dto.digits,
+            period: dto.period,
+            algorithm: match dto.algorithm {
+                OtpAlgorithmDto::Sha1 => OtpAlgorithm::Sha1,
+                OtpAlgorithmDto::Sha256 => OtpAlgorithm::Sha256,
+                OtpAlgorithmDto::Sha512 => OtpAlgorithm::Sha512,
+            },
+            last_used_counter: dto.last_used_counter,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 struct PendingTotpEnrollment {
-    user_oid: UserOid,
+    user_oid: Uuid,
+    expires_at: Timestamp,
+    credential: OtpCredentialDto,
+    recovery_codes: Vec<String>,
+    recovery_credentials: Vec<RecoveryCodeDto>,
+}
+
+struct OpenedTotpEnrollment {
     expires_at: Timestamp,
     credential: OtpCredentialData,
     recovery_codes: Vec<String>,
@@ -219,11 +278,14 @@ impl MfaService {
         };
         let expires_at = Timestamp::now() + ENROLLMENT_LIFETIME;
         let pending = PendingTotpEnrollment {
-            user_oid,
+            user_oid: user_oid.as_uuid(),
             expires_at,
-            credential: generated.credential.clone(),
+            credential: OtpCredentialDto::from(&generated.credential),
             recovery_codes: recovery_codes.clone(),
-            recovery_credentials,
+            recovery_credentials: recovery_credentials
+                .iter()
+                .map(RecoveryCodeDto::from)
+                .collect(),
         };
         let plaintext = to_vec(&pending).map_err(AppError::internal)?;
         let enrollment_token = self
@@ -268,7 +330,7 @@ impl MfaService {
         &self,
         user_oid: UserOid,
         enrollment_token: &str,
-    ) -> Result<PendingTotpEnrollment, AppError> {
+    ) -> Result<OpenedTotpEnrollment, AppError> {
         let plaintext = self
             .data_protector
             .unprotect(ENROLLMENT_PURPOSE, enrollment_token)
@@ -276,10 +338,19 @@ impl MfaService {
             .map_err(|_| auth::error::InvalidTotpEnrollment)?;
         let pending: PendingTotpEnrollment =
             from_slice(&plaintext).map_err(|_| auth::error::InvalidTotpEnrollment)?;
-        if pending.user_oid != user_oid || pending.expires_at < Timestamp::now() {
+        if pending.user_oid != user_oid.as_uuid() || pending.expires_at < Timestamp::now() {
             return Err(auth::error::InvalidTotpEnrollment.into());
         }
-        Ok(pending)
+        Ok(OpenedTotpEnrollment {
+            expires_at: pending.expires_at,
+            credential: pending.credential.into(),
+            recovery_codes: pending.recovery_codes,
+            recovery_credentials: pending
+                .recovery_credentials
+                .into_iter()
+                .map(RecoveryCodeCredentialData::from)
+                .collect(),
+        })
     }
 
     #[tracing::instrument(skip_all, name = "mfa.enrollment.confirm")]
@@ -367,7 +438,18 @@ impl MfaService {
         let otp_auth_uri =
             self.generator
                 .otp_auth_uri(issuer, account_name, &pending.credential)?;
-        let plaintext = to_vec(&pending).map_err(AppError::internal)?;
+        let repacked = PendingTotpEnrollment {
+            user_oid: user_oid.as_uuid(),
+            expires_at: pending.expires_at,
+            credential: OtpCredentialDto::from(&pending.credential),
+            recovery_codes: pending.recovery_codes.clone(),
+            recovery_credentials: pending
+                .recovery_credentials
+                .iter()
+                .map(RecoveryCodeDto::from)
+                .collect(),
+        };
+        let plaintext = to_vec(&repacked).map_err(AppError::internal)?;
         let enrollment_token = self
             .data_protector
             .protect(ENROLLMENT_PURPOSE, &plaintext)
@@ -517,7 +599,7 @@ pub(crate) mod test_hasher {
     };
     use crate::{
         authentication::password::PasswordHashError,
-        user::model::{Argon2Password, Password},
+        user::{Argon2Password, Password},
     };
 
     pub(crate) struct SaltedHasher;
@@ -599,8 +681,10 @@ mod tests {
         user::{
             CredentialData, CredentialType, OtpAlgorithm, OtpCredentialData, Password,
             RecoveryCodeCredentialData, UserCredential, UserCredentialOid, UserOid,
-            repository::{UserCredentialRepository, UserCredentialRepositoryError},
         },
+    };
+    use identity_domain::user::repository::{
+        UserCredentialRepository, UserCredentialRepositoryError,
     };
 
     fn salted() -> Arc<dyn PasswordHasher> {
@@ -770,7 +854,7 @@ mod tests {
             for (credential_type, values) in replacements {
                 credentials.retain(|credential| credential.r#type != credential_type);
                 credentials.extend(values.into_iter().map(|data| UserCredential {
-                    oid: UserCredentialOid(Uuid::new_v4()),
+                    oid: UserCredentialOid::generate(),
                     r#type: credential_type,
                     data,
                 }));
@@ -805,12 +889,12 @@ mod tests {
                 Vec::new()
             };
             credentials.push(UserCredential {
-                oid: UserCredentialOid(Uuid::new_v4()),
+                oid: UserCredentialOid::generate(),
                 r#type: CredentialType::Otp,
                 data: CredentialData::Otp(otp),
             });
             credentials.extend(recovery_codes.into_iter().map(|data| UserCredential {
-                oid: UserCredentialOid(Uuid::new_v4()),
+                oid: UserCredentialOid::generate(),
                 r#type: CredentialType::RecoveryCode,
                 data: CredentialData::RecoveryCode(data),
             }));
@@ -849,7 +933,7 @@ mod tests {
             }
             credentials.retain(|credential| credential.r#type != CredentialType::RecoveryCode);
             credentials.extend(recovery_codes.into_iter().map(|data| UserCredential {
-                oid: UserCredentialOid(Uuid::new_v4()),
+                oid: UserCredentialOid::generate(),
                 r#type: CredentialType::RecoveryCode,
                 data: CredentialData::RecoveryCode(data),
             }));
@@ -877,7 +961,7 @@ mod tests {
             Arc::new(TestProtector),
             Arc::new(SaltedHasher),
         );
-        let user_oid = UserOid(Uuid::new_v4());
+        let user_oid = UserOid::generate();
         let enrollment = service
             .begin_totp_enrollment(user_oid, "example.com", "user@example.com")
             .await
@@ -924,7 +1008,7 @@ mod tests {
             Arc::new(TestProtector),
             Arc::new(SaltedHasher),
         );
-        let user_oid = UserOid(Uuid::new_v4());
+        let user_oid = UserOid::generate();
         let enrollment = service
             .begin_totp_enrollment(user_oid, "example.com", "user@example.com")
             .await
@@ -956,7 +1040,7 @@ mod tests {
             Arc::new(TestProtector),
             Arc::new(SaltedHasher),
         );
-        let user_oid = UserOid(Uuid::new_v4());
+        let user_oid = UserOid::generate();
         let enrollment = service
             .begin_totp_enrollment(user_oid, "example.com", "user@example.com")
             .await

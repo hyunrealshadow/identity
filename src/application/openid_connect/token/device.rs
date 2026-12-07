@@ -195,7 +195,7 @@ impl TokenService {
             .map_err(token::error::DeviceRequestStateInvalid::map_source())?;
         let user = self
             .user_repo
-            .find_by_oid(UserOid(user_oid))
+            .find_by_oid(UserOid::from_uuid(user_oid))
             .await
             .map_err(token::error::UserLookupFailed::map_source())?
             .ok_or_else(|| token::error::DeviceCodeUserNotFound.into_error())?;

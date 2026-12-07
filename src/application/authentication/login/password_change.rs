@@ -9,13 +9,14 @@ use crate::{
     },
     observability::{BusinessEvent, EventValue},
     user::{
-        Password, RequiredAction, UserCredentialOid, UserOid,
-        model::{CredentialData, CredentialType},
-        repository::{PasswordReplacement, PasswordReplacementKind},
+        CredentialData, CredentialType, Password, RequiredAction, UserCredentialOid, UserOid,
         security_notification::{SecurityEvent, notify},
     },
 };
-use identity_domain::auth::{AuthenticationContextClass, LoginStatus, SessionOid};
+use identity_domain::{
+    auth::{AuthenticationContextClass, LoginStatus, SessionOid},
+    user::repository::{PasswordReplacement, PasswordReplacementKind},
+};
 use jiff::{SignedDuration, Timestamp};
 use std::sync::Arc;
 use tracing::error;
@@ -272,7 +273,7 @@ impl LoginService {
         let (Some(user_oid), Some(acr)) = (login.user_oid, login.acr) else {
             return Err(auth::error::InvalidLoginState.into());
         };
-        let user = self.get_user(user_oid.into()).await?;
+        let user = self.get_user(UserOid::from_uuid(user_oid)).await?;
         self.ensure_user_can_authenticate(&user).await?;
         let prepared = self.prepare_password_change(user.oid, new_password).await?;
         self.replace_prepared_password(

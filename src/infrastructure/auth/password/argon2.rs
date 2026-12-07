@@ -9,7 +9,7 @@ use argon2::{
 };
 use identity_application::{
     auth::password::{HashOptions, PasswordHashError, VerifyResult},
-    user::model::{Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password},
+    user::{Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password},
 };
 use subtle::ConstantTimeEq;
 
@@ -37,8 +37,8 @@ fn build_argon2(opts: &Argon2Options) -> Result<Argon2<'static>, PasswordHashErr
     let params = Params::new(opts.memory_cost, opts.time_cost, opts.parallelism, None)
         .map_err(|e| PasswordHashError::HashFailed(e.to_string()))?;
     Ok(Argon2::new(
-        map_variant(opts.variant.clone()),
-        map_version(opts.version.clone()),
+        map_variant(opts.variant),
+        map_version(opts.version),
         params,
     ))
 }
@@ -97,7 +97,7 @@ pub(super) fn verify(
 mod tests {
     use identity_application::{
         auth::password::{PasswordHashError, VerifyResult},
-        user::model::{Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password},
+        user::{Argon2Options, Argon2Password, Argon2Variant, Argon2Version, Password},
     };
 
     use super::{build_argon2, hash, verify};

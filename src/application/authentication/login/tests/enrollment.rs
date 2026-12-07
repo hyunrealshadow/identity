@@ -251,7 +251,7 @@ async fn enrollment_resumes_the_same_secret_and_completes_aal2() {
         LoginStatus::AUTHENTICATED
     );
     let enrolled = credentials
-        .find_by_user_oid_and_type(UserUserOid(Uuid::nil()), CredentialType::Otp)
+        .find_by_user_oid_and_type(UserUserOid::from_uuid(Uuid::nil()), CredentialType::Otp)
         .await
         .unwrap();
     let [enrolled] = enrolled.as_slice() else {
@@ -262,7 +262,10 @@ async fn enrollment_resumes_the_same_secret_and_completes_aal2() {
     };
     assert_eq!(otp.secret, first.secret);
     let enrolled_codes = credentials
-        .find_by_user_oid_and_type(UserUserOid(Uuid::nil()), CredentialType::RecoveryCode)
+        .find_by_user_oid_and_type(
+            UserUserOid::from_uuid(Uuid::nil()),
+            CredentialType::RecoveryCode,
+        )
         .await
         .unwrap()
         .into_iter()
@@ -309,7 +312,7 @@ async fn rejected_enrollment_codes_fail_the_login_at_the_limit() {
     );
     assert!(
         credentials
-            .find_by_user_oid_and_type(UserUserOid(Uuid::nil()), CredentialType::Otp)
+            .find_by_user_oid_and_type(UserUserOid::from_uuid(Uuid::nil()), CredentialType::Otp)
             .await
             .unwrap()
             .is_empty()
@@ -379,7 +382,7 @@ async fn factor_enrolled_elsewhere_moves_the_login_to_a_challenge() {
     assert!(
         credentials
             .enable_totp_if_disabled(
-                UserUserOid(Uuid::nil()),
+                UserUserOid::from_uuid(Uuid::nil()),
                 OtpCredentialData {
                     secret: "elsewhere".to_owned(),
                     digits: 6,
@@ -445,7 +448,7 @@ async fn phr_without_a_passkey_registers_one_then_signs_in_with_it() {
             login.oid,
             enrollment.options.challenge_id,
             "Laptop",
-            serde_json::json!({}),
+            crate::authentication::passkey::WebAuthnClientResponse::new("{}"),
         )
         .await
         .unwrap();
@@ -592,7 +595,7 @@ async fn an_aal2_login_lets_the_user_add_a_passkey_instead_of_an_authenticator_a
             login.oid,
             enrollment.options.challenge_id,
             "Laptop",
-            serde_json::json!({}),
+            crate::authentication::passkey::WebAuthnClientResponse::new("{}"),
         )
         .await
         .unwrap();

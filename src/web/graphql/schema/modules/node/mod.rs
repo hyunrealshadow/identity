@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use async_graphql::{Context, Guard, ID, Interface, Object, Result};
 use identity_application::{
     authorization::ManagementTarget, error::codes::graphql, rbac::ScopeOid,
-    user::credential::StoredPasskey,
 };
 use identity_domain::{
     audit::AuditEventOid,
@@ -12,7 +11,7 @@ use identity_domain::{
     global_id::DecodedGlobalId,
     openid_connect::ApiScope,
     rbac::{GroupOid, ResourceOid, RoleOid},
-    user::{User, UserOid},
+    user::{PasskeyOid, PasskeySummary, User, UserOid},
 };
 use uuid::Uuid;
 
@@ -95,7 +94,7 @@ struct NodeBatchLoader {
     instance_management_scopes: HashMap<ManagementScope, Result<()>>,
     user_read_access: HashMap<UserOid, Result<UserReadAccess>>,
     self_user: Option<Result<Option<User>>>,
-    passkeys: Option<Result<Vec<StoredPasskey>>>,
+    passkeys: Option<Result<Vec<PasskeySummary>>>,
 }
 
 impl NodeBatchLoader {
@@ -168,8 +167,8 @@ impl NodeBatchLoader {
         &mut self,
         ctx: &Context<'_>,
         request: &RequestContext,
-        oid: Uuid,
-    ) -> Result<Option<StoredPasskey>> {
+        oid: PasskeyOid,
+    ) -> Result<Option<PasskeySummary>> {
         let passkeys = if let Some(cached) = &self.passkeys {
             cached.clone()?
         } else {
@@ -183,7 +182,7 @@ impl NodeBatchLoader {
             self.passkeys = Some(res.clone());
             res?
         };
-        Ok(passkeys.into_iter().find(|passkey| passkey.id == oid))
+        Ok(passkeys.into_iter().find(|passkey| passkey.oid == oid))
     }
 }
 
@@ -196,11 +195,9 @@ async fn load_node(
     let decoded = DecodedGlobalId::decode(id.as_str())
         .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
     if decoded.is::<UserGlobalId>() {
-        let oid = decoded
+        let target = decoded
             .into_typed::<UserGlobalId>()
-            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?
-            .oid();
-        let target = UserOid(oid);
+            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
         match loader.user_read_access(ctx, target).await? {
             UserReadAccess::Management => {
                 let record = request
@@ -311,8 +308,7 @@ async fn load_node(
     } else if decoded.is::<PasskeyGlobalId>() {
         let oid = decoded
             .into_typed::<PasskeyGlobalId>()
-            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?
-            .oid();
+            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
         loader.check_user_principal(ctx).await?;
         loader.check_scope(ctx, ApiScope::UserRead).await?;
         let passkey = loader.find_passkey(ctx, request, oid).await?;

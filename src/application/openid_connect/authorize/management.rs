@@ -98,7 +98,7 @@ impl AuthorizeService {
 
         let authority = self
             .management_authority_repo
-            .find_user_permission_authority(UserOid(user_oid))
+            .find_user_permission_authority(UserOid::from_uuid(user_oid))
             .await
             .map_err(authorize::error::LoadRequestFailed::map_source())?;
 
@@ -152,7 +152,7 @@ impl AuthorizeService {
                 )
                 .attribute(
                     "management_grant_oid",
-                    EventValue::Text(authority.user_oid.0.to_string()),
+                    EventValue::Text(authority.user_oid.as_uuid().to_string()),
                 ),
         );
         Ok(clipped_request)

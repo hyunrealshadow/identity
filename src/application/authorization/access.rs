@@ -105,7 +105,7 @@ impl ManagementAccessService {
         target.is_instance_owner = target.kind == ManagementTargetKind::User
             && self
                 .authority
-                .find_user_permission_authority(UserOid(target.oid))
+                .find_user_permission_authority(UserOid::from_uuid(target.oid))
                 .await?
                 .is_some_and(|authority| authority.has_full_management_permissions());
         evaluate_management_authority(&ManagementAuthorizationRequest {

@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use serde_json::json;
 
-use identity_domain::{auth::challenge::DeliveryPolicy, email::EmailDeliveryReport};
+use identity_domain::auth::challenge::DeliveryPolicy;
 
 use super::{Password, User, UserOid};
 use crate::{
@@ -28,8 +28,8 @@ use crate::{
         },
     },
     email::{
-        EmailRecipient, EmailTemplateKind, EmailTemplateRenderer, LinkToken, OutboundEmail,
-        link_digest, login_link_prefix, plausible_link_token, render_templated_email,
+        EmailRecipient, EmailTemplateKind, EmailTemplateRenderer, LinkToken, link_digest,
+        login_link_prefix, plausible_link_token, render_templated_email,
     },
     error::{
         AppError,
@@ -50,30 +50,7 @@ pub const USER_INVITATION_DELIVERY: DeliveryPolicy = DeliveryPolicy {
 /// Login route that accepts an invitation.
 const INVITATION_ROUTE: &str = "invitation";
 
-/// When the account's outstanding invitation was sent and until when its
-/// link works. An expired invitation stays listed until it is sent again or
-/// the account gets a password.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UserInvitationStatus {
-    pub sent_at: Timestamp,
-    pub expires_at: Timestamp,
-    /// Where the latest invitation email stands.
-    pub delivery: EmailDeliveryReport,
-}
-
-/// A new invitation link, ready to store with the account.
-#[derive(Debug, Clone)]
-pub struct InvitationIssue {
-    /// SHA-256 of the link token, base64url.
-    pub token_digest: String,
-    /// The invitation email, queued with the link.
-    pub email: OutboundEmail,
-    /// The normalized address the email goes to. The link is stored only
-    /// while the account still has this address.
-    pub recipient_normalized: String,
-    pub sent_at: Timestamp,
-    pub expires_at: Timestamp,
-}
+pub use identity_domain::user::{InvitationIssue, UserInvitationStatus};
 
 /// Outcome of accepting an invitation.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -103,7 +103,7 @@ async fn user(db: &DatabaseConnection, name: &str) -> UserOid {
         ),
     )
     .await;
-    UserOid(
+    UserOid::from_uuid(
         scalar(
             db,
             &format!(r#"SELECT oid AS value FROM "user" WHERE name='{name}'"#),

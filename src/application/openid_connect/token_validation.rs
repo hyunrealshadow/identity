@@ -159,7 +159,7 @@ pub(super) async fn verify_live_token_authorization(
             if check.user_oid.and_then(|oid| Uuid::parse_str(oid).ok()) != Some(parsed_sub) {
                 return Err(LiveTokenError::Inactive);
             }
-            Some(UserOid(parsed_sub))
+            Some(UserOid::from_uuid(parsed_sub))
         }
         AccessTokenPrincipal::Client => {
             let parsed_sub =

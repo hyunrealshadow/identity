@@ -33,7 +33,7 @@ const LOGIN_DOMAIN: &str = "https://login.example.com";
 
 fn user(email: &str, verified: bool) -> User {
     User {
-        oid: UserOid(Uuid::new_v4()),
+        oid: UserOid::generate(),
         version: Uuid::new_v4(),
         email: email.to_owned(),
         email_normalized: email.to_lowercase(),

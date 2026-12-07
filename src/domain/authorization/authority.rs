@@ -6,25 +6,117 @@
 //! names, built-in role flags and built-in group membership are never
 //! consulted: only the exact trusted permission identities are.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    fmt::{Debug as FmtDebug, Display, Formatter, Result as FmtResult},
+};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use uuid::Uuid;
 
 use crate::{
-    authorization::catalog::ManagementScope, client::model::ClientOid,
-    rbac::built_in_permission_oid, user::UserOid,
+    authorization::{
+        actor::ActorContext,
+        catalog::{HumanAuthenticationRequirement, ManagementScope},
+    },
+    client::model::ClientOid,
+    rbac::built_in_permission_oid,
+    user::UserOid,
 };
+
+/// Immutable request authority accepted by every management write.
+///
+/// It carries the authenticated actor, the management scopes of the access
+/// token and the issuing client. None of it is treated as proof: the repository
+/// re-locks the live client and re-loads the actor's current permissions and
+/// the client's current scope ceiling before any write.
+#[derive(Debug, Clone)]
+pub struct ManagementAuthority {
+    pub actor: ActorContext,
+    pub token_scopes: BTreeSet<ManagementScope>,
+    pub client_oid: ClientOid,
+}
+
+impl ManagementAuthority {
+    #[must_use]
+    pub fn new(
+        actor: ActorContext,
+        token_scopes: BTreeSet<ManagementScope>,
+        client_oid: ClientOid,
+    ) -> Self {
+        Self {
+            actor,
+            token_scopes,
+            client_oid,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ManagementAuthorizationError {
+    #[error("a user or client principal is required")]
+    MissingPrincipal,
+    #[error("the token does not carry the required management scope: {required}")]
+    InsufficientScope { required: ManagementScope },
+    #[error("no current management grant authorizes this actor")]
+    NoCurrentGrant,
+    #[error(
+        "the management scope is human-only and cannot be used by a machine principal: {scope}"
+    )]
+    HumanOnlyCapability { scope: ManagementScope },
+    #[error("the user does not have the required management permission: {permission}")]
+    PermissionNotAuthorized { permission: ManagementScope },
+    #[error("this management scope requires AAL2 human authentication")]
+    AuthenticationRequired {
+        required: HumanAuthenticationRequirement,
+    },
+    #[error("this management scope requires recent AAL2 human authentication")]
+    RecentAuthenticationRequired,
+    #[error("the target is not permitted for this actor or scope")]
+    TargetForbidden,
+    #[error("the target describing an owner is invalid for this target kind")]
+    InvalidTarget,
+    #[error("the token contains an unknown reserved management scope: {scope}")]
+    InvalidTokenScope { scope: String },
+    #[error("the management authority record is internally inconsistent")]
+    InconsistentAuthority,
+    #[error("the token scope could not be authorized")]
+    TokenScopeNotAuthorized,
+}
+
+impl FmtDebug for ManagementAuthorizationError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(self, formatter)
+    }
+}
 
 /// Effective management permissions of one user.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UserPermissionAuthority {
+    #[serde(
+        serialize_with = "serialize_user_oid",
+        deserialize_with = "deserialize_user_oid"
+    )]
     pub user_oid: UserOid,
     #[serde(
         serialize_with = "serialize_permissions",
         deserialize_with = "deserialize_permissions"
     )]
     pub permissions: BTreeSet<ManagementScope>,
+}
+
+fn serialize_user_oid<S>(user_oid: &UserOid, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    user_oid.as_uuid().serialize(serializer)
+}
+
+fn deserialize_user_oid<'de, D>(deserializer: D) -> Result<UserOid, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Uuid::deserialize(deserializer).map(UserOid::from_uuid)
 }
 
 impl UserPermissionAuthority {
@@ -192,7 +284,7 @@ mod tests {
 
     #[test]
     fn full_set_has_every_catalog_scope_and_exact_equality_controls_recovery() {
-        let user = UserOid(Uuid::new_v4());
+        let user = UserOid::generate();
         let all = full_management_permissions();
         assert_eq!(all.len(), ManagementScope::ALL.len());
         assert!(
@@ -207,7 +299,7 @@ mod tests {
     #[test]
     fn serde_uses_stable_scope_names() {
         let authority = UserPermissionAuthority::new(
-            UserOid(Uuid::new_v4()),
+            UserOid::generate(),
             [ManagementScope::UsersRead, ManagementScope::GroupsWrite],
         );
         let encoded = serde_json::to_value(&authority).unwrap();

@@ -121,9 +121,12 @@ impl LoginRepositoryImpl {
             .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
         let user_id = match user_oid {
             Some(user_oid) => {
-                shared::lock_user_credentials(&txn, user_oid.into())
-                    .await
-                    .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
+                shared::lock_user_credentials(
+                    &txn,
+                    identity_domain::user::UserOid::from_uuid(user_oid),
+                )
+                .await
+                .map_err(|e| LoginRepositoryError::UpdateFailed(Box::new(e)))?;
                 let user = UserEntity::find()
                     .filter(UserColumn::Oid.eq(user_oid))
                     .one(&txn)

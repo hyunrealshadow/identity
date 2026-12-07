@@ -39,16 +39,12 @@ pub(super) async fn challenge(
         ChallengeOutcome::MfaRequired { login } => {
             let mut pending = login;
             pending.status = LoginStatus::MFA_REQUIRED;
-            let user = ctx
-                .services()
-                .login()
-                .get_user(
-                    pending
-                        .user_oid
-                        .ok_or_else(|| auth::error::InvalidLoginState.into_error())?
-                        .into(),
-                )
-                .await?;
+            let user_oid = UserOid::from_uuid(
+                pending
+                    .user_oid
+                    .ok_or_else(|| auth::error::InvalidLoginState.into_error())?,
+            );
+            let user = ctx.services().login().get_user(user_oid).await?;
             let credentials = ctx.services().login().credential_types(user.oid).await?;
             let next_method =
                 login::preferred_credential_type(&pending, &credentials, user.preferred_mfa_method);

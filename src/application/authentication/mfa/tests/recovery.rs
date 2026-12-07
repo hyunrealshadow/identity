@@ -2,7 +2,7 @@ use super::*;
 use crate::authentication::mfa::test_hasher::stored;
 use crate::{
     error::{code::AppErrorCode, codes::auth::AuthErrorCode},
-    user::credential::PasskeyCredentialData,
+    user::{OpaquePasskeyKey, PasskeyCredentialData, PasskeyCredentialId, PasskeyName},
 };
 
 use jiff::{SignedDuration, Timestamp};
@@ -18,13 +18,13 @@ fn fixture() -> (MfaService, Arc<TestCredentialRepo>, UserOid) {
             Arc::new(SaltedHasher),
         ),
         repo,
-        UserOid(Uuid::new_v4()),
+        UserOid::generate(),
     )
 }
 
 fn add(repo: &TestCredentialRepo, data: CredentialData) {
     repo.credentials.lock().unwrap().push(UserCredential {
-        oid: UserCredentialOid(Uuid::new_v4()),
+        oid: UserCredentialOid::generate(),
         r#type: data.credential_type(),
         data,
     });
@@ -32,9 +32,9 @@ fn add(repo: &TestCredentialRepo, data: CredentialData) {
 
 fn passkey() -> CredentialData {
     CredentialData::Passkey(PasskeyCredentialData {
-        name: "Laptop".to_owned(),
-        credential_id: "key".to_owned(),
-        key: serde_json::json!({}),
+        name: PasskeyName::new("Laptop").unwrap(),
+        credential_id: PasskeyCredentialId::new("key").unwrap(),
+        key: OpaquePasskeyKey::new(b"{}".as_slice()),
     })
 }
 
@@ -58,7 +58,7 @@ async fn recovery_preparation_is_account_bound_and_does_not_persist_until_mfa_is
     }
     assert_eq!(
         service
-            .registration_recovery_codes(UserOid(Uuid::new_v4()), token)
+            .registration_recovery_codes(UserOid::generate(), token)
             .await
             .unwrap_err()
             .code(),

@@ -102,7 +102,7 @@ impl AuditQuery {
                 .filter_map(|edge| edge.item.actor.oid)
                 .collect::<HashSet<_>>()
                 .into_iter()
-                .map(UserOid)
+                .map(UserOid::from_uuid)
                 .collect::<Vec<_>>();
             if user_oids.is_empty() {
                 HashMap::new()
@@ -114,7 +114,7 @@ impl AuditQuery {
                     .await
                     .map_err(|error| app_error(ctx, error))?
                     .into_iter()
-                    .map(|user| (user.oid.0, user))
+                    .map(|user| (user.oid.as_uuid(), user))
                     .collect()
             }
         } else {

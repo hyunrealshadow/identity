@@ -17,13 +17,13 @@ use crate::{
     authentication::{
         challenge::ChallengeRepository,
         mfa::{BeginTotpEnrollment, MfaService},
-        passkey::{PasskeyOptions, PasskeyService},
+        passkey::{PasskeyChallengeOptions, PasskeyService, WebAuthnClientResponse},
     },
     error::{
         AppError,
         codes::auth::{self, AuthErrorCode},
     },
-    user::model::{CredentialType, OtpAlgorithm, User},
+    user::{CredentialType, OtpAlgorithm, User, UserOid},
 };
 use identity_domain::auth::{
     AMR_OTP, LoginFailureReason, LoginStatus,
@@ -78,7 +78,7 @@ impl std::fmt::Debug for LoginTotpEnrollment {
 /// What the sign-in page presents for passkey registration in the
 /// enrollment phase.
 pub struct LoginPasskeyEnrollment {
-    pub options: PasskeyOptions,
+    pub options: PasskeyChallengeOptions,
     /// Shown before registration; empty when the user already has codes.
     pub recovery_codes: Vec<String>,
 }
@@ -261,7 +261,7 @@ impl LoginService {
         login_oid: Uuid,
         challenge_id: Uuid,
         name: &str,
-        credential: serde_json::Value,
+        credential: WebAuthnClientResponse,
     ) -> Result<Login, AppError> {
         let passkeys = self.passkey_service()?;
         let (mut login, user) = self
@@ -313,7 +313,7 @@ impl LoginService {
             return Err(auth::error::InvalidLoginState.into());
         }
         let user_oid = login.user_oid.ok_or(auth::error::InvalidLoginState)?;
-        let user = self.get_user(user_oid.into()).await?;
+        let user = self.get_user(UserOid::from_uuid(user_oid)).await?;
         self.ensure_user_can_authenticate(&user).await?;
         Ok((login, user))
     }

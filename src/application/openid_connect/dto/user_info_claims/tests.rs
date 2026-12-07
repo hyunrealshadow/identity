@@ -16,7 +16,7 @@ fn claims_request(value: Value) -> ClaimsRequest {
 fn from_user_creates_claims_from_user_model() {
     let user_oid = Uuid::new_v4();
     let user = User {
-        oid: UserOid::from(user_oid),
+        oid: UserOid::from_uuid(user_oid),
         version: Uuid::new_v4(),
         email: "john@example.com".to_string(),
         email_normalized: "john@example.com".to_string(),
@@ -328,7 +328,7 @@ fn scoped_profile_claims_convert_update_time_to_unix_seconds() {
 fn full_profile_user() -> User {
     let user_oid = Uuid::new_v4();
     User {
-        oid: UserOid::from(user_oid),
+        oid: UserOid::from_uuid(user_oid),
         version: Uuid::new_v4(),
         email: "john@example.com".to_string(),
         email_normalized: "john@example.com".to_string(),
