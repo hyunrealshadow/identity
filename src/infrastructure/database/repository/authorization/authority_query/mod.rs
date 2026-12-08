@@ -28,16 +28,14 @@ use identity_domain::{
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, JoinType,
     QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, TransactionTrait,
+    sea_query::Expr,
 };
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
 use super::{
     super::{
-        super::{
-            client_authorization_boundary,
-            entity::{client, client_scope, resource, scope},
-        },
+        super::entity::{client, client_scope, resource, scope},
         client::load_client_scope_authority,
         localized,
         sql_support::begin_snapshot,
@@ -190,15 +188,41 @@ impl AuthorityQueryRepository for PgAuthorityQueryRepository {
         resource_uri: &str,
         principal: AccessTokenPrincipal,
     ) -> Result<Option<Vec<String>>, AuthorityQueryError> {
-        client_authorization_boundary::client_scope_codes(
-            &self.db,
-            client,
-            resource_uri,
-            principal == AccessTokenPrincipal::Client,
-        )
-        .await
-        .map(Some)
-        .map_err(storage)
+        let target_live = resource::Entity::find()
+            .select_only()
+            .expr(Expr::val(1))
+            .filter(resource::Column::Uri.eq(resource_uri))
+            .filter(resource::Column::Enabled.eq(true))
+            .into_query();
+        let mut scopes = client_scope::Entity::find()
+            .select_only()
+            .column(scope::Column::Code)
+            .inner_join(client::Entity)
+            .inner_join(scope::Entity)
+            .join(JoinType::LeftJoin, scope::Relation::Resource.def())
+            .filter(client::Column::Oid.eq(client.as_uuid()))
+            .filter(client::Column::Enabled.eq(true))
+            .filter(scope::Column::Enabled.eq(true))
+            .filter(Expr::exists(target_live))
+            .filter(
+                Condition::any()
+                    .add(scope::Column::ResourceId.is_null())
+                    .add(
+                        Condition::all()
+                            .add(resource::Column::Enabled.eq(true))
+                            .add(resource::Column::Uri.eq(resource_uri)),
+                    ),
+            )
+            .order_by_asc(scope::Column::Code);
+        if principal == AccessTokenPrincipal::Client {
+            scopes = scopes.filter(client_scope::Column::ClientGranted.eq(true));
+        }
+        scopes
+            .into_tuple::<String>()
+            .all(&self.db)
+            .await
+            .map(Some)
+            .map_err(storage)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "oauth_resource.client_protocol_scopes"))]

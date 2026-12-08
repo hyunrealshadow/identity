@@ -8,7 +8,7 @@
 //!
 //! Plus shared `pub(crate)` graph, lifecycle, and management-authority guard
 //! helpers used by sibling repositories (`user`, `client`, `oauth_grant`,
-//! `key`, `instance_setting`, `seed`, `install`, `owner_bootstrap`).
+//! `key`, `setting`, `seed`, `owner_bootstrap`).
 
 pub(crate) mod audit;
 pub(crate) mod authority_guard;

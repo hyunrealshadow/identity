@@ -10,19 +10,28 @@ use identity_domain::{
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
 use uuid::Uuid;
 
-use crate::database::{
-    client_authorization_boundary,
-    entity::{client, client_openid_connect, client_scope, resource, scope},
-};
+use crate::database::entity::{client, client_openid_connect, client_scope, resource, scope};
+
+async fn enabled_client_id_by_oid<C: ConnectionTrait>(
+    db: &C,
+    client_oid: ClientOid,
+) -> Result<Option<i64>, DbErr> {
+    client::Entity::find()
+        .select_only()
+        .column(client::Column::Id)
+        .filter(client::Column::Oid.eq(client_oid.as_uuid()))
+        .filter(client::Column::Enabled.eq(true))
+        .into_tuple::<i64>()
+        .one(db)
+        .await
+}
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "load_client_scope_authority"))]
 pub(crate) async fn load_client_scope_authority<C: ConnectionTrait>(
     db: &C,
     client_oid: ClientOid,
 ) -> Result<Option<ClientScopeAuthority>, DbErr> {
-    let Some(client_id) =
-        client_authorization_boundary::enabled_client_id_by_oid(db, client_oid).await?
-    else {
+    let Some(client_id) = enabled_client_id_by_oid(db, client_oid).await? else {
         return Ok(None);
     };
     let scopes = scope::Entity::find()

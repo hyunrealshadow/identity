@@ -24,7 +24,6 @@ use super::{
     codec::{decode_acr, decode_session},
 };
 use crate::database::{
-    client_authorization_boundary::withdraw_artifacts,
     entity::{
         client_authorization::{self, Column as ClientAuthorizationColumn},
         login::{Column as LoginColumn, Entity as LoginEntity},
@@ -35,6 +34,7 @@ use crate::database::{
     repository::audit,
     repository::{
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        oauth_grant::withdrawal::withdraw_artifacts,
         shared::{
             decode_nonnullable_expiry, encode_nonnullable_expiry, lock_session,
             lock_user_credentials,

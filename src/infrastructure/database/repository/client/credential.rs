@@ -5,7 +5,7 @@ use identity_domain::{
         AddClientCredentialTransaction, ClientCredentialData, ClientCredentialOid,
         ClientCredentialRecord, ClientCredentialResult, ClientCredentialRevokeResult,
         ClientCredentialSummary, ClientCredentialType, ClientEntityKind, ClientOid,
-        ClientRepositoryError, ClientSecretResult, CreateClientSecretTransaction,
+        ClientRepositoryError, ClientSecretResult, ClientWithdrawal, CreateClientSecretTransaction,
         IssuedClientSecret, RevokeClientCredentialTransaction,
     },
 };
@@ -28,7 +28,6 @@ use super::{
     },
 };
 use crate::database::{
-    client_authorization_boundary::ClientWithdrawal,
     entity::{
         client::{Column as ClientColumn, Entity as ClientEntity},
         client_openid_connect_credential,

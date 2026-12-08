@@ -15,7 +15,10 @@ use serde_json::{json, to_value};
 use url::Url;
 use uuid::Uuid;
 
-use super::super::authorization::lifecycle as authorization_lifecycle;
+use super::super::authorization::{
+    audit as authorization_audit, graph as authorization_graph,
+    lifecycle as authorization_lifecycle,
+};
 use crate::{
     application::{
         error::{
@@ -28,7 +31,6 @@ use crate::{
         user::CredentialType,
     },
     database::{
-        owner_bootstrap,
         query::advisory_transaction_lock,
         repository::audit,
         seed::{console, console::ConsoleClientSeedConfig, login, rbac},
@@ -172,7 +174,7 @@ impl InstallRepository for PgInstallRepository {
         // The first owner is the user explicitly created by this installation.
         // The membership is written in the same transaction as its credential
         // and initial settings, so a failed installation leaves neither behind.
-        let owner_group_id = owner_bootstrap::built_in_group_id(&txn, OWNER_PRESET.group_oid)
+        let owner_group_id = authorization_graph::built_in_group_id(&txn, OWNER_PRESET.group_oid)
             .await
             .map_err(AppError::internal)?
             .ok_or_else(|| common::error::InternalError.into_error())?;
@@ -201,12 +203,13 @@ impl InstallRepository for PgInstallRepository {
         )
         .await
         .map_err(AppError::internal)?;
-        owner_bootstrap::record_owner_membership_audit(
+        authorization_audit::record_owner_membership_audit(
             &txn,
             identity_domain::user::UserOid::from_uuid(created_user.oid),
             None,
         )
-        .await?;
+        .await
+        .map_err(AppError::internal)?;
         // The installation input is authoritative for the console origin, so
         // an installed console is never derived from process configuration.
         let console_config = installation_console_config(

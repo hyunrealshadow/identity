@@ -26,7 +26,7 @@ use jiff::Timestamp;
 use sea_orm::DatabaseConnection;
 
 pub(crate) use authority::{load_client_scope_authority, lock_live_client};
-pub(crate) use codec::{decode_settings, serialize_credential_data};
+pub(crate) use codec::serialize_credential_data;
 
 pub struct PgClientRepository {
     db: DatabaseConnection,

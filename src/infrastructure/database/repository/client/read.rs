@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 use identity_domain::{
     authentication::SessionOid,
     client::{
-        ClientFilter, ClientOid, ClientOrder, ClientQuery, ClientRepositoryError,
-        OpenIdConnectClient, OpenIdConnectClientPlatform,
+        ClientCredentialOid, ClientFilter, ClientOid, ClientOrder, ClientQuery,
+        ClientRepositoryError, ClientSecurityBoundary, OpenIdConnectClient,
+        OpenIdConnectClientPlatform,
     },
     pagination::{Page, PageItem, SortKey},
 };
@@ -25,6 +26,9 @@ use crate::database::{
         client_openid_connect::{Column as OpenIdConnectColumn, Entity as OpenIdConnectEntity},
         client_openid_connect_cors_origin::{
             Column as CorsOriginColumn, Entity as CorsOriginEntity,
+        },
+        client_openid_connect_credential::{
+            Column as CredentialColumn, Entity as CredentialEntity,
         },
         client_openid_connect_platform::{Column as PlatformColumn, Entity as PlatformEntity},
         client_scope::{Column as ClientScopeColumn, Entity as ClientScopeEntity},
@@ -299,4 +303,45 @@ pub(super) async fn list<C: ConnectionTrait>(
         .map(|(item, cursor)| PageItem { cursor, item })
         .collect();
     Ok(bounds.into_page(items))
+}
+
+/// Load a client's security-relevant configuration, platform redirect URIs,
+/// and active credential OIDs for withdrawal classification.
+pub(super) async fn load_security_boundary<C: ConnectionTrait>(
+    db: &C,
+    client_id: i64,
+) -> Result<ClientSecurityBoundary, ClientRepositoryError> {
+    let metadata = OpenIdConnectEntity::find()
+        .filter(OpenIdConnectColumn::ClientId.eq(client_id))
+        .one(db)
+        .await
+        .map_err(storage)?
+        .map(to_metadata)
+        .transpose()?;
+    let platforms = PlatformEntity::find()
+        .filter(PlatformColumn::ClientId.eq(client_id))
+        .order_by_asc(PlatformColumn::Platform)
+        .all(db)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(to_platform)
+        .collect::<Result<Vec<_>, _>>()?;
+    let active_credentials = CredentialEntity::find()
+        .select_only()
+        .column(CredentialColumn::Oid)
+        .filter(CredentialColumn::ClientId.eq(client_id))
+        .filter(CredentialColumn::RevokedAt.is_null())
+        .into_tuple::<Uuid>()
+        .all(db)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(ClientCredentialOid::from_uuid)
+        .collect();
+    Ok(ClientSecurityBoundary {
+        metadata,
+        platforms,
+        active_credentials,
+    })
 }

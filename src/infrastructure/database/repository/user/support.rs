@@ -26,14 +26,13 @@ use crate::database::{
             RecoverableAdminError, ensure_recoverable_authorization_administrator,
             sync_user_authority_in_txn,
         },
+        oauth_grant::withdrawal::withdraw_artifacts,
         shared::lock_user_credentials,
         sql_support::contains_pattern,
     },
     timestamp::ToDb,
 };
 use identity_domain::authentication::SessionStatus;
-
-use crate::database::client_authorization_boundary::withdraw_artifacts;
 
 pub(super) fn storage(error: DbErr) -> UserRepositoryError {
     UserRepositoryError::QueryFailed(Box::new(error))

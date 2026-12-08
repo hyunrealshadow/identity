@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use identity_application::authorization::ManagementAuthority;
 use identity_domain::{
     audit::{AuditRef, AuditTargetKind},
-    authorization::RoleOid,
+    authorization::{GroupOid, RoleOid},
     user::UserOid,
 };
 use sea_orm::{
@@ -314,4 +314,20 @@ pub(crate) async fn actor_user_id<C: ConnectionTrait>(
         Some((actor, _)) => user_id_by_oid(db, actor).await,
         None => Ok(None),
     }
+}
+
+/// Internal row id of an enabled built-in group.
+pub(crate) async fn built_in_group_id<C: ConnectionTrait>(
+    db: &C,
+    group_oid: GroupOid,
+) -> Result<Option<i64>, DbErr> {
+    user_group::Entity::find()
+        .select_only()
+        .column(user_group::Column::Id)
+        .filter(user_group::Column::Oid.eq(group_oid.as_uuid()))
+        .filter(user_group::Column::BuiltIn.eq(true))
+        .filter(user_group::Column::Enabled.eq(true))
+        .into_tuple::<i64>()
+        .one(db)
+        .await
 }

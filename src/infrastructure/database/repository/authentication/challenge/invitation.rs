@@ -289,13 +289,9 @@ pub(super) async fn accept(
     let verified_now = !account.email_verified;
     let mut required_actions =
         stored_required_actions(&account.required_actions).map_err(query_failed)?;
+    let before_actions = required_actions.clone();
     let cleared_change_password = required_actions.remove(&RequiredAction::ChangePassword);
-    let before_actions = account.required_actions.clone();
-    let after_actions = if cleared_change_password {
-        Some(required_actions_value(&required_actions))
-    } else {
-        None
-    };
+    let after_actions = cleared_change_password.then(|| required_actions_value(&required_actions));
     let mut active: user::ActiveModel = account.clone().into();
     active.email_verified = Set(true);
     if let Some(updated_actions) = after_actions.clone() {
@@ -322,19 +318,11 @@ pub(super) async fn accept(
                 if verified_now {
                     changes.diff(AuditField::EmailVerified, &false, &true);
                 }
-                if let Some(after_actions) = &after_actions {
+                if cleared_change_password {
                     changes.members(
                         AuditField::RequiredActions,
-                        before_actions
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(serde_json::Value::as_str),
-                        after_actions
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(serde_json::Value::as_str),
+                        before_actions.iter().copied().map(RequiredAction::as_str),
+                        required_actions.iter().copied().map(RequiredAction::as_str),
                     );
                 }
             }),

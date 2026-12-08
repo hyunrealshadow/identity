@@ -40,7 +40,6 @@ use super::{
     user_repo::PgUserRepository,
 };
 use crate::database::{
-    client_authorization_boundary::withdraw_artifacts,
     entity::{
         authentication_challenge, client_authorization, group_membership, group_role, session,
         user::{self, Column as UserColumn, Entity as UserEntity},
@@ -60,6 +59,7 @@ use crate::database::{
             lifecycle::{renew_user_version_in_txn, sync_user_authority_in_txn},
         },
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        oauth_grant::withdrawal::withdraw_artifacts,
         shared::lock_user_credentials,
     },
     timestamp::DbTimestamp,

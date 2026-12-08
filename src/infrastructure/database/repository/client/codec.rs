@@ -98,7 +98,7 @@ impl From<ClientSettingsRowDto> for OpenIdConnectClientSettings {
     }
 }
 
-pub(crate) fn decode_settings(
+pub(super) fn decode_settings(
     raw: Value,
 ) -> Result<OpenIdConnectClientSettings, ClientRepositoryError> {
     from_value::<ClientSettingsRowDto>(raw)
@@ -310,26 +310,6 @@ pub(super) fn to_platform(
     })
 }
 
-pub(super) fn cors_origins_for_client(
-    settings: &OpenIdConnectClientSettings,
-    platforms: &[OpenIdConnectClientPlatform],
-) -> Vec<String> {
-    if !settings.cors_enabled {
-        return Vec::new();
-    }
-
-    let mut origins: Vec<_> = platforms
-        .iter()
-        .flat_map(|platform| &platform.redirect_uris)
-        .filter_map(|uri| Url::parse(uri).ok())
-        .filter(|uri| matches!(uri.scheme(), "http" | "https"))
-        .map(|uri| uri.origin().ascii_serialization())
-        .collect();
-    origins.sort_unstable();
-    origins.dedup();
-    origins
-}
-
 #[derive(Debug, Deserialize)]
 struct RawClientSecretData {
     secret: String,
@@ -523,7 +503,7 @@ mod tests {
         client::{
             ClientCredentialData, ClientCredentialType, ClientRepositoryError,
             OAuthProtocolVersion, OpenIdConnectClientPlatform, OpenIdConnectClientPlatformType,
-            OpenIdConnectClientSettings,
+            OpenIdConnectClientSettings, cors_origins_for_client,
         },
         key::PublicJwk,
     };
@@ -531,8 +511,8 @@ mod tests {
     use serde_json::{from_value, json};
 
     use super::{
-        cors_origins_for_client, decode_client_text, decode_settings, deserialize_credential_data,
-        encode_settings, parse_optional_urls, serialize_credential_data, to_metadata,
+        decode_client_text, decode_settings, deserialize_credential_data, encode_settings,
+        parse_optional_urls, serialize_credential_data, to_metadata,
     };
     use crate::database::entity::client_openid_connect;
     use identity_application::key::jwk_wire::PublicJwkWire;

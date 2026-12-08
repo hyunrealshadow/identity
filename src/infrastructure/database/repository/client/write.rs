@@ -12,10 +12,11 @@ use identity_domain::{
     authorization::{ManagementAuthority, ManagementScope},
     client::{
         ClientAdvancedSettings, ClientCredentialType, ClientEntityKind, ClientOid,
-        ClientProtocolSettings, ClientRepositoryError, ClientStateTransaction,
+        ClientProtocolSettings, ClientRepositoryError, ClientStateTransaction, ClientWithdrawal,
         CreateClientTransaction, GrantType, OpenIdConnectClient, OpenIdConnectClientMetadata,
         OpenIdConnectClientPlatform, OpenIdConnectClientSettings, UpdateClientTransaction,
-        derived_auth_methods, max_active_credentials,
+        cors_origins_for_client, default_protocol_scope_codes, derived_auth_methods,
+        max_active_credentials,
     },
     protocol::SubjectType,
 };
@@ -29,11 +30,10 @@ use url::Url;
 use uuid::Uuid;
 
 use super::{
-    codec::{cors_origins_for_client, decode_settings, encode_settings, to_metadata},
-    read::{PROTOCOL, find_record},
+    codec::{decode_settings, encode_settings, to_metadata},
+    read::{PROTOCOL, find_record, load_security_boundary},
 };
 use crate::database::{
-    client_authorization_boundary::{ClientWithdrawal, apply_client_withdrawal, client_boundary},
     entity::{
         client,
         client::{Column as ClientColumn, Entity as ClientEntity},
@@ -54,6 +54,7 @@ use crate::database::{
     repository::{
         authorization::authority_guard::{append_guarded_audit, recheck_authority},
         localized,
+        oauth_grant::withdrawal::apply_client_withdrawal,
     },
     timestamp::ToDb,
 };
@@ -341,20 +342,6 @@ pub(super) async fn create(
     reload(db, command.client_oid).await
 }
 
-fn default_protocol_scope_codes(settings: &ClientProtocolSettings) -> Vec<&'static str> {
-    let grants = &settings.grant_types;
-    let interactive =
-        grants.contains(&GrantType::AuthorizationCode) || grants.contains(&GrantType::DeviceCode);
-    if !interactive {
-        return Vec::new();
-    }
-    let mut codes = vec!["openid", "profile", "email"];
-    if grants.contains(&GrantType::RefreshToken) {
-        codes.push("offline_access");
-    }
-    codes
-}
-
 async fn assign_default_protocol_scopes(
     txn: &DatabaseTransaction,
     client_id: i64,
@@ -393,7 +380,7 @@ pub(super) async fn update(
 ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
     let txn = begin(db, &command.authority, ManagementScope::ClientsWrite).await?;
     let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
-    let before = client_boundary(&txn, model.id).await.map_err(storage)?;
+    let before = load_security_boundary(&txn, model.id).await?;
     let mut active: client::ActiveModel = model.clone().into();
     if let Some(name) = command.name {
         active.name = Set(name);
@@ -420,7 +407,7 @@ pub(super) async fn update(
             .ok_or(ClientRepositoryError::CorruptRecord)?;
         write_advanced(&txn, row, advanced).await?;
     }
-    let after = client_boundary(&txn, model.id).await.map_err(storage)?;
+    let after = load_security_boundary(&txn, model.id).await?;
     let withdrawal = before.withdrawal_for(&after);
     finish(
         txn,

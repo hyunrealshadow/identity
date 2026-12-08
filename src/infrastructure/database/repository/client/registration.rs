@@ -7,7 +7,7 @@ use identity_domain::{
     authorization::catalog,
     client::{
         ClientCredentialData, ClientEntityKind, ClientOid, ClientRepositoryError,
-        OpenIdConnectClient, OpenIdConnectClientRegistration,
+        OpenIdConnectClient, OpenIdConnectClientRegistration, cors_origins_for_client,
     },
     oauth_grant::ClientAuthorizationType,
     protocol::API_RESOURCE,
@@ -23,11 +23,10 @@ use url::Url;
 use uuid::Uuid;
 
 use super::{
-    codec::{cors_origins_for_client, encode_settings, serialize_credential_data},
-    read::find_enabled_by_oid,
+    codec::{encode_settings, serialize_credential_data},
+    read::{find_enabled_by_oid, load_security_boundary},
 };
 use crate::database::{
-    client_authorization_boundary,
     entity::{
         client,
         client::{Column as ClientColumn, Entity as ClientEntity},
@@ -187,7 +186,11 @@ pub(super) async fn persist_registration(
             };
             // Security settings before any of the update writes.
             let before = if let Some((client_model, _)) = &existing {
-                Some(client_authorization_boundary::client_boundary(txn, client_model.id).await?)
+                Some(
+                    load_security_boundary(txn, client_model.id)
+                        .await
+                        .map_err(|error| DbErr::Custom(error.to_string()))?,
+                )
             } else {
                 None
             };
@@ -475,10 +478,14 @@ pub(super) async fn persist_registration(
             }
 
             if let (Some(before), Some((target, _))) = (before, existing.as_ref()) {
-                let after = client_authorization_boundary::client_boundary(txn, target.id).await?;
+                let after = load_security_boundary(txn, target.id)
+                    .await
+                    .map_err(|error| DbErr::Custom(error.to_string()))?;
                 let withdrawal = before.withdrawal_for(&after);
-                client_authorization_boundary::apply_client_withdrawal(txn, target.id, withdrawal)
-                    .await?;
+                crate::database::repository::oauth_grant::withdrawal::apply_client_withdrawal(
+                    txn, target.id, withdrawal,
+                )
+                .await?;
             }
             let record = if update_auth.is_some() {
                 AuditRecord::success(AuditAction::ClientRegistrationUpdate, raw_client_oid)

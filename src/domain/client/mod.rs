@@ -2,6 +2,7 @@ pub mod built_in;
 pub mod credential;
 pub mod model;
 pub mod repository;
+pub mod withdrawal;
 pub mod workload;
 
 pub use credential::{
@@ -20,7 +21,8 @@ pub use model::{
     OpenIdConnectClient, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
     OpenIdConnectClientPlatformType, OpenIdConnectClientSettings, ParseClientAssertionTypeError,
     ParseClientProtocolError, ParseGrantTypeError, ParseOAuthProtocolVersionError,
-    ParseOpenIdConnectClientPlatformKindError, derived_auth_methods, max_active_credentials,
+    ParseOpenIdConnectClientPlatformKindError, cors_origins_for_client,
+    default_protocol_scope_codes, derived_auth_methods, max_active_credentials,
     pairwise_subject_identifier,
 };
 pub use repository::{
@@ -30,4 +32,5 @@ pub use repository::{
     CreateClientSecretTransaction, CreateClientTransaction, IssuedClientSecret, NewClientSecret,
     OpenIdConnectClientRegistration, RevokeClientCredentialTransaction, UpdateClientTransaction,
 };
+pub use withdrawal::{ClientSecurityBoundary, ClientWithdrawal};
 pub use workload::{BUILTIN_CLIENT_SECRET_LIFETIME, LoginRotationPolicy, LoginRuntimeConfig};

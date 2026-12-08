@@ -1,7 +1,7 @@
 //! Local operator bootstrap of an owner group membership.
 //!
 //! There is no HTTP or GraphQL entry point here. The first installation creates
-//! its owner membership through [`crate::database::repository::install`]; this
+//! its owner membership through [`crate::database::repository::setting`]; this
 //! module supports deliberate operator recovery through the same unified group
 //! membership model used at installation.
 
@@ -9,28 +9,22 @@ use identity_application::{
     error::{AppError, codes::authorization},
     setting::InstallationSettings,
 };
-use identity_domain::audit::{
-    AuditAction, AuditActor, AuditCorrelation, AuditField, AuditRecord, AuditRef, AuditTargetKind,
-};
 use identity_domain::{
-    authorization::{GrantReason, GroupMembershipOid, GroupOid, OWNER_PRESET, RequestId},
+    authorization::{GrantReason, GroupMembershipOid, OWNER_PRESET, RequestId},
     user::UserOid,
 };
 use jiff::Timestamp;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait,
-    QueryFilter, QuerySelect, QueryTrait, Set, TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, QuerySelect, QueryTrait,
+    Set, TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
-use crate::database::{
-    entity::{group_membership, user, user_group},
-    repository::audit,
-};
+use crate::database::entity::{group_membership, user};
 
 use super::repository::{
     self,
-    authorization::{graph, lifecycle},
+    authorization::{audit as authorization_audit, graph, lifecycle},
     shared::available_user,
 };
 
@@ -74,7 +68,7 @@ pub async fn bootstrap_owner(
         return Err(authorization::error::VersionConflict::new(target_version).into_error());
     }
 
-    let owner_group_id = built_in_group_id(&transaction, OWNER_PRESET.group_oid)
+    let owner_group_id = graph::built_in_group_id(&transaction, OWNER_PRESET.group_oid)
         .await
         .map_err(AppError::internal)?
         .ok_or_else(|| {
@@ -113,52 +107,9 @@ pub async fn bootstrap_owner(
     lifecycle::renew_user_version_in_txn(&transaction, user_id)
         .await
         .map_err(AppError::internal)?;
-    record_owner_membership_audit(&transaction, user, Some(&request_id)).await?;
+    authorization_audit::record_owner_membership_audit(&transaction, user, Some(&request_id))
+        .await
+        .map_err(AppError::internal)?;
     transaction.commit().await.map_err(AppError::internal)?;
     Ok(membership_oid.as_uuid())
-}
-
-pub(crate) async fn built_in_group_id(
-    transaction: &DatabaseTransaction,
-    group_oid: GroupOid,
-) -> Result<Option<i64>, DbErr> {
-    user_group::Entity::find()
-        .select_only()
-        .column(user_group::Column::Id)
-        .filter(user_group::Column::Oid.eq(group_oid.as_uuid()))
-        .filter(user_group::Column::BuiltIn.eq(true))
-        .filter(user_group::Column::Enabled.eq(true))
-        .into_tuple::<i64>()
-        .one(transaction)
-        .await
-}
-
-/// Records the system adding `user` to the built-in owner group.
-pub(crate) async fn record_owner_membership_audit(
-    transaction: &DatabaseTransaction,
-    user: UserOid,
-    request_id: Option<&RequestId>,
-) -> Result<(), AppError> {
-    let mut record = AuditRecord::success(
-        AuditAction::GroupMemberAdd,
-        OWNER_PRESET.group_oid.as_uuid(),
-    );
-    if let Some(request_id) = request_id {
-        record.correlation = Some(AuditCorrelation {
-            request_id: Some(request_id.as_str().to_owned()),
-            trace_id: None,
-        });
-    }
-    audit::record(
-        transaction,
-        record.actor(AuditActor::system()).with_changes(|changes| {
-            changes.delta(
-                AuditField::Members,
-                &[AuditRef::new(AuditTargetKind::User, user.as_uuid(), None)],
-                &[] as &[AuditRef],
-            );
-        }),
-    )
-    .await
-    .map_err(AppError::internal)
 }

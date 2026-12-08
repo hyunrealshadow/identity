@@ -40,6 +40,7 @@ mod query;
 mod refresh_rotation;
 mod request_interaction;
 mod token_revocation;
+pub(in crate::database) mod withdrawal;
 
 #[allow(clippy::enum_variant_names)]
 #[derive(Debug, thiserror::Error)]

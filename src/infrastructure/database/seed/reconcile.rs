@@ -12,9 +12,8 @@ use uuid::Uuid;
 use crate::{
     application::error::AppError,
     database::{
-        client_authorization_boundary,
         entity::{client, role, user_group},
-        repository::audit,
+        repository::{audit, oauth_grant::withdrawal},
     },
 };
 
@@ -57,7 +56,7 @@ pub(super) async fn record_client_change(
     let withdraws = action != AuditAction::ClientScopeUpdate;
     renew_version!(transaction, client, client_id)?;
     if withdraws {
-        client_authorization_boundary::withdraw_client_authorizations(transaction, client_id)
+        withdrawal::withdraw_client_authorizations(transaction, client_id)
             .await
             .map_err(AppError::internal)?;
     }

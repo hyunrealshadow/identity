@@ -1,7 +1,6 @@
-use super::{query, query_error, query_failed};
+use super::{query, query_error, query_failed, withdrawal::authority_withdrawn};
 use crate::database::timestamp::ToDb;
 use crate::database::{
-    client_authorization_boundary::authority_withdrawn,
     entity::{
         client,
         client::Entity as ClientEntity,

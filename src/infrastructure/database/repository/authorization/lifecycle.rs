@@ -37,7 +37,6 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::database::{
-    client_authorization_boundary::withdraw_artifacts,
     entity::{
         client_authorization, login, scope, session,
         user::{Column as UserColumn, Entity as UserEntity},
@@ -49,7 +48,10 @@ use crate::database::{
     repository::shared::unexpired_credential,
 };
 
-use super::{authority_query::load_user_permission_authority, graph::held_resource_scopes};
+use super::{
+    super::oauth_grant::withdrawal::withdraw_artifacts,
+    authority_query::load_user_permission_authority, graph::held_resource_scopes,
+};
 
 pub(crate) const OWNER_LIFECYCLE_LOCK_ID: i64 = 0x4F57_4E45_524C_0001;
 

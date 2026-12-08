@@ -314,7 +314,7 @@ const RESERVED_REDIRECT_SCHEMES: [&str; 12] = [
     "wss",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, AsRefStr, EnumIter)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Display, AsRefStr, EnumIter)]
 #[strum(serialize_all = "snake_case")]
 pub enum OpenIdConnectClientPlatformType {
     Web,
@@ -558,6 +558,44 @@ pub fn pairwise_subject_identifier(
     digest.update(b"\0");
     digest.update(issuer.as_str().as_bytes());
     URL_SAFE_NO_PAD.encode(digest.finalize())
+}
+
+/// Allowed CORS origins derived from a client's registered HTTP(S) redirect URIs.
+#[must_use]
+pub fn cors_origins_for_client(
+    settings: &OpenIdConnectClientSettings,
+    platforms: &[OpenIdConnectClientPlatform],
+) -> Vec<String> {
+    if !settings.cors_enabled {
+        return Vec::new();
+    }
+
+    let mut origins: Vec<_> = platforms
+        .iter()
+        .flat_map(|platform| &platform.redirect_uris)
+        .filter_map(|uri| Url::parse(uri).ok())
+        .filter(|uri| matches!(uri.scheme(), "http" | "https"))
+        .map(|uri| uri.origin().ascii_serialization())
+        .collect();
+    origins.sort_unstable();
+    origins.dedup();
+    origins
+}
+
+/// Default built-in protocol scope codes assigned to newly created interactive clients.
+#[must_use]
+pub fn default_protocol_scope_codes(settings: &ClientProtocolSettings) -> Vec<&'static str> {
+    let grants = &settings.grant_types;
+    let interactive =
+        grants.contains(&GrantType::AuthorizationCode) || grants.contains(&GrantType::DeviceCode);
+    if !interactive {
+        return Vec::new();
+    }
+    let mut codes = vec!["openid", "profile", "email"];
+    if grants.contains(&GrantType::RefreshToken) {
+        codes.push("offline_access");
+    }
+    codes
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

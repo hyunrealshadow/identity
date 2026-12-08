@@ -3,8 +3,12 @@
 use std::collections::BTreeSet;
 
 use identity_domain::{
-    audit::{AuditRef, AuditTargetKind},
-    authorization::AuthorizationRepositoryError,
+    audit::{
+        AuditAction, AuditActor, AuditCorrelation, AuditField, AuditRecord, AuditRef,
+        AuditTargetKind,
+    },
+    authorization::{AuthorizationRepositoryError, OWNER_PRESET, RequestId},
+    user::UserOid,
 };
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -68,4 +72,33 @@ pub(crate) async fn user_ref(txn: &DatabaseTransaction, oid: Uuid) -> Result<Aud
         .one(txn)
         .await?;
     Ok(AuditRef::new(AuditTargetKind::User, oid, name))
+}
+
+/// Records the system adding `user` to the built-in owner group.
+pub(crate) async fn record_owner_membership_audit(
+    txn: &DatabaseTransaction,
+    user: UserOid,
+    request_id: Option<&RequestId>,
+) -> Result<(), DbErr> {
+    let mut record = AuditRecord::success(
+        AuditAction::GroupMemberAdd,
+        OWNER_PRESET.group_oid.as_uuid(),
+    );
+    if let Some(request_id) = request_id {
+        record.correlation = Some(AuditCorrelation {
+            request_id: Some(request_id.as_str().to_owned()),
+            trace_id: None,
+        });
+    }
+    crate::database::repository::audit::record(
+        txn,
+        record.actor(AuditActor::system()).with_changes(|changes| {
+            changes.delta(
+                AuditField::Members,
+                &[AuditRef::new(AuditTargetKind::User, user.as_uuid(), None)],
+                &[] as &[AuditRef],
+            );
+        }),
+    )
+    .await
 }

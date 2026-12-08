@@ -24,7 +24,6 @@ use super::{
     query_failed,
 };
 use crate::database::{
-    client_authorization_boundary::withdraw_artifacts,
     entity::{
         client::{Column as ClientColumn, Entity as ClientEntity},
         client_authorization,
@@ -35,8 +34,8 @@ use crate::database::{
     query::json_text,
     repository::audit,
     repository::{
-        authorization::lifecycle as authorization_lifecycle, client as client_authority, shared,
-        shared::lock_resource_rows,
+        authorization::lifecycle as authorization_lifecycle, client as client_authority,
+        oauth_grant::withdrawal::withdraw_artifacts, shared, shared::lock_resource_rows,
     },
     timestamp::ToDb,
 };
