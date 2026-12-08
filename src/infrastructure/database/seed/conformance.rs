@@ -18,15 +18,15 @@ use identity_application::{
     },
     user::{Argon2Options, Argon2Variant, Argon2Version},
 };
-use identity_domain::client::GrantType;
+use identity_domain::client::{ClientCredentialData, GrantType};
 use identity_domain::oauth_grant::ResponseType;
-use identity_domain::protocol::{OpenIdConnectCredentialData, TokenEndpointAuthMethod};
+use identity_domain::protocol::TokenEndpointAuthMethod;
 use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     Set, TransactionTrait,
 };
-use serde_json::{Value, json, to_value};
+use serde_json::{Value, json};
 use tracing::{debug, info};
 use uuid::Uuid;
 
@@ -563,7 +563,12 @@ fn conformance_oidc_metadata_values(spec: &ConformanceClientSpec) -> Conformance
                 .map(|value| value.as_str())
                 .collect::<Vec<_>>()
         ),
-        response_types: json!(spec.response_types),
+        response_types: json!(
+            spec.response_types
+                .iter()
+                .map(AsRef::<str>::as_ref)
+                .collect::<Vec<_>>()
+        ),
         token_endpoint_auth_methods: Some(json!([spec.token_endpoint_auth_method.to_string()])),
         post_logout_redirect_uris: Some(conformance_post_logout_redirect_uris()),
         // Only the dedicated logout clients register notification endpoints.
@@ -584,10 +589,9 @@ async fn ensure_conformance_client_secret(
     secret: &str,
     now: Timestamp,
 ) -> Result<(), AppError> {
-    let serialized_credential =
-        serialize_credential_data(OpenIdConnectCredentialData::ClientSecret {
-            secret: secret.to_owned(),
-        });
+    let serialized_credential = serialize_credential_data(ClientCredentialData::ClientSecret {
+        secret: secret.to_owned(),
+    });
     let expires_at = DbTimestamp::NEVER;
 
     let exists = ClientOpenIdConnectCredentialEntity::find()
