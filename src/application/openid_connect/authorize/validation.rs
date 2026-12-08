@@ -36,7 +36,7 @@ impl AuthorizeService {
                 .client_authorization_repo
                 .consume_pushed_authorization_request(
                     &request_uri_digest(uri),
-                    client_oid,
+                    ClientOid::from_uuid(client_oid),
                     Timestamp::now(),
                 )
                 .await

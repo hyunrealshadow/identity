@@ -1,23 +1,22 @@
 use identity_domain::{
-    client::model::ClientOid,
-    key::{JwaEncryptionAlgorithm, JweContentEncryption, PublicJwk},
-    openid_connect::{
-        OpenIdConnectCredentialData, OpenIdConnectCredentialRepository,
-        OpenIdConnectCredentialRepositoryError, OpenIdConnectCredentialType,
+    client::{
+        ClientCredentialData, ClientCredentialRepository, ClientCredentialType, ClientOid,
+        ClientRepositoryError,
     },
+    key::{JwaEncryptionAlgorithm, JweContentEncryption, PublicJwk},
 };
 
 use super::jose::encrypt_compact_with_public_jwk_with_content_type;
 
 #[derive(Debug)]
 pub(super) enum ClientEncryptionError {
-    KeyLookup(OpenIdConnectCredentialRepositoryError),
+    KeyLookup(ClientRepositoryError),
     KeyNotFound,
     EncryptionFailed,
 }
 
 pub(super) async fn encrypt_for_client(
-    credential_repo: &dyn OpenIdConnectCredentialRepository,
+    credential_repo: &dyn ClientCredentialRepository,
     client_oid: ClientOid,
     payload: &[u8],
     algorithms: &[JwaEncryptionAlgorithm],
@@ -56,24 +55,24 @@ pub(super) async fn encrypt_for_client(
 }
 
 pub(super) async fn select_client_encryption_jwk(
-    repository: &dyn OpenIdConnectCredentialRepository,
+    repository: &dyn ClientCredentialRepository,
     client_oid: ClientOid,
     algorithm: &str,
-) -> Result<Option<PublicJwk>, OpenIdConnectCredentialRepositoryError> {
+) -> Result<Option<PublicJwk>, ClientRepositoryError> {
     let mut candidates = Vec::new();
     for credential_type in [
-        OpenIdConnectCredentialType::ClientPublicKey,
-        OpenIdConnectCredentialType::ClientJsonWebKeySet,
+        ClientCredentialType::ClientPublicKey,
+        ClientCredentialType::ClientJsonWebKeySet,
     ] {
         for credential in repository
             .find_active_by_client_oid_and_type(client_oid, credential_type)
             .await?
         {
             match credential.data {
-                OpenIdConnectCredentialData::ClientPublicKey { jwk: Some(jwk), .. } => {
+                ClientCredentialData::ClientPublicKey { jwk: Some(jwk), .. } => {
                     candidates.push(jwk);
                 }
-                OpenIdConnectCredentialData::ClientJsonWebKeySet { jwks, .. } => {
+                ClientCredentialData::ClientJsonWebKeySet { jwks, .. } => {
                     candidates.extend(jwks);
                 }
                 _ => {}
@@ -111,12 +110,13 @@ fn supports_encryption(jwk: &PublicJwk, algorithm: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::openid_connect::OpenIdConnectCredential;
+    use identity_domain::client::{
+        ClientCredentialOid, ClientCredentialRecord, ClientCredentialSummary,
+    };
     use jiff::{SignedDuration, Timestamp};
     use serde_json::{from_value, json};
-    use uuid::Uuid;
 
-    use crate::openid_connect::tests::fixtures::mocks::MockOpenIdConnectCredentialRepository;
+    use crate::openid_connect::tests::fixtures::mocks::MockClientCredentialRepository;
 
     use super::*;
 
@@ -130,30 +130,32 @@ mod tests {
         .into_iter()
         .map(PublicJwk::from)
         .collect();
-        let client_oid = Uuid::new_v4();
-        let credential = OpenIdConnectCredential {
-            oid: Uuid::new_v4(),
-            client_oid,
-            r#type: OpenIdConnectCredentialType::ClientJsonWebKeySet,
-            hint: "jwks".to_owned(),
-            data: OpenIdConnectCredentialData::ClientJsonWebKeySet {
+        let client_oid = ClientOid::generate();
+        let credential = ClientCredentialRecord {
+            summary: ClientCredentialSummary {
+                oid: ClientCredentialOid::generate(),
+                client_oid,
+                kind: ClientCredentialType::ClientJsonWebKeySet,
+                hint: "jwks".to_owned(),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(1)),
+                revoked_at: None,
+                created_at: Timestamp::now(),
+                updated_at: None,
+            },
+            data: ClientCredentialData::ClientJsonWebKeySet {
                 jwks_uri: "https://client.example/jwks".parse().unwrap(),
                 last_updated: Timestamp::now(),
                 expires_at: Timestamp::now() + SignedDuration::from_hours(1),
                 public_keys: Vec::new(),
                 jwks,
             },
-            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
-            revoked_at: None,
-            created_at: Timestamp::now(),
-            updated_at: None,
         };
-        let mut repository = MockOpenIdConnectCredentialRepository::new();
+        let mut repository = MockClientCredentialRepository::new();
         repository
             .expect_find_active_by_client_oid_and_type()
             .returning(move |_, credential_type| {
                 Ok(
-                    if credential_type == OpenIdConnectCredentialType::ClientJsonWebKeySet {
+                    if credential_type == ClientCredentialType::ClientJsonWebKeySet {
                         vec![credential.clone()]
                     } else {
                         Vec::new()

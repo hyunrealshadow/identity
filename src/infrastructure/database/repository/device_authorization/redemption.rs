@@ -12,7 +12,7 @@ use crate::database::{
             Column as ClientAuthorizationColumn, Entity as ClientAuthorizationEntity,
         },
     },
-    repository::{authorization_lifecycle, client_authority, shared::lock_resource_rows},
+    repository::{authorization_lifecycle, client as client_authority, shared::lock_resource_rows},
 };
 use identity_domain::client_authorization::{
     ClientAuthorizationData, DeviceAuthorizationRepositoryError, DeviceConsumeOutcome,

@@ -16,7 +16,7 @@ use crate::database::{
     },
     query::json_text,
     repository::{
-        authorization_lifecycle, client_authority,
+        authorization_lifecycle, client as client_authority,
         shared::{lock_available_user, lock_resource_rows, lock_session, lock_user_credentials},
     },
 };
@@ -125,7 +125,7 @@ pub(super) async fn lock_client(
     let Some(client_id) = ClientEntity::find()
         .select_only()
         .column(client::Column::Id)
-        .filter(client::Column::Oid.eq(client_oid))
+        .filter(client::Column::Oid.eq(client_oid.as_uuid()))
         .filter(client::Column::Enabled.eq(true))
         .lock_shared()
         .into_tuple::<i64>()

@@ -254,7 +254,7 @@ fn authority() -> ManagementAuthority {
             None,
         ),
         BTreeSet::new(),
-        Uuid::new_v4(),
+        identity_domain::client::ClientOid::generate(),
     )
 }
 
@@ -510,12 +510,12 @@ async fn self_credential_actions_are_refused_for_users_only() {
 
     let machine_auth = ManagementAuthority::new(
         ActorContext::for_client(
-            Uuid::new_v4(),
+            identity_domain::client::ClientOid::generate(),
             RequestId::new("request-client").unwrap(),
             None,
         ),
         BTreeSet::new(),
-        Uuid::new_v4(),
+        identity_domain::client::ClientOid::generate(),
     );
     let err = service
         .reset_user_mfa(

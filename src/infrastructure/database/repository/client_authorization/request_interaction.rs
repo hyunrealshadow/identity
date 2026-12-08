@@ -171,9 +171,9 @@ pub(super) async fn complete_authorization_request_with_existing_session(
     }
     audit::record(
         &transaction,
-        AuditRecord::success(AuditAction::SessionReuse, client_oid)
+        AuditRecord::success(AuditAction::SessionReuse, client_oid.as_uuid())
             .default_actor(AuditActor::user(user_oid))
-            .client(client_oid),
+            .client(client_oid.as_uuid()),
     )
     .await
     .map_err(query_error(OPERATION))?;

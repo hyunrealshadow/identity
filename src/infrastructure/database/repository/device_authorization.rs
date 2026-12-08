@@ -45,7 +45,7 @@ use crate::database::{
         },
     },
     query::json_text,
-    repository::{client_authority, shared, shared::lock_resource_rows},
+    repository::{client as client_authority, shared, shared::lock_resource_rows},
 };
 
 mod redemption;
@@ -266,7 +266,7 @@ impl DeviceAuthorizationRepositoryImpl {
             return Ok(None);
         };
 
-        to_device_domain(to_domain(model, client_model.oid)).map(Some)
+        to_device_domain(to_domain(model, ClientOid::from_uuid(client_model.oid))).map(Some)
     }
 }
 
@@ -290,7 +290,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
             .await
             .map_err(query_failed)?;
         let client_model = ClientEntity::find()
-            .filter(ClientColumn::Oid.eq(client_oid))
+            .filter(ClientColumn::Oid.eq(client_oid.as_uuid()))
             .one(&transaction)
             .await
             .map_err(query_failed)?
@@ -377,7 +377,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
             return Ok(None);
         };
 
-        to_device_domain(to_domain(model, client_model.oid)).map(Some)
+        to_device_domain(to_domain(model, ClientOid::from_uuid(client_model.oid))).map(Some)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "find_active_device_request_by_user_code"))]
@@ -405,7 +405,7 @@ impl DeviceAuthorizationRepository for DeviceAuthorizationRepositoryImpl {
             return Ok(None);
         };
 
-        to_device_domain(to_domain(model, client_model.oid)).map(Some)
+        to_device_domain(to_domain(model, ClientOid::from_uuid(client_model.oid))).map(Some)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "find_device_authorization_by_oid"))]

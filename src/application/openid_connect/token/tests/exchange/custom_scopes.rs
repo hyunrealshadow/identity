@@ -36,7 +36,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
                 &["orders.read", "orders.write"],
             )])
             .with_client_ceiling(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 "urn:orders",
                 &["openid", "offline_access", "orders.read", "orders.write"],
             ),
@@ -57,7 +57,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: vec!["urn:orders".into()],
                 scope: "openid offline_access orders.read orders.write".into(),
@@ -184,7 +184,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     let resources = Arc::new(
         TestOAuthResources::new(vec![oauth_resource("urn:orders", &["orders.read"])])
             .with_client_ceiling(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 "urn:orders",
                 &["openid", "profile", "offline_access", "orders.read"],
             ),
@@ -217,7 +217,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     //    protocol scopes and becomes inactive when all scopes are removed.
     let identity_record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AccessToken(AccessTokenData {
                 scope: "openid profile".into(),
                 resources: Vec::new(),
@@ -239,7 +239,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     let issuer = service.provider_service.issuer().unwrap();
     let client = service
         .client_repo
-        .find_by_oid(Uuid::nil())
+        .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();
@@ -281,7 +281,11 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
         client_assertion: None,
     };
 
-    resources.replace_client_ceiling(Uuid::nil(), "urn:orders", &["profile", "orders.read"]);
+    resources.replace_client_ceiling(
+        ClientOid::from_uuid(Uuid::nil()),
+        "urn:orders",
+        &["profile", "orders.read"],
+    );
     let partial = service
         .introspect_token(introspect(identity_jwt.clone()))
         .await
@@ -289,7 +293,11 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     assert_eq!(partial["active"], true);
     assert_eq!(partial["scope"], "profile");
 
-    resources.replace_client_ceiling(Uuid::nil(), "urn:orders", &["orders.read"]);
+    resources.replace_client_ceiling(
+        ClientOid::from_uuid(Uuid::nil()),
+        "urn:orders",
+        &["orders.read"],
+    );
     let inactive = service
         .introspect_token(introspect(identity_jwt))
         .await
@@ -307,7 +315,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
         let scope = scope.to_owned();
         async move {
             repo.create(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                     resources: vec!["urn:orders".into()],
                     scope,
@@ -354,13 +362,13 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     // Disabling the resource makes the business access token (even if it held
     // `openid`) introspect as inactive.
     resources.replace_client_ceiling(
-        Uuid::nil(),
+        ClientOid::from_uuid(Uuid::nil()),
         "urn:orders",
         &["openid", "offline_access", "orders.read"],
     );
     let biz_record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AccessToken(AccessTokenData {
                 scope: "openid orders.read".into(),
                 resources: vec!["urn:orders".into()],
@@ -431,7 +439,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     //    is removed from the client; and omits `id_token` when `openid` is removed.
     let refresh_record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 scope: "orders.read".into(),
                 resources: vec!["urn:orders".into()],
@@ -471,7 +479,11 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
 
     // Re-enable role, remove `offline_access` from client -> rejected.
     rbac.set_roles_enabled(true);
-    resources.replace_client_ceiling(Uuid::nil(), "urn:orders", &["orders.read"]);
+    resources.replace_client_ceiling(
+        ClientOid::from_uuid(Uuid::nil()),
+        "urn:orders",
+        &["orders.read"],
+    );
     assert!(
         service
             .exchange_refresh_token(refresh_params)
@@ -482,13 +494,13 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     // Restore `offline_access` without `openid` on an `openid offline_access orders.read`
     // refresh token -> succeeds without `id_token`.
     resources.replace_client_ceiling(
-        Uuid::nil(),
+        ClientOid::from_uuid(Uuid::nil()),
         "urn:orders",
         &["offline_access", "orders.read"],
     );
     let oidc_refresh = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 scope: "openid offline_access orders.read".into(),
                 resources: vec!["urn:orders".into()],

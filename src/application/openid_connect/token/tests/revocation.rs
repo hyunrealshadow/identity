@@ -43,7 +43,7 @@ async fn refresh_token_revokes_its_grant() {
     let service = fixtures::build_token_service(repo.clone(), Uuid::new_v4());
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 resources: Vec::new(),
                 scope: "openid offline_access".to_owned(),
@@ -75,7 +75,7 @@ async fn public_flow_disabled_blocks_revocation_of_previously_public_token() {
     let service = fixtures::build_token_service(repo.clone(), Uuid::new_v4());
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 resources: Vec::new(),
                 scope: "offline_access".to_owned(),
@@ -109,7 +109,7 @@ async fn disabled_public_method_cannot_revoke_a_confidential_token_without_crede
     let service = fixtures::build_token_service(repo.clone(), Uuid::new_v4());
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 resources: Vec::new(),
                 scope: "offline_access".to_owned(),
@@ -141,7 +141,7 @@ async fn another_clients_refresh_token_is_rejected() {
     let service = fixtures::build_token_service(repo.clone(), Uuid::new_v4());
     let record = repo
         .create(
-            Uuid::new_v4(),
+            ClientOid::generate(),
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 resources: Vec::new(),
                 scope: "offline_access".to_owned(),
@@ -182,7 +182,7 @@ async fn signed_access_token_revokes_only_its_record() {
     let service = fixtures::build_token_service(repo.clone(), user_oid);
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AccessToken(AccessTokenData {
                 scope: "openid".to_owned(),
                 resources: Vec::new(),
@@ -205,7 +205,7 @@ async fn signed_access_token_revokes_only_its_record() {
     let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
     let client = service
         .client_repo
-        .find_by_oid(Uuid::nil())
+        .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();

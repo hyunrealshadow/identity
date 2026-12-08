@@ -5,12 +5,6 @@ use std::collections::BTreeSet;
 
 use identity_application::{
     authorization::ManagementAuthority,
-    client::{
-        AddClientCredentialTransaction, ClientAdvancedSettings, ClientManagementRepository,
-        ClientManagementRepositoryError, ClientPlatform, ClientProtocolSettings,
-        ClientStateTransaction, CreateClientSecretTransaction, CreateClientTransaction,
-        NewClientSecret, RevokeClientCredentialTransaction, UpdateClientTransaction,
-    },
     rbac::{
         ClientScopeAssignment, RbacManagementRepository, RbacManagementRepositoryError, ScopeOid,
         SetClientScopesTransaction,
@@ -19,17 +13,20 @@ use identity_application::{
 use identity_domain::{
     audit::AuditAction,
     authorization::{ActorContext, HumanAuthenticationContext, ManagementScope, RequestId},
-    openid_connect::{
-        GrantType, OpenIdConnectClientPlatformType, OpenIdConnectClientRepository,
-        OpenIdConnectCredentialData, OpenIdConnectCredentialOid, SubjectType,
-        TokenEndpointAuthMethod,
+    client::{
+        AddClientCredentialTransaction, ClientAdvancedSettings, ClientCredentialData,
+        ClientCredentialOid, ClientCredentialRepository, ClientOid, ClientPlatform,
+        ClientProtocolSettings, ClientRepository, ClientRepositoryError, ClientStateTransaction,
+        CreateClientSecretTransaction, CreateClientTransaction, GrantType, NewClientSecret,
+        OpenIdConnectClientPlatformType, RevokeClientCredentialTransaction,
+        UpdateClientTransaction,
     },
+    openid_connect::{SubjectType, TokenEndpointAuthMethod},
     user::UserOid,
 };
 use identity_infrastructure::database::{
     repository::{
-        client_management::ClientManagementRepositoryImpl,
-        openid_connect::OpenIdConnectClientRepositoryImpl,
+        client::{PgClientCredentialRepository, PgClientRepository},
         rbac_management::RbacManagementRepositoryImpl,
     },
     seed,
@@ -75,7 +72,7 @@ pub(super) async fn machine(
     db: &DatabaseConnection,
     scopes: &[ManagementScope],
 ) -> ManagementAuthority {
-    let oid = Uuid::new_v4();
+    let oid = ClientOid::generate();
     let codes = scopes
         .iter()
         .map(|scope| format!("'{}'", scope.name()))
@@ -88,7 +85,7 @@ pub(super) async fn machine(
         INSERT INTO client_scope(client_id,scope_id,client_granted)
             SELECT c.id,s.id,true FROM client c, scope s
             WHERE c.oid='{oid}' AND s.built_in AND s.code IN ({codes});
-    "#)).await;
+    "#, oid = oid.as_uuid())).await;
     ManagementAuthority::new(
         ActorContext::for_client(oid, RequestId::new("client-management-test").unwrap(), None),
         scopes.iter().copied().collect::<BTreeSet<_>>(),
@@ -164,12 +161,12 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
             ManagementScope::ClientsDelete,
             ManagementScope::ClientCredentialsWrite,
         ]).await;
-        let repo = ClientManagementRepositoryImpl::new(db.clone());
-        let protocol = OpenIdConnectClientRepositoryImpl::new(db.clone());
+        let repo = PgClientRepository::new(db.clone());
+        let creds = PgClientCredentialRepository::new(db.clone());
 
         // Create: protocol rows, derived CORS origin and audit in one change.
         let created = repo.create_client(CreateClientTransaction {
-            client_oid: Uuid::new_v4(),
+            client_oid: ClientOid::generate(),
             name: "Orders".to_owned(),
             description: String::new(),
             names: Vec::new(),
@@ -177,44 +174,44 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
             settings: web_settings("https://app.example.test/callback"),
             authority: authority.clone(),
         }).await.unwrap();
-        assert!(created.enabled && !created.built_in);
-        assert_eq!(created.settings.platforms[0].redirect_uris, ["https://app.example.test/callback"]);
-        assert_eq!(created.cors_origins, ["https://app.example.test"]);
-        assert_eq!(audit_count(&db, AuditAction::ClientCreate, created.oid).await, 1);
-        assert!(protocol.find_by_oid(created.oid).await.unwrap().is_some());
+        assert!(created.client().enabled && !created.client().built_in);
+        assert_eq!(created.platforms()[0].redirect_uris, ["https://app.example.test/callback"]);
+        assert_eq!(created.cors_origins(), ["https://app.example.test"]);
+        assert_eq!(audit_count(&db, AuditAction::ClientCreate, created.client().oid.as_uuid()).await, 1);
+        assert!(repo.find_by_oid(created.client().oid).await.unwrap().is_some());
 
         // A display edit or additive redirect URI keeps both pending flows and
         // issued access tokens; removing a redirect URI cancels pending flows
         // without revoking already-issued access tokens.
-        let artifact = issued_artifact(&db, created.oid).await;
-        let pending = pending_artifact(&db, created.oid).await;
+        let artifact = issued_artifact(&db, created.client().oid.as_uuid()).await;
+        let pending = pending_artifact(&db, created.client().oid.as_uuid()).await;
         let renamed = repo.update_client(UpdateClientTransaction {
-            client_oid: created.oid,
-            expected_version: created.version,
+            client_oid: created.client().oid,
+            expected_version: created.client().version,
             name: Some("Orders portal".to_owned()),
             description: None, names: None, descriptions: None, settings: None, advanced: None,
             authority: authority.clone(),
         }).await.unwrap();
-        assert_ne!(renamed.version, created.version);
+        assert_ne!(renamed.client().version, created.client().version);
         assert!(!withdrawn(&db, artifact).await);
         assert!(!withdrawn(&db, pending).await);
 
         let stale = repo.update_client(UpdateClientTransaction {
-            client_oid: created.oid,
-            expected_version: created.version,
+            client_oid: created.client().oid,
+            expected_version: created.client().version,
             name: Some("Lost update".to_owned()),
             description: None, names: None, descriptions: None, settings: None, advanced: None,
             authority: authority.clone(),
         }).await.unwrap_err();
-        assert!(matches!(stale, ClientManagementRepositoryError::VersionConflict { current_version } if current_version == renamed.version));
+        assert!(matches!(stale, ClientRepositoryError::VersionConflict { current_version } if current_version == renamed.client().version));
 
         let mut added_settings = web_settings("https://app.example.test/callback");
         added_settings.platforms[0]
             .redirect_uris
             .push("https://portal.example.test/callback".to_owned());
         let widened = repo.update_client(UpdateClientTransaction {
-            client_oid: created.oid,
-            expected_version: renamed.version,
+            client_oid: created.client().oid,
+            expected_version: renamed.client().version,
             name: None, description: None, names: None, descriptions: None,
             settings: Some(added_settings),
             advanced: None,
@@ -224,8 +221,8 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
         assert!(!withdrawn(&db, pending).await);
 
         let moved = repo.update_client(UpdateClientTransaction {
-            client_oid: created.oid,
-            expected_version: widened.version,
+            client_oid: created.client().oid,
+            expected_version: widened.client().version,
             name: None, description: None, names: None, descriptions: None,
             settings: Some(web_settings("https://portal.example.test/callback")),
             advanced: None,
@@ -233,86 +230,86 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
         }).await.unwrap();
         assert!(!withdrawn(&db, artifact).await);
         assert!(withdrawn(&db, pending).await);
-        assert_eq!(moved.cors_origins, ["https://portal.example.test"]);
+        assert_eq!(moved.cors_origins(), ["https://portal.example.test"]);
 
         // Disabling hides the client from every protocol lookup and withdraws;
         // enabling again never revives what was withdrawn.
-        let later = issued_artifact(&db, created.oid).await;
+        let later = issued_artifact(&db, created.client().oid.as_uuid()).await;
         let disabled = repo.set_client_enabled(ClientStateTransaction {
-            client_oid: created.oid,
-            expected_version: moved.version,
+            client_oid: created.client().oid,
+            expected_version: moved.client().version,
             authority: authority.clone(),
         }, false).await.unwrap();
-        assert!(!disabled.enabled);
-        assert!(protocol.find_by_oid(created.oid).await.unwrap().is_none());
+        assert!(!disabled.client().enabled);
+        assert!(repo.find_by_oid(created.client().oid).await.unwrap().is_none());
         assert!(withdrawn(&db, later).await);
         let enabled = repo.set_client_enabled(ClientStateTransaction {
-            client_oid: created.oid,
-            expected_version: disabled.version,
+            client_oid: created.client().oid,
+            expected_version: disabled.client().version,
             authority: authority.clone(),
         }, true).await.unwrap();
-        assert!(enabled.enabled);
-        assert!(protocol.find_by_oid(created.oid).await.unwrap().is_some());
+        assert!(enabled.client().enabled);
+        assert!(repo.find_by_oid(created.client().oid).await.unwrap().is_some());
         assert!(withdrawn(&db, later).await);
 
         // A write is limited by what the issuing client holds now, and works
         // again once the scope is assigned again.
         let rename = |version: Uuid| repo.update_client(UpdateClientTransaction {
-            client_oid: created.oid,
+            client_oid: created.client().oid,
             expected_version: version,
             name: Some("Orders desk".to_owned()),
             description: None, names: None, descriptions: None, settings: None, advanced: None,
             authority: authority.clone(),
         });
-        let scope_rows = format!("client_id=(SELECT id FROM client WHERE oid='{}')", authority.client_oid);
+        let scope_rows = format!("client_id=(SELECT id FROM client WHERE oid='{}')", authority.client_oid.as_uuid());
         sql(&db, &format!("UPDATE client_scope SET client_granted=false WHERE {scope_rows}")).await;
         assert!(matches!(
-            rename(enabled.version).await,
-            Err(ClientManagementRepositoryError::Authorization(_))
+            rename(enabled.client().version).await,
+            Err(ClientRepositoryError::Authorization(_))
         ));
         sql(&db, &format!("UPDATE client_scope SET client_granted=true WHERE {scope_rows}")).await;
-        let enabled = rename(enabled.version).await.unwrap();
+        let enabled = rename(enabled.client().version).await.unwrap();
 
         // Human-only operations reject a machine principal even when the
         // scope row exists, and change nothing.
         let denied = repo.delete_client(ClientStateTransaction {
-            client_oid: created.oid,
-            expected_version: enabled.version,
+            client_oid: created.client().oid,
+            expected_version: enabled.client().version,
             authority: authority.clone(),
         }).await.unwrap_err();
-        assert!(matches!(denied, ClientManagementRepositoryError::Authorization(_)), "{denied:?}");
-        let denied = repo.create_client_secret(CreateClientSecretTransaction {
-            client_oid: created.oid,
-            expected_version: enabled.version,
+        assert!(matches!(denied, ClientRepositoryError::Authorization(_)), "{denied:?}");
+        let denied = creds.create_secret(CreateClientSecretTransaction {
+            client_oid: created.client().oid,
+            expected_version: enabled.client().version,
             replaces: None,
             secret: NewClientSecret {
-                credential_oid: Uuid::new_v4(),
-                data: OpenIdConnectCredentialData::ClientSecret { secret: "unused-secret".to_owned() },
+                credential_oid: ClientCredentialOid::generate(),
+                data: ClientCredentialData::ClientSecret { secret: "unused-secret".to_owned() },
                 plaintext: "unused-secret".to_owned(),
                 lifetime_days: 30,
             },
             authority: authority.clone(),
         }).await.unwrap_err();
-        assert!(matches!(denied, ClientManagementRepositoryError::Authorization(_)), "{denied:?}");
-        assert_eq!(repo.find_client(created.oid).await.unwrap().unwrap().version, enabled.version);
-        assert!(repo.list_client_credentials(created.oid).await.unwrap().is_empty());
+        assert!(matches!(denied, ClientRepositoryError::Authorization(_)), "{denied:?}");
+        assert_eq!(repo.find_client(created.client().oid).await.unwrap().unwrap().client().version, enabled.client().version);
+        assert!(creds.list_summaries(created.client().oid).await.unwrap().is_empty());
 
         // Built-in clients are protected from every write.
-        sql(&db, &format!("UPDATE client SET built_in=true WHERE oid='{}'", created.oid)).await;
+        sql(&db, &format!("UPDATE client SET built_in=true WHERE oid='{}'", created.client().oid.as_uuid())).await;
         let protected = repo.set_client_enabled(ClientStateTransaction {
-            client_oid: created.oid,
-            expected_version: enabled.version,
+            client_oid: created.client().oid,
+            expected_version: enabled.client().version,
             authority: authority.clone(),
         }, false).await.unwrap_err();
-        assert!(matches!(protected, ClientManagementRepositoryError::BuiltInProtected));
+        assert!(matches!(protected, ClientRepositoryError::BuiltInProtected));
 
         // Losing the granted scope fails the live recheck despite the token scopes.
         sql(&db, &format!(
             "UPDATE client_scope SET client_granted=false WHERE client_id=(SELECT id FROM client WHERE oid='{}')",
-            authority.client_oid
+            authority.client_oid.as_uuid()
         )).await;
         let revoked = repo.create_client(CreateClientTransaction {
-            client_oid: Uuid::new_v4(),
+            client_oid: ClientOid::generate(),
             name: "Rejected".to_owned(),
             description: String::new(),
             names: Vec::new(),
@@ -320,8 +317,8 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
             settings: web_settings("https://other.example.test/callback"),
             authority,
         }).await.unwrap_err();
-        assert!(matches!(revoked, ClientManagementRepositoryError::Authorization(_)), "{revoked:?}");
-        let missing = repo.find_client(Uuid::new_v4()).await.unwrap();
+        assert!(matches!(revoked, ClientRepositoryError::Authorization(_)), "{revoked:?}");
+        let missing = repo.find_client(ClientOid::generate()).await.unwrap();
         assert!(missing.is_none());
     }).await;
 }
@@ -333,11 +330,10 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
         let authority = machine(&db, &[ManagementScope::ClientsWrite]).await;
-        let repo = ClientManagementRepositoryImpl::new(db.clone());
-        let protocol = OpenIdConnectClientRepositoryImpl::new(db.clone());
+        let repo = PgClientRepository::new(db.clone());
         let created = repo
             .create_client(CreateClientTransaction {
-                client_oid: Uuid::new_v4(),
+                client_oid: ClientOid::generate(),
                 name: "Advanced".to_owned(),
                 description: String::new(),
                 names: Vec::new(),
@@ -347,9 +343,12 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
             })
             .await
             .unwrap();
-        assert_eq!(created.advanced, ClientAdvancedSettings::default());
+        assert_eq!(
+            created.advanced_settings(),
+            ClientAdvancedSettings::default()
+        );
         let update = |version: Uuid, advanced: ClientAdvancedSettings| UpdateClientTransaction {
-            client_oid: created.oid,
+            client_oid: created.client().oid,
             expected_version: version,
             name: None,
             description: None,
@@ -361,7 +360,7 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
         };
 
         // Application links are display metadata: saved, audited, no withdrawal.
-        let artifact = issued_artifact(&db, created.oid).await;
+        let artifact = issued_artifact(&db, created.client().oid.as_uuid()).await;
         let links = ClientAdvancedSettings {
             logo_uri: Some("https://cdn.example.test/logo.png".to_owned()),
             // A bare host reads back with a trailing slash; equal on resave.
@@ -370,35 +369,41 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
             ..Default::default()
         };
         let linked = repo
-            .update_client(update(created.version, links.clone()))
+            .update_client(update(created.client().version, links.clone()))
             .await
             .unwrap();
+        let linked_advanced = linked.advanced_settings();
         assert_eq!(
-            linked.advanced.logo_uri.as_deref(),
+            linked_advanced.logo_uri.as_deref(),
             Some("https://cdn.example.test/logo.png")
         );
         assert_eq!(
-            linked.advanced.client_uri.as_deref(),
+            linked_advanced.client_uri.as_deref(),
             Some("https://app.example.test/")
         );
-        assert_eq!(linked.advanced.contacts, ["ops@example.test"]);
+        assert_eq!(linked_advanced.contacts, ["ops@example.test"]);
         assert!(!withdrawn(&db, artifact).await);
         assert_eq!(
-            audit_count(&db, AuditAction::ClientUpdate, created.oid).await,
+            audit_count(
+                &db,
+                AuditAction::ClientUpdate,
+                created.client().oid.as_uuid()
+            )
+            .await,
             1
         );
 
         // Resaving what was read back, including explicit defaults, changes nothing.
         let resaved = repo
-            .update_client(update(linked.version, linked.advanced.clone()))
+            .update_client(update(linked.client().version, linked_advanced.clone()))
             .await
             .unwrap();
         assert!(!withdrawn(&db, artifact).await);
-        assert_eq!(resaved.advanced, linked.advanced);
+        assert_eq!(resaved.advanced_settings(), linked_advanced);
 
         // The runtime sees the authentication requirements; tightening request
         // rules cancels pending flows while keeping issued access tokens live.
-        let pending = pending_artifact(&db, created.oid).await;
+        let pending = pending_artifact(&db, created.client().oid.as_uuid()).await;
         let required = ClientAdvancedSettings {
             default_max_age: Some(300),
             require_auth_time: true,
@@ -408,15 +413,19 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
             // An ordered preference: the runtime tries PS256 before ES256.
             id_token_signed_response_algs: vec!["PS256".to_owned(), "ES256".to_owned()],
             request_object_signing_algs: vec!["ES256".to_owned(), "RS256".to_owned()],
-            ..resaved.advanced.clone()
+            ..resaved.advanced_settings()
         };
         let stricter = repo
-            .update_client(update(resaved.version, required))
+            .update_client(update(resaved.client().version, required))
             .await
             .unwrap();
         assert!(!withdrawn(&db, artifact).await);
         assert!(withdrawn(&db, pending).await);
-        let runtime = protocol.find_by_oid(created.oid).await.unwrap().unwrap();
+        let runtime = repo
+            .find_by_oid(created.client().oid)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(runtime.metadata().default_max_age, Some(300));
         assert_eq!(
             runtime
@@ -429,7 +438,7 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
             ["PS256", "ES256"]
         );
         assert_eq!(
-            stricter.advanced.request_object_signing_algs,
+            stricter.advanced_settings().request_object_signing_algs,
             ["ES256", "RS256"]
         );
         assert_eq!(runtime.metadata().require_auth_time, Some(true));
@@ -447,42 +456,48 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
         // though the compared settings do not cover the sector itself.
         let pairwise = repo
             .update_client(update(
-                stricter.version,
+                stricter.client().version,
                 ClientAdvancedSettings {
                     subject_type: SubjectType::Pairwise,
-                    ..stricter.advanced.clone()
+                    ..stricter.advanced_settings()
                 },
             ))
             .await
             .unwrap();
-        let before_sector = issued_artifact(&db, created.oid).await;
+        let before_sector = issued_artifact(&db, created.client().oid.as_uuid()).await;
         let sectored = repo
             .update_client(update(
-                pairwise.version,
+                pairwise.client().version,
                 ClientAdvancedSettings {
                     sector_identifier_uri: Some(
                         "https://sector.example.test/redirects.json".to_owned(),
                     ),
-                    ..pairwise.advanced.clone()
+                    ..pairwise.advanced_settings()
                 },
             ))
             .await
             .unwrap();
         assert!(withdrawn(&db, before_sector).await);
-        assert_eq!(sectored.advanced.subject_type, SubjectType::Pairwise);
+        assert_eq!(
+            sectored.advanced_settings().subject_type,
+            SubjectType::Pairwise
+        );
 
         // A stale version is rejected without writing.
         let stale = repo
-            .update_client(update(pairwise.version, ClientAdvancedSettings::default()))
+            .update_client(update(
+                pairwise.client().version,
+                ClientAdvancedSettings::default(),
+            ))
             .await
             .unwrap_err();
         assert!(matches!(
             stale,
-            ClientManagementRepositoryError::VersionConflict { .. }
+            ClientRepositoryError::VersionConflict { .. }
         ));
 
         // An audit failure rolls the metadata change back.
-        let target = created.oid;
+        let target = created.client().oid.as_uuid();
         sql(
             &db,
             &format!(
@@ -493,10 +508,10 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
         .await;
         let failed = repo
             .update_client(update(
-                sectored.version,
+                sectored.client().version,
                 ClientAdvancedSettings {
                     logo_uri: Some("https://cdn.example.test/other.png".to_owned()),
-                    ..sectored.advanced.clone()
+                    ..sectored.advanced_settings()
                 },
             ))
             .await;
@@ -506,9 +521,13 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
             "ALTER TABLE audit DROP CONSTRAINT client_test_audit_failure",
         )
         .await;
-        let unchanged = repo.find_client(created.oid).await.unwrap().unwrap();
-        assert_eq!(unchanged.version, sectored.version);
-        assert_eq!(unchanged.advanced, sectored.advanced);
+        let unchanged = repo
+            .find_client(created.client().oid)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(unchanged.client().version, sectored.client().version);
+        assert_eq!(unchanged.advanced_settings(), sectored.advanced_settings());
     })
     .await;
 }
@@ -545,21 +564,21 @@ async fn postgres_client_protocol_scopes_default_on_create_and_replace_with_the_
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
         let authority = machine(&db, &[ManagementScope::ClientsWrite]).await;
-        let clients = ClientManagementRepositoryImpl::new(db.clone());
+        let clients = PgClientRepository::new(db.clone());
         let rbac = RbacManagementRepositoryImpl::new(db.clone());
 
         // An interactive client can sign users in from the start; a machine
         // client starts with no protocol scopes.
         let web = clients.create_client(CreateClientTransaction {
-            client_oid: Uuid::new_v4(),
+            client_oid: ClientOid::generate(),
             name: "Portal".to_owned(),
             description: String::new(), names: Vec::new(), descriptions: Vec::new(),
             settings: web_settings("https://portal.example.test/callback"),
             authority: authority.clone(),
         }).await.unwrap();
-        assert_eq!(assigned_codes(&db, web.oid).await, ["email", "offline_access", "openid", "profile"]);
+        assert_eq!(assigned_codes(&db, web.client().oid.as_uuid()).await, ["email", "offline_access", "openid", "profile"]);
         let worker = clients.create_client(CreateClientTransaction {
-            client_oid: Uuid::new_v4(),
+            client_oid: ClientOid::generate(),
             name: "Worker".to_owned(),
             description: String::new(), names: Vec::new(), descriptions: Vec::new(),
             settings: ClientProtocolSettings {
@@ -571,33 +590,33 @@ async fn postgres_client_protocol_scopes_default_on_create_and_replace_with_the_
             },
             authority: authority.clone(),
         }).await.unwrap();
-        assert!(assigned_codes(&db, worker.oid).await.is_empty());
+        assert!(assigned_codes(&db, worker.client().oid.as_uuid()).await.is_empty());
 
         // The submitted list replaces protocol scopes as well.
-        let artifact = issued_artifact(&db, web.oid).await;
+        let artifact = issued_artifact(&db, web.client().oid.as_uuid()).await;
         let openid = scope_oid(&db, "openid").await;
         let replaced = rbac.set_client_scopes(SetClientScopesTransaction {
-            client_oid: web.oid,
+            client_oid: web.client().oid,
             scopes: vec![ClientScopeAssignment { scope_oid: openid, client_granted: false }],
-            expected_version: web.version,
+            expected_version: web.client().version,
             authority: authority.clone(),
         }).await.unwrap();
-        assert_eq!(assigned_codes(&db, web.oid).await, ["openid"]);
+        assert_eq!(assigned_codes(&db, web.client().oid.as_uuid()).await, ["openid"]);
         // The ceiling applies whenever a credential is used, so nothing is withdrawn.
         assert!(!withdrawn(&db, artifact).await);
-        assert_eq!(audit_count(&db, AuditAction::ClientScopeUpdate, web.oid).await, 1);
+        assert_eq!(audit_count(&db, AuditAction::ClientScopeUpdate, web.client().oid.as_uuid()).await, 1);
 
         // A protocol scope is never held by the client itself; the rejected
         // change leaves the assignment and version untouched.
         let rejected = rbac.set_client_scopes(SetClientScopesTransaction {
-            client_oid: web.oid,
+            client_oid: web.client().oid,
             scopes: vec![ClientScopeAssignment { scope_oid: openid, client_granted: true }],
             expected_version: replaced.version,
             authority,
         }).await.unwrap_err();
         assert!(matches!(rejected, RbacManagementRepositoryError::ClientGrantNotAllowed { ref scope } if scope == "openid"), "{rejected:?}");
-        assert_eq!(assigned_codes(&db, web.oid).await, ["openid"]);
-        assert_eq!(clients.find_client(web.oid).await.unwrap().unwrap().version, replaced.version);
+        assert_eq!(assigned_codes(&db, web.client().oid.as_uuid()).await, ["openid"]);
+        assert_eq!(clients.find_client(web.client().oid).await.unwrap().unwrap().client().version, replaced.version);
     }).await;
 }
 
@@ -846,8 +865,8 @@ pub(super) async fn administrator(
 fn new_secret() -> NewClientSecret {
     let secret = format!("secret-{}", Uuid::new_v4());
     NewClientSecret {
-        credential_oid: Uuid::new_v4(),
-        data: OpenIdConnectCredentialData::ClientSecret {
+        credential_oid: ClientCredentialOid::generate(),
+        data: ClientCredentialData::ClientSecret {
             secret: secret.clone(),
         },
         plaintext: secret,
@@ -855,15 +874,15 @@ fn new_secret() -> NewClientSecret {
     }
 }
 
-fn public_key() -> OpenIdConnectCredentialData {
-    OpenIdConnectCredentialData::ClientPublicKey {
+fn public_key() -> ClientCredentialData {
+    ClientCredentialData::ClientPublicKey {
         public_key: "-----BEGIN PUBLIC KEY-----\nunused\n-----END PUBLIC KEY-----".to_owned(),
         jwk: None,
     }
 }
 
-fn jwks_uri() -> OpenIdConnectCredentialData {
-    OpenIdConnectCredentialData::ClientJsonWebKeySet {
+fn jwks_uri() -> ClientCredentialData {
+    ClientCredentialData::ClientJsonWebKeySet {
         jwks_uri: "https://client.example.test/jwks.json".parse().unwrap(),
         last_updated: Timestamp::now(),
         expires_at: Timestamp::now() + SignedDuration::from_hours(1),
@@ -891,15 +910,16 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
             ],
         )
         .await;
-        let repo = ClientManagementRepositoryImpl::new(db.clone());
-        let methods = |oid: Uuid| {
+        let repo = PgClientRepository::new(db.clone());
+        let creds = PgClientCredentialRepository::new(db.clone());
+        let methods = |oid: ClientOid| {
             let repo = &repo;
             async move {
                 repo.find_client(oid)
                     .await
                     .unwrap()
                     .unwrap()
-                    .settings
+                    .protocol_settings()
                     .token_endpoint_auth_methods
             }
         };
@@ -910,7 +930,7 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
         settings.token_endpoint_auth_methods = vec![ClientSecretBasic, PrivateKeyJwt];
         let client = repo
             .create_client(CreateClientTransaction {
-                client_oid: Uuid::new_v4(),
+                client_oid: ClientOid::generate(),
                 name: "Payments".to_owned(),
                 description: String::new(),
                 names: Vec::new(),
@@ -920,15 +940,20 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
             })
             .await
             .unwrap();
-        assert!(client.settings.token_endpoint_auth_methods.is_empty());
-        let oid = client.oid;
-        let mut version = client.version;
+        assert!(
+            client
+                .protocol_settings()
+                .token_endpoint_auth_methods
+                .is_empty()
+        );
+        let oid = client.client().oid;
+        let mut version = client.client().version;
 
         // Each issued secret keeps HTTP Basic and the request body; five is the limit.
         let mut secrets = Vec::new();
         for _ in 0..5 {
-            let issued = repo
-                .create_client_secret(CreateClientSecretTransaction {
+            let issued = creds
+                .create_secret(CreateClientSecretTransaction {
                     client_oid: oid,
                     expected_version: version,
                     replaces: None,
@@ -937,12 +962,12 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
                 })
                 .await
                 .unwrap();
-            version = issued.client.version;
+            version = issued.client.client().version;
             secrets.push(issued.secret.credential.oid);
         }
         assert_eq!(methods(oid).await, [ClientSecretBasic, ClientSecretPost]);
-        let sixth = repo
-            .create_client_secret(CreateClientSecretTransaction {
+        let sixth = creds
+            .create_secret(CreateClientSecretTransaction {
                 client_oid: oid,
                 expected_version: version,
                 replaces: None,
@@ -954,15 +979,15 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
         assert!(
             matches!(
                 sixth,
-                ClientManagementRepositoryError::CredentialLimitReached { max: 5 }
+                ClientRepositoryError::CredentialLimitReached { max: 5 }
             ),
             "{sixth:?}"
         );
-        assert_eq!(repo.list_client_credentials(oid).await.unwrap().len(), 5);
+        assert_eq!(creds.list_summaries(oid).await.unwrap().len(), 5);
 
         // Rotation at the limit revokes first, so it still succeeds.
-        let rotated = repo
-            .create_client_secret(CreateClientSecretTransaction {
+        let rotated = creds
+            .create_secret(CreateClientSecretTransaction {
                 client_oid: oid,
                 expected_version: version,
                 replaces: Some(secrets[0]),
@@ -971,14 +996,14 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
             })
             .await
             .unwrap();
-        version = rotated.client.version;
+        version = rotated.client.client().version;
 
         // A public key adds private_key_jwt; only one JWKS URI may be usable.
-        let add = |data: OpenIdConnectCredentialData, version: Uuid, action: AuditAction| {
+        let add = |data: ClientCredentialData, version: Uuid, action: AuditAction| {
             AddClientCredentialTransaction {
                 client_oid: oid,
                 expected_version: version,
-                credential_oid: Uuid::new_v4(),
+                credential_oid: ClientCredentialOid::generate(),
                 data,
                 hint: None,
                 expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24 * 30)),
@@ -986,43 +1011,48 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
                 authority: authority.clone(),
             }
         };
-        let key = repo
-            .add_client_credential(add(public_key(), version, AuditAction::ClientPublicKeyAdd))
+        let key = creds
+            .add_credential(add(public_key(), version, AuditAction::ClientPublicKeyAdd))
             .await
             .unwrap();
-        version = key.client.version;
+        version = key.client.client().version;
         assert_eq!(
-            key.client.settings.token_endpoint_auth_methods,
+            key.client.protocol_settings().token_endpoint_auth_methods,
             [ClientSecretBasic, ClientSecretPost, PrivateKeyJwt]
         );
         assert_eq!(
-            audit_count(&db, AuditAction::ClientPublicKeyAdd, oid).await,
+            audit_count(&db, AuditAction::ClientPublicKeyAdd, oid.as_uuid()).await,
             1
         );
 
         let mut jwks = add(jwks_uri(), version, AuditAction::ClientJwksUriSet);
         jwks.expires_at = None;
-        let first = repo.add_client_credential(jwks.clone()).await.unwrap();
-        version = first.client.version;
+        let first = creds.add_credential(jwks.clone()).await.unwrap();
+        version = first.client.client().version;
         assert!(first.credential.expires_at.is_none());
         jwks.expected_version = version;
-        jwks.credential_oid = Uuid::new_v4();
-        let second = repo.add_client_credential(jwks).await.unwrap_err();
+        jwks.credential_oid = ClientCredentialOid::generate();
+        let second = creds.add_credential(jwks).await.unwrap_err();
         assert!(
             matches!(
                 second,
-                ClientManagementRepositoryError::CredentialLimitReached { max: 1 }
+                ClientRepositoryError::CredentialLimitReached { max: 1 }
             ),
             "{second:?}"
         );
         assert_eq!(
-            repo.find_client(oid).await.unwrap().unwrap().version,
+            repo.find_client(oid)
+                .await
+                .unwrap()
+                .unwrap()
+                .client()
+                .version,
             version
         );
 
         // Revoking every key credential removes private_key_jwt; revoked
         // credentials drop out of the listing.
-        let revoke = |credential_oid: OpenIdConnectCredentialOid, version: Uuid| {
+        let revoke = |credential_oid: ClientCredentialOid, version: Uuid| {
             RevokeClientCredentialTransaction {
                 client_oid: oid,
                 credential_oid,
@@ -1030,22 +1060,22 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
                 authority: authority.clone(),
             }
         };
-        let revoked = repo
-            .revoke_client_credential(revoke(key.credential.oid, version))
+        let revoked = creds
+            .revoke_credential(revoke(key.credential.oid, version))
             .await
             .unwrap();
-        version = revoked.client.version;
+        version = revoked.client.client().version;
         assert_eq!(
             methods(oid).await,
             [ClientSecretBasic, ClientSecretPost, PrivateKeyJwt]
         );
-        let revoked = repo
-            .revoke_client_credential(revoke(first.credential.oid, version))
+        let revoked = creds
+            .revoke_credential(revoke(first.credential.oid, version))
             .await
             .unwrap();
-        version = revoked.client.version;
+        version = revoked.client.client().version;
         assert_eq!(methods(oid).await, [ClientSecretBasic, ClientSecretPost]);
-        let listed = repo.list_client_credentials(oid).await.unwrap();
+        let listed = creds.list_summaries(oid).await.unwrap();
         assert_eq!(listed.len(), 5);
         assert!(
             listed
@@ -1071,7 +1101,7 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
             .await
             .unwrap();
         assert_eq!(
-            updated.settings.token_endpoint_auth_methods,
+            updated.protocol_settings().token_endpoint_auth_methods,
             [ClientSecretBasic, ClientSecretPost, NoAuth]
         );
     })

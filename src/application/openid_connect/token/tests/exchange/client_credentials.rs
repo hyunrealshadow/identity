@@ -33,9 +33,17 @@ fn with_business_resource(service: TokenService) -> TokenService {
 fn with_business_resource_ceiling(mut service: TokenService, client_granted: bool) -> TokenService {
     let resources = TestOAuthResources::new(vec![oauth_resource("urn:orders", &["orders.read"])]);
     let resources = if client_granted {
-        resources.with_client_ceiling(Uuid::nil(), "urn:orders", &["orders.read"])
+        resources.with_client_ceiling(
+            ClientOid::from_uuid(Uuid::nil()),
+            "urn:orders",
+            &["orders.read"],
+        )
     } else {
-        resources.with_delegated_client_ceiling(Uuid::nil(), "urn:orders", &["orders.read"])
+        resources.with_delegated_client_ceiling(
+            ClientOid::from_uuid(Uuid::nil()),
+            "urn:orders",
+            &["orders.read"],
+        )
     };
     let resource = business_resource("urn:orders", &["orders.read"]);
     let rbac =

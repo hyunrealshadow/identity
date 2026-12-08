@@ -228,7 +228,7 @@ impl ClientMutation {
             .map_err(|error| app_error(ctx, error))?;
         Ok(ClientCredentialPayload {
             client_oid,
-            version: result.client.version,
+            version: result.client.client().version,
             credential: result.credential,
             client_mutation_id,
         })
@@ -264,7 +264,7 @@ impl ClientMutation {
             .map_err(|error| app_error(ctx, error))?;
         Ok(ClientCredentialPayload {
             client_oid,
-            version: result.client.version,
+            version: result.client.client().version,
             credential: result.credential,
             client_mutation_id,
         })
@@ -300,7 +300,7 @@ impl ClientMutation {
             .map_err(|error| app_error(ctx, error))?;
         Ok(ClientCredentialPayload {
             client_oid,
-            version: result.client.version,
+            version: result.client.client().version,
             credential: result.credential,
             client_mutation_id,
         })
@@ -348,7 +348,7 @@ async fn issue_secret(
         .map_err(|error| app_error(ctx, error))?;
     Ok(ClientSecretPayload {
         client_oid,
-        version: result.client.version,
+        version: result.client.client().version,
         credential: result.secret.credential,
         secret: result.secret.secret,
         revoked: result.revoked,

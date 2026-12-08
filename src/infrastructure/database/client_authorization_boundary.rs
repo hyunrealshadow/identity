@@ -7,9 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use identity_domain::{
-    client::model::ClientOid, openid_connect::model::client::OpenIdConnectClientSettings,
-};
+use identity_domain::client::ClientOid;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, RelationTrait,
@@ -258,10 +256,12 @@ impl ClientBoundary {
             return ClientWithdrawal::All;
         }
 
-        let before_extra: OpenIdConnectClientSettings =
-            serde_json::from_value(before.settings.clone()).unwrap_or_default();
-        let after_extra: OpenIdConnectClientSettings =
-            serde_json::from_value(after.settings.clone()).unwrap_or_default();
+        let before_extra =
+            crate::database::repository::client::decode_settings(before.settings.clone())
+                .unwrap_or_default();
+        let after_extra =
+            crate::database::repository::client::decode_settings(after.settings.clone())
+                .unwrap_or_default();
 
         if before_extra.allow_public_client_flow != after_extra.allow_public_client_flow
             || before_extra.oauth_version != after_extra.oauth_version
@@ -393,7 +393,7 @@ pub(crate) async fn client_scope_codes<C: ConnectionTrait>(
         .inner_join(client::Entity)
         .inner_join(scope::Entity)
         .join(JoinType::LeftJoin, scope::Relation::Resource.def())
-        .filter(client::Column::Oid.eq(client_oid))
+        .filter(client::Column::Oid.eq(client_oid.as_uuid()))
         .filter(client::Column::Enabled.eq(true))
         .filter(scope::Column::Enabled.eq(true))
         .filter(Expr::exists(target_live))
@@ -421,7 +421,7 @@ pub(crate) async fn enabled_client_id_by_oid<C: ConnectionTrait>(
     client::Entity::find()
         .select_only()
         .column(client::Column::Id)
-        .filter(client::Column::Oid.eq(client_oid))
+        .filter(client::Column::Oid.eq(client_oid.as_uuid()))
         .filter(client::Column::Enabled.eq(true))
         .into_tuple::<i64>()
         .one(db)

@@ -1,19 +1,18 @@
 use std::{collections::HashMap, sync::Arc};
 
-use async_trait::async_trait;
 use base64::Engine;
 use identity_domain::{
     authentication::{SessionOid, repository::LoginRepository},
+    client::{
+        ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
+        ClientCredentialRepository, ClientCredentialSummary, ClientCredentialType, ClientOid,
+        ClientRepository, OpenIdConnectClient,
+    },
     client_authorization::{ClientAuthorization, ClientAuthorizationType},
     key::{
         JwaSigningAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid, KeyType, KeyUse,
         KeyWithMaterial, PublicJwk,
         material::{AsymmetricKeyData, SymmetricKeyAlgorithm, SymmetricKeyData},
-    },
-    openid_connect::{
-        OpenIdConnectClient, OpenIdConnectClientRepository, OpenIdConnectClientRepositoryError,
-        OpenIdConnectCredential, OpenIdConnectCredentialData, OpenIdConnectCredentialRepository,
-        OpenIdConnectCredentialType,
     },
     user::{User, UserOid},
 };

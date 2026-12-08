@@ -43,7 +43,7 @@ pub(in crate::openid_connect) fn insert_legacy_authorization_request_for_test(
         oid,
         ClientAuthorization {
             oid,
-            client_oid: request.client_id,
+            client_oid: identity_domain::client::ClientOid::from_uuid(request.client_id),
             type_: ClientAuthorizationType::AuthorizationRequest,
             data: ClientAuthorizationData::AuthorizationRequest(StoredAuthorizationRequest {
                 request: AuthorizationRequestData::from(request),

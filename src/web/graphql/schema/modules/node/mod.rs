@@ -277,8 +277,7 @@ async fn load_node(
     } else if decoded.is::<ClientGlobalId>() {
         let oid = decoded
             .into_typed::<ClientGlobalId>()
-            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?
-            .oid();
+            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
         loader
             .check_instance_management(ctx, ManagementScope::ClientsRead)
             .await?;

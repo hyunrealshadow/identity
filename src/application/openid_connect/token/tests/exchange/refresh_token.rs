@@ -38,7 +38,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_refreshed_id_toke
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid offline_access profile email".to_string(),
@@ -121,7 +121,7 @@ async fn exchange_refresh_token_returns_new_access_token() {
 
     let refresh_record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid offline_access profile".to_string(),
@@ -377,18 +377,20 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
             },
         }),
         client_repo: Arc::new(InMemoryClientRepository),
-        credential_repo: Arc::new(cred_repo_with(vec![OpenIdConnectCredential {
-            oid: Uuid::new_v4(),
-            client_oid: Uuid::nil(),
-            r#type: OpenIdConnectCredentialType::ClientSecret,
-            hint: "token".to_string(),
-            data: OpenIdConnectCredentialData::ClientSecret {
+        credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
+            summary: ClientCredentialSummary {
+                oid: ClientCredentialOid::generate(),
+                client_oid: ClientOid::from_uuid(Uuid::nil()),
+                kind: ClientCredentialType::ClientSecret,
+                hint: "token".to_string(),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                revoked_at: None,
+                created_at: Timestamp::now(),
+                updated_at: None,
+            },
+            data: ClientCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-            revoked_at: None,
-            created_at: Timestamp::now(),
-            updated_at: None,
         }])),
         provider_service: provider_service(),
         signing_algorithm_detector: signing_algorithm_detector(),
@@ -397,7 +399,7 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
 
     let refresh_record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid offline_access profile".to_string(),
@@ -546,18 +548,20 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
                 "password.change".to_string(),
             ],
         }),
-        credential_repo: Arc::new(cred_repo_with(vec![OpenIdConnectCredential {
-            oid: Uuid::new_v4(),
-            client_oid: Uuid::nil(),
-            r#type: OpenIdConnectCredentialType::ClientSecret,
-            hint: "token".to_string(),
-            data: OpenIdConnectCredentialData::ClientSecret {
+        credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
+            summary: ClientCredentialSummary {
+                oid: ClientCredentialOid::generate(),
+                client_oid: ClientOid::from_uuid(Uuid::nil()),
+                kind: ClientCredentialType::ClientSecret,
+                hint: "token".to_string(),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                revoked_at: None,
+                created_at: Timestamp::now(),
+                updated_at: None,
+            },
+            data: ClientCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-            revoked_at: None,
-            created_at: Timestamp::now(),
-            updated_at: None,
         }])),
         provider_service: provider_service(),
         signing_algorithm_detector: signing_algorithm_detector(),
@@ -567,7 +571,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
 
     let refresh_record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid offline_access profile password.change".to_string(),
@@ -690,7 +694,7 @@ async fn refresh_token_stores_none_auth_time_when_code_has_none() {
 
     let refresh_record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid offline_access".to_string(),
@@ -753,7 +757,7 @@ async fn refresh_token_accepts_expired_temporary_lock_and_rejects_active_or_perm
         let service = build_token_service_with_user(repo.clone(), user);
         let refresh_record = repo
             .create(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 ClientAuthorizationData::RefreshToken(RefreshTokenData {
                     resources: Vec::new(),
                     scope: "openid offline_access".to_owned(),
@@ -844,7 +848,7 @@ fn refresh_params(refresh_token: &str) -> RefreshTokenGrantParams {
 async fn stored_refresh_token(repo: &MockClientAuthorizationRepository, user_oid: Uuid) -> String {
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 scope: "openid offline_access".to_owned(),
                 resources: Vec::new(),

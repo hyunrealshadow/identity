@@ -16,7 +16,7 @@ use crate::{
         remote::test_remote_fetcher,
         tests::fixtures::{
             client::{test_client, test_metadata, test_platforms, test_scopes},
-            mocks::MockOpenIdConnectCredentialRepository,
+            mocks::MockClientCredentialRepository,
         },
     },
 };
@@ -29,7 +29,7 @@ async fn parse_request_object_payload_preserves_registered_claims() {
     let (private_key, public_key) = signing_keypair();
     let service = authorize_service_with_public_key(public_key);
     let client = FoundClientRepository
-        .find_by_oid(TEST_CLIENT_ID)
+        .find_by_oid(ClientOid::from_uuid(TEST_CLIENT_ID))
         .await
         .unwrap()
         .unwrap();
@@ -118,7 +118,7 @@ async fn parse_unsecured_request_object_is_accepted() {
         remote_fetcher: test_remote_fetcher(),
     });
     let client = FoundClientRepository
-        .find_by_oid(Uuid::nil())
+        .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();
@@ -147,7 +147,7 @@ async fn parse_unsecured_request_object_is_accepted() {
 async fn parse_unsecured_request_object_rejects_non_empty_signature() {
     let service = authorize_service_with_public_key(signing_keypair().1);
     let client = FoundClientRepository
-        .find_by_oid(TEST_CLIENT_ID)
+        .find_by_oid(ClientOid::from_uuid(TEST_CLIENT_ID))
         .await
         .unwrap()
         .unwrap();
@@ -179,7 +179,7 @@ async fn parse_rsa_encrypted_signed_request_object() {
         "RSA-OAEP",
     );
     let client = FoundClientRepository
-        .find_by_oid(TEST_CLIENT_ID)
+        .find_by_oid(ClientOid::from_uuid(TEST_CLIENT_ID))
         .await
         .unwrap()
         .unwrap();
@@ -232,7 +232,7 @@ async fn parse_ecdh_encrypted_signed_request_object() {
         "ECDH-ES",
     );
     let client = FoundClientRepository
-        .find_by_oid(TEST_CLIENT_ID)
+        .find_by_oid(ClientOid::from_uuid(TEST_CLIENT_ID))
         .await
         .unwrap()
         .unwrap();
@@ -270,7 +270,7 @@ async fn parse_ecdh_encrypted_signed_request_object() {
 async fn parse_encrypted_request_object_rejects_malformed_protected_header() {
     let service = authorize_service_with_public_key(signing_keypair().1);
     let client = FoundClientRepository
-        .find_by_oid(TEST_CLIENT_ID)
+        .find_by_oid(ClientOid::from_uuid(TEST_CLIENT_ID))
         .await
         .unwrap()
         .unwrap();
@@ -290,7 +290,7 @@ async fn parse_encrypted_request_object_enforces_registered_alg_and_enc() {
     metadata.request_object_encryption_algs = Some(vec!["RSA-OAEP-256".parse().unwrap()]);
     metadata.request_object_encryption_encs = Some(vec!["A256GCM".parse().unwrap()]);
     let client = OpenIdConnectClient::new(
-        test_client(TEST_CLIENT_ID),
+        test_client(ClientOid::from_uuid(TEST_CLIENT_ID)),
         metadata,
         test_platforms(),
         test_scopes(),
@@ -324,7 +324,7 @@ async fn parse_encrypted_request_object_rejects_unknown_kid() {
         "RSA-OAEP",
     );
     let client = FoundClientRepository
-        .find_by_oid(TEST_CLIENT_ID)
+        .find_by_oid(ClientOid::from_uuid(TEST_CLIENT_ID))
         .await
         .unwrap()
         .unwrap();
@@ -361,21 +361,23 @@ async fn parse_rs256_request_object_extracts_payload() {
     let private_key = rsa.private_key_to_pem().unwrap();
     let public_key = rsa.public_key_to_pem().unwrap();
 
-    let creds = vec![OpenIdConnectCredential {
-        oid: Uuid::new_v4(),
-        client_oid: Uuid::nil(),
-        r#type: OpenIdConnectCredentialType::ClientPublicKey,
-        hint: "request_object".to_string(),
-        data: OpenIdConnectCredentialData::ClientPublicKey {
+    let creds = vec![ClientCredentialRecord {
+        summary: ClientCredentialSummary {
+            oid: ClientCredentialOid::generate(),
+            client_oid: ClientOid::from_uuid(Uuid::nil()),
+            kind: ClientCredentialType::ClientPublicKey,
+            hint: "request_object".to_string(),
+            expires_at: Some(Timestamp::now()),
+            revoked_at: None,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        data: ClientCredentialData::ClientPublicKey {
             public_key: String::from_utf8(public_key).unwrap(),
             jwk: None,
         },
-        expires_at: Timestamp::now(),
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }];
-    let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
+    let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
         .returning(move |_, _| Ok(creds.clone()));
@@ -400,7 +402,7 @@ async fn parse_rs256_request_object_extracts_payload() {
     });
 
     let client = FoundClientRepository
-        .find_by_oid(Uuid::nil())
+        .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();
@@ -427,21 +429,23 @@ async fn parse_request_object_uses_registered_signing_algorithm() {
     let private_key = rsa.private_key_to_pem().unwrap();
     let public_key = rsa.public_key_to_pem().unwrap();
 
-    let creds = vec![OpenIdConnectCredential {
-        oid: Uuid::new_v4(),
-        client_oid: TEST_CLIENT_ID,
-        r#type: OpenIdConnectCredentialType::ClientPublicKey,
-        hint: "request_object".to_string(),
-        data: OpenIdConnectCredentialData::ClientPublicKey {
+    let creds = vec![ClientCredentialRecord {
+        summary: ClientCredentialSummary {
+            oid: ClientCredentialOid::generate(),
+            client_oid: ClientOid::from_uuid(TEST_CLIENT_ID),
+            kind: ClientCredentialType::ClientPublicKey,
+            hint: "request_object".to_string(),
+            expires_at: Some(Timestamp::now()),
+            revoked_at: None,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        data: ClientCredentialData::ClientPublicKey {
             public_key: String::from_utf8(public_key).unwrap(),
             jwk: None,
         },
-        expires_at: Timestamp::now(),
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }];
-    let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
+    let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
         .returning(move |_, _| Ok(creds.clone()));
@@ -466,7 +470,7 @@ async fn parse_request_object_uses_registered_signing_algorithm() {
     let mut metadata = test_metadata(None, None);
     metadata.request_object_signing_algs = Some(vec!["RS384".parse().unwrap()]);
     let client = OpenIdConnectClient::new(
-        test_client(TEST_CLIENT_ID),
+        test_client(ClientOid::from_uuid(TEST_CLIENT_ID)),
         metadata,
         test_platforms(),
         test_scopes(),
@@ -493,7 +497,7 @@ async fn parse_request_object_uses_registered_signing_algorithm() {
 async fn parse_unsecured_request_object_is_rejected_without_allow_none_alg() {
     let service = authorize_service_with_public_key(signing_keypair().1);
     let client = FoundClientRepository
-        .find_by_oid(Uuid::nil())
+        .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();
@@ -518,7 +522,7 @@ async fn parse_request_object_rejects_missing_alg_header() {
 
     let service = authorize_service_with_public_key(signing_keypair().1);
     let client = FoundClientRepository
-        .find_by_oid(Uuid::nil())
+        .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();
@@ -540,7 +544,7 @@ async fn parse_request_object_rejects_unencrypted_jwt_when_encryption_is_registe
     let mut metadata = test_metadata(None, None);
     metadata.request_object_encryption_algs = Some(vec!["RSA-OAEP".parse().unwrap()]);
     let client = OpenIdConnectClient::new(
-        test_client(TEST_CLIENT_ID),
+        test_client(ClientOid::from_uuid(TEST_CLIENT_ID)),
         metadata,
         test_platforms(),
         test_scopes(),

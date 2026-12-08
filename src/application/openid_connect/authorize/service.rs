@@ -11,8 +11,8 @@ use identity_domain::authorization::ManagementAuthorityRepository;
 #[derive(Clone)]
 pub struct AuthorizeService {
     pub(super) scope_catalog: Arc<dyn ScopeCatalogRepository>,
-    pub(super) client_repo: Arc<dyn OpenIdConnectClientRepository>,
-    pub(super) credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    pub(super) client_repo: Arc<dyn ClientRepository>,
+    pub(super) credential_repo: Arc<dyn ClientCredentialRepository>,
     pub(super) client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
     pub(super) login_repo: Arc<dyn LoginRepository>,
     pub(super) user_repo: Arc<dyn UserRepository>,
@@ -30,8 +30,8 @@ pub struct AuthorizeService {
 }
 
 pub struct AuthorizeServiceDependencies {
-    pub client_repo: Arc<dyn OpenIdConnectClientRepository>,
-    pub credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    pub client_repo: Arc<dyn ClientRepository>,
+    pub credential_repo: Arc<dyn ClientCredentialRepository>,
     pub client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
     pub login_repo: Arc<dyn LoginRepository>,
     pub user_repo: Arc<dyn UserRepository>,

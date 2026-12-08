@@ -14,16 +14,14 @@ use crate::{
     data_protection::DataProtector,
     domain::{
         authentication::repository::SessionRepository,
+        client::{ClientCredentialRepository, ClientOid, ClientRepository},
         client_authorization::{
             AccessTokenData, ClientAuthorizationData, ClientAuthorizationRepository,
             ClientAuthorizationType, DeviceAuthorizationRepository, DevicePollOutcome,
             DeviceRequestStatus, PreparedAuthorizationRecord, RefreshTokenData, device_code_digest,
         },
         key::{JwsAlgorithm, repository::KeyRepository},
-        openid_connect::{
-            GrantType, OpenIdConnectClient, OpenIdConnectClientRepository,
-            OpenIdConnectCredentialRepository, ScopeSet,
-        },
+        openid_connect::{GrantType, OpenIdConnectClient, ScopeSet},
         rbac::RbacAuthorizationRepository,
         user::{User, UserOid, repository::UserRepository},
     },

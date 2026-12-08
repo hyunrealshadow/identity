@@ -25,16 +25,19 @@ use super::{
 use crate::openid_connect::tests::fixtures::sessions::no_sessions;
 use crate::{
     domain::{
-        client::model::{Client, ClientProtocol},
+        client::{
+            Client, ClientFilter, ClientOid, ClientProtocol, ClientQuery, ClientRepository,
+            ClientRepositoryError, ClientStateTransaction, CreateClientTransaction,
+            LoginRotationPolicy, LoginRuntimeConfig, OpenIdConnectClient,
+            OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
+            OpenIdConnectClientPlatformType, OpenIdConnectClientRegistration,
+            OpenIdConnectClientSettings, UpdateClientTransaction,
+        },
         key::{
             AsymmetricKeyData, JwaSigningAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid,
             KeyOid, KeyType, KeyUse, KeyWithMaterial, PublicJwk,
         },
-        openid_connect::{
-            OpenIdConnectClient, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
-            OpenIdConnectClientPlatformType, OpenIdConnectClientRepository,
-            OpenIdConnectClientRepositoryError, OpenIdConnectClientSettings,
-        },
+        pagination::Page,
     },
     observability::{BusinessEvent, EventSink},
     openid_connect::{
@@ -99,26 +102,127 @@ struct SigningMaterial {
 struct TestSigningAlgorithmDetector;
 
 #[async_trait]
-impl OpenIdConnectClientRepository for FakeClientRepository {
+impl ClientRepository for FakeClientRepository {
     async fn find_by_oid(
         &self,
-        oid: Uuid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        Ok(self.clients.get(&oid).cloned())
+        oid: ClientOid,
+    ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
+        Ok(self.clients.get(&oid.as_uuid()).cloned())
     }
 
     async fn find_frontchannel_logout_clients_by_session_oid(
         &self,
         _session_oid: SessionOid,
-    ) -> Result<Vec<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
+    ) -> Result<Vec<OpenIdConnectClient>, ClientRepositoryError> {
         Ok(self.clients.values().cloned().collect())
     }
 
     async fn find_backchannel_logout_clients_by_session_oid(
         &self,
         _session_oid: SessionOid,
-    ) -> Result<Vec<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
+    ) -> Result<Vec<OpenIdConnectClient>, ClientRepositoryError> {
         Ok(self.clients.values().cloned().collect())
+    }
+
+    async fn register(
+        &self,
+        _registration: OpenIdConnectClientRegistration,
+    ) -> Result<ClientOid, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn update_registration(
+        &self,
+        _registration: OpenIdConnectClientRegistration,
+        _token: &str,
+        _current_secret: Option<String>,
+    ) -> Result<(), ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn find_by_registration_access_token(
+        &self,
+        _client_oid: ClientOid,
+        _token: &str,
+    ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn delete_registration_by_oid(
+        &self,
+        _client_oid: ClientOid,
+    ) -> Result<(), ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn count_clients(&self, _filter: ClientFilter) -> Result<u64, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn list_clients(
+        &self,
+        _query: ClientQuery,
+    ) -> Result<Page<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn find_client(
+        &self,
+        _oid: ClientOid,
+    ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn find_clients(
+        &self,
+        _oids: Vec<ClientOid>,
+    ) -> Result<Vec<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn create_client(
+        &self,
+        _command: CreateClientTransaction,
+    ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn update_client(
+        &self,
+        _command: UpdateClientTransaction,
+    ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn set_client_enabled(
+        &self,
+        _command: ClientStateTransaction,
+        _enabled: bool,
+    ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn delete_client(
+        &self,
+        _command: ClientStateTransaction,
+    ) -> Result<ClientOid, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn login_runtime_config(
+        &self,
+        _client_oid: ClientOid,
+        _now: Timestamp,
+    ) -> Result<Option<LoginRuntimeConfig>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn rotate_builtin_if_due(
+        &self,
+        _now: Timestamp,
+        _policy: &LoginRotationPolicy,
+    ) -> Result<u64, ClientRepositoryError> {
+        unimplemented!()
     }
 }
 
@@ -136,7 +240,8 @@ fn test_client(
 ) -> OpenIdConnectClient {
     OpenIdConnectClient::new(
         Client {
-            oid: client_oid,
+            oid: ClientOid::from_uuid(client_oid),
+            version: Uuid::nil(),
             protocol: ClientProtocol::OpenIdConnect,
             name: "Conformance RP".to_owned(),
             names: vec![],
@@ -293,7 +398,7 @@ fn service_with_clients_and_signing(
 ) -> (LogoutService, SigningMaterial) {
     let mut client_map = HashMap::new();
     for client in clients {
-        client_map.insert(client.client().oid, client);
+        client_map.insert(client.client().oid.as_uuid(), client);
     }
     let signing = signing_material();
 
@@ -731,7 +836,7 @@ async fn backchannel_logout_uses_subject_when_sid_is_unavailable_and_client_allo
         .await
         .unwrap();
     assert_eq!(notifications.len(), 1);
-    assert_eq!(notifications[0].client_id, expected_client_oid);
+    assert_eq!(notifications[0].client_id, expected_client_oid.as_uuid());
     let payload = jwt::decode_with_verifier(
         &notifications[0].logout_token,
         &*RS256

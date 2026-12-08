@@ -147,11 +147,11 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
     async fn consume_pushed_authorization_request(
         &self,
         digest: &str,
-        client_oid: Uuid,
+        client_oid: ClientOid,
         now: Timestamp,
     ) -> Result<Option<PushedAuthorizationRequestData>, ClientAuthorizationRepositoryError> {
         let row = ClientAuthorizationModel::find_by_statement(
-            DatabaseBackend::Postgres.build(&query::consume_par(digest, client_oid, now)),
+            DatabaseBackend::Postgres.build(&query::consume_par(digest, client_oid.as_uuid(), now)),
         )
         .one(&self.db)
         .await
@@ -213,7 +213,10 @@ impl ClientAuthorizationRepository for ClientAuthorizationRepositoryImpl {
             return Ok(None);
         };
 
-        Ok(Some(to_domain(request_model, client_model.oid)?))
+        Ok(Some(to_domain(
+            request_model,
+            ClientOid::from_uuid(client_model.oid),
+        )?))
     }
 
     async fn update_authorization_request_selection(

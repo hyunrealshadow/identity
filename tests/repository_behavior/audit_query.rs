@@ -2,7 +2,6 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 use identity_application::{
     audit::{AuditEventCountRequest, AuditEventPageRequest, AuditQueryService},
-    client::ClientManagementRepository,
     data_protection::DataProtector,
     error::codes::audit::AuditErrorCode,
 };
@@ -12,14 +11,13 @@ use identity_domain::{
         AuditEventOrder, AuditEventOrderDirection, AuditEventOrderField, AuditField, AuditOutcome,
         AuditQueryRepository, AuditQueryRepositoryError, AuditRecord,
     },
+    client::{ClientOid, ClientRepository},
     global_id::{encode, kind},
     key::DataProtectionError,
 };
 use identity_infrastructure::database::{
     audit::{self, AuditRequestContext},
-    repository::{
-        audit_query::AuditQueryRepositoryImpl, client_management::ClientManagementRepositoryImpl,
-    },
+    repository::{audit_query::AuditQueryRepositoryImpl, client::PgClientRepository},
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::TransactionTrait;
@@ -274,14 +272,17 @@ async fn postgres_audit_query_supports_lucene_time_zones_enums_and_frozen_cursor
         assert_eq!(failed.client_oid, Some(actor_client_oid));
         assert_eq!(failed.ip_address.as_deref(), Some("203.0.113.7"));
 
-        let client_repo = ClientManagementRepositoryImpl::new(db.clone());
+        let client_repo = PgClientRepository::new(db.clone());
         let clients = client_repo
-            .find_clients(vec![actor_client_oid, Uuid::new_v4()])
+            .find_clients(vec![
+                ClientOid::from_uuid(actor_client_oid),
+                ClientOid::from_uuid(Uuid::new_v4()),
+            ])
             .await
             .unwrap();
         assert_eq!(clients.len(), 1);
-        assert_eq!(clients[0].oid, actor_client_oid);
-        assert_eq!(clients[0].name, "Batch Lookup App");
+        assert_eq!(clients[0].client().oid.as_uuid(), actor_client_oid);
+        assert_eq!(clients[0].client().name, "Batch Lookup App");
     })
     .await;
 }

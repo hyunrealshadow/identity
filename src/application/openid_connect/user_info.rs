@@ -25,15 +25,13 @@ use crate::{
     domain::{
         authentication::{SessionOid, repository::SessionRepository},
         authorization::ManagementAuthorityRepository,
+        client::{ClientCredentialRepository, ClientOid, ClientRepository},
         client_authorization::{
             AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationRepository,
             ClientAuthorizationType, DeviceAuthorizationRepository,
         },
         key::KeyData,
-        openid_connect::{
-            ClaimsRequest, OpenIdConnectClientRepository, OpenIdConnectCredentialRepository,
-            ScopeSet, model::claim::JwtClaimNames,
-        },
+        openid_connect::{ClaimsRequest, ScopeSet, model::claim::JwtClaimNames},
         rbac::RbacAuthorizationRepository,
         user::{UserOid, repository::UserRepository},
     },
@@ -41,8 +39,8 @@ use crate::{
 
 pub struct UserInfoService {
     user_repo: Arc<dyn UserRepository>,
-    client_repo: Arc<dyn OpenIdConnectClientRepository>,
-    credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    client_repo: Arc<dyn ClientRepository>,
+    credential_repo: Arc<dyn ClientCredentialRepository>,
     client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
     key_service: Arc<AsymmetricKeyService>,
     provider_service: Arc<OpenIdProviderService>,
@@ -60,8 +58,8 @@ pub struct UserInfoService {
 
 pub struct UserInfoServiceDependencies {
     pub user_repo: Arc<dyn UserRepository>,
-    pub client_repo: Arc<dyn OpenIdConnectClientRepository>,
-    pub credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    pub client_repo: Arc<dyn ClientRepository>,
+    pub credential_repo: Arc<dyn ClientCredentialRepository>,
     pub client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
     pub key_service: Arc<AsymmetricKeyService>,
     pub provider_service: Arc<OpenIdProviderService>,
@@ -142,7 +140,7 @@ impl UserInfoService {
         let mut claims = UserInfoClaims::from_user_with_profile_base(&user, issuer.as_str());
         let client = self
             .client_repo
-            .find_by_oid(client_oid)
+            .find_by_oid(ClientOid::from_uuid(client_oid))
             .await
             .map_err(openid_connect::error::InvalidToken::map_source())?
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
@@ -158,7 +156,7 @@ impl UserInfoService {
     ) -> Result<Option<String>, AppError> {
         let client = self
             .client_repo
-            .find_by_oid(client_oid)
+            .find_by_oid(ClientOid::from_uuid(client_oid))
             .await
             .map_err(openid_connect::error::InvalidToken::map_source())?
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
@@ -176,7 +174,7 @@ impl UserInfoService {
         let now = SystemTime::now();
         payload.set_issuer(issuer.as_str());
         payload.set_audience(vec![
-            identity_domain::openid_connect::identifier::client_id(client.client().oid),
+            identity_domain::openid_connect::identifier::client_id(client.client().oid.as_uuid()),
         ]);
         payload.set_issued_at(&now);
 
@@ -195,7 +193,7 @@ impl UserInfoService {
     ) -> Result<Option<String>, AppError> {
         let client = self
             .client_repo
-            .find_by_oid(client_oid)
+            .find_by_oid(ClientOid::from_uuid(client_oid))
             .await
             .map_err(openid_connect::error::InvalidToken::map_source())?
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
@@ -345,7 +343,7 @@ impl UserInfoService {
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
         if client_id
             != identity_domain::openid_connect::identifier::client_id(
-                access_token_record.client_oid,
+                access_token_record.client_oid.as_uuid(),
             )
         {
             return Err(openid_connect::error::InvalidToken.into_error());
@@ -366,7 +364,7 @@ impl UserInfoService {
                 provider_service: &self.provider_service,
             },
             super::token_validation::LiveAccessTokenCheck::from_access_token(
-                access_token_record.client_oid,
+                access_token_record.client_oid.as_uuid(),
                 access_token_data,
                 sub,
                 Some(presented_scope),
@@ -421,7 +419,7 @@ impl UserInfoService {
         Ok(PrincipalClaims {
             principal: verified.principal,
             user_oid: verified.user_oid,
-            client_oid: access_token_record.client_oid,
+            client_oid: access_token_record.client_oid.as_uuid(),
             session_oid: access_token_data.session_oid,
             scope: verified.scope,
             claims,

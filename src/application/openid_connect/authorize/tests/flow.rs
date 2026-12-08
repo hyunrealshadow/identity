@@ -41,7 +41,7 @@ type AuthorizeServiceWithRequestRepo = (AuthorizeService, Arc<ClientAuthorizatio
 
 fn implicit_client() -> OpenIdConnectClient {
     OpenIdConnectClient::new(
-        test_client(Uuid::nil()),
+        test_client(ClientOid::from_uuid(Uuid::nil())),
         test_metadata(None, None),
         test_platforms(),
         test_scopes(),
@@ -54,7 +54,7 @@ fn pairwise_implicit_client() -> OpenIdConnectClient {
     metadata.subject_type = Some(SubjectType::Pairwise);
     metadata.sector_identifier_uri = Some("https://sector.example.com/redirects".parse().unwrap());
     OpenIdConnectClient::new(
-        test_client(Uuid::nil()),
+        test_client(ClientOid::from_uuid(Uuid::nil())),
         metadata,
         test_platforms(),
         test_scopes(),

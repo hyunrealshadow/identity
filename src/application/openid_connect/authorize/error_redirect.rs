@@ -20,7 +20,7 @@ impl AuthorizeService {
         let client_oid = client_id.and_then(|id| parse_client_id(id).ok())?;
         let client = self
             .client_repo
-            .find_by_oid(client_oid)
+            .find_by_oid(identity_domain::client::ClientOid::from_uuid(client_oid))
             .await
             .ok()
             .flatten()?;

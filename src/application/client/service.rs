@@ -10,37 +10,33 @@ use std::sync::Arc;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     audit::AuditAction,
-    client::model::ClientOid,
-    key::PublicJwk,
-    openid_connect::{
-        GrantType, OpenIdConnectClientPlatformType, OpenIdConnectCredentialData,
-        OpenIdConnectCredentialOid, SubjectType,
+    client::{
+        AddClientCredentialTransaction, ClientAdvancedSettings, ClientCredentialData,
+        ClientCredentialOid, ClientCredentialRepository, ClientCredentialResult,
+        ClientCredentialRevokeResult, ClientCredentialSummary, ClientEntityKind, ClientFilter,
+        ClientOid, ClientPlatform, ClientProtocolSettings, ClientQuery, ClientRepository,
+        ClientRepositoryError, ClientSecretResult, ClientStateTransaction,
+        CreateClientSecretTransaction, CreateClientTransaction, GrantType, MANAGEABLE_GRANT_TYPES,
+        MAX_CLIENT_DESCRIPTION_LENGTH, MAX_CLIENT_NAME_LENGTH, MAX_PUBLIC_KEY_LIFETIME_DAYS,
+        MAX_QUERY_FILTER_LENGTH, MAX_REDIRECT_URIS, MAX_SECRET_LIFETIME_DAYS, MAX_URI_LENGTH,
+        MIN_PUBLIC_KEY_LIFETIME_DAYS, MIN_SECRET_LIFETIME_DAYS, NewClientSecret,
+        OpenIdConnectClient, OpenIdConnectClientPlatformType, RevokeClientCredentialTransaction,
+        UpdateClientTransaction,
     },
+    key::PublicJwk,
+    openid_connect::SubjectType,
     rbac::{LocalizedMetadata, LocalizedTextError},
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt as _, rng};
+use serde::Serialize;
 use url::Url;
-use uuid::Uuid;
 
 use super::{
-    model::{
-        AddClientJwksUriCommand, AddClientPublicKeyCommand, ClientAdvancedSettings,
-        ClientCredentialRecord, ClientCredentialResult, ClientCredentialRevokeResult, ClientFilter,
-        ClientPage, ClientPageRequest, ClientPlatform, ClientProtocolSettings, ClientRecord,
-        ClientSecretResult, ClientStateCommand, CreateClientCommand, CreateClientSecretCommand,
-        MANAGEABLE_GRANT_TYPES, MAX_CLIENT_DESCRIPTION_LENGTH, MAX_CLIENT_NAME_LENGTH,
-        MAX_PUBLIC_KEY_LIFETIME_DAYS, MAX_QUERY_FILTER_LENGTH, MAX_REDIRECT_URIS,
-        MAX_SECRET_LIFETIME_DAYS, MAX_URI_LENGTH, MIN_PUBLIC_KEY_LIFETIME_DAYS,
-        MIN_SECRET_LIFETIME_DAYS, RevokeClientCredentialCommand, UpdateClientCommand,
-    },
+    AddClientJwksUriCommand, AddClientPublicKeyCommand, ClientPage, ClientPageRequest,
+    ClientStateCommand, CreateClientCommand, CreateClientSecretCommand,
+    RevokeClientCredentialCommand, UpdateClientCommand,
     public_key::{ClientPublicKeyReader, PublicKeyError, PublicKeyMaterial},
-    repository::{
-        AddClientCredentialTransaction, ClientEntityKind, ClientManagementRepository,
-        ClientManagementRepositoryError, ClientQuery, ClientStateTransaction,
-        CreateClientSecretTransaction, CreateClientTransaction, NewClientSecret,
-        RevokeClientCredentialTransaction, UpdateClientTransaction,
-    },
 };
 use crate::{
     authorization::ManagementAuthority,
@@ -63,8 +59,24 @@ use crate::{
 
 const SECRET_BYTES: usize = 32;
 
+#[derive(Serialize)]
+struct ClientFilterCursor {
+    query: Option<String>,
+    enabled: Option<bool>,
+}
+
+impl From<&ClientFilter> for ClientFilterCursor {
+    fn from(filter: &ClientFilter) -> Self {
+        Self {
+            query: filter.query.clone(),
+            enabled: filter.enabled,
+        }
+    }
+}
+
 pub struct ClientManagementService {
-    repository: Arc<dyn ClientManagementRepository>,
+    client_repo: Arc<dyn ClientRepository>,
+    credential_repo: Arc<dyn ClientCredentialRepository>,
     data_protector: Arc<dyn DataProtector>,
     public_keys: Arc<dyn ClientPublicKeyReader>,
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
@@ -77,12 +89,14 @@ pub struct ClientManagementService {
 impl ClientManagementService {
     #[must_use]
     pub fn new(
-        repository: Arc<dyn ClientManagementRepository>,
+        client_repo: Arc<dyn ClientRepository>,
+        credential_repo: Arc<dyn ClientCredentialRepository>,
         data_protector: Arc<dyn DataProtector>,
         public_keys: Arc<dyn ClientPublicKeyReader>,
     ) -> Self {
         Self {
-            repository,
+            client_repo,
+            credential_repo,
             data_protector,
             public_keys,
             remote_fetcher: Arc::new(UnconfiguredRemoteDocumentFetcher),
@@ -143,19 +157,25 @@ impl ClientManagementService {
     // ------------------------------------------------------------------
 
     #[tracing::instrument(skip_all, name = "client.find")]
-    pub async fn find_client(&self, oid: ClientOid) -> Result<Option<ClientRecord>, AppError> {
-        self.repository
+    pub async fn find_client(
+        &self,
+        oid: ClientOid,
+    ) -> Result<Option<OpenIdConnectClient>, AppError> {
+        self.client_repo
             .find_client(oid)
             .await
             .map_err(map_repository_error)
     }
 
     #[tracing::instrument(skip_all, name = "client.find_many")]
-    pub async fn find_clients(&self, oids: Vec<ClientOid>) -> Result<Vec<ClientRecord>, AppError> {
+    pub async fn find_clients(
+        &self,
+        oids: Vec<ClientOid>,
+    ) -> Result<Vec<OpenIdConnectClient>, AppError> {
         if oids.is_empty() {
             return Ok(Vec::new());
         }
-        self.repository
+        self.client_repo
             .find_clients(oids)
             .await
             .map_err(map_repository_error)
@@ -164,7 +184,7 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.count")]
     pub async fn count_clients(&self, filter: ClientFilter) -> Result<u64, AppError> {
         let filter = normalize_filter(filter)?;
-        self.repository
+        self.client_repo
             .count_clients(filter)
             .await
             .map_err(map_repository_error)
@@ -173,13 +193,14 @@ impl ClientManagementService {
     #[tracing::instrument(skip_all, name = "client.list")]
     pub async fn list_clients(&self, request: ClientPageRequest) -> Result<ClientPage, AppError> {
         let filter = normalize_filter(request.filter)?;
+        let cursor_filter = ClientFilterCursor::from(&filter);
         let order = request.order;
         paginate::<cursor_kind::Client, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), filter),
+            (order.as_u8(), cursor_filter),
             request.page,
-            |(_, filter), window| async move {
-                self.repository
+            |_, window| async move {
+                self.client_repo
                     .list_clients(ClientQuery {
                         filter,
                         order,
@@ -196,9 +217,9 @@ impl ClientManagementService {
     pub async fn list_client_credentials(
         &self,
         oid: ClientOid,
-    ) -> Result<Vec<ClientCredentialRecord>, AppError> {
-        self.repository
-            .list_client_credentials(oid)
+    ) -> Result<Vec<ClientCredentialSummary>, AppError> {
+        self.credential_repo
+            .list_summaries(oid)
             .await
             .map_err(map_repository_error)
     }
@@ -212,16 +233,16 @@ impl ClientManagementService {
         &self,
         authority: &ManagementAuthority,
         command: CreateClientCommand,
-    ) -> Result<ClientRecord, AppError> {
+    ) -> Result<OpenIdConnectClient, AppError> {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
             let metadata = LocalizedMetadata::canonicalize(command.names, command.descriptions)
                 .map_err(map_localized_error)?;
             let settings = validate_settings(command.settings)?;
-            self.repository
+            self.client_repo
                 .create_client(CreateClientTransaction {
-                    client_oid: Uuid::new_v4(),
+                    client_oid: ClientOid::generate(),
                     name: validate_name(&command.name)?,
                     description: validate_description(&command.description)?,
                     names: metadata.names,
@@ -245,7 +266,7 @@ impl ClientManagementService {
         &self,
         authority: &ManagementAuthority,
         command: UpdateClientCommand,
-    ) -> Result<ClientRecord, AppError> {
+    ) -> Result<OpenIdConnectClient, AppError> {
         let cors_may_have_changed = command.settings.is_some() || command.advanced.is_some();
         let result = async {
             validate_reason(&command.reason)?;
@@ -262,7 +283,7 @@ impl ClientManagementService {
             let settings = command.settings.map(validate_settings).transpose()?;
             let current = if settings.is_some() || command.advanced.is_some() {
                 Some(
-                    self.repository
+                    self.client_repo
                         .find_client(command.client_oid)
                         .await
                         .map_err(map_repository_error)?
@@ -275,7 +296,7 @@ impl ClientManagementService {
                 (Some(advanced), Some(current)) => Some(advanced::validate_advanced_settings(
                     advanced,
                     &self.metadata_options().await?,
-                    &current.advanced,
+                    &current.advanced_settings(),
                 )?),
                 _ => None,
             };
@@ -298,7 +319,7 @@ impl ClientManagementService {
                 .map(LocalizedMetadata::canonicalize_descriptions)
                 .transpose()
                 .map_err(map_localized_error)?;
-            self.repository
+            self.client_repo
                 .update_client(UpdateClientTransaction {
                     client_oid: command.client_oid,
                     expected_version: command.expected_version,
@@ -330,7 +351,7 @@ impl ClientManagementService {
         &self,
         authority: &ManagementAuthority,
         command: ClientStateCommand,
-    ) -> Result<ClientRecord, AppError> {
+    ) -> Result<OpenIdConnectClient, AppError> {
         self.set_client_enabled(authority, command, true).await
     }
 
@@ -339,7 +360,7 @@ impl ClientManagementService {
         &self,
         authority: &ManagementAuthority,
         command: ClientStateCommand,
-    ) -> Result<ClientRecord, AppError> {
+    ) -> Result<OpenIdConnectClient, AppError> {
         self.set_client_enabled(authority, command, false).await
     }
 
@@ -348,10 +369,10 @@ impl ClientManagementService {
         authority: &ManagementAuthority,
         command: ClientStateCommand,
         enabled: bool,
-    ) -> Result<ClientRecord, AppError> {
+    ) -> Result<OpenIdConnectClient, AppError> {
         let result = async {
             let transaction = state_transaction(authority, command)?;
-            self.repository
+            self.client_repo
                 .set_client_enabled(transaction, enabled)
                 .await
                 .map_err(map_repository_error)
@@ -379,7 +400,7 @@ impl ClientManagementService {
     ) -> Result<ClientOid, AppError> {
         let result = async {
             let transaction = state_transaction(authority, command)?;
-            self.repository
+            self.client_repo
                 .delete_client(transaction)
                 .await
                 .map_err(map_repository_error)
@@ -411,8 +432,8 @@ impl ClientManagementService {
             validate_secret_lifetime(command.lifetime_days)?;
             // Issuing a secret is what enables the secret methods; the
             // repository derives them from the credentials it stores.
-            self.repository
-                .create_client_secret(CreateClientSecretTransaction {
+            self.credential_repo
+                .create_secret(CreateClientSecretTransaction {
                     client_oid: command.client_oid,
                     expected_version: command.expected_version,
                     replaces: command.replaces,
@@ -453,11 +474,11 @@ impl ClientManagementService {
                     expires_at
                 }
             };
-            self.repository
-                .add_client_credential(AddClientCredentialTransaction {
+            self.credential_repo
+                .add_credential(AddClientCredentialTransaction {
                     client_oid: command.client_oid,
                     expected_version: command.expected_version,
-                    credential_oid: Uuid::new_v4(),
+                    credential_oid: ClientCredentialOid::generate(),
                     data: key_credential(parsed.material),
                     hint: Some(parsed.hint),
                     expires_at: Some(expires_at),
@@ -491,12 +512,12 @@ impl ClientManagementService {
             )
             .await?;
             let now = Timestamp::now();
-            self.repository
-                .add_client_credential(AddClientCredentialTransaction {
+            self.credential_repo
+                .add_credential(AddClientCredentialTransaction {
                     client_oid: command.client_oid,
                     expected_version: command.expected_version,
-                    credential_oid: Uuid::new_v4(),
-                    data: OpenIdConnectCredentialData::ClientJsonWebKeySet {
+                    credential_oid: ClientCredentialOid::generate(),
+                    data: ClientCredentialData::ClientJsonWebKeySet {
                         jwks_uri,
                         last_updated: now,
                         expires_at: now + SignedDuration::from_hours(1),
@@ -535,8 +556,8 @@ impl ClientManagementService {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
-            self.repository
-                .revoke_client_credential(RevokeClientCredentialTransaction {
+            self.credential_repo
+                .revoke_credential(RevokeClientCredentialTransaction {
                     client_oid: command.client_oid,
                     credential_oid: command.credential_oid,
                     expected_version: command.expected_version,
@@ -571,8 +592,8 @@ fn new_secret(lifetime_days: u32) -> NewClientSecret {
     rng().fill(&mut bytes);
     let plaintext = URL_SAFE_NO_PAD.encode(bytes);
     NewClientSecret {
-        credential_oid: OpenIdConnectCredentialOid::new_v4(),
-        data: OpenIdConnectCredentialData::ClientSecret {
+        credential_oid: ClientCredentialOid::generate(),
+        data: ClientCredentialData::ClientSecret {
             secret: plaintext.clone(),
         },
         plaintext,
@@ -691,10 +712,10 @@ pub(crate) fn validate_settings(
     for platform in settings.platforms {
         if seen_platforms.contains(&platform.platform) {
             return Err(
-                client::error::DuplicatePlatform::new(&platform.platform).with_field("platforms")
+                client::error::DuplicatePlatform::new(platform.platform).with_field("platforms")
             );
         }
-        seen_platforms.push(platform.platform.clone());
+        seen_platforms.push(platform.platform);
         let mut uris = Vec::new();
         for raw in bounded(platform.redirect_uris, "platforms.redirectUris")? {
             let uri = parse_uri(
@@ -822,13 +843,13 @@ struct RemoteJwks {
 
 /// Store a read key in the form client assertion verification reads it. A JWK
 /// is also kept as its JSON text, matching keys registered dynamically.
-fn key_credential(material: PublicKeyMaterial) -> OpenIdConnectCredentialData {
+fn key_credential(material: PublicKeyMaterial) -> ClientCredentialData {
     match material {
-        PublicKeyMaterial::Pem(public_key) => OpenIdConnectCredentialData::ClientPublicKey {
+        PublicKeyMaterial::Pem(public_key) => ClientCredentialData::ClientPublicKey {
             public_key,
             jwk: None,
         },
-        PublicKeyMaterial::Jwk(jwk) => OpenIdConnectCredentialData::ClientPublicKey {
+        PublicKeyMaterial::Jwk(jwk) => ClientCredentialData::ClientPublicKey {
             public_key: serde_json::to_string(&crate::key::jwk_wire::PublicJwkWire::from(&jwk))
                 .unwrap_or_default(),
             jwk: Some(jwk),
@@ -898,14 +919,23 @@ fn map_localized_error(error: LocalizedTextError) -> AppError {
     }
 }
 
-fn map_repository_error(error: ClientManagementRepositoryError) -> AppError {
-    use ClientManagementRepositoryError as Error;
+fn map_repository_error(error: ClientRepositoryError) -> AppError {
+    use ClientRepositoryError as Error;
     match error {
-        error @ Error::Storage(_) => client::error::StorageFailed.with_source(error),
+        error @ (Error::Storage(_)
+        | Error::CorruptRecord
+        | Error::MissingMetadata(_)
+        | Error::ParseUrl(_)
+        | Error::ParseClientPlatform(_)
+        | Error::ParseSubjectType(_)
+        | Error::ParseTokenEndpointAuthMethod(_)
+        | Error::InvalidClient(_)
+        | Error::ParseClientProtocol(_)
+        | Error::ParseCredentialType(_)
+        | Error::InvalidMetadataValue { .. }) => client::error::StorageFailed.with_source(error),
         Error::Authorization(source) => AppError::from(source),
         error @ Error::AuditFailed(_) => authorization::error::AuditWriteFailed.with_source(error),
         Error::LastRecoverableAdministrator => authorization::error::LastOwnerProtected.into(),
-        Error::CorruptRecord => client::error::StorageFailed.into(),
         Error::NotFound(ClientEntityKind::Client) => client::error::ClientNotFound.into(),
         Error::NotFound(ClientEntityKind::Credential) => client::error::CredentialNotFound.into(),
         Error::VersionConflict { current_version } => {
@@ -926,18 +956,20 @@ fn map_repository_error(error: ClientManagementRepositoryError) -> AppError {
 /// edit. The sector document is fetched only when an input actually changed.
 async fn validate_subject_change(
     remote_fetcher: &dyn RemoteDocumentFetcher,
-    current: &ClientRecord,
+    current: &OpenIdConnectClient,
     settings: Option<&ClientProtocolSettings>,
     advanced: Option<&ClientAdvancedSettings>,
 ) -> Result<(), AppError> {
-    let settings = settings.unwrap_or(&current.settings);
-    let advanced = advanced.unwrap_or(&current.advanced);
+    let current_settings = current.protocol_settings();
+    let current_advanced = current.advanced_settings();
+    let settings = settings.unwrap_or(&current_settings);
+    let advanced = advanced.unwrap_or(&current_advanced);
     if advanced.subject_type != SubjectType::Pairwise && advanced.sector_identifier_uri.is_none() {
         return Ok(());
     }
-    if settings.platforms == current.settings.platforms
-        && advanced.subject_type == current.advanced.subject_type
-        && advanced.sector_identifier_uri == current.advanced.sector_identifier_uri
+    if settings.platforms == current_settings.platforms
+        && advanced.subject_type == current_advanced.subject_type
+        && advanced.sector_identifier_uri == current_advanced.sector_identifier_uri
     {
         return Ok(());
     }

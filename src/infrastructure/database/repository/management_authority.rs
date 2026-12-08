@@ -9,13 +9,13 @@ use identity_application::{
         ManagementAuthorizationError, ManagementAuthorizationRequest, ManagementTarget,
         evaluate_management_authority,
     },
-    client::ClientManagementRepositoryError,
     rbac::{GroupManagementRepositoryError, RbacManagementRepositoryError},
     setting::{SessionSettings, management::InstanceSettingRepositoryError},
 };
 use identity_domain::{
     audit::AuditRecord,
     authorization::{ActorPrincipal, ManagementScope, authority::UserPermissionAuthority},
+    client::ClientRepositoryError,
     key::KeyRepositoryError,
     openid_connect::API_RESOURCE,
     user::{UserOid, repository::UserRepositoryError},
@@ -32,7 +32,7 @@ use super::{
     authorization_lifecycle::{
         RecoverableAdminError, ensure_recoverable_authorization_administrator, lock_owner_lifecycle,
     },
-    client_authority::load_client_scope_authority,
+    client::load_client_scope_authority,
     setting::read_section,
 };
 use crate::database::{
@@ -65,7 +65,7 @@ macro_rules! impl_from_management_authority_error {
 }
 
 impl_from_management_authority_error!(
-    ClientManagementRepositoryError,
+    ClientRepositoryError,
     GroupManagementRepositoryError,
     InstanceSettingRepositoryError,
     KeyRepositoryError,
@@ -114,7 +114,7 @@ macro_rules! impl_from_recoverable_admin_error {
 }
 
 impl_from_recoverable_admin_error!(
-    ClientManagementRepositoryError => LastRecoverableAdministrator,
+    ClientRepositoryError => LastRecoverableAdministrator,
     GroupManagementRepositoryError => LastRecoveryProtected,
     InstanceSettingRepositoryError => LastRecoverableAdministrator,
     KeyRepositoryError => LastRecoverableAdministrator,
@@ -129,7 +129,7 @@ async fn recheck_issuing_client(
     client::Entity::find()
         .select_only()
         .column(client::Column::Id)
-        .filter(client::Column::Oid.eq(authority.client_oid))
+        .filter(client::Column::Oid.eq(authority.client_oid.as_uuid()))
         .filter(client::Column::Enabled.eq(true))
         .lock_exclusive()
         .into_tuple::<i64>()
@@ -153,7 +153,7 @@ pub(crate) async fn client_holds_management_scope(
         .inner_join(client::Entity)
         .inner_join(scope::Entity)
         .join(JoinType::InnerJoin, scope::Relation::Resource.def())
-        .filter(client::Column::Oid.eq(authority.client_oid))
+        .filter(client::Column::Oid.eq(authority.client_oid.as_uuid()))
         .filter(scope::Column::Code.eq(required.name()))
         .filter(scope::Column::Enabled.eq(true))
         .filter(resource::Column::Uri.eq(API_RESOURCE))

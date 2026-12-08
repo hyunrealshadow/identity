@@ -16,11 +16,11 @@ use identity_domain::{
         SessionOid,
         repository::{SessionPageDirection, SessionRepository},
     },
+    client::{ClientCredentialRepository, ClientCredentialType, ClientOid},
     client_authorization::{
         ClientAuthorizationData, ClientAuthorizationRepository, DeviceAuthorizationRepository,
         DeviceConsumeOutcome, DeviceRequestStatus, PreparedAuthorizationRecord,
     },
-    openid_connect::{OpenIdConnectCredentialRepository, OpenIdConnectCredentialType},
     pagination::{PageDirection, PageWindow},
     user::{
         MfaMethod,
@@ -35,9 +35,9 @@ use identity_infrastructure::database::{
     repository,
     repository::{
         authentication::PgSessionRepository,
+        client::PgClientCredentialRepository,
         client_authorization::ClientAuthorizationRepositoryImpl,
         device_authorization::DeviceAuthorizationRepositoryImpl,
-        openid_connect_credential::OpenIdConnectCredentialRepositoryImpl,
         rbac_management::RbacManagementRepositoryImpl,
         setting::{read_section, write_settings},
         user::PgUserRepository,
@@ -63,7 +63,7 @@ async fn postgres_device_token_set_is_committed_once_under_concurrent_redemption
         let (_, app) = client(&db, "device-app").await;
         let relation = Uuid::new_v4();
         let repo = DeviceAuthorizationRepositoryImpl::new(db.clone());
-        let request = repo.create_device_request(app, serde_json::from_value(serde_json::json!({
+        let request = repo.create_device_request(ClientOid::from_uuid(app), serde_json::from_value(serde_json::json!({
             "scope": "openid offline_access", "device_code_digest": "device-digest", "user_code": "ABCDEFGH",
             "user_code_display": "ABCD-EFGH", "interval_seconds": 5, "status": "pending",
         })).unwrap(), Timestamp::now()+SignedDuration::from_mins(5)).await.unwrap();
@@ -132,16 +132,16 @@ async fn postgres_par_consumption_checks_lifecycle_owner_and_replay() {
                 now()+interval '{expiry}',{completed},{revoked},{expired})")).await;
         }
         let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
-        assert!(repo.consume_pushed_authorization_request("valid", other, Timestamp::now()).await.unwrap().is_none());
+        assert!(repo.consume_pushed_authorization_request("valid", ClientOid::from_uuid(other), Timestamp::now()).await.unwrap().is_none());
         for digest in ["expired", "completed", "revoked", "marked", "wrong-type"] {
-            assert!(repo.consume_pushed_authorization_request(digest, owner, Timestamp::now()).await.unwrap().is_none(), "{digest}");
+            assert!(repo.consume_pushed_authorization_request(digest, ClientOid::from_uuid(owner), Timestamp::now()).await.unwrap().is_none(), "{digest}");
         }
         let now = Timestamp::now();
-        let (a, b) = tokio::join!(repo.consume_pushed_authorization_request("valid", owner, now), repo.consume_pushed_authorization_request("valid", owner, now));
+        let (a, b) = tokio::join!(repo.consume_pushed_authorization_request("valid", ClientOid::from_uuid(owner), now), repo.consume_pushed_authorization_request("valid", ClientOid::from_uuid(owner), now));
         let consumed: Vec<_> = [a.unwrap(), b.unwrap()].into_iter().flatten().collect();
         assert_eq!(consumed.len(), 1, "exactly one concurrent redemption succeeds");
         assert_eq!(consumed[0].parameters.scope, "openid");
-        assert!(repo.consume_pushed_authorization_request("valid", owner, now).await.unwrap().is_none());
+        assert!(repo.consume_pushed_authorization_request("valid", ClientOid::from_uuid(owner), now).await.unwrap().is_none());
     }).await;
 }
 
@@ -168,25 +168,29 @@ async fn postgres_consent_isolated_by_user_client_and_resource() {
         .await;
         let repo = ClientAuthorizationRepositoryImpl::new(db);
         let mut actual = repo
-            .user_consented_scope_names(alice, app, &["urn:test:api".into()])
+            .user_consented_scope_names(alice, ClientOid::from_uuid(app), &["urn:test:api".into()])
             .await
             .unwrap();
         actual.sort();
         assert_eq!(actual, ["openid", "read"]);
         assert_eq!(
-            repo.user_consented_scope_names(alice, app, &["urn:other".into()])
-                .await
-                .unwrap(),
+            repo.user_consented_scope_names(
+                alice,
+                ClientOid::from_uuid(app),
+                &["urn:other".into()]
+            )
+            .await
+            .unwrap(),
             ["openid"]
         );
         assert_eq!(
-            repo.user_consented_scope_names(bob, app, &[])
+            repo.user_consented_scope_names(bob, ClientOid::from_uuid(app), &[])
                 .await
                 .unwrap(),
             ["email"]
         );
         assert_eq!(
-            repo.user_consented_scope_names(alice, other_app, &[])
+            repo.user_consented_scope_names(alice, ClientOid::from_uuid(other_app), &[])
                 .await
                 .unwrap(),
             ["email"]
@@ -215,12 +219,30 @@ async fn postgres_credential_lookup_excludes_unusable_and_orders_newest() {
                 VALUES('{oid}',{client},'{kind}','{{\"secret\":\"{secret}\"}}','hint',now()-interval '{age}',now()+interval '{expiry}',{revoked})")).await;
             if secret=="older" || secret=="newer" { expected.insert(0, oid); }
         }
-        let repo = OpenIdConnectCredentialRepositoryImpl::new(db);
-        let found = repo.find_active_by_client_oid_and_type(app, OpenIdConnectCredentialType::ClientSecret).await.unwrap();
-        assert_eq!(found.iter().map(|v|v.oid).collect::<Vec<_>>(), expected);
-        let other = repo.find_active_by_client_oid_and_type(other_app, OpenIdConnectCredentialType::ClientSecret).await.unwrap();
-        assert_eq!(other.len(),1);
-        assert!(!expected.contains(&other[0].oid));
+        let repo = PgClientCredentialRepository::new(db);
+        let found = repo
+            .find_active_by_client_oid_and_type(
+                ClientOid::from_uuid(app),
+                ClientCredentialType::ClientSecret,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            found
+                .iter()
+                .map(|v| v.summary.oid.as_uuid())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let other = repo
+            .find_active_by_client_oid_and_type(
+                ClientOid::from_uuid(other_app),
+                ClientCredentialType::ClientSecret,
+            )
+            .await
+            .unwrap();
+        assert_eq!(other.len(), 1);
+        assert!(!expected.contains(&other[0].summary.oid.as_uuid()));
     }).await;
 }
 
@@ -498,8 +520,8 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
         let (app_id, app_oid) = client(&db, "count-app").await;
         let (other_app_id, other_app_oid) = client(&db, "count-other-app").await;
         sql(&db, &format!("INSERT INTO client_scope(client_id,scope_id) VALUES({app_id},1),({app_id},2),({other_app_id},1)")).await;
-        assert_eq!(rbac.count_client_scopes(app_oid).await.unwrap(), 2);
-        assert_eq!(rbac.count_client_scopes(other_app_oid).await.unwrap(), 1);
+        assert_eq!(rbac.count_client_scopes(ClientOid::from_uuid(app_oid)).await.unwrap(), 2);
+        assert_eq!(rbac.count_client_scopes(ClientOid::from_uuid(other_app_oid)).await.unwrap(), 1);
     }).await;
 }
 
@@ -531,19 +553,19 @@ async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
         let authority = AuthorizationRepositoryImpl::new(db.clone());
         let codes = |principal| {
             let resources = &resources;
-            async move { resources.client_scope_codes(client_oid, "urn:orders", principal).await.unwrap().unwrap() }
+            async move { resources.client_scope_codes(ClientOid::from_uuid(client_oid), "urn:orders", principal).await.unwrap().unwrap() }
         };
 
         // Assigned rows bound user-delegated requests only.
         assert_eq!(codes(AccessTokenPrincipal::User).await, vec!["orders.read".to_owned()]);
         assert!(codes(AccessTokenPrincipal::Client).await.is_empty());
-        let machine = authority.find_client_scope_authority(client_oid).await.unwrap().unwrap();
+        let machine = authority.find_client_scope_authority(ClientOid::from_uuid(client_oid)).await.unwrap().unwrap();
         assert!(machine.permissions.is_empty());
 
         sql(&db, &format!("UPDATE client_scope SET client_granted=true WHERE client_id={client_id}")).await;
 
         assert_eq!(codes(AccessTokenPrincipal::Client).await, vec!["orders.read".to_owned()]);
-        let machine = authority.find_client_scope_authority(client_oid).await.unwrap().unwrap();
+        let machine = authority.find_client_scope_authority(ClientOid::from_uuid(client_oid)).await.unwrap().unwrap();
         assert_eq!(machine.permissions.into_iter().collect::<Vec<_>>(), vec![ManagementScope::from_name("management.user.read").unwrap()]);
     })
     .await;

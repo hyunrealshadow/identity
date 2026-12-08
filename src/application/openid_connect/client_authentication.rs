@@ -11,10 +11,12 @@ use std::sync::Arc;
 
 use crate::key::jwk_wire::PublicJwkWire;
 use identity_domain::{
-    key::PublicJwk,
-    openid_connect::{
-        ClientAssertionType, OpenIdConnectClient as OpenidConnectOpenIdConnectClient,
+    client::{
+        ClientCredentialData, ClientCredentialRepository, ClientCredentialType, ClientOid,
+        ClientRepository,
     },
+    key::PublicJwk,
+    openid_connect::{ClientAssertionType, OpenIdConnectClient},
 };
 use jiff::Timestamp;
 use josekit::{jwt, jwt::JwtPayload};
@@ -30,11 +32,7 @@ use crate::{
     },
     domain::{
         key::JwsAlgorithm,
-        openid_connect::{
-            OpenIdConnectClient, OpenIdConnectClientRepository, OpenIdConnectCredentialData,
-            OpenIdConnectCredentialRepository, OpenIdConnectCredentialType,
-            TokenEndpointAuthMethod, model::claim::JwtClaimNames,
-        },
+        openid_connect::{TokenEndpointAuthMethod, model::claim::JwtClaimNames},
     },
     openid_connect::{
         jwt_checks::{
@@ -54,15 +52,15 @@ use crate::{
 #[derive(Clone)]
 pub struct ClientAuthenticator {
     par_endpoint: bool,
-    client_repo: Arc<dyn OpenIdConnectClientRepository>,
-    credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    client_repo: Arc<dyn ClientRepository>,
+    credential_repo: Arc<dyn ClientCredentialRepository>,
     provider_service: Arc<OpenIdProviderService>,
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
 }
 
 pub struct ClientAuthenticatorDependencies {
-    pub client_repo: Arc<dyn OpenIdConnectClientRepository>,
-    pub credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    pub client_repo: Arc<dyn ClientRepository>,
+    pub credential_repo: Arc<dyn ClientCredentialRepository>,
     pub provider_service: Arc<OpenIdProviderService>,
 }
 
@@ -103,7 +101,7 @@ impl ClientAuthenticator {
                 client_assertion,
             )
             .await
-            .map(|client| client.client().oid)
+            .map(|client| client.client().oid.as_uuid())
     }
 
     async fn load_client(&self, client_id: &str) -> Result<OpenIdConnectClient, AppError> {
@@ -111,7 +109,7 @@ impl ClientAuthenticator {
             .map_err(token::error::ClientIdInvalid::map_source())?;
 
         self.client_repo
-            .find_by_oid(client_oid)
+            .find_by_oid(ClientOid::from_uuid(client_oid))
             .await
             .map_err(token::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| token::error::ClientNotFound.into_error())
@@ -144,7 +142,7 @@ impl ClientAuthenticator {
             .map_err(token::error::ClientIdInvalid::map_source())?;
         let client = self
             .client_repo
-            .find_by_oid(client_oid)
+            .find_by_oid(ClientOid::from_uuid(client_oid))
             .await
             .map_err(token::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| token::error::ClientNotFound.into_error())?;
@@ -153,13 +151,13 @@ impl ClientAuthenticator {
             .credential_repo
             .find_active_by_client_oid_and_type(
                 client.client().oid,
-                OpenIdConnectCredentialType::ClientSecret,
+                ClientCredentialType::ClientSecret,
             )
             .await
             .map_err(token::error::CredentialLookupFailed::map_source())?;
 
         let valid = credentials.into_iter().any(|credential| {
-            if let OpenIdConnectCredentialData::ClientSecret { secret } = &credential.data {
+            if let ClientCredentialData::ClientSecret { secret } = &credential.data {
                 ConstantTimeEq::ct_eq(secret.as_bytes(), client_secret.as_bytes()).into()
             } else {
                 false
@@ -170,7 +168,7 @@ impl ClientAuthenticator {
             return Err(token::error::ClientCredentialsInvalid.into_error());
         }
 
-        Ok(client.client().oid)
+        Ok(client.client().oid.as_uuid())
     }
 
     pub async fn authenticate_client(
@@ -197,7 +195,7 @@ impl ClientAuthenticator {
         {
             // A rejected credential can only be reached for an existing client.
             self.credential_repo
-                .record_authentication_failure(client_oid)
+                .record_authentication_failure(ClientOid::from_uuid(client_oid))
                 .await
                 .map_err(token::error::CredentialLookupFailed::map_source())?;
         }
@@ -225,7 +223,7 @@ impl ClientAuthenticator {
                     .map_err(token::error::ClientIdInvalid::map_source())?;
             let client = self
                 .client_repo
-                .find_by_oid(client_oid)
+                .find_by_oid(ClientOid::from_uuid(client_oid))
                 .await
                 .map_err(token::error::ClientLookupFailed::map_source())?
                 .ok_or_else(|| token::error::ClientNotFound.into_error())?;
@@ -270,7 +268,7 @@ impl ClientAuthenticator {
                     .map_err(token::error::ClientIdInvalid::map_source())?;
             let client = self
                 .client_repo
-                .find_by_oid(client_oid)
+                .find_by_oid(ClientOid::from_uuid(client_oid))
                 .await
                 .map_err(token::error::ClientLookupFailed::map_source())?
                 .ok_or_else(|| token::error::ClientNotFound.into_error())?;
@@ -279,7 +277,7 @@ impl ClientAuthenticator {
                 .metadata()
                 .allows_token_endpoint_auth_method(TokenEndpointAuthMethod::None)
             {
-                return Ok(client.client().oid);
+                return Ok(client.client().oid.as_uuid());
             }
 
             return Err(token::error::ClientAuthRequired.into_error());
@@ -289,7 +287,7 @@ impl ClientAuthenticator {
             .map_err(token::error::ClientIdInvalid::map_source())?;
         let client = self
             .client_repo
-            .find_by_oid(client_oid)
+            .find_by_oid(ClientOid::from_uuid(client_oid))
             .await
             .map_err(token::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| token::error::ClientNotFound.into_error())?;
@@ -362,7 +360,7 @@ impl ClientAuthenticator {
             .map_err(token::error::ClientIdInvalid::map_source())?;
         let client = self
             .client_repo
-            .find_by_oid(client_oid)
+            .find_by_oid(ClientOid::from_uuid(client_oid))
             .await
             .map_err(token::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| token::error::ClientNotFound.into_error())?;
@@ -370,7 +368,7 @@ impl ClientAuthenticator {
         let payload = self.verify_client_assertion(&client, assertion).await?;
         self.validate_client_assertion_payload(client_id, &payload)?;
 
-        Ok(client.client().oid)
+        Ok(client.client().oid.as_uuid())
     }
 
     pub async fn authenticate_client_secret_jwt(
@@ -382,7 +380,7 @@ impl ClientAuthenticator {
             .map_err(token::error::ClientIdInvalid::map_source())?;
         let client = self
             .client_repo
-            .find_by_oid(client_oid)
+            .find_by_oid(ClientOid::from_uuid(client_oid))
             .await
             .map_err(token::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| token::error::ClientNotFound.into_error())?;
@@ -392,7 +390,7 @@ impl ClientAuthenticator {
             .await?;
         self.validate_client_assertion_payload(client_id, &payload)?;
 
-        Ok(client.client().oid)
+        Ok(client.client().oid.as_uuid())
     }
 
     fn validate_client_assertion_payload(
@@ -447,7 +445,7 @@ impl ClientAuthenticator {
 
     pub async fn verify_client_assertion(
         &self,
-        client: &OpenidConnectOpenIdConnectClient,
+        client: &OpenIdConnectClient,
         assertion: &str,
     ) -> Result<JwtPayload, AppError> {
         let header = jwt::decode_header(assertion)
@@ -472,15 +470,13 @@ impl ClientAuthenticator {
             .credential_repo
             .find_active_by_client_oid_and_type(
                 client.client().oid,
-                OpenIdConnectCredentialType::ClientPublicKey,
+                ClientCredentialType::ClientPublicKey,
             )
             .await
             .map_err(token::error::CredentialLookupFailed::map_source())?;
 
         for credential in credentials {
-            if let OpenIdConnectCredentialData::ClientPublicKey { public_key, jwk } =
-                credential.data
-            {
+            if let ClientCredentialData::ClientPublicKey { public_key, jwk } = credential.data {
                 if let Some(jwk) = jwk
                     && let Ok(payload) = decode_assertion_with_jwk(algorithm, assertion, &jwk)
                 {
@@ -498,12 +494,12 @@ impl ClientAuthenticator {
             .credential_repo
             .find_active_by_client_oid_and_type(
                 client.client().oid,
-                OpenIdConnectCredentialType::ClientJsonWebKeySet,
+                ClientCredentialType::ClientJsonWebKeySet,
             )
             .await
             .map_err(token::error::CredentialLookupFailed::map_source())?;
         for credential in jwks_credentials {
-            if let OpenIdConnectCredentialData::ClientJsonWebKeySet {
+            if let ClientCredentialData::ClientJsonWebKeySet {
                 public_keys,
                 jwks,
                 jwks_uri,
@@ -540,7 +536,7 @@ impl ClientAuthenticator {
 
     pub async fn verify_client_secret_assertion(
         &self,
-        client: &OpenidConnectOpenIdConnectClient,
+        client: &OpenIdConnectClient,
         assertion: &str,
     ) -> Result<JwtPayload, AppError> {
         let header = jwt::decode_header(assertion)
@@ -565,13 +561,13 @@ impl ClientAuthenticator {
             .credential_repo
             .find_active_by_client_oid_and_type(
                 client.client().oid,
-                OpenIdConnectCredentialType::ClientSecret,
+                ClientCredentialType::ClientSecret,
             )
             .await
             .map_err(token::error::CredentialLookupFailed::map_source())?;
 
         for credential in credentials {
-            if let OpenIdConnectCredentialData::ClientSecret { secret } = credential.data
+            if let ClientCredentialData::ClientSecret { secret } = credential.data
                 && let Ok(payload) =
                     decode_assertion_with_hmac_alg(algorithm, assertion, secret.as_bytes())
             {

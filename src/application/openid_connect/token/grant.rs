@@ -105,7 +105,7 @@ impl TokenService {
             .push(("client_oid", EventValue::Text(oid.to_string())));
         let client = self
             .client_repo
-            .find_by_oid(oid)
+            .find_by_oid(ClientOid::from_uuid(oid))
             .await
             .map_err(token::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| token::error::ClientNotFound.into_error())?;

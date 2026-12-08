@@ -5,18 +5,18 @@ use async_graphql::{
 use identity_application::{
     authorization::ManagementTarget,
     client::{
-        ClientAdvancedSettings, ClientCredentialRecord, ClientFilter as ApplicationFilter,
-        ClientOrder as ApplicationOrder, ClientPlatform, ClientProtocolSettings, ClientRecord,
+        ClientAdvancedSettings, ClientFilter as ApplicationFilter, ClientOrder as ApplicationOrder,
+        ClientPlatform, ClientProtocolSettings,
     },
 };
 pub(crate) use identity_domain::global_id::kind::Client as ClientGlobalId;
 use identity_domain::{
     authorization::ManagementScope,
-    client::model::ClientOid,
-    openid_connect::{
-        GrantType, OAuthProtocolVersion, OpenIdConnectClientPlatformType,
-        OpenIdConnectCredentialType, SubjectType, TokenEndpointAuthMethod,
+    client::{
+        ClientCredentialSummary, ClientCredentialType, ClientOid, GrantType, OAuthProtocolVersion,
+        OpenIdConnectClient, OpenIdConnectClientPlatformType,
     },
+    openid_connect::{SubjectType, TokenEndpointAuthMethod},
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -97,12 +97,12 @@ pub(crate) enum ClientCredentialKind {
     JwksUri,
 }
 
-impl From<&OpenIdConnectCredentialType> for ClientCredentialKind {
-    fn from(value: &OpenIdConnectCredentialType) -> Self {
+impl From<&ClientCredentialType> for ClientCredentialKind {
+    fn from(value: &ClientCredentialType) -> Self {
         match value {
-            OpenIdConnectCredentialType::ClientSecret => Self::ClientSecret,
-            OpenIdConnectCredentialType::ClientPublicKey => Self::PublicKey,
-            OpenIdConnectCredentialType::ClientJsonWebKeySet => Self::JwksUri,
+            ClientCredentialType::ClientSecret => Self::ClientSecret,
+            ClientCredentialType::ClientPublicKey => Self::PublicKey,
+            ClientCredentialType::ClientJsonWebKeySet => Self::JwksUri,
         }
     }
 }
@@ -142,7 +142,7 @@ pub(crate) struct ClientPlatformNode(ClientPlatform);
 #[Object(name = "ClientPlatform")]
 impl ClientPlatformNode {
     async fn platform(&self) -> ClientPlatformType {
-        self.0.platform.clone().into()
+        self.0.platform.into()
     }
 
     async fn redirect_uris(&self) -> &[String] {
@@ -152,11 +152,11 @@ impl ClientPlatformNode {
 
 pub(crate) struct ClientCredentialNode {
     id: ID,
-    record: ClientCredentialRecord,
+    record: ClientCredentialSummary,
 }
 
 impl ClientCredentialNode {
-    pub(crate) fn new(record: ClientCredentialRecord) -> Self {
+    pub(crate) fn new(record: ClientCredentialSummary) -> Self {
         Self {
             id: credential_global_id(record.oid),
             record,
@@ -208,13 +208,13 @@ impl ClientCredentialNode {
 
 pub(crate) struct ClientNode {
     id: ID,
-    record: ClientRecord,
+    record: OpenIdConnectClient,
 }
 
 impl ClientNode {
-    pub(crate) fn new(record: ClientRecord) -> Self {
+    pub(crate) fn new(record: OpenIdConnectClient) -> Self {
         Self {
-            id: client_global_id(record.oid),
+            id: client_global_id(record.client().oid),
             record,
         }
     }
@@ -229,47 +229,46 @@ impl ClientNode {
 
     /// Independent default name; viewers choose matching translations from `names`.
     async fn name(&self) -> &str {
-        &self.record.name
+        &self.record.client().name
     }
 
     async fn description(&self) -> &str {
-        &self.record.description
+        self.record.client().description.as_deref().unwrap_or("")
     }
 
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        super::super::localized::nodes(&self.record.names)
+        super::super::localized::nodes(&self.record.client().names)
     }
 
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        super::super::localized::nodes(&self.record.descriptions)
+        super::super::localized::nodes(&self.record.client().descriptions)
     }
 
     async fn built_in(&self) -> bool {
-        self.record.built_in
+        self.record.client().built_in
     }
 
     async fn enabled(&self) -> bool {
-        self.record.enabled
+        self.record.client().enabled
     }
 
     async fn platforms(&self) -> Vec<ClientPlatformNode> {
         self.record
-            .settings
-            .platforms
+            .platforms()
             .iter()
             .cloned()
             .map(ClientPlatformNode)
             .collect()
     }
 
-    async fn post_logout_redirect_uris(&self) -> &[String] {
-        &self.record.settings.post_logout_redirect_uris
+    async fn post_logout_redirect_uris(&self) -> Vec<String> {
+        self.record.protocol_settings().post_logout_redirect_uris
     }
 
     async fn grant_types(&self) -> Vec<ClientGrantType> {
         self.record
-            .settings
-            .grant_types
+            .metadata()
+            .effective_grant_types()
             .iter()
             .copied()
             .map(Into::into)
@@ -278,8 +277,8 @@ impl ClientNode {
 
     async fn token_endpoint_auth_methods(&self) -> Vec<ClientAuthMethod> {
         self.record
-            .settings
-            .token_endpoint_auth_methods
+            .metadata()
+            .effective_token_endpoint_auth_methods()
             .iter()
             .copied()
             .map(Into::into)
@@ -289,58 +288,71 @@ impl ClientNode {
     /// Whether the public client flow is enabled. A client that registers
     /// `none` still cannot skip authentication while this is off.
     async fn allow_public_client_flow(&self) -> bool {
-        self.record.settings.allow_public_client_flow
+        self.record.metadata().settings.allow_public_client_flow
     }
 
     async fn require_pushed_authorization_requests(&self) -> bool {
-        self.record.settings.require_pushed_authorization_requests
+        self.record
+            .metadata()
+            .settings
+            .require_pushed_authorization_requests
     }
 
     async fn skip_consent(&self) -> bool {
-        self.record.settings.skip_consent
+        self.record.metadata().settings.skip_consent
     }
 
     async fn cors_enabled(&self) -> bool {
-        self.record.settings.cors_enabled
+        self.record.metadata().settings.cors_enabled
     }
 
     /// OAuth rules for this client. `null` inherits the global setting.
     async fn oauth_version(&self) -> Option<ClientOAuthVersion> {
-        self.record.settings.oauth_version.map(Into::into)
+        self.record
+            .metadata()
+            .settings
+            .oauth_version
+            .map(Into::into)
     }
 
     /// Whether issued ID Tokens carry the standard claims the granted scopes cover.
     async fn include_scoped_claims_in_id_token(&self) -> bool {
-        self.record.settings.include_scoped_claims_in_id_token
+        self.record
+            .metadata()
+            .settings
+            .include_scoped_claims_in_id_token
     }
 
     /// Whether access tokens for a user carry the standard claims the granted scopes cover.
     async fn include_scoped_claims_in_access_token(&self) -> bool {
-        self.record.settings.include_scoped_claims_in_access_token
+        self.record
+            .metadata()
+            .settings
+            .include_scoped_claims_in_access_token
     }
 
     /// Logout channels, application links, subject identifiers,
     /// authentication requirements and JOSE algorithm choices.
     async fn advanced_settings(&self) -> ClientAdvancedSettingsNode {
-        ClientAdvancedSettingsNode::from(&self.record.advanced)
+        ClientAdvancedSettingsNode::from(&self.record.advanced_settings())
     }
 
     /// Browser origins derived from the redirect URIs while CORS is enabled.
     async fn cors_origins(&self) -> &[String] {
-        &self.record.cors_origins
+        self.record.cors_origins()
     }
 
     /// UUID optimistic-lock version, shared with scope assignment.
     async fn version(&self) -> Uuid {
-        self.record.version
+        self.record.client().version
     }
 
     async fn created_at(&self) -> DateTime {
-        self.record.created_at.into()
+        self.record.client().created_at.into()
     }
 
     async fn updated_at(&self) -> Option<DateTime> {
-        self.record.updated_at.map(Into::into)
+        self.record.client().updated_at.map(Into::into)
     }
 
     /// Credential metadata, newest first.
@@ -353,7 +365,7 @@ impl ClientNode {
         let records = request_context(ctx)?
             .services()
             .client_management()
-            .list_client_credentials(self.record.oid)
+            .list_client_credentials(self.record.client().oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(records.into_iter().map(ClientCredentialNode::new).collect())
@@ -382,7 +394,7 @@ impl ClientNode {
         let coverage = services
             .client_key_coverage()
             .coverage(
-                self.record.oid,
+                self.record.client().oid,
                 &union([
                     &options.id_token_encryption_algs,
                     &options.userinfo_encryption_algs,
@@ -422,7 +434,7 @@ impl ClientNode {
         load_client_scopes(
             ctx,
             request_context(ctx)?,
-            self.record.oid,
+            self.record.client().oid,
             order_by.unwrap_or_else(ScopeOrder::default_order),
             page,
         )
@@ -788,12 +800,12 @@ pub(crate) struct RevokeClientCredentialInput {
 }
 
 pub(crate) struct ClientPayload {
-    record: ClientRecord,
+    record: OpenIdConnectClient,
     client_mutation_id: Option<String>,
 }
 
 impl ClientPayload {
-    pub(crate) fn new(record: ClientRecord, client_mutation_id: Option<String>) -> Self {
+    pub(crate) fn new(record: OpenIdConnectClient, client_mutation_id: Option<String>) -> Self {
         Self {
             record,
             client_mutation_id,
@@ -804,11 +816,11 @@ impl ClientPayload {
 #[Object]
 impl ClientPayload {
     async fn client_id(&self) -> ID {
-        client_global_id(self.record.oid)
+        client_global_id(self.record.client().oid)
     }
 
     async fn version(&self) -> Uuid {
-        self.record.version
+        self.record.client().version
     }
 
     #[graphql(
@@ -848,9 +860,9 @@ impl DeleteClientPayload {
 pub(crate) struct ClientSecretPayload {
     pub(crate) client_oid: ClientOid,
     pub(crate) version: Uuid,
-    pub(crate) credential: ClientCredentialRecord,
+    pub(crate) credential: ClientCredentialSummary,
     pub(crate) secret: String,
-    pub(crate) revoked: Option<ClientCredentialRecord>,
+    pub(crate) revoked: Option<ClientCredentialSummary>,
     pub(crate) client_mutation_id: Option<String>,
 }
 
@@ -886,7 +898,7 @@ impl ClientSecretPayload {
 pub(crate) struct ClientCredentialPayload {
     pub(crate) client_oid: ClientOid,
     pub(crate) version: Uuid,
-    pub(crate) credential: ClientCredentialRecord,
+    pub(crate) credential: ClientCredentialSummary,
     pub(crate) client_mutation_id: Option<String>,
 }
 

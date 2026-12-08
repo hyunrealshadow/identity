@@ -36,7 +36,7 @@ async fn code_exchange_rejects_client_without_authorization_code_grant() {
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid offline_access".to_string(),
@@ -97,7 +97,7 @@ async fn code_exchange_does_not_issue_unusable_refresh_token() {
     );
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid offline_access".to_owned(),
@@ -153,7 +153,7 @@ async fn refresh_exchange_rejects_client_without_refresh_token_grant() {
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(refresh_token_data(user_oid)),
             Timestamp::now() + SignedDuration::from_hours(24),
         )

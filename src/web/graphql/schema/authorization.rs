@@ -36,7 +36,7 @@ fn management_authority(request: &RequestContext) -> ManagementAuthority {
             .management_scopes()
             .into_iter()
             .collect::<BTreeSet<ManagementScope>>(),
-        request.claims.client_oid,
+        identity_domain::client::ClientOid::from_uuid(request.claims.client_oid),
     )
 }
 

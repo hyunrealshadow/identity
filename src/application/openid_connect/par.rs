@@ -108,7 +108,7 @@ impl PushedAuthorizationService {
             .authorize
             .validate_pushed_request(params.authorization.clone())
             .await?;
-        if client.client().oid != client_oid {
+        if client.client().oid.as_uuid() != client_oid {
             return Err(common::error::InvalidRequest.into_error());
         }
         let expires_in = self
@@ -119,7 +119,7 @@ impl PushedAuthorizationService {
         let request_uri = format!("{PAR_REQUEST_URI_PREFIX}{}", URL_SAFE_NO_PAD.encode(random));
         self.repository
             .create(
-                client_oid,
+                identity_domain::client::ClientOid::from_uuid(client_oid),
                 ClientAuthorizationData::PushedAuthorizationRequest(
                     PushedAuthorizationRequestData {
                         request_uri_digest: request_uri_digest(&request_uri),

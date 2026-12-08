@@ -5,14 +5,14 @@ use std::{
 
 use identity_domain::{
     authentication::AuthenticationContextClass,
+    client::ClientCredentialRepository,
     client_authorization::AccessTokenPrincipal,
     key::{
         JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyJwk, KeyWithMaterial,
         repository::{KeyRepository, KeyRepositoryError},
     },
     openid_connect::{
-        ClaimsRequest, OpenIdConnectClient, OpenIdConnectCredentialRepository, ScopeParseError,
-        ScopeSet,
+        ClaimsRequest, OpenIdConnectClient, ScopeParseError, ScopeSet,
         identifier::{access_token_id, key_id as format_key_id, parse_key_id},
         model::claim::{JwtClaimNames, JwtTokenType},
     },
@@ -50,7 +50,7 @@ pub(crate) fn find_signing_binding_by_kid<'a>(
 #[derive(Clone)]
 pub(crate) struct OidcTokenCrypto {
     pub key_repo: Arc<dyn KeyRepository>,
-    pub credential_repo: Option<Arc<dyn OpenIdConnectCredentialRepository>>,
+    pub credential_repo: Option<Arc<dyn ClientCredentialRepository>>,
     pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub runtime_key_ring: Option<Arc<dyn RuntimeKeyRingProvider>>,
 }
@@ -72,7 +72,7 @@ impl OidcTokenCrypto {
     #[must_use]
     pub fn with_credential_repo(
         mut self,
-        credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+        credential_repo: Arc<dyn ClientCredentialRepository>,
     ) -> Self {
         self.credential_repo = Some(credential_repo);
         self

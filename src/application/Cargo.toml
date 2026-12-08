@@ -10,7 +10,6 @@ publish = false
 path = "mod.rs"
 
 [dependencies]
-derive_more = { workspace = true }
 strum = { workspace = true }
 anyhow = { workspace = true }
 arc-swap = { workspace = true }

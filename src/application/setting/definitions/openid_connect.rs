@@ -71,12 +71,32 @@ impl Default for PushedAuthorizationSettings {
     }
 }
 
+mod oauth_version_wire {
+    use identity_domain::client::OAuthProtocolVersion;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+
+    pub(super) fn serialize<S: Serializer>(
+        value: &OAuthProtocolVersion,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(value.as_str())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<OAuthProtocolVersion, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse().map_err(D::Error::custom)
+    }
+}
+
 /// Every `openid_connect.*` setting, bound as one section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct OpenIdConnectSettings {
     pub pushed_authorization: PushedAuthorizationSettings,
     /// Default protocol rules for clients without an explicit override.
+    #[serde(with = "oauth_version_wire")]
     pub oauth_version: OAuthProtocolVersion,
     pub dynamic_registration: DynamicRegistrationSettings,
     pub device_authorization: DeviceAuthorizationSettings,

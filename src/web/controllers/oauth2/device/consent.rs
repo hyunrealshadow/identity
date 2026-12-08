@@ -65,7 +65,7 @@ pub(in crate::controllers::oauth2) async fn device_login_consent_api(
         .oidc_authorize()
         .user_consented_scope_names(
             actor.user_oid.as_uuid(),
-            login.client_oid,
+            identity_domain::client::ClientOid::from_uuid(login.client_oid),
             &description.resources,
         )
         .await?;

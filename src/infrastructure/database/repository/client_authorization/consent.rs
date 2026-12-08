@@ -268,7 +268,7 @@ pub(super) async fn has_user_consent(
         return Ok(false);
     };
     let Some(client) = ClientEntity::find()
-        .filter(ClientColumn::Oid.eq(client_oid))
+        .filter(ClientColumn::Oid.eq(client_oid.as_uuid()))
         .one(db)
         .await
         .map_err(query_error("client_authorization.has_user_consent"))?
@@ -318,7 +318,7 @@ pub(super) async fn user_consented_scope_names(
         .inner_join(ClientEntity)
         .inner_join(ScopeEntity)
         .filter(UserColumn::Oid.eq(user_oid))
-        .filter(ClientColumn::Oid.eq(client_oid))
+        .filter(ClientColumn::Oid.eq(client_oid.as_uuid()))
         .filter(ScopeColumn::Enabled.eq(true))
         .filter(scope_ownership(resources))
         .into_tuple::<String>()

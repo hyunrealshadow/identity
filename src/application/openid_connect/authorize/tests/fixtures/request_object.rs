@@ -11,7 +11,7 @@ use crate::openid_connect::{
         ClientAuthorizationState, mock_client_auth_repo_with_state,
     },
     remote::test_remote_fetcher,
-    tests::fixtures::mocks::{MockKeyRepository, MockOpenIdConnectCredentialRepository},
+    tests::fixtures::mocks::{MockClientCredentialRepository, MockKeyRepository},
 };
 
 use super::*;
@@ -27,21 +27,23 @@ pub(in crate::openid_connect) fn signing_keypair() -> (Vec<u8>, Vec<u8>) {
 pub(in crate::openid_connect) fn authorize_service_with_public_key(
     public_key: Vec<u8>,
 ) -> AuthorizeService {
-    let creds = vec![OpenIdConnectCredential {
-        oid: Uuid::new_v4(),
-        client_oid: TEST_CLIENT_ID,
-        r#type: OpenIdConnectCredentialType::ClientPublicKey,
-        hint: "request_object".to_string(),
-        data: OpenIdConnectCredentialData::ClientPublicKey {
+    let creds = vec![ClientCredentialRecord {
+        summary: ClientCredentialSummary {
+            oid: ClientCredentialOid::generate(),
+            client_oid: ClientOid::from_uuid(TEST_CLIENT_ID),
+            kind: ClientCredentialType::ClientPublicKey,
+            hint: "request_object".to_string(),
+            expires_at: Some(Timestamp::now()),
+            revoked_at: None,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        data: ClientCredentialData::ClientPublicKey {
             public_key: String::from_utf8(public_key).unwrap(),
             jwk: None,
         },
-        expires_at: Timestamp::now(),
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }];
-    let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
+    let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
         .returning(move |_, _| Ok(creds.clone()));
@@ -73,21 +75,23 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
     kid: &str,
     encryption_alg: &str,
 ) -> AuthorizeService {
-    let creds = vec![OpenIdConnectCredential {
-        oid: Uuid::new_v4(),
-        client_oid: TEST_CLIENT_ID,
-        r#type: OpenIdConnectCredentialType::ClientPublicKey,
-        hint: "request_object".to_string(),
-        data: OpenIdConnectCredentialData::ClientPublicKey {
+    let creds = vec![ClientCredentialRecord {
+        summary: ClientCredentialSummary {
+            oid: ClientCredentialOid::generate(),
+            client_oid: ClientOid::from_uuid(TEST_CLIENT_ID),
+            kind: ClientCredentialType::ClientPublicKey,
+            hint: "request_object".to_string(),
+            expires_at: Some(Timestamp::now()),
+            revoked_at: None,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        data: ClientCredentialData::ClientPublicKey {
             public_key: String::from_utf8(client_signing_public_key).unwrap(),
             jwk: None,
         },
-        expires_at: Timestamp::now(),
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }];
-    let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
+    let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
         .returning(move |_, _| Ok(creds.clone()));

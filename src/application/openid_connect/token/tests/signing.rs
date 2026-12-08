@@ -227,18 +227,20 @@ pub(super) fn build_token_service_with_key(
             user: test_user(user_oid),
         }),
         client_repo: Arc::new(InMemoryClientRepository),
-        credential_repo: Arc::new(cred_repo_with(vec![OpenIdConnectCredential {
-            oid: Uuid::new_v4(),
-            client_oid: Uuid::nil(),
-            r#type: OpenIdConnectCredentialType::ClientSecret,
-            hint: "token".to_string(),
-            data: OpenIdConnectCredentialData::ClientSecret {
+        credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
+            summary: ClientCredentialSummary {
+                oid: ClientCredentialOid::generate(),
+                client_oid: ClientOid::from_uuid(Uuid::nil()),
+                kind: ClientCredentialType::ClientSecret,
+                hint: "token".to_string(),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                revoked_at: None,
+                created_at: Timestamp::now(),
+                updated_at: None,
+            },
+            data: ClientCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-            revoked_at: None,
-            created_at: Timestamp::now(),
-            updated_at: None,
         }])),
         provider_service: provider_service(),
         signing_algorithm_detector: signing_algorithm_detector(),
@@ -274,18 +276,20 @@ pub(super) fn build_token_service_with_scoped_claims(
             )),
             user_repo: Arc::new(InMemoryUserRepository { user: user.clone() }),
             client_repo: Arc::new(ScopedClaimsClientRepository),
-            credential_repo: Arc::new(cred_repo_with(vec![OpenIdConnectCredential {
-                oid: Uuid::new_v4(),
-                client_oid: Uuid::nil(),
-                r#type: OpenIdConnectCredentialType::ClientSecret,
-                hint: "token".to_string(),
-                data: OpenIdConnectCredentialData::ClientSecret {
+            credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
+                summary: ClientCredentialSummary {
+                    oid: ClientCredentialOid::generate(),
+                    client_oid: ClientOid::from_uuid(Uuid::nil()),
+                    kind: ClientCredentialType::ClientSecret,
+                    hint: "token".to_string(),
+                    expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                    revoked_at: None,
+                    created_at: Timestamp::now(),
+                    updated_at: None,
+                },
+                data: ClientCredentialData::ClientSecret {
                     secret: "secret-123".to_string(),
                 },
-                expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-                revoked_at: None,
-                created_at: Timestamp::now(),
-                updated_at: None,
             }])),
             provider_service: provider_service(),
             signing_algorithm_detector: signing_algorithm_detector(),
@@ -404,7 +408,7 @@ pub(super) async fn require_auth_time_never_invents_an_authentication_timestamp(
     let mut metadata = test_metadata(None, None);
     metadata.require_auth_time = Some(true);
     let client = OpenIdConnectClient::new(
-        test_client(Uuid::new_v4()),
+        test_client(ClientOid::generate()),
         metadata,
         test_platforms(),
         test_scopes(),
@@ -656,7 +660,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
     };
     let issuer = custom_provider.issuer().unwrap();
     let client = InMemoryClientRepository
-        .find_by_oid(Uuid::nil())
+        .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();
@@ -685,11 +689,19 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
     };
     let expired_at = Timestamp::now() + SignedDuration::from_mins(30);
     let expired_record = repo
-        .create(Uuid::nil(), access_token_data(), expired_at)
+        .create(
+            ClientOid::from_uuid(Uuid::nil()),
+            access_token_data(),
+            expired_at,
+        )
         .await
         .unwrap();
     let fresh_record = repo
-        .create(Uuid::nil(), access_token_data(), expired_at)
+        .create(
+            ClientOid::from_uuid(Uuid::nil()),
+            access_token_data(),
+            expired_at,
+        )
         .await
         .unwrap();
 
@@ -794,7 +806,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
     let client = AssignedScopesClientRepository {
         scopes: vec!["management.user.read".to_owned()],
     }
-    .find_by_oid(Uuid::nil())
+    .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
     .await
     .unwrap()
     .unwrap();
@@ -808,7 +820,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
     };
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AccessToken(
                 identity_domain::client_authorization::AccessTokenData {
                     resources: vec![identity_domain::openid_connect::API_RESOURCE.to_owned()],

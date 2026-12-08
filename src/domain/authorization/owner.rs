@@ -111,7 +111,6 @@ mod tests {
     use std::time::Duration;
 
     use jiff::Timestamp;
-    use uuid::Uuid;
 
     use super::{
         OwnerLifecycleContext, OwnerProtectionError, OwnerTargetContext,
@@ -224,8 +223,11 @@ mod tests {
 
     #[test]
     fn machine_actor_never_satisfies_owner_target_protection() {
-        let actor =
-            ActorContext::for_client(Uuid::new_v4(), RequestId::new("request-1").unwrap(), None);
+        let actor = ActorContext::for_client(
+            crate::client::ClientOid::generate(),
+            RequestId::new("request-1").unwrap(),
+            None,
+        );
         let context = owner_target_context(
             &actor,
             true,

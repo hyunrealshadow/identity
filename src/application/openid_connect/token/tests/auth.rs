@@ -18,8 +18,8 @@ use super::*;
 
 /// Builds the authenticator under test with an explicit credential set.
 fn authenticator(
-    client_repo: Arc<dyn OpenIdConnectClientRepository>,
-    credentials: Vec<OpenIdConnectCredential>,
+    client_repo: Arc<dyn ClientRepository>,
+    credentials: Vec<ClientCredentialRecord>,
 ) -> ClientAuthenticator {
     ClientAuthenticator::new(ClientAuthenticatorDependencies {
         client_repo,
@@ -90,36 +90,40 @@ async fn par_accepts_issuer_token_and_par_assertion_audiences_without_weakening_
     );
 }
 
-fn secret_credential(secret: &str) -> OpenIdConnectCredential {
-    OpenIdConnectCredential {
-        oid: Uuid::new_v4(),
-        client_oid: Uuid::nil(),
-        r#type: OpenIdConnectCredentialType::ClientSecret,
-        hint: "token".to_owned(),
-        data: OpenIdConnectCredentialData::ClientSecret {
+fn secret_credential(secret: &str) -> ClientCredentialRecord {
+    ClientCredentialRecord {
+        summary: ClientCredentialSummary {
+            oid: ClientCredentialOid::generate(),
+            client_oid: ClientOid::from_uuid(Uuid::nil()),
+            kind: ClientCredentialType::ClientSecret,
+            hint: "token".to_owned(),
+            expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+            revoked_at: None,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        data: ClientCredentialData::ClientSecret {
             secret: secret.to_owned(),
         },
-        expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }
 }
 
-fn public_key_credential(public_key: String) -> OpenIdConnectCredential {
-    OpenIdConnectCredential {
-        oid: Uuid::new_v4(),
-        client_oid: Uuid::nil(),
-        r#type: OpenIdConnectCredentialType::ClientPublicKey,
-        hint: "private_key_jwt".to_owned(),
-        data: OpenIdConnectCredentialData::ClientPublicKey {
+fn public_key_credential(public_key: String) -> ClientCredentialRecord {
+    ClientCredentialRecord {
+        summary: ClientCredentialSummary {
+            oid: ClientCredentialOid::generate(),
+            client_oid: ClientOid::from_uuid(Uuid::nil()),
+            kind: ClientCredentialType::ClientPublicKey,
+            hint: "private_key_jwt".to_owned(),
+            expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+            revoked_at: None,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        data: ClientCredentialData::ClientPublicKey {
             public_key,
             jwk: None,
         },
-        expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }
 }
 
@@ -439,7 +443,7 @@ async fn authenticate_client_request_accepts_registered_public_client() {
         .await
         .unwrap();
 
-    assert_eq!(client.client().oid, Uuid::nil());
+    assert_eq!(client.client().oid, ClientOid::from_uuid(Uuid::nil()));
 }
 
 #[tokio::test]
@@ -460,7 +464,7 @@ async fn authenticate_client_request_accepts_confidential_client_with_secret() {
         .await
         .unwrap();
 
-    assert_eq!(client.client().oid, Uuid::nil());
+    assert_eq!(client.client().oid, ClientOid::from_uuid(Uuid::nil()));
 }
 
 #[tokio::test]
@@ -553,13 +557,13 @@ async fn rejected_client_secret_is_audited_for_that_client_only() {
         identity_domain::openid_connect::identifier::parse_client_id(client_id).unwrap();
     let credentials = vec![secret_credential("secret-123")];
     let mut credential_repo =
-        crate::openid_connect::tests::fixtures::mocks::MockOpenIdConnectCredentialRepository::new();
+        crate::openid_connect::tests::fixtures::mocks::MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
         .returning(move |_, _| Ok(credentials.clone()));
     credential_repo
         .expect_record_authentication_failure()
-        .withf(move |oid| *oid == client_oid)
+        .withf(move |oid| *oid == ClientOid::from_uuid(client_oid))
         .times(1)
         .returning(|_| Ok(()));
     let authenticator = ClientAuthenticator::new(ClientAuthenticatorDependencies {

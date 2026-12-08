@@ -238,7 +238,7 @@ impl AuthorizeService {
                     authorization_request_id,
                     Timestamp::now(),
                     user_oid,
-                    client_oid,
+                    identity_domain::client::ClientOid::from_uuid(client_oid),
                 )
                 .await
                 .map_err(authorize::error::StoreRequestFailed::map_source())?;

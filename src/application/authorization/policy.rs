@@ -92,7 +92,7 @@ impl CurrentManagementAuthority {
     pub fn oid(&self) -> Uuid {
         match self {
             Self::UserPermissions(authority) => authority.user_oid.as_uuid(),
-            Self::ClientScopes(authority) => authority.client_oid,
+            Self::ClientScopes(authority) => authority.client_oid.as_uuid(),
         }
     }
 }
@@ -216,7 +216,7 @@ pub fn evaluate_management_authority(
             // catalog's explicit machine allowance plus the live ceiling.
             Ok(ManagementAuthorizationDecision {
                 scope: request.required,
-                grant_oid: authority.client_oid,
+                grant_oid: authority.client_oid.as_uuid(),
                 required_authentication: HumanAuthenticationRequirement::None,
             })
         }
@@ -247,7 +247,6 @@ mod tests {
     use std::{collections::BTreeSet, time::Duration};
 
     use jiff::Timestamp;
-    use uuid::Uuid;
 
     use super::{
         CurrentManagementAuthority, ManagementAuthorizationError, ManagementAuthorizationRequest,
@@ -368,7 +367,7 @@ mod tests {
 
     #[test]
     fn machine_uses_live_client_scopes_without_human_rbac_or_mfa() {
-        let client_oid = Uuid::new_v4();
+        let client_oid = identity_domain::client::ClientOid::generate();
         let authority = CurrentManagementAuthority::ClientScopes(ClientScopeAuthority::new(
             client_oid,
             [ManagementScope::UsersRead, ManagementScope::SettingsWrite],
@@ -386,7 +385,7 @@ mod tests {
             recent_aal2_ttl: Duration::from_secs(300),
         };
         let decision = evaluate_management_authority(&request).unwrap();
-        assert_eq!(decision.grant_oid, client_oid);
+        assert_eq!(decision.grant_oid, client_oid.as_uuid());
         assert_eq!(
             decision.required_authentication,
             HumanAuthenticationRequirement::None

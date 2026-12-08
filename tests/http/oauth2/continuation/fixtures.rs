@@ -9,7 +9,7 @@ use identity_domain::{
         StoredAuthorizationRequest,
     },
     key::KeyType,
-    openid_connect::{AuthorizationRequestData, OpenIdConnectClientSettings},
+    openid_connect::AuthorizationRequestData,
 };
 use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
@@ -297,12 +297,10 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
         default_acr_values: None,
         initiate_login_uri: None,
         request_uris: None,
-        settings: to_value(OpenIdConnectClientSettings {
-            require_pushed_authorization_requests: false,
-            skip_consent: fixture.skip_consent,
-            ..OpenIdConnectClientSettings::default()
-        })
-        .unwrap(),
+        settings: json!({
+            "require_pushed_authorization_requests": false,
+            "skip_consent": fixture.skip_consent,
+        }),
         created_at: now.into(),
         updated_at: None,
     };

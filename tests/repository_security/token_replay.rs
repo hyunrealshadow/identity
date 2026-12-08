@@ -113,9 +113,14 @@ async fn concurrent_refreshes_rotate_once_and_audit_one_replay() {
             let (_, issued) = successors(&grant, grant.refresh);
             let (repo, refresh, client) = (repo.clone(), grant.refresh, grant.client);
             requests.spawn(async move {
-                repo.rotate_refresh_token(refresh, client, issued, Timestamp::now())
-                    .await
-                    .unwrap()
+                repo.rotate_refresh_token(
+                    refresh,
+                    identity_domain::client::ClientOid::from_uuid(client),
+                    issued,
+                    Timestamp::now(),
+                )
+                .await
+                .unwrap()
             });
         }
         let outcomes = requests.join_all().await;
@@ -134,7 +139,11 @@ async fn concurrent_refreshes_rotate_once_and_audit_one_replay() {
         assert_eq!(replays(&db, &grant).await, 1);
 
         let again = repo
-            .reject_spent_refresh_token(grant.refresh, grant.client, Timestamp::now())
+            .reject_spent_refresh_token(
+                grant.refresh,
+                identity_domain::client::ClientOid::from_uuid(grant.client),
+                Timestamp::now(),
+            )
             .await
             .unwrap();
         assert_eq!(again, SpentRefreshToken::Ended);
@@ -156,17 +165,27 @@ async fn failed_issuance_leaves_the_refresh_token_unspent() {
             data.rotated_from = Some(Uuid::new_v4().to_string());
         }
         assert!(
-            repo.rotate_refresh_token(grant.refresh, grant.client, issued, Timestamp::now())
-                .await
-                .is_err()
+            repo.rotate_refresh_token(
+                grant.refresh,
+                identity_domain::client::ClientOid::from_uuid(grant.client),
+                issued,
+                Timestamp::now()
+            )
+            .await
+            .is_err()
         );
         assert_eq!(active(&db, &grant).await, 1);
 
         let (_, issued) = successors(&grant, grant.refresh);
         assert_eq!(
-            repo.rotate_refresh_token(grant.refresh, grant.client, issued, Timestamp::now())
-                .await
-                .unwrap(),
+            repo.rotate_refresh_token(
+                grant.refresh,
+                identity_domain::client::ClientOid::from_uuid(grant.client),
+                issued,
+                Timestamp::now()
+            )
+            .await
+            .unwrap(),
             RefreshRotation::Rotated
         );
         assert_eq!(replays(&db, &grant).await, 0);
@@ -186,7 +205,7 @@ async fn revoked_refresh_tokens_are_rejected_without_a_replay() {
         // Rotated, then withdrawn with the rest of the user's credentials.
         let withdrawn = grant(&db).await;
         let (_, issued) = successors(&withdrawn, withdrawn.refresh);
-        repo.rotate_refresh_token(withdrawn.refresh, withdrawn.client, issued, Timestamp::now()).await.unwrap();
+        repo.rotate_refresh_token(withdrawn.refresh, identity_domain::client::ClientOid::from_uuid(withdrawn.client), issued, Timestamp::now()).await.unwrap();
         sql(&db, &format!(
             r#"UPDATE client_authorization SET revoked_at=coalesce(revoked_at,now()),data=data||'{{"_authority_withdrawn":true}}' WHERE data->>'user_oid'='{}'"#,
             withdrawn.user
@@ -194,12 +213,12 @@ async fn revoked_refresh_tokens_are_rejected_without_a_replay() {
         // Rotated, then revoked by its client.
         let signed_out = grant(&db).await;
         let (current, issued) = successors(&signed_out, signed_out.refresh);
-        repo.rotate_refresh_token(signed_out.refresh, signed_out.client, issued, Timestamp::now()).await.unwrap();
-        repo.revoke_refresh_grant_for_client(current, signed_out.client, Timestamp::now()).await.unwrap();
+        repo.rotate_refresh_token(signed_out.refresh, identity_domain::client::ClientOid::from_uuid(signed_out.client), issued, Timestamp::now()).await.unwrap();
+        repo.revoke_refresh_grant_for_client(current, identity_domain::client::ClientOid::from_uuid(signed_out.client), Timestamp::now()).await.unwrap();
 
         for grant in [unused, withdrawn, signed_out] {
             assert_eq!(
-                repo.reject_spent_refresh_token(grant.refresh, grant.client, Timestamp::now()).await.unwrap(),
+                repo.reject_spent_refresh_token(grant.refresh, identity_domain::client::ClientOid::from_uuid(grant.client), Timestamp::now()).await.unwrap(),
                 SpentRefreshToken::Ended
             );
             assert_eq!(replays(&db, &grant).await, 0);
@@ -291,8 +310,13 @@ async fn rotation_waits_for_a_client_writer_without_holding_its_tokens() {
         let (_, issued) = successors(&grant, grant.refresh);
         let (refresh, client) = (grant.refresh, grant.client);
         let rotation = tokio::spawn(async move {
-            repo.rotate_refresh_token(refresh, client, issued, Timestamp::now())
-                .await
+            repo.rotate_refresh_token(
+                refresh,
+                identity_domain::client::ClientOid::from_uuid(client),
+                issued,
+                Timestamp::now(),
+            )
+            .await
         });
         time::sleep(StdDuration::from_millis(300)).await;
         assert!(!rotation.is_finished(), "rotation must wait for the writer");
@@ -330,7 +354,7 @@ async fn sign_out_and_device_revocation_end_a_grant_without_a_replay() {
             UPDATE client_authorization SET revoked_at=NULL WHERE oid='{}';
         "#, signed_out.user, signed_out.code)).await;
         let (_, issued) = successors(&signed_out, signed_out.refresh);
-        repo.rotate_refresh_token(signed_out.refresh, signed_out.client, issued, Timestamp::now()).await.unwrap();
+        repo.rotate_refresh_token(signed_out.refresh, identity_domain::client::ClientOid::from_uuid(signed_out.client), issued, Timestamp::now()).await.unwrap();
         sql(&db, &format!(
             r#"UPDATE client_authorization SET data=data||'{{"session_oid":"{session}"}}' WHERE data->>'user_oid'='{}'"#,
             signed_out.user
@@ -346,7 +370,7 @@ async fn sign_out_and_device_revocation_end_a_grant_without_a_replay() {
         let device = grant(&db).await;
         let relation = Uuid::new_v4();
         let (_, issued) = successors(&device, device.refresh);
-        repo.rotate_refresh_token(device.refresh, device.client, issued, Timestamp::now()).await.unwrap();
+        repo.rotate_refresh_token(device.refresh, identity_domain::client::ClientOid::from_uuid(device.client), issued, Timestamp::now()).await.unwrap();
         sql(&db, &format!(r#"
             INSERT INTO client_authorization (oid,client_id,type,data,expires_at)
               SELECT '{relation}',id,'device_authorization','{{}}',now()+interval '1 day' FROM client WHERE oid='{}';
@@ -362,7 +386,7 @@ async fn sign_out_and_device_revocation_end_a_grant_without_a_replay() {
 
         for grant in [signed_out, device] {
             assert_eq!(
-                repo.reject_spent_refresh_token(grant.refresh, grant.client, Timestamp::now()).await.unwrap(),
+                repo.reject_spent_refresh_token(grant.refresh, identity_domain::client::ClientOid::from_uuid(grant.client), Timestamp::now()).await.unwrap(),
                 SpentRefreshToken::Ended
             );
             assert_eq!(replays(&db, &grant).await, 0);
@@ -378,9 +402,14 @@ async fn a_terminated_grant_is_not_audited_again_for_its_code() {
         let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
         let grant = grant(&db).await;
         let (_, issued) = successors(&grant, grant.refresh);
-        repo.rotate_refresh_token(grant.refresh, grant.client, issued, Timestamp::now())
-            .await
-            .unwrap();
+        repo.rotate_refresh_token(
+            grant.refresh,
+            identity_domain::client::ClientOid::from_uuid(grant.client),
+            issued,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
         // A replay is still detected while the subject may not be issued tokens.
         sql(
             &db,
@@ -392,9 +421,14 @@ async fn a_terminated_grant_is_not_audited_again_for_its_code() {
         .await;
         let (_, issued) = successors(&grant, grant.refresh);
         assert_eq!(
-            repo.rotate_refresh_token(grant.refresh, grant.client, issued, Timestamp::now())
-                .await
-                .unwrap(),
+            repo.rotate_refresh_token(
+                grant.refresh,
+                identity_domain::client::ClientOid::from_uuid(grant.client),
+                issued,
+                Timestamp::now()
+            )
+            .await
+            .unwrap(),
             RefreshRotation::Rejected(SpentRefreshToken::Replayed)
         );
         repo.revoke_access_tokens_for_authorization_code(grant.code)

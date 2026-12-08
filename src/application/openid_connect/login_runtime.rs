@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use identity_domain::openid_connect::{LoginRotationPolicy, LoginRuntimeRepository, identifier};
+use identity_domain::{
+    client::{ClientOid, ClientRepository},
+    openid_connect::{LoginRotationPolicy, identifier},
+};
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -34,14 +37,14 @@ pub struct OAuthClientRuntimeConfiguration {
 }
 
 pub struct LoginRuntimeService {
-    repository: Arc<dyn LoginRuntimeRepository>,
+    repository: Arc<dyn ClientRepository>,
     app: Setting<AppSettings>,
     policy: LoginRotationPolicy,
 }
 
 impl LoginRuntimeService {
     #[must_use]
-    pub fn new(repository: Arc<dyn LoginRuntimeRepository>, app: Setting<AppSettings>) -> Self {
+    pub fn new(repository: Arc<dyn ClientRepository>, app: Setting<AppSettings>) -> Self {
         Self {
             repository,
             app,
@@ -56,7 +59,7 @@ impl LoginRuntimeService {
         };
         let Some(config) = self
             .repository
-            .login_runtime_config(client_oid, Timestamp::now())
+            .login_runtime_config(ClientOid::from_uuid(client_oid), Timestamp::now())
             .await
             .map_err(AppError::internal)?
         else {
@@ -70,7 +73,7 @@ impl LoginRuntimeService {
         Ok(Some(RuntimeConfigurationResponse {
             version: 1,
             oauth_client: OAuthClientRuntimeConfiguration {
-                client_id: identifier::client_id(config.client_oid),
+                client_id: identifier::client_id(config.client_oid.as_uuid()),
                 client_secret: config.client_secret,
                 generation: config.generation,
                 expires_at: config.secret_expires_at,
@@ -92,9 +95,9 @@ impl LoginRuntimeService {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use identity_domain::openid_connect::{
-        LoginRotationPolicy, LoginRuntimeConfig, LoginRuntimeRepository,
-        LoginRuntimeRepositoryError,
+    use identity_domain::{
+        client::{ClientOid, ClientRepository, ClientRepositoryError},
+        openid_connect::{LoginRotationPolicy, LoginRuntimeConfig},
     };
     use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
@@ -104,17 +107,135 @@ mod tests {
 
     #[derive(Default)]
     struct RecordingRepository {
-        config_ids: Mutex<Vec<Uuid>>,
+        config_ids: Mutex<Vec<ClientOid>>,
         rotation_count: Mutex<u64>,
     }
 
     #[async_trait::async_trait]
-    impl LoginRuntimeRepository for RecordingRepository {
+    impl ClientRepository for RecordingRepository {
+        async fn find_by_oid(
+            &self,
+            _oid: ClientOid,
+        ) -> Result<Option<identity_domain::client::OpenIdConnectClient>, ClientRepositoryError>
+        {
+            unimplemented!()
+        }
+
+        async fn find_frontchannel_logout_clients_by_session_oid(
+            &self,
+            _session_oid: identity_domain::authentication::SessionOid,
+        ) -> Result<Vec<identity_domain::client::OpenIdConnectClient>, ClientRepositoryError>
+        {
+            unimplemented!()
+        }
+
+        async fn find_backchannel_logout_clients_by_session_oid(
+            &self,
+            _session_oid: identity_domain::authentication::SessionOid,
+        ) -> Result<Vec<identity_domain::client::OpenIdConnectClient>, ClientRepositoryError>
+        {
+            unimplemented!()
+        }
+
+        async fn register(
+            &self,
+            _registration: identity_domain::client::OpenIdConnectClientRegistration,
+        ) -> Result<ClientOid, ClientRepositoryError> {
+            unimplemented!()
+        }
+
+        async fn update_registration(
+            &self,
+            _registration: identity_domain::client::OpenIdConnectClientRegistration,
+            _token: &str,
+            _current_secret: Option<String>,
+        ) -> Result<(), ClientRepositoryError> {
+            unimplemented!()
+        }
+
+        async fn find_by_registration_access_token(
+            &self,
+            _client_oid: ClientOid,
+            _token: &str,
+        ) -> Result<Option<identity_domain::client::OpenIdConnectClient>, ClientRepositoryError>
+        {
+            unimplemented!()
+        }
+
+        async fn delete_registration_by_oid(
+            &self,
+            _client_oid: ClientOid,
+        ) -> Result<(), ClientRepositoryError> {
+            unimplemented!()
+        }
+
+        async fn count_clients(
+            &self,
+            _filter: identity_domain::client::ClientFilter,
+        ) -> Result<u64, ClientRepositoryError> {
+            unimplemented!()
+        }
+
+        async fn list_clients(
+            &self,
+            _query: identity_domain::client::ClientQuery,
+        ) -> Result<
+            identity_domain::pagination::Page<identity_domain::client::OpenIdConnectClient>,
+            ClientRepositoryError,
+        > {
+            unimplemented!()
+        }
+
+        async fn find_client(
+            &self,
+            _oid: ClientOid,
+        ) -> Result<Option<identity_domain::client::OpenIdConnectClient>, ClientRepositoryError>
+        {
+            unimplemented!()
+        }
+
+        async fn find_clients(
+            &self,
+            _oids: Vec<ClientOid>,
+        ) -> Result<Vec<identity_domain::client::OpenIdConnectClient>, ClientRepositoryError>
+        {
+            unimplemented!()
+        }
+
+        async fn create_client(
+            &self,
+            _command: identity_domain::client::CreateClientTransaction,
+        ) -> Result<identity_domain::client::OpenIdConnectClient, ClientRepositoryError> {
+            unimplemented!()
+        }
+
+        async fn update_client(
+            &self,
+            _command: identity_domain::client::UpdateClientTransaction,
+        ) -> Result<identity_domain::client::OpenIdConnectClient, ClientRepositoryError> {
+            unimplemented!()
+        }
+
+        async fn set_client_enabled(
+            &self,
+            _command: identity_domain::client::ClientStateTransaction,
+            _enabled: bool,
+        ) -> Result<identity_domain::client::OpenIdConnectClient, ClientRepositoryError> {
+            unimplemented!()
+        }
+
+        async fn delete_client(
+            &self,
+            _command: identity_domain::client::ClientStateTransaction,
+        ) -> Result<ClientOid, ClientRepositoryError> {
+            unimplemented!()
+        }
+
         async fn login_runtime_config(
             &self,
-            client_oid: Uuid,
+            client_oid: ClientOid,
             now: Timestamp,
-        ) -> Result<Option<LoginRuntimeConfig>, LoginRuntimeRepositoryError> {
+        ) -> Result<Option<LoginRuntimeConfig>, ClientRepositoryError> {
             self.config_ids.lock().unwrap().push(client_oid);
             Ok(Some(LoginRuntimeConfig {
                 client_oid,
@@ -128,7 +249,7 @@ mod tests {
             &self,
             _now: Timestamp,
             _policy: &LoginRotationPolicy,
-        ) -> Result<u64, LoginRuntimeRepositoryError> {
+        ) -> Result<u64, ClientRepositoryError> {
             *self.rotation_count.lock().unwrap() += 1;
             Ok(1)
         }
@@ -156,7 +277,10 @@ mod tests {
             identity_domain::openid_connect::identifier::client_id(client_oid)
         );
         assert_eq!(service.maintain().await.unwrap(), 1);
-        assert_eq!(*repository.config_ids.lock().unwrap(), vec![client_oid]);
+        assert_eq!(
+            *repository.config_ids.lock().unwrap(),
+            vec![ClientOid::from_uuid(client_oid)]
+        );
         assert_eq!(*repository.rotation_count.lock().unwrap(), 1);
     }
 

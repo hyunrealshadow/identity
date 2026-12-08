@@ -1,13 +1,13 @@
 use identity_domain::{
-    client::model::{Client, ClientOid, ClientProtocol},
+    client::{Client, ClientOid, ClientProtocol, ClientRepository, ClientRepositoryError},
     openid_connect::{
         GrantType, OpenIdConnectClient, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
-        OpenIdConnectClientPlatformType, OpenIdConnectClientRepository,
-        OpenIdConnectClientRepositoryError, OpenIdConnectClientSettings, TokenEndpointAuthMethod,
+        OpenIdConnectClientPlatformType, OpenIdConnectClientSettings, TokenEndpointAuthMethod,
     },
 };
 use jiff::Timestamp;
 use url::Url;
+use uuid::Uuid;
 
 pub(in crate::openid_connect) fn test_client(oid: ClientOid) -> Client {
     Client {
@@ -19,6 +19,7 @@ pub(in crate::openid_connect) fn test_client(oid: ClientOid) -> Client {
         description: None,
         built_in: false,
         enabled: true,
+        version: Uuid::nil(),
         created_at: Timestamp::now(),
         updated_at: None,
     }
@@ -88,6 +89,178 @@ pub(in crate::openid_connect) fn test_scopes() -> Vec<String> {
     ]
 }
 
+macro_rules! impl_lookup_client_repository {
+    ($ty:ty, |$self:ident, $oid:ident| $body:expr) => {
+        #[async_trait::async_trait]
+        impl identity_domain::client::ClientRepository for $ty {
+            async fn find_by_oid(
+                &$self,
+                $oid: identity_domain::client::ClientOid,
+            ) -> Result<
+                Option<identity_domain::client::OpenIdConnectClient>,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                $body
+            }
+
+            async fn find_frontchannel_logout_clients_by_session_oid(
+                &self,
+                _session_oid: identity_domain::authentication::SessionOid,
+            ) -> Result<
+                Vec<identity_domain::client::OpenIdConnectClient>,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn find_backchannel_logout_clients_by_session_oid(
+                &self,
+                _session_oid: identity_domain::authentication::SessionOid,
+            ) -> Result<
+                Vec<identity_domain::client::OpenIdConnectClient>,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn register(
+                &self,
+                _registration: identity_domain::client::OpenIdConnectClientRegistration,
+            ) -> Result<
+                identity_domain::client::ClientOid,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn update_registration(
+                &self,
+                _registration: identity_domain::client::OpenIdConnectClientRegistration,
+                _token: &str,
+                _current_secret: Option<String>,
+            ) -> Result<(), identity_domain::client::ClientRepositoryError> {
+                unimplemented!()
+            }
+
+            async fn find_by_registration_access_token(
+                &self,
+                _client_oid: identity_domain::client::ClientOid,
+                _token: &str,
+            ) -> Result<
+                Option<identity_domain::client::OpenIdConnectClient>,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn delete_registration_by_oid(
+                &self,
+                _client_oid: identity_domain::client::ClientOid,
+            ) -> Result<(), identity_domain::client::ClientRepositoryError> {
+                unimplemented!()
+            }
+
+            async fn count_clients(
+                &self,
+                _filter: identity_domain::client::ClientFilter,
+            ) -> Result<u64, identity_domain::client::ClientRepositoryError> {
+                unimplemented!()
+            }
+
+            async fn list_clients(
+                &self,
+                _query: identity_domain::client::ClientQuery,
+            ) -> Result<
+                identity_domain::pagination::Page<identity_domain::client::OpenIdConnectClient>,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn find_client(
+                &self,
+                _oid: identity_domain::client::ClientOid,
+            ) -> Result<
+                Option<identity_domain::client::OpenIdConnectClient>,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn find_clients(
+                &self,
+                _oids: Vec<identity_domain::client::ClientOid>,
+            ) -> Result<
+                Vec<identity_domain::client::OpenIdConnectClient>,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn create_client(
+                &self,
+                _command: identity_domain::client::CreateClientTransaction,
+            ) -> Result<
+                identity_domain::client::OpenIdConnectClient,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn update_client(
+                &self,
+                _command: identity_domain::client::UpdateClientTransaction,
+            ) -> Result<
+                identity_domain::client::OpenIdConnectClient,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn set_client_enabled(
+                &self,
+                _command: identity_domain::client::ClientStateTransaction,
+                _enabled: bool,
+            ) -> Result<
+                identity_domain::client::OpenIdConnectClient,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn delete_client(
+                &self,
+                _command: identity_domain::client::ClientStateTransaction,
+            ) -> Result<
+                identity_domain::client::ClientOid,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn login_runtime_config(
+                &self,
+                _client_oid: identity_domain::client::ClientOid,
+                _now: jiff::Timestamp,
+            ) -> Result<
+                Option<identity_domain::client::LoginRuntimeConfig>,
+                identity_domain::client::ClientRepositoryError,
+            > {
+                unimplemented!()
+            }
+
+            async fn rotate_builtin_if_due(
+                &self,
+                _now: jiff::Timestamp,
+                _policy: &identity_domain::client::LoginRotationPolicy,
+            ) -> Result<u64, identity_domain::client::ClientRepositoryError> {
+                unimplemented!()
+            }
+        }
+    };
+}
+pub(in crate::openid_connect) use impl_lookup_client_repository;
+
 /// Client settings and registered authentication methods varied independently.
 pub(in crate::openid_connect) struct ConfiguredClientRepository {
     pub settings: OpenIdConnectClientSettings,
@@ -95,11 +268,11 @@ pub(in crate::openid_connect) struct ConfiguredClientRepository {
 }
 
 #[async_trait::async_trait]
-impl OpenIdConnectClientRepository for ConfiguredClientRepository {
+impl ClientRepository for ConfiguredClientRepository {
     async fn find_by_oid(
         &self,
         oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
+    ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
         let mut metadata = test_metadata(None, None);
         metadata.settings = self.settings.clone();
         metadata.token_endpoint_auth_methods = Some(self.methods.clone());
@@ -107,5 +280,123 @@ impl OpenIdConnectClientRepository for ConfiguredClientRepository {
             OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
                 .unwrap(),
         ))
+    }
+
+    async fn find_frontchannel_logout_clients_by_session_oid(
+        &self,
+        _session_oid: identity_domain::authentication::SessionOid,
+    ) -> Result<Vec<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn find_backchannel_logout_clients_by_session_oid(
+        &self,
+        _session_oid: identity_domain::authentication::SessionOid,
+    ) -> Result<Vec<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn register(
+        &self,
+        _registration: identity_domain::client::OpenIdConnectClientRegistration,
+    ) -> Result<ClientOid, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn update_registration(
+        &self,
+        _registration: identity_domain::client::OpenIdConnectClientRegistration,
+        _token: &str,
+        _current_secret: Option<String>,
+    ) -> Result<(), ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn find_by_registration_access_token(
+        &self,
+        _client_oid: ClientOid,
+        _token: &str,
+    ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn delete_registration_by_oid(
+        &self,
+        _client_oid: ClientOid,
+    ) -> Result<(), ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn count_clients(
+        &self,
+        _filter: identity_domain::client::ClientFilter,
+    ) -> Result<u64, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn list_clients(
+        &self,
+        _query: identity_domain::client::ClientQuery,
+    ) -> Result<identity_domain::pagination::Page<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn find_client(
+        &self,
+        _oid: ClientOid,
+    ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn find_clients(
+        &self,
+        _oids: Vec<ClientOid>,
+    ) -> Result<Vec<OpenIdConnectClient>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn create_client(
+        &self,
+        _command: identity_domain::client::CreateClientTransaction,
+    ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn update_client(
+        &self,
+        _command: identity_domain::client::UpdateClientTransaction,
+    ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn set_client_enabled(
+        &self,
+        _command: identity_domain::client::ClientStateTransaction,
+        _enabled: bool,
+    ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn delete_client(
+        &self,
+        _command: identity_domain::client::ClientStateTransaction,
+    ) -> Result<ClientOid, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn login_runtime_config(
+        &self,
+        _client_oid: ClientOid,
+        _now: Timestamp,
+    ) -> Result<Option<identity_domain::client::LoginRuntimeConfig>, ClientRepositoryError> {
+        unimplemented!()
+    }
+
+    async fn rotate_builtin_if_due(
+        &self,
+        _now: Timestamp,
+        _policy: &identity_domain::client::LoginRotationPolicy,
+    ) -> Result<u64, ClientRepositoryError> {
+        unimplemented!()
     }
 }

@@ -8,7 +8,7 @@ use openssl::pkey::PKey;
 use crate::{
     data_protection::DataProtector,
     openid_connect::tests::fixtures::mocks::{
-        MockDeviceAuthorizationRepository, MockKeyRepository, MockOpenIdConnectCredentialRepository,
+        MockClientCredentialRepository, MockDeviceAuthorizationRepository, MockKeyRepository,
     },
     setting::Setting,
 };
@@ -257,9 +257,9 @@ impl UserRepository for InMemoryUserRepository {
 }
 
 pub(super) fn cred_repo_with(
-    credentials: Vec<OpenIdConnectCredential>,
-) -> MockOpenIdConnectCredentialRepository {
-    let mut mock = MockOpenIdConnectCredentialRepository::new();
+    credentials: Vec<ClientCredentialRecord>,
+) -> MockClientCredentialRepository {
+    let mut mock = MockClientCredentialRepository::new();
     mock.expect_find_active_by_client_oid_and_type()
         .returning(move |_, _| Ok(credentials.clone()));
     mock.expect_record_authentication_failure()
@@ -332,7 +332,7 @@ pub(super) fn build_token_service_with_user(
 pub(super) fn build_token_service_with_client_repo(
     repo: Arc<MockClientAuthorizationRepository>,
     user_oid: Uuid,
-    client_repo: Arc<dyn OpenIdConnectClientRepository>,
+    client_repo: Arc<dyn ClientRepository>,
 ) -> TokenService {
     build_token_service_with_device_repo(
         repo.clone(),
@@ -345,7 +345,7 @@ pub(super) fn build_token_service_with_client_repo(
 pub(super) fn build_token_service_with_device_repo(
     repo: Arc<MockClientAuthorizationRepository>,
     user_oid: Uuid,
-    client_repo: Arc<dyn OpenIdConnectClientRepository>,
+    client_repo: Arc<dyn ClientRepository>,
     device_repo: Arc<MockDeviceAuthorizationRepository>,
 ) -> TokenService {
     let rsa = Rsa::generate(2048).unwrap();
@@ -425,32 +425,36 @@ pub(super) fn build_token_service_with_device_repo(
         }),
         client_repo,
         credential_repo: Arc::new(cred_repo_with(vec![
-            OpenIdConnectCredential {
-                oid: Uuid::new_v4(),
-                client_oid: Uuid::nil(),
-                r#type: OpenIdConnectCredentialType::ClientSecret,
-                hint: "token".to_string(),
-                data: OpenIdConnectCredentialData::ClientSecret {
+            ClientCredentialRecord {
+                summary: ClientCredentialSummary {
+                    oid: ClientCredentialOid::generate(),
+                    client_oid: ClientOid::from_uuid(Uuid::nil()),
+                    kind: ClientCredentialType::ClientSecret,
+                    hint: "token".to_string(),
+                    expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                    revoked_at: None,
+                    created_at: Timestamp::now(),
+                    updated_at: None,
+                },
+                data: ClientCredentialData::ClientSecret {
                     secret: "secret-123".to_string(),
                 },
-                expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-                revoked_at: None,
-                created_at: Timestamp::now(),
-                updated_at: None,
             },
-            OpenIdConnectCredential {
-                oid: Uuid::new_v4(),
-                client_oid: Uuid::nil(),
-                r#type: OpenIdConnectCredentialType::ClientPublicKey,
-                hint: "private_key_jwt".to_string(),
-                data: OpenIdConnectCredentialData::ClientPublicKey {
+            ClientCredentialRecord {
+                summary: ClientCredentialSummary {
+                    oid: ClientCredentialOid::generate(),
+                    client_oid: ClientOid::from_uuid(Uuid::nil()),
+                    kind: ClientCredentialType::ClientPublicKey,
+                    hint: "private_key_jwt".to_string(),
+                    expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                    revoked_at: None,
+                    created_at: Timestamp::now(),
+                    updated_at: None,
+                },
+                data: ClientCredentialData::ClientPublicKey {
                     public_key,
                     jwk: None,
                 },
-                expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-                revoked_at: None,
-                created_at: Timestamp::now(),
-                updated_at: None,
             },
         ])),
         provider_service: provider_service(),

@@ -26,14 +26,15 @@ use crate::{
         setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
     },
     domain::{
-        client::model::{Client, ClientProtocol},
+        client::{
+            Client, ClientCredentialData, ClientCredentialRepository, ClientCredentialType,
+            ClientOid, ClientProtocol, ClientRepository, ClientRepositoryError,
+            OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
+            OpenIdConnectClientRegistration, OpenIdConnectClientSettings,
+        },
         openid_connect::{
-            DEFAULT_GRANT_TYPES, GrantType, OpenIdConnectClientMetadata,
-            OpenIdConnectClientPlatform, OpenIdConnectClientRegistration,
-            OpenIdConnectClientRegistrationRepository, OpenIdConnectClientRepositoryError,
-            OpenIdConnectClientSettings, OpenIdConnectCredentialData,
-            OpenIdConnectCredentialRepository, OpenIdConnectCredentialType, ResponseType, ScopeSet,
-            SubjectType, TokenEndpointAuthMethod, scope_catalog::ScopeCatalogRepository,
+            DEFAULT_GRANT_TYPES, GrantType, ResponseType, ScopeSet, SubjectType,
+            TokenEndpointAuthMethod, scope_catalog::ScopeCatalogRepository,
         },
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
@@ -66,10 +67,10 @@ fn auth_method_uses_client_secret(method: TokenEndpointAuthMethod) -> bool {
 /// identity. Any URI or key-material change keeps the newly prepared data.
 /// Pure and I/O-free so it can be tested without a network fetch.
 pub(super) fn choose_effective_jwks(
-    prepared: OpenIdConnectCredentialData,
-    active: Option<&OpenIdConnectCredentialData>,
-) -> OpenIdConnectCredentialData {
-    let Some(OpenIdConnectCredentialData::ClientJsonWebKeySet {
+    prepared: ClientCredentialData,
+    active: Option<&ClientCredentialData>,
+) -> ClientCredentialData {
+    let Some(ClientCredentialData::ClientJsonWebKeySet {
         jwks_uri: active_uri,
         public_keys: active_public_keys,
         jwks: active_jwks,
@@ -78,7 +79,7 @@ pub(super) fn choose_effective_jwks(
     else {
         return prepared;
     };
-    let OpenIdConnectCredentialData::ClientJsonWebKeySet {
+    let ClientCredentialData::ClientJsonWebKeySet {
         jwks_uri: prepared_uri,
         public_keys: prepared_public_keys,
         jwks: prepared_jwks,
@@ -99,8 +100,8 @@ pub(super) fn choose_effective_jwks(
 
 pub struct DynamicClientRegistrationService {
     oidc: Setting<OpenIdConnectSettings>,
-    repo: Arc<dyn OpenIdConnectClientRegistrationRepository>,
-    credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    repo: Arc<dyn ClientRepository>,
+    credential_repo: Arc<dyn ClientCredentialRepository>,
     scope_catalog: Arc<dyn ScopeCatalogRepository>,
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
     default_skip_consent: bool,
@@ -112,8 +113,8 @@ impl DynamicClientRegistrationService {
     #[must_use]
     pub fn new(
         oidc: Setting<OpenIdConnectSettings>,
-        repo: Arc<dyn OpenIdConnectClientRegistrationRepository>,
-        credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+        repo: Arc<dyn ClientRepository>,
+        credential_repo: Arc<dyn ClientCredentialRepository>,
         scope_catalog: Arc<dyn ScopeCatalogRepository>,
     ) -> Self {
         Self {
@@ -142,10 +143,7 @@ impl DynamicClientRegistrationService {
 
     #[cfg(test)]
     #[must_use]
-    pub fn with_credential_repository(
-        mut self,
-        repo: Arc<dyn OpenIdConnectCredentialRepository>,
-    ) -> Self {
+    pub fn with_credential_repository(mut self, repo: Arc<dyn ClientCredentialRepository>) -> Self {
         self.credential_repo = repo;
         self
     }
@@ -201,18 +199,20 @@ impl DynamicClientRegistrationService {
         issuer: &Url,
     ) -> Result<DynamicClientRegistrationResponse, AppError> {
         let (registration, mut response) = self.prepare_registration(request, issuer).await?;
-        let client_id = self.repo.create(registration).await.map_err(|error| {
+        let client_id = self.repo.register(registration).await.map_err(|error| {
             if matches!(
                 &error,
-                OpenIdConnectClientRepositoryError::InvalidMetadataValue { field: "scope", .. }
+                ClientRepositoryError::InvalidMetadataValue { field: "scope", .. }
             ) {
                 return registration::error::InvalidClientMetadata.with_source(error);
             }
             registration::error::ClientCreateFailed.with_source(error)
         })?;
-        response.client_id = identity_domain::openid_connect::identifier::client_id(client_id);
-        response.registration_client_uri = Some(registration_client_uri(issuer, client_id)?);
-        self.record_client_change("client.registered", client_id, "success");
+        response.client_id =
+            identity_domain::openid_connect::identifier::client_id(client_id.as_uuid());
+        response.registration_client_uri =
+            Some(registration_client_uri(issuer, client_id.as_uuid())?);
+        self.record_client_change("client.registered", client_id.as_uuid(), "success");
         self.refresh_cors_origins().await;
         Ok(response)
     }
@@ -295,7 +295,7 @@ impl DynamicClientRegistrationService {
             credentials.push(credential);
         }
         if let Some(secret) = client_secret.as_ref() {
-            credentials.push(OpenIdConnectCredentialData::ClientSecret {
+            credentials.push(ClientCredentialData::ClientSecret {
                 secret: secret.clone(),
             });
         }
@@ -310,7 +310,7 @@ impl DynamicClientRegistrationService {
         )?;
 
         let client = Client {
-            oid: Uuid::new_v4(),
+            oid: ClientOid::generate(),
             protocol: ClientProtocol::OpenIdConnect,
             name: client_name,
             names: vec![],
@@ -318,6 +318,7 @@ impl DynamicClientRegistrationService {
             description: None,
             built_in: false,
             enabled: true,
+            version: Uuid::new_v4(),
             created_at: Timestamp::now(),
             updated_at: None,
         };
@@ -334,7 +335,7 @@ impl DynamicClientRegistrationService {
             registration_access_token: registration_access_token.clone(),
         };
         let client_id = registration.client.oid;
-        let registration_client_uri = registration_client_uri(issuer, client_id)?;
+        let registration_client_uri = registration_client_uri(issuer, client_id.as_uuid())?;
         Ok((
             registration,
             DynamicClientRegistrationResponse {
@@ -456,7 +457,10 @@ impl DynamicClientRegistrationService {
             .map_err(|_| registration::error::InvalidRegistrationAccessToken.into_error())?;
         let existing = self
             .repo
-            .find_by_registration_access_token(client_oid, registration_access_token)
+            .find_by_registration_access_token(
+                ClientOid::from_uuid(client_oid),
+                registration_access_token,
+            )
             .await
             .map_err(registration::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| registration::error::InvalidRegistrationAccessToken.into_error())?;
@@ -491,7 +495,7 @@ impl DynamicClientRegistrationService {
         registration.assigned_scopes = existing_scopes;
         response.scope = (!registration.assigned_scopes.is_empty())
             .then(|| registration.assigned_scopes.join(" "));
-        registration.client.oid = client_oid;
+        registration.client.oid = ClientOid::from_uuid(client_oid);
         registration.client.created_at = existing.client().created_at;
         registration.client.updated_at = Some(Timestamp::now());
         let require_par = registration
@@ -511,16 +515,10 @@ impl DynamicClientRegistrationService {
         // identical. Only active credentials are read; tombstoned or expired
         // rows never cross the credential repository boundary.
         if registration.credentials.iter().any(|credential| {
-            matches!(
-                credential,
-                OpenIdConnectCredentialData::ClientJsonWebKeySet { .. }
-            )
+            matches!(credential, ClientCredentialData::ClientJsonWebKeySet { .. })
         }) && let Some(active) = self.active_client_jwks(client_oid).await?
             && let Some(index) = registration.credentials.iter().position(|credential| {
-                matches!(
-                    credential,
-                    OpenIdConnectCredentialData::ClientJsonWebKeySet { .. }
-                )
+                matches!(credential, ClientCredentialData::ClientJsonWebKeySet { .. })
             })
         {
             let prepared = registration.credentials.remove(index);
@@ -556,11 +554,11 @@ impl DynamicClientRegistrationService {
                 return Err(registration::error::ClientLookupFailed.into_error());
             };
             registration.credentials.retain(|credential| {
-                !matches!(credential, OpenIdConnectCredentialData::ClientSecret { .. })
+                !matches!(credential, ClientCredentialData::ClientSecret { .. })
             });
             registration
                 .credentials
-                .push(OpenIdConnectCredentialData::ClientSecret {
+                .push(ClientCredentialData::ClientSecret {
                     secret: preserved_secret.clone(),
                 });
             response.client_secret = Some(preserved_secret);
@@ -572,13 +570,13 @@ impl DynamicClientRegistrationService {
         }
 
         self.repo
-            .update(registration, registration_access_token, current_secret)
+            .update_registration(registration, registration_access_token, current_secret)
             .await
             .map_err(|error| match error {
-                OpenIdConnectClientRepositoryError::InvalidMetadataValue { .. } => {
+                ClientRepositoryError::InvalidMetadataValue { .. } => {
                     registration::error::InvalidClientMetadata.into_error()
                 }
-                OpenIdConnectClientRepositoryError::ClientNotFound => {
+                ClientRepositoryError::NotFound(_) => {
                     registration::error::InvalidRegistrationAccessToken.into_error()
                 }
                 _ => registration::error::ClientUpdateFailed.with_source(error),
@@ -613,19 +611,19 @@ impl DynamicClientRegistrationService {
     async fn active_client_jwks(
         &self,
         client_oid: Uuid,
-    ) -> Result<Option<OpenIdConnectCredentialData>, AppError> {
+    ) -> Result<Option<ClientCredentialData>, AppError> {
         let credentials = self
             .credential_repo
             .find_active_by_client_oid_and_type(
-                client_oid,
-                OpenIdConnectCredentialType::ClientJsonWebKeySet,
+                ClientOid::from_uuid(client_oid),
+                ClientCredentialType::ClientJsonWebKeySet,
             )
             .await
             .map_err(registration::error::ClientLookupFailed::map_source())?;
         Ok(credentials
             .into_iter()
             .find_map(|credential| match credential.data {
-                data @ OpenIdConnectCredentialData::ClientJsonWebKeySet { .. } => Some(data),
+                data @ ClientCredentialData::ClientJsonWebKeySet { .. } => Some(data),
                 _ => None,
             }))
     }
@@ -637,17 +635,22 @@ impl DynamicClientRegistrationService {
         let credentials = self
             .credential_repo
             .find_active_by_client_oid_and_type(
-                client_oid,
-                OpenIdConnectCredentialType::ClientSecret,
+                ClientOid::from_uuid(client_oid),
+                ClientCredentialType::ClientSecret,
             )
             .await
             .map_err(registration::error::ClientLookupFailed::map_source())?;
         Ok(credentials
             .into_iter()
             .find_map(|credential| match credential.data {
-                OpenIdConnectCredentialData::ClientSecret { secret } => {
-                    Some((secret, credential.expires_at.as_second()))
-                }
+                ClientCredentialData::ClientSecret { secret } => Some((
+                    secret,
+                    credential
+                        .summary
+                        .expires_at
+                        .map(|ts| ts.as_second())
+                        .unwrap_or(0),
+                )),
                 _ => None,
             }))
     }
@@ -666,7 +669,10 @@ impl DynamicClientRegistrationService {
             .map_err(|_| registration::error::InvalidRegistrationAccessToken.into_error())?;
         let client = self
             .repo
-            .find_by_registration_access_token(client_oid, registration_access_token)
+            .find_by_registration_access_token(
+                ClientOid::from_uuid(client_oid),
+                registration_access_token,
+            )
             .await
             .map_err(registration::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| registration::error::InvalidRegistrationAccessToken.into_error())?;
@@ -688,7 +694,10 @@ impl DynamicClientRegistrationService {
             .map_err(|_| registration::error::InvalidRegistrationAccessToken.into_error())?;
         let client = self
             .repo
-            .find_by_registration_access_token(client_oid, registration_access_token)
+            .find_by_registration_access_token(
+                ClientOid::from_uuid(client_oid),
+                registration_access_token,
+            )
             .await
             .map_err(registration::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| registration::error::InvalidRegistrationAccessToken.into_error())?;
@@ -699,10 +708,10 @@ impl DynamicClientRegistrationService {
 
         let client_oid = client.client().oid;
         self.repo
-            .delete_by_oid(client_oid)
+            .delete_registration_by_oid(client_oid)
             .await
             .map_err(registration::error::ClientDeleteFailed::map_source())?;
-        self.record_client_change("client.deleted", client_oid, "success");
+        self.record_client_change("client.deleted", client_oid.as_uuid(), "success");
         self.refresh_cors_origins().await;
 
         Ok(())

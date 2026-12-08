@@ -9,11 +9,8 @@
 use std::sync::Arc;
 
 use identity_domain::{
-    client::model::ClientOid,
+    client::{ClientCredentialData, ClientCredentialRepository, ClientCredentialType, ClientOid},
     key::PublicJwk,
-    openid_connect::{
-        OpenIdConnectCredentialData, OpenIdConnectCredentialRepository, OpenIdConnectCredentialType,
-    },
 };
 
 use super::{
@@ -40,12 +37,12 @@ pub struct ClientKeyCoverage {
 }
 
 pub struct ClientKeyCoverageService {
-    credentials: Arc<dyn OpenIdConnectCredentialRepository>,
+    credentials: Arc<dyn ClientCredentialRepository>,
 }
 
 impl ClientKeyCoverageService {
     #[must_use]
-    pub fn new(credentials: Arc<dyn OpenIdConnectCredentialRepository>) -> Self {
+    pub fn new(credentials: Arc<dyn ClientCredentialRepository>) -> Self {
         Self { credentials }
     }
 
@@ -71,8 +68,8 @@ impl ClientKeyCoverageService {
         let mut pems = Vec::<String>::new();
         let mut remote_keys = false;
         for credential_type in [
-            OpenIdConnectCredentialType::ClientPublicKey,
-            OpenIdConnectCredentialType::ClientJsonWebKeySet,
+            ClientCredentialType::ClientPublicKey,
+            ClientCredentialType::ClientJsonWebKeySet,
         ] {
             for credential in self
                 .credentials
@@ -81,11 +78,11 @@ impl ClientKeyCoverageService {
                 .map_err(client::error::StorageFailed::map_source())?
             {
                 match credential.data {
-                    OpenIdConnectCredentialData::ClientPublicKey { public_key, jwk } => {
+                    ClientCredentialData::ClientPublicKey { public_key, jwk } => {
                         jwks.extend(jwk);
                         pems.push(public_key);
                     }
-                    OpenIdConnectCredentialData::ClientJsonWebKeySet {
+                    ClientCredentialData::ClientJsonWebKeySet {
                         public_keys,
                         jwks: set,
                         ..
@@ -94,7 +91,7 @@ impl ClientKeyCoverageService {
                         jwks.extend(set);
                         pems.extend(public_keys);
                     }
-                    OpenIdConnectCredentialData::ClientSecret { .. } => {}
+                    ClientCredentialData::ClientSecret { .. } => {}
                 }
             }
         }
@@ -112,10 +109,7 @@ impl ClientKeyCoverageService {
 
         let secret = !self
             .credentials
-            .find_active_by_client_oid_and_type(
-                client_oid,
-                OpenIdConnectCredentialType::ClientSecret,
-            )
+            .find_active_by_client_oid_and_type(client_oid, ClientCredentialType::ClientSecret)
             .await
             .map_err(client::error::StorageFailed::map_source())?
             .is_empty();
@@ -131,43 +125,46 @@ impl ClientKeyCoverageService {
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::openid_connect::OpenIdConnectCredential;
+    use identity_domain::client::{
+        ClientCredentialOid, ClientCredentialRecord, ClientCredentialSummary,
+    };
     use jiff::{SignedDuration, Timestamp};
     use serde_json::{from_value, json};
-    use uuid::Uuid;
 
     use super::*;
-    use crate::openid_connect::tests::fixtures::mocks::MockOpenIdConnectCredentialRepository;
+    use crate::openid_connect::tests::fixtures::mocks::MockClientCredentialRepository;
 
     /// Public half of a throwaway 2048-bit RSA key.
     const RSA_N: &str = "vBjiW0-QXbvgyg5yOgmf_yWPBPC-348GDpLSjaVN1tN_3kHeKLBEM1Rjl1yPKuC8iSEHKrbC9IBLJhY9jeWUAovguH_Fk3V9jnwg3ksFVxkkpcYiTYL1gOUrTGctwysrywkze2rwUaAONdQf7eElpUTga7RUC1cM5K6I5bXrDlEdwnBhq32cn5wxRgv5fohwhjEC7hGcmnuMMsMA9y5NMOTkjEoq1HwdAXlOpEeBdCfvuUvgeFPeMpvNz1y71AjnL5sqyh9Xri93FcnGFjjZtk1Oq1SncFBrPKzQQC26zKavpp7KZY9KlhMm6QQO73TYr6qAn1Ncj_laFPoilLaW4w";
 
     fn credential(
-        client_oid: Uuid,
-        r#type: OpenIdConnectCredentialType,
-        data: OpenIdConnectCredentialData,
-    ) -> OpenIdConnectCredential {
-        OpenIdConnectCredential {
-            oid: Uuid::new_v4(),
-            client_oid,
-            r#type,
-            hint: "test".to_owned(),
+        client_oid: ClientOid,
+        kind: ClientCredentialType,
+        data: ClientCredentialData,
+    ) -> ClientCredentialRecord {
+        ClientCredentialRecord {
+            summary: ClientCredentialSummary {
+                oid: ClientCredentialOid::generate(),
+                client_oid,
+                kind,
+                hint: "test".to_owned(),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(1)),
+                revoked_at: None,
+                created_at: Timestamp::now(),
+                updated_at: None,
+            },
             data,
-            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
-            revoked_at: None,
-            created_at: Timestamp::now(),
-            updated_at: None,
         }
     }
 
-    fn service(credentials: Vec<OpenIdConnectCredential>) -> ClientKeyCoverageService {
-        let mut repository = MockOpenIdConnectCredentialRepository::new();
+    fn service(credentials: Vec<ClientCredentialRecord>) -> ClientKeyCoverageService {
+        let mut repository = MockClientCredentialRepository::new();
         repository
             .expect_find_active_by_client_oid_and_type()
             .returning(move |_, credential_type| {
                 Ok(credentials
                     .iter()
-                    .filter(|credential| credential.r#type == credential_type)
+                    .filter(|credential| credential.summary.kind == credential_type)
                     .cloned()
                     .collect())
             });
@@ -180,7 +177,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_rsa_jwks_covers_what_the_runtime_would_use_it_for() {
-        let client_oid = Uuid::new_v4();
+        let client_oid = ClientOid::generate();
         let jwks = from_value::<Vec<crate::key::jwk_wire::PublicJwkWire>>(json!([
             {"kty":"RSA","use":"enc","alg":"RSA-OAEP","kid":"enc","n":RSA_N,"e":"AQAB"},
             {"kty":"RSA","use":"sig","kid":"sig","n":RSA_N,"e":"AQAB"}
@@ -191,8 +188,8 @@ mod tests {
         .collect();
         let coverage = service(vec![credential(
             client_oid,
-            OpenIdConnectCredentialType::ClientJsonWebKeySet,
-            OpenIdConnectCredentialData::ClientJsonWebKeySet {
+            ClientCredentialType::ClientJsonWebKeySet,
+            ClientCredentialData::ClientJsonWebKeySet {
                 jwks_uri: "https://client.example/jwks".parse().unwrap(),
                 last_updated: Timestamp::now(),
                 expires_at: Timestamp::now() + SignedDuration::from_hours(1),
@@ -216,11 +213,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_client_with_only_a_secret_covers_no_key_algorithm() {
-        let client_oid = Uuid::new_v4();
+        let client_oid = ClientOid::generate();
         let coverage = service(vec![credential(
             client_oid,
-            OpenIdConnectCredentialType::ClientSecret,
-            OpenIdConnectCredentialData::ClientSecret {
+            ClientCredentialType::ClientSecret,
+            ClientCredentialData::ClientSecret {
                 secret: "secret".to_owned(),
             },
         )])

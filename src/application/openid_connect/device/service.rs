@@ -15,15 +15,13 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
+    client::ClientRepository,
     client_authorization::{
         ClientAuthenticationMode, DeviceAuthorizationRepository,
         DeviceAuthorizationRepositoryError, DeviceAuthorizationRequestData, DeviceRequestStatus,
         USER_CODE_ALPHABET, USER_CODE_LENGTH, device_code_digest, format_user_code,
     },
-    openid_connect::{
-        ClientAssertionType, GrantType, OpenIdConnectClient, OpenIdConnectClientRepository,
-        ScopeSet,
-    },
+    openid_connect::{ClientAssertionType, GrantType, OpenIdConnectClient, ScopeSet},
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng as random_rng};
@@ -84,7 +82,7 @@ pub struct DeviceAuthorizationResponse {
 
 pub struct DeviceAuthorizationService {
     client_authentication: Arc<ClientAuthenticator>,
-    client_repo: Arc<dyn OpenIdConnectClientRepository>,
+    client_repo: Arc<dyn ClientRepository>,
     device_repo: Arc<dyn DeviceAuthorizationRepository>,
     provider_service: Arc<OpenIdProviderService>,
     app: Setting<AppSettings>,
@@ -94,7 +92,7 @@ pub struct DeviceAuthorizationService {
 
 pub struct DeviceAuthorizationServiceDependencies {
     pub client_authentication: Arc<ClientAuthenticator>,
-    pub client_repo: Arc<dyn OpenIdConnectClientRepository>,
+    pub client_repo: Arc<dyn ClientRepository>,
     pub device_repo: Arc<dyn DeviceAuthorizationRepository>,
     pub provider_service: Arc<OpenIdProviderService>,
     pub app: Setting<AppSettings>,
@@ -228,7 +226,7 @@ impl DeviceAuthorizationService {
                 .attribute("request_oid", EventValue::Text(request_oid.to_string()))
                 .attribute(
                     "client_oid",
-                    EventValue::Text(client.client().oid.to_string()),
+                    EventValue::Text(client.client().oid.as_uuid().to_string()),
                 )
                 .attribute("scope", EventValue::Text(scope.to_scope_string())),
         );

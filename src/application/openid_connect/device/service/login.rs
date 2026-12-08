@@ -36,7 +36,7 @@ impl DeviceAuthorizationService {
         if !data.is_pending() || data.claimed_login_oid.is_some() {
             return Err(device::error::UserCodeNotFound.into_error());
         }
-        Ok((record.client_oid, record.oid))
+        Ok((record.client_oid.as_uuid(), record.oid))
     }
 
     pub async fn complete_login(

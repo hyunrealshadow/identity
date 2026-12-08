@@ -16,7 +16,7 @@ use crate::{
         },
         remote::test_remote_fetcher,
         tests::fixtures::mocks::{
-            MockKeyRepository as MockallKeyRepository, MockOpenIdConnectCredentialRepository,
+            MockClientCredentialRepository, MockKeyRepository as MockallKeyRepository,
             MockUserRepository,
         },
     },
@@ -135,8 +135,8 @@ impl SigningAlgorithmDetector for TestSigningAlgorithmDetector {
 }
 
 pub(in crate::openid_connect) fn build_test_service(
-    client_repo: Arc<dyn OpenIdConnectClientRepository>,
-    credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
+    client_repo: Arc<dyn ClientRepository>,
+    credential_repo: Arc<dyn ClientCredentialRepository>,
     login_repo: Arc<dyn LoginRepository>,
 ) -> AuthorizeService {
     let state = Arc::new(ClientAuthorizationState::default());
@@ -178,8 +178,8 @@ pub(in crate::openid_connect) fn stub_user_repo() -> MockUserRepository {
     mock
 }
 
-pub(in crate::openid_connect) fn empty_cred_repo() -> MockOpenIdConnectCredentialRepository {
-    let mut mock = MockOpenIdConnectCredentialRepository::new();
+pub(in crate::openid_connect) fn empty_cred_repo() -> MockClientCredentialRepository {
+    let mut mock = MockClientCredentialRepository::new();
     mock.expect_find_active_by_client_oid_and_type()
         .returning(|_, _| Ok(vec![]));
     mock

@@ -21,7 +21,7 @@ impl AuthorizeService {
             .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
         let client = self
             .client_repo
-            .find_by_oid(client_id)
+            .find_by_oid(ClientOid::from_uuid(client_id))
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;

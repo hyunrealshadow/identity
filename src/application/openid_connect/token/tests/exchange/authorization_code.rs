@@ -38,7 +38,7 @@ async fn expired_authorization_code_has_a_distinct_error() {
     let (service, _) = rs256_token_service_with_public_key(repo.clone(), user_oid);
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid".to_owned(),
@@ -107,7 +107,7 @@ async fn oauth20_client_may_omit_token_redirect_when_authorization_omitted_it() 
     let user_oid = Uuid::new_v4();
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "profile".to_owned(),
@@ -158,7 +158,7 @@ async fn oidc10_single_redirect_client_may_omit_token_redirect() {
     let user_oid = Uuid::new_v4();
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid profile".to_owned(),
@@ -217,7 +217,7 @@ async fn exchange_authorization_code_revokes_code_after_success() {
     let session_oid = Uuid::new_v4();
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid profile".to_string(),
@@ -316,7 +316,7 @@ async fn exchange_authorization_code_without_openid_issues_no_id_token() {
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "profile".to_string(),
@@ -371,7 +371,7 @@ async fn exchange_authorization_code_keeps_email_scope_claims_out_of_id_token() 
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "email openid".to_string(),
@@ -427,7 +427,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_code_flow_id_toke
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid profile email".to_string(),
@@ -506,7 +506,7 @@ async fn scoped_claims_client_omits_claims_outside_granted_scope_in_code_flow_id
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid".to_string(),
@@ -563,7 +563,7 @@ async fn exchange_authorization_code_rejects_invalid_pkce_verifier() {
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid profile".to_string(),
@@ -630,18 +630,20 @@ async fn exchange_authorization_code_rejects_reused_code() {
         key_repo: key_repo.clone(),
         user_repo: Arc::new(InMemoryUserRepository { user: user.clone() }),
         client_repo: Arc::new(InMemoryClientRepository),
-        credential_repo: Arc::new(cred_repo_with(vec![OpenIdConnectCredential {
-            oid: Uuid::new_v4(),
-            client_oid: Uuid::nil(),
-            r#type: OpenIdConnectCredentialType::ClientSecret,
-            hint: "token".to_string(),
-            data: OpenIdConnectCredentialData::ClientSecret {
+        credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
+            summary: ClientCredentialSummary {
+                oid: ClientCredentialOid::generate(),
+                client_oid: ClientOid::from_uuid(Uuid::nil()),
+                kind: ClientCredentialType::ClientSecret,
+                hint: "token".to_string(),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                revoked_at: None,
+                created_at: Timestamp::now(),
+                updated_at: None,
+            },
+            data: ClientCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-            revoked_at: None,
-            created_at: Timestamp::now(),
-            updated_at: None,
         }])),
         provider_service: provider_service(),
         signing_algorithm_detector: signing_algorithm_detector(),
@@ -650,7 +652,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid profile".to_string(),
@@ -755,7 +757,7 @@ async fn exchange_authorization_code_returns_refresh_token_for_offline_access() 
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid offline_access profile".to_string(),
@@ -826,7 +828,7 @@ async fn exchange_authorization_code_signs_and_validates_supported_default_algs(
 
         let record = repo
             .create(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                     resources: Vec::new(),
                     scope: "openid profile".to_string(),
@@ -903,7 +905,7 @@ async fn claims_request_reaches_userinfo_from_the_record_and_not_the_jwt() {
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid".to_owned(),
@@ -994,18 +996,20 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
             user: test_user(user_oid),
         }),
         client_repo: Arc::new(InMemoryClientRepository),
-        credential_repo: Arc::new(cred_repo_with(vec![OpenIdConnectCredential {
-            oid: Uuid::new_v4(),
-            client_oid: Uuid::nil(),
-            r#type: OpenIdConnectCredentialType::ClientSecret,
-            hint: "token".to_string(),
-            data: OpenIdConnectCredentialData::ClientSecret {
+        credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
+            summary: ClientCredentialSummary {
+                oid: ClientCredentialOid::generate(),
+                client_oid: ClientOid::from_uuid(Uuid::nil()),
+                kind: ClientCredentialType::ClientSecret,
+                hint: "token".to_string(),
+                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                revoked_at: None,
+                created_at: Timestamp::now(),
+                updated_at: None,
+            },
+            data: ClientCredentialData::ClientSecret {
                 secret: "secret-123".to_string(),
             },
-            expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-            revoked_at: None,
-            created_at: Timestamp::now(),
-            updated_at: None,
         }])),
         provider_service: provider_service(),
         signing_algorithm_detector: signing_algorithm_detector(),
@@ -1014,7 +1018,7 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid profile".to_string(),
@@ -1103,7 +1107,7 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
         let has_openid = scope.split_whitespace().any(|value| value == "openid");
         let record = repo
             .create(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                     resources: Vec::new(),
                     scope: scope.to_owned(),
@@ -1195,7 +1199,7 @@ async fn scoped_user_claims_in_access_token_are_opt_in_for_code_and_refresh() {
         let has_email = scope.split_whitespace().any(|value| value == "email");
         let record = repo
             .create(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                     resources: Vec::new(),
                     scope: scope.to_owned(),
@@ -1302,7 +1306,7 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
         let access_record = service
             .client_authorization_repo
             .create(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 ClientAuthorizationData::AccessToken(AccessTokenData {
                     scope: "openid profile".to_owned(),
                     resources: Vec::new(),
@@ -1322,7 +1326,7 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
             .unwrap();
         let client = service
             .client_repo
-            .find_by_oid(Uuid::nil())
+            .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
             .await
             .unwrap()
             .unwrap();
@@ -1416,7 +1420,7 @@ async fn successful_exchange_emits_consumption_and_issuance_events() {
 
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
                 scope: "openid".to_owned(),
@@ -1560,7 +1564,7 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
         let user_oid = Uuid::new_v4();
         let record = repo
             .create(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                     resources: Vec::new(),
                     scope: "profile".to_owned(),

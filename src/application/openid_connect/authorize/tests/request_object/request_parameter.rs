@@ -11,7 +11,7 @@ async fn signed_request_object_preserves_resource_through_parsing_and_merge() {
     let raw = signed_request_object(&private_key, [("resource", json!(resource))]);
     let client = service
         .client_repo
-        .find_by_oid(TEST_CLIENT_ID)
+        .find_by_oid(ClientOid::from_uuid(TEST_CLIENT_ID))
         .await
         .unwrap()
         .unwrap();
@@ -165,7 +165,7 @@ async fn signed_request_object_resources_accept_arrays_and_reject_other_claim_ty
     let service = authorize_service_with_public_key(public_key);
     let client = service
         .client_repo
-        .find_by_oid(TEST_CLIENT_ID)
+        .find_by_oid(ClientOid::from_uuid(TEST_CLIENT_ID))
         .await
         .unwrap()
         .unwrap();

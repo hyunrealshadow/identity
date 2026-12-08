@@ -31,7 +31,7 @@ impl TokenService {
                     .map_err(token::error::ClientIdInvalid::map_source())?;
             let client = self
                 .client_repo
-                .find_by_oid(client_oid)
+                .find_by_oid(identity_domain::client::ClientOid::from_uuid(client_oid))
                 .await
                 .map_err(token::error::ClientLookupFailed::map_source())?
                 .ok_or_else(|| token::error::ClientNotFound.into_error())?;
@@ -81,7 +81,7 @@ impl TokenService {
             params.client_secret.is_some() || params.client_assertion.is_some(),
         );
 
-        let client_oid = client.client().oid;
+        let client_oid_id = client.client().oid;
         if let Some(oid) = self.presented_refresh_token_oid(&params.token).await? {
             let record = self
                 .client_authorization_repo
@@ -91,7 +91,7 @@ impl TokenService {
             if let Some(record) =
                 record.filter(|record| record.type_ == ClientAuthorizationType::RefreshToken)
             {
-                if record.client_oid != client_oid {
+                if record.client_oid != client_oid_id {
                     return Err(token::error::RefreshTokenClientMismatch.into_error());
                 }
                 let issued_mode = match &record.data {
@@ -102,7 +102,7 @@ impl TokenService {
                     return Err(token::error::ClientAuthRequired.into_error());
                 }
                 self.client_authorization_repo
-                    .revoke_refresh_grant_for_client(oid, client_oid, Timestamp::now())
+                    .revoke_refresh_grant_for_client(oid, client_oid_id, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
                 return Ok(());
@@ -118,9 +118,9 @@ impl TokenService {
                 .map_err(token::error::RefreshTokenLookupFailed::map_source())?;
             if let Some(record) = record.filter(|record| {
                 record.type_ == ClientAuthorizationType::AccessToken
-                    && record.client_oid == token_client_oid
+                    && record.client_oid.as_uuid() == token_client_oid
             }) {
-                if record.client_oid != client_oid {
+                if record.client_oid != client_oid_id {
                     return Err(token::error::RefreshTokenClientMismatch.into_error());
                 }
                 let issued_mode = match &record.data {
@@ -131,7 +131,7 @@ impl TokenService {
                     return Err(token::error::ClientAuthRequired.into_error());
                 }
                 self.client_authorization_repo
-                    .revoke_access_token_for_client(oid, client_oid, Timestamp::now())
+                    .revoke_access_token_for_client(oid, client_oid_id, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
             }
@@ -148,6 +148,7 @@ impl TokenService {
         client_oid: Uuid,
         token: &str,
     ) -> Result<(), AppError> {
+        let client_oid_id = identity_domain::client::ClientOid::from_uuid(client_oid);
         if let Some(oid) = self.presented_refresh_token_oid(token).await? {
             let record = self
                 .client_authorization_repo
@@ -155,7 +156,7 @@ impl TokenService {
                 .await
                 .map_err(token::error::RefreshTokenLookupFailed::map_source())?;
             if let Some(record) = record
-                && record.client_oid == client_oid
+                && record.client_oid == client_oid_id
                 && matches!(
                     record.data,
                     ClientAuthorizationData::RefreshToken(ref data)
@@ -163,7 +164,7 @@ impl TokenService {
                 )
             {
                 self.client_authorization_repo
-                    .revoke_refresh_grant_for_client(oid, client_oid, Timestamp::now())
+                    .revoke_refresh_grant_for_client(oid, client_oid_id, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
                 return Ok(());
@@ -178,7 +179,7 @@ impl TokenService {
                 .await
                 .map_err(token::error::RefreshTokenLookupFailed::map_source())?;
             if let Some(record) = record
-                && record.client_oid == client_oid
+                && record.client_oid == client_oid_id
                 && matches!(
                     record.data,
                     ClientAuthorizationData::AccessToken(ref data)
@@ -186,7 +187,7 @@ impl TokenService {
                 )
             {
                 self.client_authorization_repo
-                    .revoke_access_token_for_client(oid, client_oid, Timestamp::now())
+                    .revoke_access_token_for_client(oid, client_oid_id, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
                 return Ok(());

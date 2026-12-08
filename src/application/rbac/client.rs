@@ -31,7 +31,7 @@ pub struct ClientScopeRecord {
     pub client_granted: bool,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientScopePageRequest {
     pub client_oid: ClientOid,
     pub order: ScopeOrder,

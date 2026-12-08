@@ -97,7 +97,7 @@ impl TokenService {
             .map_err(token::error::DeviceRequestLookupFailed::map_source())?
             .ok_or_else(|| token::error::DeviceCodeNotFound.into_error())?;
 
-        if record.client_oid != authenticated_client_oid {
+        if record.client_oid.as_uuid() != authenticated_client_oid {
             return Err(token::error::DeviceCodeClientMismatch.into_error());
         }
         event

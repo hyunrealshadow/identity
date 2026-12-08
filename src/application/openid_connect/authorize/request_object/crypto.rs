@@ -9,11 +9,9 @@ use crate::openid_connect::jose::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
+    client::{ClientCredentialData, ClientCredentialType},
     key::{JwsAlgorithm, KeyData, PublicJwk},
-    openid_connect::{
-        OpenIdConnectClient, OpenIdConnectCredentialData, OpenIdConnectCredentialType,
-        model::claim::JwtClaimNames,
-    },
+    openid_connect::{OpenIdConnectClient, model::claim::JwtClaimNames},
 };
 use josekit::{jwe::JweHeader, jwt};
 use serde_json::{Map, Value};
@@ -200,15 +198,13 @@ impl AuthorizeService {
             .credential_repo
             .find_active_by_client_oid_and_type(
                 client.client().oid,
-                OpenIdConnectCredentialType::ClientPublicKey,
+                ClientCredentialType::ClientPublicKey,
             )
             .await
             .map_err(authorize::error::CredentialLookupFailed::map_source())?;
 
         for credential in credentials {
-            if let OpenIdConnectCredentialData::ClientPublicKey { public_key, jwk } =
-                credential.data
-            {
+            if let ClientCredentialData::ClientPublicKey { public_key, jwk } = credential.data {
                 if let Some(jwk) = jwk
                     && let Ok(payload) = decode_request_object_with_jwk(raw, algorithm, &jwk)
                 {
@@ -224,13 +220,13 @@ impl AuthorizeService {
             .credential_repo
             .find_active_by_client_oid_and_type(
                 client.client().oid,
-                OpenIdConnectCredentialType::ClientJsonWebKeySet,
+                ClientCredentialType::ClientJsonWebKeySet,
             )
             .await
             .map_err(authorize::error::CredentialLookupFailed::map_source())?;
 
         for credential in jwks_credentials {
-            if let OpenIdConnectCredentialData::ClientJsonWebKeySet {
+            if let ClientCredentialData::ClientJsonWebKeySet {
                 public_keys, jwks, ..
             } = credential.data
             {

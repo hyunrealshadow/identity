@@ -38,7 +38,7 @@ async fn authorization_code_for(
     session_oid: SessionOid,
 ) -> Uuid {
     repo.create(
-        Uuid::nil(),
+        ClientOid::from_uuid(Uuid::nil()),
         ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
             resources: Vec::new(),
             scope: "openid profile".to_owned(),
@@ -189,7 +189,7 @@ async fn refresh_record_for(
     device_authorization_oid: Option<String>,
 ) -> Uuid {
     repo.create(
-        Uuid::nil(),
+        ClientOid::from_uuid(Uuid::nil()),
         ClientAuthorizationData::RefreshToken(RefreshTokenData {
             resources: Vec::new(),
             scope: "openid offline_access".to_owned(),

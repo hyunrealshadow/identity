@@ -10,7 +10,7 @@ use identity_domain::{
         StoredAuthorizationRequest,
     },
     key::KeyType,
-    openid_connect::{AuthorizationRequestData, OpenIdConnectClientSettings},
+    openid_connect::AuthorizationRequestData,
 };
 use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
@@ -372,7 +372,7 @@ async fn consent_test_state_for(
         default_acr_values: None,
         initiate_login_uri: None,
         request_uris: None,
-        settings: to_value(OpenIdConnectClientSettings::default()).unwrap(),
+        settings: json!({}),
         created_at: now.into(),
         updated_at: None,
     };

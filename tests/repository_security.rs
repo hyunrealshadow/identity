@@ -846,7 +846,7 @@ async fn a_withdrawal_between_code_consumption_and_issuance_blocks_the_token() {
         let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
         let issue = || {
             repo.create(
-                client,
+                identity_domain::client::ClientOid::from_uuid(client),
                 ClientAuthorizationData::AccessToken(AccessTokenData {
                     scope: "openid".to_owned(),
                     resources: Vec::new(),
@@ -896,8 +896,9 @@ async fn token_revocation_audits_each_token_kind_once() {
         let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
 
         // A client signing out revokes its access token, then its refresh token.
-        repo.revoke_access_token_for_client(access, client, Timestamp::now()).await.unwrap();
-        repo.revoke_refresh_grant_for_client(refresh, client, Timestamp::now()).await.unwrap();
+        let client_oid = identity_domain::client::ClientOid::from_uuid(client);
+        repo.revoke_access_token_for_client(access, client_oid, Timestamp::now()).await.unwrap();
+        repo.revoke_refresh_grant_for_client(refresh, client_oid, Timestamp::now()).await.unwrap();
         assert_eq!(semantic_count_for_target(&db, user, Some(AuditAction::AccessTokenRevoke)).await, 1);
         assert_eq!(semantic_count_for_target(&db, user, Some(AuditAction::TokenRevoke)).await, 1);
         assert_eq!(
@@ -909,8 +910,8 @@ async fn token_revocation_audits_each_token_kind_once() {
         );
 
         // Presenting the same tokens again changes nothing and is not a new event.
-        repo.revoke_access_token_for_client(access, client, Timestamp::now()).await.unwrap();
-        repo.revoke_refresh_grant_for_client(refresh, client, Timestamp::now()).await.unwrap();
+        repo.revoke_access_token_for_client(access, client_oid, Timestamp::now()).await.unwrap();
+        repo.revoke_refresh_grant_for_client(refresh, client_oid, Timestamp::now()).await.unwrap();
         assert_eq!(semantic_count_for_target(&db, user, None).await, 2);
     })
     .await;
@@ -934,8 +935,9 @@ async fn existing_session_sign_in_is_audited_with_its_completion() {
         "#)).await;
         let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
 
+        let client_oid = identity_domain::client::ClientOid::from_uuid(client);
         assert!(repo
-            .complete_authorization_request_with_existing_session(request, Timestamp::now(), user, client)
+            .complete_authorization_request_with_existing_session(request, Timestamp::now(), user, client_oid)
             .await
             .unwrap());
         let audit = latest_semantic_audit(&db, client).await.expect("sign-in to the client is audited");
@@ -952,7 +954,7 @@ async fn existing_session_sign_in_is_audited_with_its_completion() {
 
         // A request completes once; a replayed completion neither succeeds nor audits.
         assert!(!repo
-            .complete_authorization_request_with_existing_session(request, Timestamp::now(), user, client)
+            .complete_authorization_request_with_existing_session(request, Timestamp::now(), user, client_oid)
             .await
             .unwrap());
         assert_eq!(semantic_count_for_target(&db, client, None).await, 1);
@@ -1013,9 +1015,9 @@ async fn scheduled_key_rotation_is_audited_as_the_system() {
 async fn logout_and_client_authentication_failure_name_their_client() {
     use identity_domain::{
         authentication::repository::SessionRepository,
-        openid_connect::OpenIdConnectCredentialRepository,
+        client::{ClientCredentialRepository, ClientOid},
     };
-    use identity_infrastructure::database::repository::openid_connect_credential::OpenIdConnectCredentialRepositoryImpl;
+    use identity_infrastructure::database::repository::client::PgClientCredentialRepository;
 
     common::isolated(|db| async move {
         let user = Uuid::new_v4();
@@ -1043,8 +1045,8 @@ async fn logout_and_client_authentication_failure_name_their_client() {
         );
 
         // A rejected client credential is a failed, anonymous attempt on that client.
-        OpenIdConnectCredentialRepositoryImpl::new(db.clone())
-            .record_authentication_failure(client)
+        PgClientCredentialRepository::new(db.clone())
+            .record_authentication_failure(ClientOid::from_uuid(client))
             .await
             .unwrap();
         assert_eq!(

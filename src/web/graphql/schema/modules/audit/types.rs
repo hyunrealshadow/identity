@@ -1,6 +1,6 @@
 use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{Context, Enum, ID, Json, Object, Result as GraphqlResult, SimpleObject};
-use identity_application::{authorization::ManagementTarget, client::ClientRecord};
+use identity_application::authorization::ManagementTarget;
 pub(crate) use identity_domain::global_id::kind::AuditEvent as AuditEventGlobalId;
 use identity_domain::{
     audit::{
@@ -8,6 +8,7 @@ use identity_domain::{
         AuditEventOrderDirection, AuditEventOrderField,
     },
     authorization::ManagementScope,
+    client::{ClientOid, OpenIdConnectClient},
     global_id::{GlobalId, kind},
     user::{User, UserOid},
 };
@@ -76,7 +77,7 @@ fn global_id(kind: domain::AuditTargetKind, oid: Uuid) -> Option<ID> {
 pub(crate) struct PreloadedActor {
     pub(crate) user: Option<User>,
     pub(crate) user_loaded: bool,
-    pub(crate) client: Option<ClientRecord>,
+    pub(crate) client: Option<OpenIdConnectClient>,
     pub(crate) client_loaded: bool,
 }
 
@@ -175,7 +176,7 @@ impl AuditEventNode {
         let client = request
             .services()
             .client_management()
-            .find_client(oid)
+            .find_client(ClientOid::from_uuid(oid))
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(client.map(ClientNode::new))
@@ -331,7 +332,7 @@ impl AuditActorNode<'_> {
         let client = request
             .services()
             .client_management()
-            .find_client(oid)
+            .find_client(ClientOid::from_uuid(oid))
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(client.map(ClientNode::new))

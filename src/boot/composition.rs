@@ -49,10 +49,7 @@ use identity_application::{
     },
 };
 use identity_domain::{
-    openid_connect::{
-        BUILTIN_CLIENT_SECRET_LIFETIME, OpenIdConnectClientRegistrationRepository,
-        WorkloadAuthenticator,
-    },
+    openid_connect::{BUILTIN_CLIENT_SECRET_LIFETIME, WorkloadAuthenticator},
     rbac::RbacAuthorizationRepository,
 };
 type Error = Box<dyn StdError + Send + Sync>;
@@ -77,18 +74,15 @@ use identity_infrastructure::{
             audit_query::AuditQueryRepositoryImpl,
             authentication::{PgChallengeRepository, PgLoginRepository, PgSessionRepository},
             authorization::AuthorizationRepositoryImpl,
+            client::{PgClientCredentialRepository, PgClientRepository},
             client_authorization::ClientAuthorizationRepositoryImpl,
-            client_management::ClientManagementRepositoryImpl,
             device_authorization::DeviceAuthorizationRepositoryImpl,
             group_management::GroupManagementRepositoryImpl,
             install::InstallRepositoryImpl,
             instance_overview::InstanceOverviewRepositoryImpl,
             instance_setting::InstanceSettingRepositoryImpl,
             key::PgKeyRepository,
-            login_runtime::LoginRuntimeRepositoryImpl,
             oauth_resource::OAuthResourceRepositoryImpl,
-            openid_connect::OpenIdConnectClientRepositoryImpl,
-            openid_connect_credential::OpenIdConnectCredentialRepositoryImpl,
             rbac_authorization::RbacAuthorizationRepositoryImpl,
             rbac_management::RbacManagementRepositoryImpl,
             scope_catalog::ScopeCatalogRepositoryImpl,
@@ -140,11 +134,9 @@ pub fn build_services(
         Arc::new(XChaCha20DataProtectionCipher),
     ));
     let scope_catalog = Arc::new(ScopeCatalogRepositoryImpl::new(db.clone()));
-    let oidc_client_repo = Arc::new(OpenIdConnectClientRepositoryImpl::new(db.clone()));
-    let oidc_client_registration_repo: Arc<dyn OpenIdConnectClientRegistrationRepository> =
-        oidc_client_repo.clone();
+    let client_repo = Arc::new(PgClientRepository::new(db.clone()));
     let oauth_resource_repo = Arc::new(OAuthResourceRepositoryImpl::new(db.clone()));
-    let oidc_credential_repo = Arc::new(OpenIdConnectCredentialRepositoryImpl::new(db.clone()));
+    let client_credential_repo = Arc::new(PgClientCredentialRepository::new(db.clone()));
     let email_queue = identity_infrastructure::email::EmailQueue::new(data_protector.clone());
     let user_credential_repo = Arc::new(PgUserCredentialRepository::new(db.clone()));
     let user_repo =
@@ -223,8 +215,8 @@ pub fn build_services(
         .with_signing_algorithm_detector(signing_algorithm_detector.clone()),
     );
     let oidc_authorize = AuthorizeService::new(AuthorizeServiceDependencies {
-        client_repo: oidc_client_repo.clone(),
-        credential_repo: oidc_credential_repo.clone(),
+        client_repo: client_repo.clone(),
+        credential_repo: client_credential_repo.clone(),
         client_authorization_repo: client_authorization_repo.clone(),
         login_repo: login_repo.clone(),
         user_repo: user_repo.clone(),
@@ -242,8 +234,8 @@ pub fn build_services(
     .with_events(Arc::clone(&events));
     let client_authenticator = Arc::new(
         ClientAuthenticator::new(ClientAuthenticatorDependencies {
-            client_repo: oidc_client_repo.clone(),
-            credential_repo: oidc_credential_repo.clone(),
+            client_repo: client_repo.clone(),
+            credential_repo: client_credential_repo.clone(),
             provider_service: Arc::clone(&oidc_provider),
         })
         .with_remote_fetcher(Arc::clone(&remote_fetcher)),
@@ -389,7 +381,8 @@ pub fn build_services(
         )
         .with_events(Arc::clone(&events)),
         client_management: ClientManagementService::new(
-            Arc::new(ClientManagementRepositoryImpl::new(db.clone())),
+            client_repo.clone(),
+            client_credential_repo.clone(),
             data_protector.clone(),
             Arc::new(ClientPublicKeyReaderImpl),
         )
@@ -410,8 +403,8 @@ pub fn build_services(
             device_repo: device_repo.clone(),
             key_repo: key_repo.clone(),
             user_repo: user_repo.clone(),
-            client_repo: oidc_client_repo.clone(),
-            credential_repo: oidc_credential_repo.clone(),
+            client_repo: client_repo.clone(),
+            credential_repo: client_credential_repo.clone(),
             provider_service: Arc::clone(&oidc_provider),
             signing_algorithm_detector: signing_algorithm_detector.clone(),
             data_protector: data_protector.clone(),
@@ -423,7 +416,7 @@ pub fn build_services(
         .with_runtime_key_ring(settings.key_ring())
         .with_events(Arc::clone(&events)),
         oidc_logout: LogoutService::new(LogoutServiceDependencies {
-            client_repo: oidc_client_repo.clone(),
+            client_repo: client_repo.clone(),
             provider_service: Arc::clone(&oidc_provider),
             key_repo: key_repo.clone(),
             signing_algorithm_detector: signing_algorithm_detector.clone(),
@@ -434,8 +427,8 @@ pub fn build_services(
         .with_events(Arc::clone(&events)),
         user_info: UserInfoService::new(UserInfoServiceDependencies {
             user_repo: user_repo.clone(),
-            client_repo: oidc_client_repo.clone(),
-            credential_repo: oidc_credential_repo.clone(),
+            client_repo: client_repo.clone(),
+            credential_repo: client_credential_repo.clone(),
             client_authorization_repo: client_authorization_repo.clone(),
             key_service,
             provider_service: Arc::clone(&oidc_provider),
@@ -446,8 +439,8 @@ pub fn build_services(
         }),
         dynamic_client_registration: DynamicClientRegistrationService::new(
             settings.setting::<OpenIdConnectSettings>(),
-            oidc_client_registration_repo.clone(),
-            oidc_credential_repo.clone(),
+            client_repo.clone(),
+            client_credential_repo.clone(),
             scope_catalog.clone(),
         )
         .with_remote_fetcher(Arc::clone(&remote_fetcher))
@@ -457,7 +450,7 @@ pub fn build_services(
         device_authorization: DeviceAuthorizationService::new(
             DeviceAuthorizationServiceDependencies {
                 client_authentication: client_authenticator,
-                client_repo: oidc_client_repo.clone(),
+                client_repo: client_repo.clone(),
                 device_repo: device_repo.clone(),
                 provider_service: Arc::clone(&oidc_provider),
                 app: settings.setting(),
@@ -466,14 +459,14 @@ pub fn build_services(
         )
         .with_events(Arc::clone(&events)),
         login_runtime: LoginRuntimeService::new(
-            Arc::new(LoginRuntimeRepositoryImpl::new(db.clone())),
+            client_repo.clone(),
             settings.setting::<AppSettings>(),
         ),
         console_runtime: ConsoleRuntimeService::new(
             settings.setting::<AppSettings>(),
             settings.setting::<InstallationSettings>(),
         ),
-        client_key_coverage: ClientKeyCoverageService::new(oidc_credential_repo.clone()),
+        client_key_coverage: ClientKeyCoverageService::new(client_credential_repo.clone()),
         workload_authenticator,
         data_protector,
         app_settings: settings.setting(),

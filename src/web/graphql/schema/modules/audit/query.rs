@@ -4,12 +4,11 @@ use async_graphql::{Context, Guard, ID, Object, Result};
 use identity_application::{
     audit::{AuditEventCountRequest, AuditEventPageRequest},
     authorization::ManagementTarget,
-    client::ClientRecord,
 };
 use identity_domain::{
     audit as domain,
     authorization::ManagementScope,
-    client::model::ClientOid,
+    client::{ClientOid, OpenIdConnectClient},
     pagination::cursor_kind,
     user::{User, UserOid},
 };
@@ -121,7 +120,7 @@ impl AuditQuery {
             HashMap::new()
         };
 
-        let preloaded_clients: HashMap<Uuid, ClientRecord> = if want_clients {
+        let preloaded_clients: HashMap<Uuid, OpenIdConnectClient> = if want_clients {
             let client_oids: Vec<ClientOid> = result
                 .page
                 .items
@@ -130,6 +129,7 @@ impl AuditQuery {
                 .filter_map(|edge| edge.item.actor.oid)
                 .collect::<HashSet<_>>()
                 .into_iter()
+                .map(ClientOid::from_uuid)
                 .collect();
             if client_oids.is_empty() {
                 HashMap::new()
@@ -141,7 +141,7 @@ impl AuditQuery {
                     .await
                     .map_err(|error| app_error(ctx, error))?
                     .into_iter()
-                    .map(|record| (record.oid, record))
+                    .map(|record| (record.client().oid.as_uuid(), record))
                     .collect()
             }
         } else {

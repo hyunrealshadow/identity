@@ -186,7 +186,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
                 &["orders.read", "orders.write"],
             )])
             .with_client_ceiling(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 ORDERS,
                 &["openid", "offline_access", "orders.read", "orders.write"],
             ),
@@ -207,7 +207,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: vec![ORDERS.to_owned()],
                 scope: "openid offline_access orders.read orders.write".to_owned(),

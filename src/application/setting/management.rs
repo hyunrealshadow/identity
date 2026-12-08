@@ -734,7 +734,7 @@ mod tests {
                 None,
             ),
             [ManagementScope::SettingsWrite].into_iter().collect(),
-            Uuid::new_v4(),
+            identity_domain::client::ClientOid::generate(),
         )
     }
 

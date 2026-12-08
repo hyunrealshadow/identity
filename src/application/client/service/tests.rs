@@ -5,7 +5,7 @@ use identity_domain::openid_connect::{
 use super::{new_secret, parse_jwks_uri, validate_settings};
 use crate::{
     authorization::ManagementAuthority,
-    client::model::{ClientPlatform, ClientProtocolSettings, derived_auth_methods},
+    client::{ClientPlatform, ClientProtocolSettings, derived_auth_methods},
     error::{code::AppErrorCode, codes::client::ClientErrorCode},
 };
 
@@ -241,9 +241,20 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
 
     use async_trait::async_trait;
     use identity_domain::{
+        authentication::SessionOid,
         authorization::{ActorContext, HumanAuthenticationContext, ManagementScope, RequestId},
-        client::model::ClientOid,
+        client::{
+            AddClientCredentialTransaction, Client, ClientCredentialRecord,
+            ClientCredentialRepository, ClientCredentialResult, ClientCredentialRevokeResult,
+            ClientCredentialSummary, ClientCredentialType, ClientFilter, ClientOid, ClientProtocol,
+            ClientQuery, ClientRepository, ClientRepositoryError, ClientSecretResult,
+            ClientStateTransaction, CreateClientSecretTransaction, CreateClientTransaction,
+            LoginRotationPolicy, LoginRuntimeConfig, OpenIdConnectClient,
+            OpenIdConnectClientMetadata, OpenIdConnectClientRegistration,
+            RevokeClientCredentialTransaction, UpdateClientTransaction,
+        },
         key::DataProtectionError,
+        pagination::Page,
         user::UserOid,
     };
     use jiff::Timestamp;
@@ -251,78 +262,109 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
 
     use super::{
         super::{
-            model::{
-                ClientAdvancedSettings, ClientCredentialRecord, ClientCredentialResult,
-                ClientCredentialRevokeResult, ClientFilter, ClientRecord, ClientSecretResult,
-                ClientStateCommand, CreateClientCommand, UpdateClientCommand,
-            },
+            ClientStateCommand, CreateClientCommand, UpdateClientCommand,
             public_key::{ClientPublicKeyReader, PublicKeyError, ReadPublicKey},
-            repository::{
-                AddClientCredentialTransaction, ClientManagementRepository,
-                ClientManagementRepositoryError, ClientQuery, ClientStateTransaction,
-                CreateClientSecretTransaction, CreateClientTransaction,
-                RevokeClientCredentialTransaction, UpdateClientTransaction,
-            },
         },
         ClientManagementService,
     };
     use crate::{
-        data_protection::DataProtector, error::AppError, pagination::Page,
-        setting::runtime::RefreshableSetting,
+        data_protection::DataProtector, error::AppError, setting::runtime::RefreshableSetting,
     };
 
     struct StubClientRepo {
-        record: ClientRecord,
+        record: OpenIdConnectClient,
     }
 
     #[async_trait]
-    impl ClientManagementRepository for StubClientRepo {
-        async fn count_clients(
+    impl ClientRepository for StubClientRepo {
+        async fn find_by_oid(
             &self,
-            _filter: ClientFilter,
-        ) -> Result<u64, ClientManagementRepositoryError> {
+            _oid: ClientOid,
+        ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
+            Ok(Some(self.record.clone()))
+        }
+
+        async fn find_frontchannel_logout_clients_by_session_oid(
+            &self,
+            _session_oid: SessionOid,
+        ) -> Result<Vec<OpenIdConnectClient>, ClientRepositoryError> {
+            unreachable!()
+        }
+
+        async fn find_backchannel_logout_clients_by_session_oid(
+            &self,
+            _session_oid: SessionOid,
+        ) -> Result<Vec<OpenIdConnectClient>, ClientRepositoryError> {
+            unreachable!()
+        }
+
+        async fn register(
+            &self,
+            _registration: OpenIdConnectClientRegistration,
+        ) -> Result<ClientOid, ClientRepositoryError> {
+            unreachable!()
+        }
+
+        async fn update_registration(
+            &self,
+            _registration: OpenIdConnectClientRegistration,
+            _token: &str,
+            _current_secret: Option<String>,
+        ) -> Result<(), ClientRepositoryError> {
+            unreachable!()
+        }
+
+        async fn find_by_registration_access_token(
+            &self,
+            _client_oid: ClientOid,
+            _token: &str,
+        ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
+            unreachable!()
+        }
+
+        async fn delete_registration_by_oid(
+            &self,
+            _client_oid: ClientOid,
+        ) -> Result<(), ClientRepositoryError> {
+            unreachable!()
+        }
+
+        async fn count_clients(&self, _filter: ClientFilter) -> Result<u64, ClientRepositoryError> {
             Ok(1)
         }
 
         async fn list_clients(
             &self,
             _query: ClientQuery,
-        ) -> Result<Page<ClientRecord>, ClientManagementRepositoryError> {
+        ) -> Result<Page<OpenIdConnectClient>, ClientRepositoryError> {
             unreachable!()
         }
 
         async fn find_client(
             &self,
             _oid: ClientOid,
-        ) -> Result<Option<ClientRecord>, ClientManagementRepositoryError> {
+        ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
             Ok(Some(self.record.clone()))
         }
 
         async fn find_clients(
             &self,
             _oids: Vec<ClientOid>,
-        ) -> Result<Vec<ClientRecord>, ClientManagementRepositoryError> {
+        ) -> Result<Vec<OpenIdConnectClient>, ClientRepositoryError> {
             Ok(vec![self.record.clone()])
-        }
-
-        async fn list_client_credentials(
-            &self,
-            _oid: ClientOid,
-        ) -> Result<Vec<ClientCredentialRecord>, ClientManagementRepositoryError> {
-            Ok(vec![])
         }
 
         async fn create_client(
             &self,
             _command: CreateClientTransaction,
-        ) -> Result<ClientRecord, ClientManagementRepositoryError> {
+        ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
             Ok(self.record.clone())
         }
 
         async fn update_client(
             &self,
             _command: UpdateClientTransaction,
-        ) -> Result<ClientRecord, ClientManagementRepositoryError> {
+        ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
             Ok(self.record.clone())
         }
 
@@ -330,35 +372,76 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
             &self,
             _command: ClientStateTransaction,
             _enabled: bool,
-        ) -> Result<ClientRecord, ClientManagementRepositoryError> {
+        ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
             Ok(self.record.clone())
         }
 
         async fn delete_client(
             &self,
             _command: ClientStateTransaction,
-        ) -> Result<ClientOid, ClientManagementRepositoryError> {
-            Ok(self.record.oid)
+        ) -> Result<ClientOid, ClientRepositoryError> {
+            Ok(self.record.client().oid)
         }
 
-        async fn create_client_secret(
+        async fn login_runtime_config(
+            &self,
+            _client_oid: ClientOid,
+            _now: Timestamp,
+        ) -> Result<Option<LoginRuntimeConfig>, ClientRepositoryError> {
+            unreachable!()
+        }
+
+        async fn rotate_builtin_if_due(
+            &self,
+            _now: Timestamp,
+            _policy: &LoginRotationPolicy,
+        ) -> Result<u64, ClientRepositoryError> {
+            unreachable!()
+        }
+    }
+
+    #[async_trait]
+    impl ClientCredentialRepository for StubClientRepo {
+        async fn find_active_by_client_oid_and_type(
+            &self,
+            _client_oid: ClientOid,
+            _kind: ClientCredentialType,
+        ) -> Result<Vec<ClientCredentialRecord>, ClientRepositoryError> {
+            Ok(vec![])
+        }
+
+        async fn record_authentication_failure(
+            &self,
+            _client_oid: ClientOid,
+        ) -> Result<(), ClientRepositoryError> {
+            Ok(())
+        }
+
+        async fn list_summaries(
+            &self,
+            _client_oid: ClientOid,
+        ) -> Result<Vec<ClientCredentialSummary>, ClientRepositoryError> {
+            Ok(vec![])
+        }
+
+        async fn create_secret(
             &self,
             _command: CreateClientSecretTransaction,
-        ) -> Result<ClientSecretResult, ClientManagementRepositoryError> {
+        ) -> Result<ClientSecretResult, ClientRepositoryError> {
             unreachable!()
         }
 
-        async fn add_client_credential(
+        async fn add_credential(
             &self,
             _command: AddClientCredentialTransaction,
-        ) -> Result<ClientCredentialResult, ClientManagementRepositoryError> {
+        ) -> Result<ClientCredentialResult, ClientRepositoryError> {
             unreachable!()
         }
 
-        async fn revoke_client_credential(
+        async fn revoke_credential(
             &self,
             _command: RevokeClientCredentialTransaction,
-        ) -> Result<ClientCredentialRevokeResult, ClientManagementRepositoryError> {
+        ) -> Result<ClientCredentialRevokeResult, ClientRepositoryError> {
             unreachable!()
         }
     }
@@ -414,26 +497,37 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
         &[GrantType::AuthorizationCode],
         TokenEndpointAuthMethod::ClientSecretBasic,
     );
-    let client_oid = Uuid::new_v4();
+    let client_oid = ClientOid::generate();
     let version = Uuid::new_v4();
-    let record = ClientRecord {
-        oid: client_oid,
-        name: "Orders".to_owned(),
-        description: String::new(),
-        names: vec![],
-        descriptions: vec![],
-        built_in: false,
-        enabled: true,
-        settings: protocol.clone(),
-        advanced: ClientAdvancedSettings::default(),
-        cors_origins: vec!["https://app.example.com".to_owned()],
-        version,
-        created_at: Timestamp::now(),
-        updated_at: None,
-    };
+    let mut metadata = OpenIdConnectClientMetadata::default();
+    metadata.settings.cors_enabled = protocol.cors_enabled;
+    metadata.token_endpoint_auth_methods = Some(protocol.token_endpoint_auth_methods.clone());
+    metadata.grant_types = Some(protocol.grant_types.clone());
+    let record = OpenIdConnectClient::new(
+        Client {
+            oid: client_oid,
+            protocol: ClientProtocol::OpenIdConnect,
+            name: "Orders".to_owned(),
+            names: vec![],
+            descriptions: vec![],
+            description: None,
+            built_in: false,
+            enabled: true,
+            version,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        metadata,
+        protocol.platforms.clone(),
+        vec![],
+    )
+    .unwrap()
+    .with_cors_origins(vec!["https://app.example.com".to_owned()]);
+    let repo = Arc::new(StubClientRepo { record });
     let refresher = Arc::new(CountingCorsRefresher(AtomicUsize::new(0)));
     let service = ClientManagementService::new(
-        Arc::new(StubClientRepo { record }),
+        repo.clone(),
+        repo,
         Arc::new(StubDataProtector),
         Arc::new(StubPublicKeyReader),
     )
@@ -447,7 +541,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
             None,
         ),
         [ManagementScope::ClientsWrite].into_iter().collect(),
-        Uuid::new_v4(),
+        ClientOid::generate(),
     );
 
     service

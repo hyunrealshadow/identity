@@ -279,7 +279,7 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
             auth_oid,
             ClientAuthorization {
                 oid: auth_oid,
-                client_oid: TEST_CLIENT_ID,
+                client_oid: identity_domain::client::ClientOid::from_uuid(TEST_CLIENT_ID),
                 type_: ClientAuthorizationType::AuthorizationRequest,
                 data: ClientAuthorizationData::AuthorizationRequest(StoredAuthorizationRequest {
                     request: stored_req,

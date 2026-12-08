@@ -12,7 +12,7 @@ use identity_domain::{
 };
 use url::Url;
 
-use super::super::model::{
+use super::super::{
     ClientAdvancedSettings, MAX_ALGORITHMS, MAX_CONTACT_LENGTH, MAX_CONTACTS,
     MAX_DEFAULT_ACR_VALUES, MAX_DEFAULT_MAX_AGE_SECONDS, MAX_REQUEST_URIS, MAX_URI_LENGTH,
 };
@@ -336,7 +336,7 @@ mod tests {
 
     use super::{validate_advanced_settings, validate_subject_identifier};
     use crate::{
-        client::model::ClientAdvancedSettings,
+        client::ClientAdvancedSettings,
         error::{AppError, code::AppErrorCode, codes::client::ClientErrorCode},
         openid_connect::{
             provider::ClientMetadataOptions, remote::UnconfiguredRemoteDocumentFetcher,

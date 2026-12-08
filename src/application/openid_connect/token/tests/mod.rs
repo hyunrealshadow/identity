@@ -45,7 +45,11 @@ use crate::{
         openid_connect::provider::{OpenIdProviderService, SigningAlgorithmDetector},
     },
     domain::{
-        client::model::ClientOid,
+        client::{
+            ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
+            ClientCredentialSummary, ClientCredentialType, ClientOid, ClientRepository,
+            OpenIdConnectClient,
+        },
         client_authorization::{
             AuthorizationCodeData, ClientAuthorizationData, ClientAuthorizationRepository,
             ClientAuthorizationType, RefreshTokenData,
@@ -56,11 +60,7 @@ use crate::{
             generator::{AsymmetricKeyGenerator, AsymmetricKeySpec, KeyMaterialError},
             material::AsymmetricKeyData,
         },
-        openid_connect::{
-            OpenIdConnectClient, OpenIdConnectClientRepository, OpenIdConnectClientRepositoryError,
-            OpenIdConnectCredential, OpenIdConnectCredentialData, OpenIdConnectCredentialType,
-            model::claim::JwtClaimNames,
-        },
+        openid_connect::model::claim::JwtClaimNames,
         user::{
             User, UserOid,
             repository::{UserRepository, UserRepositoryError},

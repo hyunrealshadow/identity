@@ -16,11 +16,11 @@ use crate::{
     },
     domain::{
         authentication::repository::LoginRepository,
+        client::{ClientCredentialRepository, ClientOid, ClientRepository},
         client_authorization::ClientAuthorizationRepository,
         key::repository::KeyRepository,
         openid_connect::{
-            AuthorizationRequest, AuthorizationRequestData, OpenIdConnectClient,
-            OpenIdConnectClientRepository, OpenIdConnectCredentialRepository, ResponseType,
+            AuthorizationRequest, AuthorizationRequestData, OpenIdConnectClient, ResponseType,
             ScopeSet, model::claim::JwtClaimNames,
         },
         rbac::RbacAuthorizationRepository,

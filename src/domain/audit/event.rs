@@ -388,7 +388,7 @@ impl AuditActor {
     pub fn from_principal(principal: &ActorPrincipal) -> Self {
         match principal {
             ActorPrincipal::User { user_oid, .. } => Self::user(Uuid::from(*user_oid)),
-            ActorPrincipal::Client { client_oid } => Self::client(*client_oid),
+            ActorPrincipal::Client { client_oid } => Self::client(client_oid.as_uuid()),
         }
     }
 }

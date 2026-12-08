@@ -4,10 +4,9 @@ use async_graphql::{Context, ID, Result};
 use identity_application::{error::codes::graphql, rbac::ScopeOid};
 use identity_domain::{
     audit::AuditEventOid,
-    client::model::ClientOid,
+    client::{ClientCredentialOid, ClientOid},
     global_id::{GlobalId, GlobalIdType, kind},
     key::KeyOid,
-    openid_connect::OpenIdConnectCredentialOid,
     rbac::{GroupOid, ResourceOid, RoleOid},
     user::UserOid,
 };
@@ -51,14 +50,27 @@ pub(crate) fn decode_user_oid(ctx: &Context<'_>, id: &ID) -> Result<UserOid> {
     decode_global_id(ctx, id)
 }
 
+pub(crate) fn client_global_id(oid: ClientOid) -> ID {
+    encode_global_id(oid)
+}
+
+pub(crate) fn decode_client_oid(ctx: &Context<'_>, id: &ID) -> Result<ClientOid> {
+    decode_global_id(ctx, id)
+}
+
+pub(crate) fn credential_global_id(oid: ClientCredentialOid) -> ID {
+    encode_global_id(oid)
+}
+
+pub(crate) fn decode_credential_oid(ctx: &Context<'_>, id: &ID) -> Result<ClientCredentialOid> {
+    decode_global_id(ctx, id)
+}
+
 global_ids! {
     Group: GroupOid, GroupOid, Uuid::from => group_global_id, decode_group_oid;
     Role: RoleOid, RoleOid, Uuid::from => role_global_id, decode_role_oid;
     Scope: ScopeOid, ScopeOid, |oid: ScopeOid| oid.0 => scope_global_id, decode_scope_oid;
     Resource: ResourceOid, ResourceOid, Uuid::from => resource_global_id, decode_resource_oid;
-    Client: ClientOid, ClientOid::from, Uuid::from => client_global_id, decode_client_oid;
-    ClientCredential: OpenIdConnectCredentialOid, OpenIdConnectCredentialOid::from, Uuid::from
-        => credential_global_id, decode_credential_oid;
     Key: KeyOid, KeyOid::from_uuid, |oid: KeyOid| oid.as_uuid() => key_global_id, decode_key_oid;
     AuditEvent: AuditEventOid, AuditEventOid::from_uuid, |oid: AuditEventOid| oid.as_uuid()
         => audit_event_global_id, decode_audit_event_oid;

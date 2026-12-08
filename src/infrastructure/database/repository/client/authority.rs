@@ -1,12 +1,13 @@
 //! Live scope authority for a client principal at the first-party resource.
 
+use std::collections::BTreeSet;
+
 use identity_domain::{
     authorization::{ClientScopeAuthority, ManagementScope, is_trusted_management_permission},
-    client::model::ClientOid,
+    client::ClientOid,
     openid_connect::API_RESOURCE,
 };
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
-use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use crate::database::{

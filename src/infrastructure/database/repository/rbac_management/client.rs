@@ -42,7 +42,7 @@ use crate::database::{
 fn assignments(client_oid: ClientOid) -> sea_orm::Select<client_scope::Entity> {
     client_scope::Entity::find()
         .inner_join(client::Entity)
-        .filter(client::Column::Oid.eq(client_oid))
+        .filter(client::Column::Oid.eq(client_oid.as_uuid()))
 }
 
 impl RbacManagementRepositoryImpl {
@@ -112,7 +112,7 @@ impl RbacManagementRepositoryImpl {
         )
         .await?;
         let client = client::Entity::find()
-            .filter(client::Column::Oid.eq(command.client_oid))
+            .filter(client::Column::Oid.eq(command.client_oid.as_uuid()))
             .lock_exclusive()
             .one(&txn)
             .await
@@ -239,7 +239,7 @@ impl RbacManagementRepositoryImpl {
         append_guarded_audit(
             &txn,
             &command.authority,
-            AuditRecord::success(AuditAction::ClientScopeUpdate, command.client_oid)
+            AuditRecord::success(AuditAction::ClientScopeUpdate, command.client_oid.as_uuid())
                 .changes(scope_changes),
         )
         .await?;

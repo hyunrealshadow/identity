@@ -99,7 +99,7 @@ impl TokenService {
             return Err(token::error::AuthCodeNotFound.into_error());
         }
 
-        if record.client_oid != authenticated_client_oid {
+        if record.client_oid.as_uuid() != authenticated_client_oid {
             return Err(token::error::CodeClientMismatch.into_error());
         }
 
@@ -355,7 +355,7 @@ impl TokenService {
         {
             Some(
                 self.store_refresh_token(
-                    record.client_oid,
+                    record.client_oid.as_uuid(),
                     RefreshTokenData {
                         device_authorization_oid: None,
                         scope: refresh_scope_string,

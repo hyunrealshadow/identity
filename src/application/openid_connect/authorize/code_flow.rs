@@ -67,8 +67,10 @@ impl AuthorizeService {
         let record = self
             .client_authorization_repo
             .create(
-                Uuid::parse_str(&request.client_id)
-                    .map_err(authorize::error::StoredClientIdInvalid::map_source())?,
+                identity_domain::client::ClientOid::from_uuid(
+                    Uuid::parse_str(&request.client_id)
+                        .map_err(authorize::error::StoredClientIdInvalid::map_source())?,
+                ),
                 ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                     scope: request.scope.clone(),
                     resources: request.resources.clone(),

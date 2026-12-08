@@ -24,7 +24,7 @@ impl RbacManagementService {
         let client_oid = request.client_oid;
         paginate::<cursor_kind::ClientScope, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), client_oid),
+            (order.as_u8(), client_oid.as_uuid()),
             request.page,
             |_, window| async move {
                 self.repository

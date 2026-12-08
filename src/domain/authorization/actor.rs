@@ -186,7 +186,7 @@ impl ActorPrincipal {
     pub fn oid(&self) -> Uuid {
         match self {
             Self::User { user_oid, .. } => user_oid.as_uuid(),
-            Self::Client { client_oid } => *client_oid,
+            Self::Client { client_oid } => client_oid.as_uuid(),
         }
     }
 
@@ -272,7 +272,6 @@ mod tests {
     use std::time::Duration;
 
     use jiff::Timestamp;
-    use uuid::Uuid;
 
     use super::{
         ActorContext, ActorContextError, ActorPrincipal, AuthenticationAssurance,
@@ -298,8 +297,11 @@ mod tests {
 
     #[test]
     fn machine_principals_never_carry_human_assurance() {
-        let actor =
-            ActorContext::for_client(Uuid::new_v4(), RequestId::new("request-1").unwrap(), None);
+        let actor = ActorContext::for_client(
+            crate::client::ClientOid::generate(),
+            RequestId::new("request-1").unwrap(),
+            None,
+        );
         assert!(matches!(actor.principal, ActorPrincipal::Client { .. }));
         assert!(actor.principal.human_authentication().is_none());
         assert!(actor.principal.as_user().is_none());

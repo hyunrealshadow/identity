@@ -4,7 +4,7 @@ use identity_domain::{
 };
 
 use crate::openid_connect::tests::fixtures::client::{
-    test_client, test_metadata, test_platforms, test_scopes,
+    impl_lookup_client_repository, test_client, test_metadata, test_platforms, test_scopes,
 };
 
 use super::*;
@@ -36,201 +36,133 @@ pub(in crate::openid_connect) struct AuthMethodClientRepository {
     pub(in crate::openid_connect) signing_alg: Option<&'static str>,
 }
 
-#[async_trait]
-impl OpenIdConnectClientRepository for InMemoryClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        Ok(Some(
-            OpenIdConnectClient::new(
-                test_client(oid),
-                test_metadata(None, Some("client_secret_basic")),
-                test_platforms(),
-                test_scopes(),
-            )
+impl_lookup_client_repository!(InMemoryClientRepository, |self, oid| {
+    Ok(Some(
+        OpenIdConnectClient::new(
+            test_client(oid),
+            test_metadata(None, Some("client_secret_basic")),
+            test_platforms(),
+            test_scopes(),
+        )
+        .unwrap(),
+    ))
+});
+
+impl_lookup_client_repository!(AssignedScopesClientRepository, |self, oid| {
+    Ok(Some(
+        OpenIdConnectClient::new(
+            test_client(oid),
+            test_metadata(None, Some("client_secret_basic")),
+            test_platforms(),
+            self.scopes.clone(),
+        )
+        .unwrap(),
+    ))
+});
+
+impl_lookup_client_repository!(IdTokenAlgorithmClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some("client_secret_basic"));
+    metadata.id_token_signed_response_algs = Some(vec![JwsAlgorithm::Asymmetric(self.algorithm)]);
+    Ok(Some(
+        OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
             .unwrap(),
-        ))
-    }
-}
+    ))
+});
 
-#[async_trait]
-impl OpenIdConnectClientRepository for AssignedScopesClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        Ok(Some(
-            OpenIdConnectClient::new(
-                test_client(oid),
-                test_metadata(None, Some("client_secret_basic")),
-                test_platforms(),
-                self.scopes.clone(),
-            )
+impl_lookup_client_repository!(RestrictedGrantClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some("client_secret_basic"));
+    metadata.grant_types = Some(self.grant_types.clone());
+
+    Ok(Some(
+        OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
             .unwrap(),
-        ))
-    }
-}
+    ))
+});
 
-#[async_trait]
-impl OpenIdConnectClientRepository for IdTokenAlgorithmClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        let mut metadata = test_metadata(None, Some("client_secret_basic"));
-        metadata.id_token_signed_response_algs =
-            Some(vec![JwsAlgorithm::Asymmetric(self.algorithm)]);
-        Ok(Some(
-            OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
-                .unwrap(),
-        ))
-    }
-}
+impl_lookup_client_repository!(RegisteredPublicClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some("none"));
+    metadata.settings.allow_public_client_flow = true;
 
-#[async_trait]
-impl OpenIdConnectClientRepository for RestrictedGrantClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        let mut metadata = test_metadata(None, Some("client_secret_basic"));
-        metadata.grant_types = Some(self.grant_types.clone());
-
-        Ok(Some(
-            OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
-                .unwrap(),
-        ))
-    }
-}
-
-#[async_trait]
-impl OpenIdConnectClientRepository for RegisteredPublicClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        let mut metadata = test_metadata(None, Some("none"));
-        metadata.settings.allow_public_client_flow = true;
-
-        Ok(Some(
-            OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
-                .unwrap(),
-        ))
-    }
-}
-
-#[async_trait]
-impl OpenIdConnectClientRepository for MixedClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        let mut metadata = test_metadata(None, Some("client_secret_basic"));
-        metadata.settings.allow_public_client_flow = true;
-        metadata.token_endpoint_auth_methods = Some(vec![
-            TokenEndpointAuthMethod::ClientSecretBasic,
-            TokenEndpointAuthMethod::None,
-        ]);
-        Ok(Some(
-            OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
-                .unwrap(),
-        ))
-    }
-}
-
-#[async_trait]
-impl OpenIdConnectClientRepository for MachineClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        let mut metadata = test_metadata(None, Some("client_secret_basic"));
-        metadata.grant_types = Some(vec![GrantType::ClientCredentials]);
-        Ok(Some(
-            OpenIdConnectClient::new(
-                test_client(oid),
-                metadata,
-                test_platforms(),
-                vec![
-                    "user.read".to_owned(),
-                    "session.read".to_owned(),
-                    "orders.read".to_owned(),
-                ],
-            )
+    Ok(Some(
+        OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
             .unwrap(),
-        ))
-    }
-}
+    ))
+});
 
-#[async_trait]
-impl OpenIdConnectClientRepository for MachineAlgorithmClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        let mut metadata = test_metadata(None, Some("client_secret_basic"));
-        metadata.grant_types = Some(vec![GrantType::ClientCredentials]);
-        metadata.id_token_signed_response_algs =
-            Some(vec![JwsAlgorithm::Asymmetric(self.algorithm)]);
-        metadata.settings.include_scoped_claims_in_access_token = self.include_access_claims;
-        Ok(Some(
-            OpenIdConnectClient::new(
-                test_client(oid),
-                metadata,
-                test_platforms(),
-                vec!["user.read".to_owned(), "orders.read".to_owned()],
-            )
+impl_lookup_client_repository!(MixedClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some("client_secret_basic"));
+    metadata.settings.allow_public_client_flow = true;
+    metadata.token_endpoint_auth_methods = Some(vec![
+        TokenEndpointAuthMethod::ClientSecretBasic,
+        TokenEndpointAuthMethod::None,
+    ]);
+    Ok(Some(
+        OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
             .unwrap(),
-        ))
-    }
-}
+    ))
+});
 
-#[async_trait]
-impl OpenIdConnectClientRepository for ScopedClaimsClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        let mut metadata = test_metadata(None, Some("client_secret_basic"));
-        metadata.settings.include_scoped_claims_in_id_token = true;
+impl_lookup_client_repository!(MachineClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some("client_secret_basic"));
+    metadata.grant_types = Some(vec![GrantType::ClientCredentials]);
+    Ok(Some(
+        OpenIdConnectClient::new(
+            test_client(oid),
+            metadata,
+            test_platforms(),
+            vec![
+                "user.read".to_owned(),
+                "session.read".to_owned(),
+                "orders.read".to_owned(),
+            ],
+        )
+        .unwrap(),
+    ))
+});
 
-        Ok(Some(
-            OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
-                .unwrap(),
-        ))
-    }
-}
+impl_lookup_client_repository!(MachineAlgorithmClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some("client_secret_basic"));
+    metadata.grant_types = Some(vec![GrantType::ClientCredentials]);
+    metadata.id_token_signed_response_algs = Some(vec![JwsAlgorithm::Asymmetric(self.algorithm)]);
+    metadata.settings.include_scoped_claims_in_access_token = self.include_access_claims;
+    Ok(Some(
+        OpenIdConnectClient::new(
+            test_client(oid),
+            metadata,
+            test_platforms(),
+            vec!["user.read".to_owned(), "orders.read".to_owned()],
+        )
+        .unwrap(),
+    ))
+});
 
-#[async_trait]
-impl OpenIdConnectClientRepository for AccessClaimsClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        let mut metadata = test_metadata(None, Some("client_secret_basic"));
-        metadata.settings.include_scoped_claims_in_access_token = true;
+impl_lookup_client_repository!(ScopedClaimsClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some("client_secret_basic"));
+    metadata.settings.include_scoped_claims_in_id_token = true;
 
-        Ok(Some(
-            OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
-                .unwrap(),
-        ))
-    }
-}
+    Ok(Some(
+        OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
+            .unwrap(),
+    ))
+});
 
-#[async_trait]
-impl OpenIdConnectClientRepository for AuthMethodClientRepository {
-    async fn find_by_oid(
-        &self,
-        oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        let mut metadata = test_metadata(None, Some(self.method));
-        metadata.token_endpoint_auth_signing_algs =
-            self.signing_alg.map(|value| vec![value.parse().unwrap()]);
+impl_lookup_client_repository!(AccessClaimsClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some("client_secret_basic"));
+    metadata.settings.include_scoped_claims_in_access_token = true;
 
-        Ok(Some(
-            OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
-                .unwrap(),
-        ))
-    }
-}
+    Ok(Some(
+        OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
+            .unwrap(),
+    ))
+});
+
+impl_lookup_client_repository!(AuthMethodClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some(self.method));
+    metadata.token_endpoint_auth_signing_algs =
+        self.signing_alg.map(|value| vec![value.parse().unwrap()]);
+
+    Ok(Some(
+        OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
+            .unwrap(),
+    ))
+});

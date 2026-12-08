@@ -7,42 +7,30 @@
 //! committing. Display text never participates in the boundary, so profile edits
 //! do not invalidate grants.
 
-use crate::database::timestamp::ToDb;
-use identity_application::{
-    authorization::ManagementAuthority,
-    client::{
-        AddClientCredentialTransaction, ClientCredentialRecord, ClientCredentialResult,
-        ClientCredentialRevokeResult, ClientEntityKind, ClientManagementRepositoryError,
-        ClientProtocolSettings, ClientRecord, ClientSecretResult, ClientStateTransaction,
-        CreateClientSecretTransaction, CreateClientTransaction, IssuedClientSecret,
-        RevokeClientCredentialTransaction, UpdateClientTransaction, derived_auth_methods,
-        max_active_credentials,
-    },
-};
 use identity_domain::{
     audit::{AuditAction, AuditRecord},
-    authorization::ManagementScope,
-    client::model::ClientOid,
-    openid_connect::{
-        GrantType, OpenIdConnectClientPlatform, OpenIdConnectClientSettings,
-        OpenIdConnectCredentialData, OpenIdConnectCredentialOid, OpenIdConnectCredentialType,
+    authorization::{ManagementAuthority, ManagementScope},
+    client::{
+        ClientAdvancedSettings, ClientCredentialType, ClientEntityKind, ClientOid,
+        ClientProtocolSettings, ClientRepositoryError, ClientStateTransaction,
+        CreateClientTransaction, GrantType, OpenIdConnectClient, OpenIdConnectClientMetadata,
+        OpenIdConnectClientPlatform, OpenIdConnectClientSettings, UpdateClientTransaction,
+        derived_auth_methods, max_active_credentials,
     },
+    openid_connect::SubjectType,
 };
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    ModelTrait, PaginatorTrait, QueryFilter, QuerySelect, Set, TransactionTrait, sea_query::Expr,
+    ModelTrait, PaginatorTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
 };
-use serde_json::{Value, from_value, json, to_value};
+use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
 
 use super::{
-    advanced::write_advanced,
-    read::{
-        CredentialMetadataRow, PROTOCOL, credential_record, credential_record_from_metadata,
-        find_record, select_credential_metadata,
-    },
-    support::{corrupt, storage},
+    codec::{cors_origins_for_client, decode_settings, encode_settings, to_metadata},
+    read::{PROTOCOL, find_record},
 };
 use crate::database::{
     client_authorization_boundary::{ClientWithdrawal, apply_client_withdrawal, client_boundary},
@@ -55,7 +43,6 @@ use crate::database::{
         client_openid_connect_cors_origin::{
             Column as CorsOriginColumn, Entity as CorsOriginEntity,
         },
-        client_openid_connect_credential,
         client_openid_connect_credential::{
             Column as CredentialColumn, Entity as CredentialEntity,
         },
@@ -67,43 +54,45 @@ use crate::database::{
     repository::{
         localized,
         management_authority::{append_guarded_audit, recheck_authority},
-        openid_connect::registration::cors_origins_for_client,
-        openid_connect_credential::serialize_data,
-        shared::encode_nonnullable_expiry,
     },
+    timestamp::ToDb,
 };
 
-async fn begin(
+pub(super) fn storage(
+    error: impl std::error::Error + Send + Sync + 'static,
+) -> ClientRepositoryError {
+    ClientRepositoryError::Storage(Box::new(error))
+}
+
+pub(super) async fn begin(
     db: &DatabaseConnection,
     authority: &ManagementAuthority,
     required: ManagementScope,
-) -> Result<DatabaseTransaction, ClientManagementRepositoryError> {
+) -> Result<DatabaseTransaction, ClientRepositoryError> {
     let txn = db.begin().await.map_err(storage)?;
     recheck_authority(&txn, authority, required, None).await?;
     Ok(txn)
 }
 
 /// Lock one managed client for a write and enforce its optimistic lock.
-async fn lock_client(
+pub(super) async fn lock_client(
     txn: &DatabaseTransaction,
     oid: ClientOid,
     expected_version: Uuid,
-) -> Result<client::Model, ClientManagementRepositoryError> {
+) -> Result<client::Model, ClientRepositoryError> {
     let model = ClientEntity::find()
-        .filter(ClientColumn::Oid.eq(oid))
+        .filter(ClientColumn::Oid.eq(oid.as_uuid()))
         .filter(ClientColumn::Protocol.eq(PROTOCOL))
         .lock_exclusive()
         .one(txn)
         .await
         .map_err(storage)?
-        .ok_or(ClientManagementRepositoryError::NotFound(
-            ClientEntityKind::Client,
-        ))?;
+        .ok_or(ClientRepositoryError::NotFound(ClientEntityKind::Client))?;
     if model.built_in {
-        return Err(ClientManagementRepositoryError::BuiltInProtected);
+        return Err(ClientRepositoryError::BuiltInProtected);
     }
     if model.version != expected_version {
-        return Err(ClientManagementRepositoryError::VersionConflict {
+        return Err(ClientRepositoryError::VersionConflict {
             current_version: model.version,
         });
     }
@@ -112,14 +101,13 @@ async fn lock_client(
 
 /// Replace the version, withdraw issued artifacts when required, audit and
 /// commit.
-#[allow(clippy::too_many_arguments)]
-async fn finish(
+pub(super) async fn finish(
     txn: DatabaseTransaction,
     model: client::Model,
     withdrawal: ClientWithdrawal,
     action: AuditAction,
     authority: &ManagementAuthority,
-) -> Result<(), ClientManagementRepositoryError> {
+) -> Result<(), ClientRepositoryError> {
     let client_id = model.id;
     let oid = model.oid;
     let name = model.name.clone();
@@ -142,8 +130,10 @@ async fn finish(
 async fn reload(
     db: &DatabaseConnection,
     oid: ClientOid,
-) -> Result<ClientRecord, ClientManagementRepositoryError> {
-    find_record(db, oid).await?.ok_or_else(corrupt)
+) -> Result<OpenIdConnectClient, ClientRepositoryError> {
+    find_record(db, oid)
+        .await?
+        .ok_or(ClientRepositoryError::CorruptRecord)
 }
 
 fn grant_types_json(grants: &[GrantType]) -> Value {
@@ -156,7 +146,7 @@ async fn write_protocol(
     txn: &DatabaseTransaction,
     client_id: i64,
     settings: &ClientProtocolSettings,
-) -> Result<(), ClientManagementRepositoryError> {
+) -> Result<(), ClientRepositoryError> {
     let now = Timestamp::now();
     let existing = OpenIdConnectEntity::find()
         .filter(OpenIdConnectColumn::ClientId.eq(client_id))
@@ -164,8 +154,7 @@ async fn write_protocol(
         .await
         .map_err(storage)?;
     let mut stored = match &existing {
-        Some(row) => from_value::<OpenIdConnectClientSettings>(row.settings.clone())
-            .map_err(|_| corrupt())?,
+        Some(row) => decode_settings(row.settings.clone())?,
         None => OpenIdConnectClientSettings::default(),
     };
     stored.require_pushed_authorization_requests = settings.require_pushed_authorization_requests;
@@ -175,7 +164,7 @@ async fn write_protocol(
     stored.oauth_version = settings.oauth_version;
     stored.include_scoped_claims_in_id_token = settings.include_scoped_claims_in_id_token;
     stored.include_scoped_claims_in_access_token = settings.include_scoped_claims_in_access_token;
-    let stored_json = to_value(&stored).map_err(|_| corrupt())?;
+    let stored_json = encode_settings(&stored)?;
     let response_types = if settings.grant_types.contains(&GrantType::AuthorizationCode) {
         json!(["code"])
     } else {
@@ -227,7 +216,7 @@ async fn write_protocol(
         .await
         .map_err(storage)?;
         platforms.push(OpenIdConnectClientPlatform {
-            platform: platform.platform.clone(),
+            platform: platform.platform,
             redirect_uris: platform.redirect_uris.clone(),
         });
     }
@@ -254,11 +243,11 @@ async fn write_protocol(
 /// Refuse a new credential when the client already holds the maximum number of
 /// usable ones of that kind. Runs after the client row is locked, so
 /// concurrent additions are serialized.
-async fn ensure_credential_capacity(
+pub(super) async fn ensure_credential_capacity(
     txn: &DatabaseTransaction,
     client_id: i64,
-    kind: &OpenIdConnectCredentialType,
-) -> Result<(), ClientManagementRepositoryError> {
+    kind: &ClientCredentialType,
+) -> Result<(), ClientRepositoryError> {
     let active = CredentialEntity::find()
         .select_only()
         .column(CredentialColumn::Id)
@@ -271,7 +260,7 @@ async fn ensure_credential_capacity(
         .map_err(storage)?;
     let max = max_active_credentials(kind);
     if usize::try_from(active).unwrap_or(usize::MAX) >= max {
-        return Err(ClientManagementRepositoryError::CredentialLimitReached { max });
+        return Err(ClientRepositoryError::CredentialLimitReached { max });
     }
     Ok(())
 }
@@ -279,18 +268,17 @@ async fn ensure_credential_capacity(
 /// Re-derive the token endpoint methods from the client's usable credentials
 /// and its public flow switch. Called inside every write that changes either,
 /// so the stored methods never drift from what the client can actually prove.
-async fn sync_auth_methods(
+pub(super) async fn sync_auth_methods(
     txn: &DatabaseTransaction,
     client_id: i64,
-) -> Result<(), ClientManagementRepositoryError> {
+) -> Result<(), ClientRepositoryError> {
     let row = OpenIdConnectEntity::find()
         .filter(OpenIdConnectColumn::ClientId.eq(client_id))
         .one(txn)
         .await
         .map_err(storage)?
-        .ok_or_else(corrupt)?;
-    let settings =
-        from_value::<OpenIdConnectClientSettings>(row.settings.clone()).map_err(|_| corrupt())?;
+        .ok_or(ClientRepositoryError::CorruptRecord)?;
+    let settings = decode_settings(row.settings.clone())?;
     let usable: Vec<String> = CredentialEntity::find()
         .filter(CredentialColumn::ClientId.eq(client_id))
         .filter(CredentialColumn::RevokedAt.is_null())
@@ -301,11 +289,11 @@ async fn sync_auth_methods(
         .all(txn)
         .await
         .map_err(storage)?;
-    let has = |kind: OpenIdConnectCredentialType| usable.iter().any(|row| *row == kind.to_string());
+    let has = |kind: ClientCredentialType| usable.iter().any(|row| *row == kind.to_string());
     let methods = derived_auth_methods(
-        has(OpenIdConnectCredentialType::ClientSecret),
-        has(OpenIdConnectCredentialType::ClientPublicKey)
-            || has(OpenIdConnectCredentialType::ClientJsonWebKeySet),
+        has(ClientCredentialType::ClientSecret),
+        has(ClientCredentialType::ClientPublicKey)
+            || has(ClientCredentialType::ClientJsonWebKeySet),
         settings.allow_public_client_flow,
     );
     let methods = json!(methods.iter().map(ToString::to_string).collect::<Vec<_>>());
@@ -322,10 +310,10 @@ async fn sync_auth_methods(
 pub(super) async fn create(
     db: &DatabaseConnection,
     command: CreateClientTransaction,
-) -> Result<ClientRecord, ClientManagementRepositoryError> {
+) -> Result<OpenIdConnectClient, ClientRepositoryError> {
     let txn = begin(db, &command.authority, ManagementScope::ClientsWrite).await?;
     let model = client::ActiveModel {
-        oid: Set(command.client_oid),
+        oid: Set(command.client_oid.as_uuid()),
         protocol: Set(PROTOCOL.to_owned()),
         name: Set(command.name),
         names: Set(Some(localized::encode_text(&command.names))),
@@ -346,16 +334,13 @@ pub(super) async fn create(
     append_guarded_audit(
         &txn,
         &command.authority,
-        AuditRecord::success(AuditAction::ClientCreate, command.client_oid),
+        AuditRecord::success(AuditAction::ClientCreate, command.client_oid.as_uuid()),
     )
     .await?;
     txn.commit().await.map_err(storage)?;
     reload(db, command.client_oid).await
 }
 
-/// Protocol scopes a new interactive client starts with: sign-in identity and
-/// basic claims, plus `offline_access` when it may use refresh tokens. Machine
-/// clients start with none. Administrators adjust the set on the scopes page.
 fn default_protocol_scope_codes(settings: &ClientProtocolSettings) -> Vec<&'static str> {
     let grants = &settings.grant_types;
     let interactive =
@@ -374,7 +359,7 @@ async fn assign_default_protocol_scopes(
     txn: &DatabaseTransaction,
     client_id: i64,
     settings: &ClientProtocolSettings,
-) -> Result<(), ClientManagementRepositoryError> {
+) -> Result<(), ClientRepositoryError> {
     let codes = default_protocol_scope_codes(settings);
     if codes.is_empty() {
         return Ok(());
@@ -405,7 +390,7 @@ async fn assign_default_protocol_scopes(
 pub(super) async fn update(
     db: &DatabaseConnection,
     command: UpdateClientTransaction,
-) -> Result<ClientRecord, ClientManagementRepositoryError> {
+) -> Result<OpenIdConnectClient, ClientRepositoryError> {
     let txn = begin(db, &command.authority, ManagementScope::ClientsWrite).await?;
     let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
     let before = client_boundary(&txn, model.id).await.map_err(storage)?;
@@ -432,7 +417,7 @@ pub(super) async fn update(
             .one(&txn)
             .await
             .map_err(storage)?
-            .ok_or_else(corrupt)?;
+            .ok_or(ClientRepositoryError::CorruptRecord)?;
         write_advanced(&txn, row, advanced).await?;
     }
     let after = client_boundary(&txn, model.id).await.map_err(storage)?;
@@ -452,7 +437,7 @@ pub(super) async fn set_enabled(
     db: &DatabaseConnection,
     command: ClientStateTransaction,
     enabled: bool,
-) -> Result<ClientRecord, ClientManagementRepositoryError> {
+) -> Result<OpenIdConnectClient, ClientRepositoryError> {
     let txn = begin(db, &command.authority, ManagementScope::ClientsWrite).await?;
     let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
     if model.enabled == enabled {
@@ -462,8 +447,6 @@ pub(super) async fn set_enabled(
     let mut active: client::ActiveModel = model.into();
     active.enabled = Set(enabled);
     let model = active.update(&txn).await.map_err(storage)?;
-    // Disabling withdraws permanently; enabling never revives withdrawn
-    // artifacts.
     finish(
         txn,
         model,
@@ -486,214 +469,242 @@ pub(super) async fn set_enabled(
 pub(super) async fn delete(
     db: &DatabaseConnection,
     command: ClientStateTransaction,
-) -> Result<ClientOid, ClientManagementRepositoryError> {
+) -> Result<ClientOid, ClientRepositoryError> {
     let txn = begin(db, &command.authority, ManagementScope::ClientsDelete).await?;
     let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
-    // Protocol configuration, platforms, origins, credentials, scope
-    // assignments, consents and issued artifacts are removed by cascade.
     let model_name = model.name.clone();
     model.delete(&txn).await.map_err(storage)?;
     append_guarded_audit(
         &txn,
         &command.authority,
-        AuditRecord::success(AuditAction::ClientDelete, command.client_oid).label(model_name),
+        AuditRecord::success(AuditAction::ClientDelete, command.client_oid.as_uuid())
+            .label(model_name),
     )
     .await?;
     txn.commit().await.map_err(storage)?;
     Ok(command.client_oid)
 }
 
-/// Lock one credential of the client for revocation without loading secret payloads.
-async fn lock_credential(
-    txn: &DatabaseTransaction,
-    client_id: i64,
-    oid: OpenIdConnectCredentialOid,
-) -> Result<CredentialMetadataRow, ClientManagementRepositoryError> {
-    let credential = select_credential_metadata()
-        .filter(CredentialColumn::Oid.eq(oid))
-        .filter(CredentialColumn::ClientId.eq(client_id))
-        .lock_exclusive()
-        .into_model::<CredentialMetadataRow>()
-        .one(txn)
-        .await
-        .map_err(storage)?
-        .ok_or(ClientManagementRepositoryError::NotFound(
-            ClientEntityKind::Credential,
-        ))?;
-    if credential.revoked_at.is_some() {
-        return Err(ClientManagementRepositoryError::CredentialRevoked);
+fn canonical_uri(value: Option<&String>) -> Result<Option<String>, ClientRepositoryError> {
+    value
+        .map(|raw| {
+            Url::parse(raw)
+                .map(Url::into)
+                .map_err(ClientRepositoryError::ParseUrl)
+        })
+        .transpose()
+}
+
+fn canonical_advanced(
+    settings: &ClientAdvancedSettings,
+) -> Result<ClientAdvancedSettings, ClientRepositoryError> {
+    let mut canonical = settings.clone();
+    for value in [
+        &mut canonical.frontchannel_logout_uri,
+        &mut canonical.backchannel_logout_uri,
+        &mut canonical.logo_uri,
+        &mut canonical.client_uri,
+        &mut canonical.policy_uri,
+        &mut canonical.tos_uri,
+        &mut canonical.sector_identifier_uri,
+        &mut canonical.initiate_login_uri,
+    ] {
+        *value = canonical_uri(value.as_ref())?;
     }
-    Ok(credential)
+    canonical.request_uris = settings
+        .request_uris
+        .iter()
+        .map(|raw| canonical_uri(Some(raw)).map(Option::unwrap_or_default))
+        .collect::<Result<_, _>>()?;
+    Ok(canonical)
 }
 
-async fn revoke(
+fn list_to_strings<T: ToString>(values: Option<&[T]>) -> Vec<String> {
+    values
+        .map(|items| items.iter().map(ToString::to_string).collect())
+        .unwrap_or_default()
+}
+
+fn advanced_from_metadata(metadata: &OpenIdConnectClientMetadata) -> ClientAdvancedSettings {
+    ClientAdvancedSettings {
+        frontchannel_logout_uri: metadata
+            .frontchannel_logout_uri
+            .as_ref()
+            .map(ToString::to_string),
+        frontchannel_logout_session_required: metadata
+            .frontchannel_logout_session_required
+            .unwrap_or(false),
+        backchannel_logout_uri: metadata
+            .backchannel_logout_uri
+            .as_ref()
+            .map(ToString::to_string),
+        backchannel_logout_session_required: metadata
+            .backchannel_logout_session_required
+            .unwrap_or(false),
+        logo_uri: metadata.logo_uri.as_ref().map(ToString::to_string),
+        client_uri: metadata.client_uri.as_ref().map(ToString::to_string),
+        policy_uri: metadata.policy_uri.as_ref().map(ToString::to_string),
+        tos_uri: metadata.tos_uri.as_ref().map(ToString::to_string),
+        contacts: metadata.contacts.clone().unwrap_or_default(),
+        subject_type: metadata.subject_type.unwrap_or(SubjectType::Public),
+        sector_identifier_uri: metadata
+            .sector_identifier_uri
+            .as_ref()
+            .map(ToString::to_string),
+        default_max_age: metadata.default_max_age,
+        require_auth_time: metadata.require_auth_time.unwrap_or(false),
+        default_acr_values: list_to_strings(metadata.default_acr_values.as_deref()),
+        id_token_signed_response_algs: list_to_strings(
+            metadata.id_token_signed_response_algs.as_deref(),
+        ),
+        id_token_encrypted_response_algs: list_to_strings(
+            metadata.id_token_encrypted_response_algs.as_deref(),
+        ),
+        id_token_encrypted_response_encs: list_to_strings(
+            metadata.id_token_encrypted_response_encs.as_deref(),
+        ),
+        userinfo_signed_response_algs: list_to_strings(
+            metadata.userinfo_signed_response_algs.as_deref(),
+        ),
+        userinfo_encrypted_response_algs: list_to_strings(
+            metadata.userinfo_encrypted_response_algs.as_deref(),
+        ),
+        userinfo_encrypted_response_encs: list_to_strings(
+            metadata.userinfo_encrypted_response_encs.as_deref(),
+        ),
+        request_object_signing_algs: list_to_strings(
+            metadata.request_object_signing_algs.as_deref(),
+        ),
+        request_object_encryption_algs: list_to_strings(
+            metadata.request_object_encryption_algs.as_deref(),
+        ),
+        request_object_encryption_encs: list_to_strings(
+            metadata.request_object_encryption_encs.as_deref(),
+        ),
+        request_uris: list_to_strings(metadata.request_uris.as_deref()),
+        token_endpoint_auth_signing_algs: list_to_strings(
+            metadata.token_endpoint_auth_signing_algs.as_deref(),
+        ),
+        initiate_login_uri: metadata
+            .initiate_login_uri
+            .as_ref()
+            .map(ToString::to_string),
+    }
+}
+
+fn opt_string(value: &Option<String>) -> Option<String> {
+    value.clone()
+}
+
+fn opt_list(values: &[String]) -> Option<Value> {
+    (!values.is_empty()).then(|| Value::Array(values.iter().cloned().map(Value::String).collect()))
+}
+
+async fn write_advanced(
     txn: &DatabaseTransaction,
-    mut credential: CredentialMetadataRow,
-) -> Result<ClientCredentialRecord, ClientManagementRepositoryError> {
-    let now = Timestamp::now();
-    CredentialEntity::update_many()
-        .col_expr(CredentialColumn::RevokedAt, Expr::value(Some(now.to_db())))
-        .col_expr(CredentialColumn::UpdatedAt, Expr::value(Some(now.to_db())))
-        .filter(CredentialColumn::Id.eq(credential.id))
-        .exec(txn)
-        .await
-        .map_err(storage)?;
-    credential.revoked_at = Some(now.into());
-    credential_record_from_metadata(credential)
-}
+    row: client_openid_connect::Model,
+    next: &ClientAdvancedSettings,
+) -> Result<(), ClientRepositoryError> {
+    let current = advanced_from_metadata(&to_metadata(row.clone())?);
+    let next = canonical_advanced(next)?;
+    if current == next {
+        return Ok(());
+    }
+    let mut active: client_openid_connect::ActiveModel = row.into();
 
-pub(super) async fn create_secret(
-    db: &DatabaseConnection,
-    command: CreateClientSecretTransaction,
-) -> Result<ClientSecretResult, ClientManagementRepositoryError> {
-    let txn = begin(
-        db,
-        &command.authority,
-        ManagementScope::ClientCredentialsWrite,
-    )
-    .await?;
-    let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
-    let revoked = match command.replaces {
-        Some(oid) => {
-            let credential = lock_credential(&txn, model.id, oid).await?;
-            if credential.r#type != OpenIdConnectCredentialType::ClientSecret.to_string() {
-                return Err(ClientManagementRepositoryError::CredentialNotSecret);
+    macro_rules! assign {
+        ($field:ident, $column:ident, $encode:expr) => {
+            if current.$field != next.$field {
+                active.$column = Set($encode(&next.$field));
             }
-            Some(revoke(&txn, credential).await?)
-        }
-        None => None,
-    };
-    ensure_credential_capacity(&txn, model.id, &OpenIdConnectCredentialType::ClientSecret).await?;
-    let now = Timestamp::now();
-    let serialized = serialize_data(command.secret.data.clone());
-    let credential = client_openid_connect_credential::ActiveModel {
-        oid: Set(command.secret.credential_oid),
-        client_id: Set(model.id),
-        r#type: Set(serialized.type_),
-        data: Set(serialized.data),
-        hint: Set(serialized.hint),
-        expires_at: Set((now
-            + SignedDuration::from_hours(24 * i64::from(command.secret.lifetime_days)))
-        .into()),
-        revoked_at: Set(None),
-        created_at: Set(now.into()),
-        updated_at: Set(None),
-        ..Default::default()
+        };
     }
-    .insert(&txn)
-    .await
-    .map_err(storage)?;
-    let credential = credential_record(credential)?;
-    sync_auth_methods(&txn, model.id).await?;
-    // An additional secret only widens how the client may authenticate.
-    // Rotation also revokes the old secret, which withdraws what it obtained.
-    finish(
-        txn,
-        model,
-        if revoked.is_some() {
-            ClientWithdrawal::All
-        } else {
-            ClientWithdrawal::None
-        },
-        if revoked.is_some() {
-            AuditAction::ClientSecretRotate
-        } else {
-            AuditAction::ClientSecretCreate
-        },
-        &command.authority,
-    )
-    .await?;
-    Ok(ClientSecretResult {
-        client: reload(db, command.client_oid).await?,
-        secret: IssuedClientSecret {
-            credential,
-            secret: command.secret.plaintext,
-        },
-        revoked,
-    })
-}
-
-pub(super) async fn revoke_credential(
-    db: &DatabaseConnection,
-    command: RevokeClientCredentialTransaction,
-) -> Result<ClientCredentialRevokeResult, ClientManagementRepositoryError> {
-    let txn = begin(
-        db,
-        &command.authority,
-        ManagementScope::ClientCredentialsRevoke,
-    )
-    .await?;
-    let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
-    let credential = lock_credential(&txn, model.id, command.credential_oid).await?;
-    let credential = revoke(&txn, credential).await?;
-    sync_auth_methods(&txn, model.id).await?;
-    finish(
-        txn,
-        model,
-        ClientWithdrawal::All,
-        AuditAction::ClientCredentialRevoke,
-        &command.authority,
-    )
-    .await?;
-    Ok(ClientCredentialRevokeResult {
-        client: reload(db, command.client_oid).await?,
-        credential,
-    })
-}
-
-pub(super) async fn add_credential(
-    db: &DatabaseConnection,
-    command: AddClientCredentialTransaction,
-) -> Result<ClientCredentialResult, ClientManagementRepositoryError> {
-    let txn = begin(
-        db,
-        &command.authority,
-        ManagementScope::ClientCredentialsWrite,
-    )
-    .await?;
-    let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
-    let kind = match &command.data {
-        OpenIdConnectCredentialData::ClientSecret { .. } => {
-            OpenIdConnectCredentialType::ClientSecret
-        }
-        OpenIdConnectCredentialData::ClientPublicKey { .. } => {
-            OpenIdConnectCredentialType::ClientPublicKey
-        }
-        OpenIdConnectCredentialData::ClientJsonWebKeySet { .. } => {
-            OpenIdConnectCredentialType::ClientJsonWebKeySet
-        }
-    };
-    ensure_credential_capacity(&txn, model.id, &kind).await?;
-    let now = Timestamp::now();
-    let serialized = serialize_data(command.data);
-    let credential = client_openid_connect_credential::ActiveModel {
-        oid: Set(command.credential_oid),
-        client_id: Set(model.id),
-        r#type: Set(serialized.type_),
-        data: Set(serialized.data),
-        hint: Set(command.hint.unwrap_or(serialized.hint)),
-        expires_at: Set(encode_nonnullable_expiry(command.expires_at)),
-        revoked_at: Set(None),
-        created_at: Set(now.into()),
-        updated_at: Set(None),
-        ..Default::default()
-    }
-    .insert(&txn)
-    .await
-    .map_err(storage)?;
-    let credential = credential_record(credential)?;
-    sync_auth_methods(&txn, model.id).await?;
-    // An additional key only widens how the client may authenticate.
-    finish(
-        txn,
-        model,
-        ClientWithdrawal::None,
-        command.action,
-        &command.authority,
-    )
-    .await?;
-    Ok(ClientCredentialResult {
-        client: reload(db, command.client_oid).await?,
-        credential,
-    })
+    let flag = |value: &bool| value.then_some(true);
+    assign!(frontchannel_logout_uri, frontchannel_logout_uri, opt_string);
+    assign!(
+        frontchannel_logout_session_required,
+        frontchannel_logout_session_required,
+        flag
+    );
+    assign!(backchannel_logout_uri, backchannel_logout_uri, opt_string);
+    assign!(
+        backchannel_logout_session_required,
+        backchannel_logout_session_required,
+        flag
+    );
+    assign!(logo_uri, logo_uri, opt_string);
+    assign!(client_uri, client_uri, opt_string);
+    assign!(policy_uri, policy_uri, opt_string);
+    assign!(tos_uri, tos_uri, opt_string);
+    assign!(contacts, contacts, |values: &Vec<String>| opt_list(values));
+    assign!(subject_type, subject_type, |value: &SubjectType| {
+        (*value != SubjectType::Public).then(|| value.to_string())
+    });
+    assign!(sector_identifier_uri, sector_identifier_uri, opt_string);
+    assign!(default_max_age, default_max_age, |value: &Option<i32>| {
+        *value
+    });
+    assign!(require_auth_time, require_auth_time, flag);
+    assign!(default_acr_values, default_acr_values, |values: &Vec<
+        String,
+    >| opt_list(
+        values
+    ));
+    assign!(
+        id_token_signed_response_algs,
+        id_token_signed_response_algs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(
+        id_token_encrypted_response_algs,
+        id_token_encrypted_response_algs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(
+        id_token_encrypted_response_encs,
+        id_token_encrypted_response_encs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(
+        userinfo_signed_response_algs,
+        userinfo_signed_response_algs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(
+        userinfo_encrypted_response_algs,
+        userinfo_encrypted_response_algs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(
+        userinfo_encrypted_response_encs,
+        userinfo_encrypted_response_encs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(
+        request_object_signing_algs,
+        request_object_signing_algs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(
+        request_object_encryption_algs,
+        request_object_encryption_algs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(
+        request_object_encryption_encs,
+        request_object_encryption_encs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(request_uris, request_uris, |values: &Vec<String>| opt_list(
+        values
+    ));
+    assign!(
+        token_endpoint_auth_signing_algs,
+        token_endpoint_auth_signing_algs,
+        |values: &Vec<String>| opt_list(values)
+    );
+    assign!(initiate_login_uri, initiate_login_uri, opt_string);
+    active.updated_at = Set(Some(Timestamp::now().into()));
+    active.update(txn).await.map_err(storage)?;
+    Ok(())
 }

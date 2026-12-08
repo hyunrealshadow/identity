@@ -191,13 +191,17 @@ impl TokenService {
             return Err(token::error::RefreshTokenNotFound.into_error());
         }
         let now = Timestamp::now();
-        if refresh_record.client_oid != authenticated_client_oid {
+        if refresh_record.client_oid.as_uuid() != authenticated_client_oid {
             return Err(token::error::RefreshTokenClientMismatch.into_error());
         }
         if refresh_record.revoked_at.is_some() {
             let spent = self
                 .client_authorization_repo
-                .reject_spent_refresh_token(refresh_record.oid, authenticated_client_oid, now)
+                .reject_spent_refresh_token(
+                    refresh_record.oid,
+                    ClientOid::from_uuid(authenticated_client_oid),
+                    now,
+                )
                 .await
                 .map_err(token::error::RevokeRefreshFailed::map_source())?;
             return Err(self.spent_refresh_token(
@@ -430,7 +434,7 @@ impl TokenService {
             .client_authorization_repo
             .rotate_refresh_token(
                 refresh_record.oid,
-                authenticated_client_oid,
+                ClientOid::from_uuid(authenticated_client_oid),
                 issued,
                 issued_at,
             )
@@ -497,7 +501,7 @@ impl TokenService {
         let record = self
             .client_authorization_repo
             .create(
-                client_oid,
+                ClientOid::from_uuid(client_oid),
                 ClientAuthorizationData::RefreshToken(data),
                 Timestamp::now()
                     + SignedDuration::from_hours(

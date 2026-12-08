@@ -442,9 +442,13 @@ mod tests {
         let err = repo
             .scope_create(CreateScopeTransaction {
                 authority: ManagementAuthority::new(
-                    ActorContext::for_client(client_oid, RequestId::new("test-req").unwrap(), None),
+                    ActorContext::for_client(
+                        identity_domain::client::ClientOid::from_uuid(client_oid),
+                        RequestId::new("test-req").unwrap(),
+                        None,
+                    ),
                     BTreeSet::from([ManagementScope::ScopesWrite]),
-                    client_oid,
+                    identity_domain::client::ClientOid::from_uuid(client_oid),
                 ),
                 scope_oid: identity_application::rbac::ScopeOid(Uuid::new_v4()),
                 resource_oid: ResourceOid(resource_oid),

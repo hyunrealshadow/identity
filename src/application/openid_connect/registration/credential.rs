@@ -5,14 +5,14 @@ use url::Url;
 use super::request::DynamicClientJwks;
 use crate::{
     application::error::{AppError, codes::registration},
-    domain::{key::PublicJwk, openid_connect::OpenIdConnectCredentialData},
+    domain::{client::ClientCredentialData, key::PublicJwk},
     key::jwk_wire::PublicJwkWire,
     openid_connect::remote::{DEFAULT_REMOTE_DOCUMENT_MAX_BYTES, RemoteDocumentFetcher},
 };
 
 pub(super) fn client_credentials_from_jwks(
     jwks: Option<&DynamicClientJwks>,
-) -> Result<Vec<OpenIdConnectCredentialData>, AppError> {
+) -> Result<Vec<ClientCredentialData>, AppError> {
     let Some(jwks) = jwks else {
         return Ok(Vec::new());
     };
@@ -21,7 +21,7 @@ pub(super) fn client_credentials_from_jwks(
     jwks.keys
         .iter()
         .map(|jwk| {
-            public_jwk_to_pem(jwk).map(|public_key| OpenIdConnectCredentialData::ClientPublicKey {
+            public_jwk_to_pem(jwk).map(|public_key| ClientCredentialData::ClientPublicKey {
                 public_key,
                 jwk: Some(PublicJwk::from(jwk.clone())),
             })
@@ -32,7 +32,7 @@ pub(super) fn client_credentials_from_jwks(
 pub(super) async fn client_credentials_from_jwks_uri(
     remote_fetcher: &dyn RemoteDocumentFetcher,
     jwks_uri: Option<&Url>,
-) -> Result<Option<OpenIdConnectCredentialData>, AppError> {
+) -> Result<Option<ClientCredentialData>, AppError> {
     let Some(jwks_uri) = jwks_uri else {
         return Ok(None);
     };
@@ -46,7 +46,7 @@ pub(super) async fn client_credentials_from_jwks_uri(
         .collect::<Result<Vec<_>, _>>()?;
     let now = Timestamp::now();
 
-    Ok(Some(OpenIdConnectCredentialData::ClientJsonWebKeySet {
+    Ok(Some(ClientCredentialData::ClientJsonWebKeySet {
         jwks_uri: jwks_uri.clone(),
         last_updated: now,
         expires_at: now + SignedDuration::from_hours(1),

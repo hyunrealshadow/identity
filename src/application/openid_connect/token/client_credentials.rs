@@ -61,7 +61,7 @@ impl TokenService {
             .await?;
         event.attributes.push((
             "client_oid",
-            EventValue::Text(client.client().oid.to_string()),
+            EventValue::Text(client.client().oid.as_uuid().to_string()),
         ));
         let methods = client.metadata();
         let valid_proof = if params.client_assertion.is_some() {
@@ -145,7 +145,6 @@ impl TokenService {
             }
         }
         let (scope, resources) = (selection.scope, selection.resources);
-        let client_oid = client.client().oid;
         let issuer = self.provider_service.issuer()?;
         let configured_signing_key = self
             .load_configured_signing_key(client.metadata().id_token_signed_response_algs.as_deref())
@@ -156,7 +155,7 @@ impl TokenService {
         let record = self
             .client_authorization_repo
             .create(
-                client_oid,
+                client.client().oid,
                 ClientAuthorizationData::AccessToken(AccessTokenData {
                     scope: scope.clone(),
                     resources: resources.clone(),

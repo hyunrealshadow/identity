@@ -16,7 +16,10 @@ use crate::{
         client_authentication::{ClientAuthenticator, ClientAuthenticatorDependencies},
         par::{PushedAuthorizationParams, PushedAuthorizationService, request_uri_digest},
         tests::fixtures::{
-            client::{test_client, test_metadata, test_platforms, test_scopes},
+            client::{
+                impl_lookup_client_repository, test_client, test_metadata, test_platforms,
+                test_scopes,
+            },
             mocks::MockClientAuthorizationRepository,
         },
     },
@@ -24,25 +27,17 @@ use crate::{
 
 use super::{fixtures::*, *};
 
-type ParRecords = HashMap<String, (Uuid, AuthorizationRequestParams, Timestamp)>;
+type ParRecords = HashMap<String, (ClientOid, AuthorizationRequestParams, Timestamp)>;
 
 #[derive(Default)]
 struct MemoryPar(Mutex<ParRecords>);
 struct ClientRepo(OpenIdConnectClient);
-#[async_trait]
-impl OpenIdConnectClientRepository for ClientRepo {
-    async fn find_by_oid(
-        &self,
-        _: Uuid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        Ok(Some(self.0.clone()))
-    }
-}
+impl_lookup_client_repository!(ClientRepo, |self, _oid| Ok(Some(self.0.clone())));
 impl MemoryPar {
     async fn insert(
         &self,
         digest: &str,
-        client: Uuid,
+        client: ClientOid,
         params: AuthorizationRequestParams,
         expires: Timestamp,
     ) -> Result<(), ClientAuthorizationRepositoryError> {
@@ -74,7 +69,7 @@ fn setup() -> (PushedAuthorizationService, AuthorizeService, Arc<MemoryPar>) {
     let mut client = test_metadata(None, Some("none"));
     client.settings.allow_public_client_flow = true;
     let client = OpenIdConnectClient::new(
-        test_client(TEST_CLIENT_ID),
+        test_client(ClientOid::from_uuid(TEST_CLIENT_ID)),
         client,
         test_platforms(),
         test_scopes(),
@@ -231,7 +226,7 @@ async fn required_par_policy_accepts_pushed_requests_and_revalidates_client_scop
     repository
         .insert(
             &request_uri_digest(&uri),
-            TEST_CLIENT_ID,
+            ClientOid::from_uuid(TEST_CLIENT_ID),
             old.clone(),
             Timestamp::now() + SignedDuration::from_secs(90),
         )
@@ -239,7 +234,7 @@ async fn required_par_policy_accepts_pushed_requests_and_revalidates_client_scop
         .unwrap();
     let mut client = authorize
         .client_repo
-        .find_by_oid(TEST_CLIENT_ID)
+        .find_by_oid(ClientOid::from_uuid(TEST_CLIENT_ID))
         .await
         .unwrap()
         .unwrap();

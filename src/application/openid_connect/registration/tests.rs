@@ -4,15 +4,15 @@ use std::{
 };
 
 use identity_domain::{
-    client::model::{Client, ClientOid, ClientProtocol},
-    key::PublicJwk,
-    openid_connect::{
-        GrantType, OpenIdConnectClient, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
-        OpenIdConnectClientPlatformType, OpenIdConnectClientRegistration,
-        OpenIdConnectClientRegistrationRepository, OpenIdConnectClientRepositoryError,
-        OpenIdConnectCredential, OpenIdConnectCredentialData, OpenIdConnectCredentialType,
-        ResponseType, TokenEndpointAuthMethod, model::scope,
+    client::{
+        Client, ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
+        ClientCredentialSummary, ClientCredentialType, ClientOid, ClientProtocol, ClientRepository,
+        ClientRepositoryError, OpenIdConnectClient, OpenIdConnectClientMetadata,
+        OpenIdConnectClientPlatform, OpenIdConnectClientPlatformType,
+        OpenIdConnectClientRegistration,
     },
+    key::PublicJwk,
+    openid_connect::{GrantType, ResponseType, TokenEndpointAuthMethod, model::scope},
     rbac::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
 };
 use jiff::{SignedDuration, Timestamp};
@@ -30,10 +30,7 @@ use crate::{
             DynamicClientUpdateRequest,
         },
         tests::fixtures::{
-            mocks::{
-                MockOpenIdConnectClientRegistrationRepository,
-                MockOpenIdConnectCredentialRepository,
-            },
+            mocks::{MockClientCredentialRepository, MockClientRepository},
             scope_catalog::TestScopeCatalog,
         },
     },
@@ -53,9 +50,9 @@ fn registration_settings(enabled: bool) -> Setting<OpenIdConnectSettings> {
 /// A service with the registerable scopes and no stored credentials.
 fn registration_service_with(
     oidc: crate::setting::Setting<crate::setting::OpenIdConnectSettings>,
-    repo: Arc<dyn OpenIdConnectClientRegistrationRepository>,
+    repo: Arc<dyn ClientRepository>,
 ) -> DynamicClientRegistrationService {
-    let mut credentials = MockOpenIdConnectCredentialRepository::new();
+    let mut credentials = MockClientCredentialRepository::new();
     credentials
         .expect_find_active_by_client_oid_and_type()
         .returning(|_, _| Ok(Vec::new()));
@@ -134,26 +131,28 @@ async fn public_registration_never_self_declares_api_scopes() {
     );
 }
 
-/// Creates a MockOpenIdConnectClientRegistrationRepository that captures the
+/// Creates a MockClientRepository that captures the
 /// registration passed to `create` and supports setting a found client and
 /// tracking deletions.
 fn capturing_registration_repo(
     captured: Arc<Mutex<Option<OpenIdConnectClientRegistration>>>,
     deleted: Arc<Mutex<Vec<ClientOid>>>,
-) -> MockOpenIdConnectClientRegistrationRepository {
-    let mut mock = MockOpenIdConnectClientRegistrationRepository::new();
+) -> MockClientRepository {
+    let mut mock = MockClientRepository::new();
     let c = captured.clone();
-    mock.expect_create()
+    mock.expect_register()
         .returning(move |registration: OpenIdConnectClientRegistration| {
             *c.lock().unwrap() = Some(registration);
-            Ok(Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap())
+            Ok(ClientOid::from_uuid(
+                Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
+            ))
         });
     // find_by_registration_access_token: default returns None (no client found)
     // Tests that need a found client will set up their own mock.
     mock.expect_find_by_registration_access_token()
         .returning(|_client_oid: ClientOid, _token: &str| Ok(None));
     let d = deleted.clone();
-    mock.expect_delete_by_oid()
+    mock.expect_delete_registration_by_oid()
         .returning(move |client_oid: ClientOid| {
             d.lock().unwrap().push(client_oid);
             Ok(())
@@ -180,6 +179,7 @@ fn registered_client_with_built_in(client_oid: ClientOid, built_in: bool) -> Ope
             description: None,
             built_in,
             enabled: true,
+            version: Uuid::nil(),
             created_at: Timestamp::now(),
             updated_at: None,
         },
@@ -209,6 +209,7 @@ fn registered_client_with_auth_method(
             description: None,
             built_in: false,
             enabled: true,
+            version: Uuid::nil(),
             created_at: Timestamp::now(),
             updated_at: None,
         },
@@ -262,19 +263,21 @@ fn active_client_secret(
     client_oid: ClientOid,
     secret: &str,
     expires_at: Timestamp,
-) -> OpenIdConnectCredential {
-    OpenIdConnectCredential {
-        oid: Uuid::new_v4(),
-        client_oid,
-        r#type: OpenIdConnectCredentialType::ClientSecret,
-        hint: "••••".to_owned(),
-        data: OpenIdConnectCredentialData::ClientSecret {
+) -> ClientCredentialRecord {
+    ClientCredentialRecord {
+        summary: ClientCredentialSummary {
+            oid: ClientCredentialOid::generate(),
+            client_oid,
+            kind: ClientCredentialType::ClientSecret,
+            hint: "••••".to_owned(),
+            expires_at: Some(expires_at),
+            revoked_at: None,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        data: ClientCredentialData::ClientSecret {
             secret: secret.to_owned(),
         },
-        expires_at,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }
 }
 
@@ -494,7 +497,7 @@ async fn register_maps_supported_client_metadata_and_generates_secret() {
             .collect::<BTreeSet<_>>()
     );
     assert!(captured_val.credentials.iter().any(|credential| {
-        matches!(credential, OpenIdConnectCredentialData::ClientSecret { secret } if response.client_secret.as_ref() == Some(secret))
+        matches!(credential, ClientCredentialData::ClientSecret { secret } if response.client_secret.as_ref() == Some(secret))
     }));
     assert!(!captured_val.registration_access_token.is_empty());
 }
@@ -707,18 +710,21 @@ async fn register_rejects_unsafe_jwks_uri_before_fetch() {
 
 #[tokio::test]
 async fn delete_removes_client_found_by_registration_access_token() {
-    let client_oid = Uuid::parse_str("22222222-2222-2222-2222-222222222222").unwrap();
+    let client_oid =
+        ClientOid::from_uuid(Uuid::parse_str("22222222-2222-2222-2222-222222222222").unwrap());
     let found_client = Arc::new(Mutex::new(Some(registered_client(client_oid))));
     let deleted = Arc::new(Mutex::new(Vec::new()));
-    let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
+    let mut repo = MockClientRepository::new();
     let fc = found_client.clone();
     repo.expect_find_by_registration_access_token()
         .returning(move |_client_oid: ClientOid, _token: &str| Ok(fc.lock().unwrap().clone()));
-    repo.expect_create().returning(move |_registration| {
-        Ok(Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap())
+    repo.expect_register().returning(move |_registration| {
+        Ok(ClientOid::from_uuid(
+            Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
+        ))
     });
     let d = deleted.clone();
-    repo.expect_delete_by_oid()
+    repo.expect_delete_registration_by_oid()
         .returning(move |client_oid: ClientOid| {
             d.lock().unwrap().push(client_oid);
             Ok(())
@@ -728,7 +734,7 @@ async fn delete_removes_client_found_by_registration_access_token() {
 
     service
         .delete(
-            &identity_domain::openid_connect::identifier::client_id(client_oid),
+            &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
             "registration-token",
         )
         .await
@@ -739,17 +745,18 @@ async fn delete_removes_client_found_by_registration_access_token() {
 
 #[tokio::test]
 async fn delete_rejects_built_in_client() {
-    let client_oid = Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap();
+    let client_oid =
+        ClientOid::from_uuid(Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap());
     let found_client = registered_client_with_built_in(client_oid, true);
-    let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
+    let mut repo = MockClientRepository::new();
     repo.expect_find_by_registration_access_token()
         .return_once(move |_client_oid: ClientOid, _token: &str| Ok(Some(found_client)));
-    repo.expect_delete_by_oid().never();
+    repo.expect_delete_registration_by_oid().never();
     let service = registration_service_with(registration_settings(true), Arc::new(repo));
 
     let error = service
         .delete(
-            &identity_domain::openid_connect::identifier::client_id(client_oid),
+            &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
             "registration-token",
         )
         .await
@@ -792,10 +799,10 @@ async fn register_allows_public_client_none_auth() {
     let registration = captured.lock().unwrap().clone().unwrap();
     assert!(!registration.client.built_in);
     assert!(
-        registration.credentials.iter().all(|credential| !matches!(
-            credential,
-            OpenIdConnectCredentialData::ClientSecret { .. }
-        ))
+        registration
+            .credentials
+            .iter()
+            .all(|credential| !matches!(credential, ClientCredentialData::ClientSecret { .. }))
     );
     assert_eq!(
         registration.metadata.token_endpoint_auth_methods,
@@ -981,11 +988,13 @@ fn registration_service() -> (
     UnboundedReceiver<OpenIdConnectClientRegistration>,
 ) {
     let (sender, receiver) = unbounded_channel();
-    let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
-    repo.expect_create()
+    let mut repo = MockClientRepository::new();
+    repo.expect_register()
         .returning(move |registration: OpenIdConnectClientRegistration| {
             let _ = sender.send(registration);
-            Ok(Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap())
+            Ok(ClientOid::from_uuid(
+                Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
+            ))
         });
 
     (
@@ -1155,15 +1164,15 @@ async fn register_client_credentials_requires_confidential_authentication() {
 }
 #[tokio::test]
 async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields() {
-    let client_oid = Uuid::new_v4();
-    let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
+    let client_oid = ClientOid::generate();
+    let mut repo = MockClientRepository::new();
     repo.expect_find_by_registration_access_token()
         .returning(move |oid, token| {
             assert_eq!(oid, client_oid);
             assert_eq!(token, "registration-token");
             Ok(Some(registered_client(client_oid)))
         });
-    repo.expect_update()
+    repo.expect_update_registration()
         .times(1)
         .returning(move |registration, token, secret| {
             assert_eq!(registration.client.oid, client_oid);
@@ -1186,14 +1195,14 @@ async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields(
         });
     let service = registration_service_with(registration_settings(true), Arc::new(repo));
     let request = from_value::<DynamicClientUpdateRequest>(json!({
-        "client_id": identity_domain::openid_connect::identifier::client_id(client_oid), "client_secret": "old-secret",
+        "client_id": identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()), "client_secret": "old-secret",
         "client_name": "Updated Client", "redirect_uris": ["https://rp.example.com/new"],
         "require_pushed_authorization_requests": true
     }))
     .unwrap();
     let response = service
         .update(
-            &identity_domain::openid_connect::identifier::client_id(client_oid),
+            &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
             "registration-token",
             request,
             &issuer(),
@@ -1202,7 +1211,7 @@ async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields(
         .unwrap();
     assert_eq!(
         response.client_id,
-        identity_domain::openid_connect::identifier::client_id(client_oid)
+        identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid())
     );
     assert_eq!(response.require_pushed_authorization_requests, Some(true));
     assert_eq!(
@@ -1215,13 +1224,13 @@ async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields(
         "client_secret_expires_at",
         "client_id_issued_at",
     ] {
-        let mut body = json!({"client_id": identity_domain::openid_connect::identifier::client_id(client_oid), "redirect_uris": ["https://rp.example.com/new"]});
+        let mut body = json!({"client_id": identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()), "redirect_uris": ["https://rp.example.com/new"]});
         body[field] = Value::Null;
         let request = from_value(body).unwrap();
         assert_eq!(
             service
                 .update(
-                    &identity_domain::openid_connect::identifier::client_id(client_oid),
+                    &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
                     "registration-token",
                     request,
                     &issuer()
@@ -1236,7 +1245,7 @@ async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields(
     assert_eq!(
         service
             .update(
-                &identity_domain::openid_connect::identifier::client_id(client_oid),
+                &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
                 "registration-token",
                 request,
                 &issuer()
@@ -1250,7 +1259,7 @@ async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields(
 
 #[tokio::test]
 async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_escalation() {
-    let client_oid = Uuid::new_v4();
+    let client_oid = ClientOid::generate();
     let mut metadata = registered_metadata();
     metadata.grant_types = Some(vec![GrantType::AuthorizationCode]);
     let existing = OpenIdConnectClient::new(
@@ -1263,6 +1272,7 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
             description: None,
             built_in: false,
             enabled: true,
+            version: Uuid::nil(),
             created_at: Timestamp::now(),
             updated_at: None,
         },
@@ -1275,22 +1285,21 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
     )
     .unwrap();
     let captured = Arc::new(Mutex::new(None));
-    let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
+    let mut repo = MockClientRepository::new();
     let existing_for_find = existing.clone();
     repo.expect_find_by_registration_access_token()
         .returning(move |_, _| Ok(Some(existing_for_find.clone())));
     let c = captured.clone();
-    repo.expect_update()
-        .returning(move |registration: OpenIdConnectClientRegistration, _, _| {
+    repo.expect_update_registration().returning(
+        move |registration: OpenIdConnectClientRegistration, _, _| {
             *c.lock().unwrap() = Some(registration);
             Ok(())
-        });
-    let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
+        },
+    );
+    let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
-        .withf(move |oid, type_| {
-            *oid == client_oid && type_ == &OpenIdConnectCredentialType::ClientSecret
-        })
+        .withf(move |oid, type_| *oid == client_oid && type_ == &ClientCredentialType::ClientSecret)
         .times(1)
         .returning(move |oid, _| {
             Ok(vec![active_client_secret(
@@ -1302,7 +1311,7 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
     let service = registration_service_with(registration_settings(true), Arc::new(repo))
         .with_credential_repository(Arc::new(credential_repo));
     let request = from_value::<DynamicClientUpdateRequest>(json!({
-        "client_id": identity_domain::openid_connect::identifier::client_id(client_oid),
+        "client_id": identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
         "client_name": "Renamed Delegated Client",
         "redirect_uris": ["https://rp.example.com/callback"],
         "scope": "openid orders.read",
@@ -1311,7 +1320,7 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
     .unwrap();
     let error = service
         .update(
-            &identity_domain::openid_connect::identifier::client_id(client_oid),
+            &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
             "registration-token",
             request,
             &issuer(),
@@ -1322,14 +1331,14 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
     assert!(captured.lock().unwrap().is_none());
 
     let request = from_value::<DynamicClientUpdateRequest>(json!({
-        "client_id": identity_domain::openid_connect::identifier::client_id(client_oid),
+        "client_id": identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
         "client_name": "Renamed Delegated Client",
         "redirect_uris": ["https://rp.example.com/callback"]
     }))
     .unwrap();
     let response = service
         .update(
-            &identity_domain::openid_connect::identifier::client_id(client_oid),
+            &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
             "registration-token",
             request,
             &issuer(),
@@ -1342,7 +1351,7 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
     assert!(registration.credentials.iter().any(|credential| {
         matches!(
             credential,
-            OpenIdConnectCredentialData::ClientSecret { secret }
+            ClientCredentialData::ClientSecret { secret }
                 if secret == "existing-delegated-secret"
         )
     }));
@@ -1354,10 +1363,10 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
 
 #[tokio::test]
 async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchanged() {
-    let client_oid = Uuid::new_v4();
+    let client_oid = ClientOid::generate();
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
     let expected_expiry = expires_at.as_second();
-    let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
+    let mut repo = MockClientRepository::new();
     repo.expect_find_by_registration_access_token()
         .returning(move |oid, token| {
             assert_eq!(oid, client_oid);
@@ -1367,7 +1376,7 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
                 TokenEndpointAuthMethod::ClientSecretBasic,
             )))
         });
-    repo.expect_update()
+    repo.expect_update_registration()
         .times(1)
         .returning(|registration, token, current_secret| {
             assert_eq!(token, "registration-token");
@@ -1376,7 +1385,7 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
                 .credentials
                 .iter()
                 .filter_map(|credential| match credential {
-                    OpenIdConnectCredentialData::ClientSecret { secret } => Some(secret.as_str()),
+                    ClientCredentialData::ClientSecret { secret } => Some(secret.as_str()),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1384,12 +1393,10 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
             assert_eq!(registration.client.name, "Renamed Client");
             Ok(())
         });
-    let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
+    let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
-        .withf(move |oid, type_| {
-            *oid == client_oid && type_ == &OpenIdConnectCredentialType::ClientSecret
-        })
+        .withf(move |oid, type_| *oid == client_oid && type_ == &ClientCredentialType::ClientSecret)
         .times(1)
         .returning(move |oid, _| {
             Ok(vec![active_client_secret(
@@ -1403,10 +1410,10 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
 
     let response = service
         .update(
-            &identity_domain::openid_connect::identifier::client_id(client_oid),
+            &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
             "registration-token",
             from_value(json!({
-                "client_id": identity_domain::openid_connect::identifier::client_id(client_oid),
+                "client_id": identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
                 "client_secret": "old-secret",
                 "client_name": "Renamed Client",
                 "redirect_uris": ["https://rp.example.com/callback"],
@@ -1425,10 +1432,10 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
 #[tokio::test]
 async fn update_without_current_secret_preserves_active_secret_and_leaves_validation_to_repository()
 {
-    let client_oid = Uuid::new_v4();
+    let client_oid = ClientOid::generate();
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
     let expected_expiry = expires_at.as_second();
-    let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
+    let mut repo = MockClientRepository::new();
     repo.expect_find_by_registration_access_token()
         .returning(move |oid, _| {
             Ok(Some(registered_client_with_auth_method(
@@ -1436,16 +1443,16 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
                 TokenEndpointAuthMethod::ClientSecretPost,
             )))
         });
-    repo.expect_update()
+    repo.expect_update_registration()
         .times(1)
         .returning(|registration, _, current_secret| {
             assert!(current_secret.is_none());
             assert!(registration.credentials.iter().any(|credential| {
-                matches!(credential, OpenIdConnectCredentialData::ClientSecret { secret } if secret == "old-secret")
+                matches!(credential, ClientCredentialData::ClientSecret { secret } if secret == "old-secret")
             }));
             Ok(())
         });
-    let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
+    let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
         .returning(move |oid, _| {
@@ -1460,10 +1467,10 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
 
     let response = service
         .update(
-            &identity_domain::openid_connect::identifier::client_id(client_oid),
+            &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
             "registration-token",
             from_value(json!({
-                "client_id": identity_domain::openid_connect::identifier::client_id(client_oid),
+                "client_id": identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
                 "client_name": "Renamed Client",
                 "redirect_uris": ["https://rp.example.com/callback"],
                 "token_endpoint_auth_method": "client_secret_post"
@@ -1481,7 +1488,7 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
     // in the service: the repository receives the supplied value for verification
     // while the readable active secret stays in the credential set.
     let wrong_expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
-    let mut rejecting_repo = MockOpenIdConnectClientRegistrationRepository::new();
+    let mut rejecting_repo = MockClientRepository::new();
     rejecting_repo
         .expect_find_by_registration_access_token()
         .returning(move |oid, _| {
@@ -1490,22 +1497,22 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
                 TokenEndpointAuthMethod::ClientSecretPost,
             )))
         });
-    rejecting_repo.expect_update().times(1).returning(
+    rejecting_repo.expect_update_registration().times(1).returning(
         |registration, _, current_secret| {
             assert_eq!(current_secret.as_deref(), Some("wrong-secret"));
             assert!(registration.credentials.iter().any(|credential| {
-                matches!(credential, OpenIdConnectCredentialData::ClientSecret { secret } if secret == "old-secret")
+                matches!(credential, ClientCredentialData::ClientSecret { secret } if secret == "old-secret")
             }));
             assert!(registration.credentials.iter().all(|credential| {
-                !matches!(credential, OpenIdConnectCredentialData::ClientSecret { secret } if secret == "wrong-secret")
+                !matches!(credential, ClientCredentialData::ClientSecret { secret } if secret == "wrong-secret")
             }));
-            Err(OpenIdConnectClientRepositoryError::InvalidMetadataValue {
+            Err(ClientRepositoryError::InvalidMetadataValue {
                 field: "client_secret",
                 value: String::new(),
             })
         },
     );
-    let mut rejecting_credential_repo = MockOpenIdConnectCredentialRepository::new();
+    let mut rejecting_credential_repo = MockClientCredentialRepository::new();
     rejecting_credential_repo
         .expect_find_active_by_client_oid_and_type()
         .times(1)
@@ -1521,10 +1528,10 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
             .with_credential_repository(Arc::new(rejecting_credential_repo));
     let error = rejecting_service
         .update(
-            &identity_domain::openid_connect::identifier::client_id(client_oid),
+            &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
             "registration-token",
             from_value(json!({
-                "client_id": identity_domain::openid_connect::identifier::client_id(client_oid),
+                "client_id": identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
                 "client_secret": "wrong-secret",
                 "client_name": "Renamed Client",
                 "redirect_uris": ["https://rp.example.com/callback"],
@@ -1543,7 +1550,7 @@ fn jwks_credential(
     last_updated: Timestamp,
     expires_at: Timestamp,
     kid: &str,
-) -> OpenIdConnectCredentialData {
+) -> ClientCredentialData {
     let jwk: PublicJwk = from_value::<crate::key::jwk_wire::PublicJwkWire>(json!({
         "kty": "RSA",
         "use": "sig",
@@ -1554,7 +1561,7 @@ fn jwks_credential(
     }))
     .unwrap()
     .into();
-    OpenIdConnectCredentialData::ClientJsonWebKeySet {
+    ClientCredentialData::ClientJsonWebKeySet {
         jwks_uri: Url::parse(jwks_uri).unwrap(),
         last_updated,
         expires_at,
@@ -1583,7 +1590,7 @@ fn unchanged_jwks_uri_and_material_preserve_active_credential_data() {
 
     let selected = choose_effective_jwks(prepared, Some(&active));
     assert_eq!(selected, active);
-    let OpenIdConnectCredentialData::ClientJsonWebKeySet {
+    let ClientCredentialData::ClientJsonWebKeySet {
         last_updated,
         expires_at,
         ..
@@ -1629,8 +1636,8 @@ fn changed_jwks_uri_or_material_keeps_prepared_credentials() {
 
 #[tokio::test]
 async fn update_fails_closed_when_existing_secret_material_cannot_be_identified() {
-    let client_oid = Uuid::new_v4();
-    let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
+    let client_oid = ClientOid::generate();
+    let mut repo = MockClientRepository::new();
     repo.expect_find_by_registration_access_token()
         .returning(move |oid, _| {
             Ok(Some(registered_client_with_auth_method(
@@ -1638,15 +1645,15 @@ async fn update_fails_closed_when_existing_secret_material_cannot_be_identified(
                 TokenEndpointAuthMethod::ClientSecretBasic,
             )))
         });
-    repo.expect_update().never();
+    repo.expect_update_registration().never();
     let service = registration_service_with(registration_settings(true), Arc::new(repo));
 
     let error = service
         .update(
-            &identity_domain::openid_connect::identifier::client_id(client_oid),
+            &identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
             "registration-token",
             from_value(json!({
-                "client_id": identity_domain::openid_connect::identifier::client_id(client_oid),
+                "client_id": identity_domain::openid_connect::identifier::client_id(client_oid.as_uuid()),
                 "client_name": "Renamed Client",
                 "redirect_uris": ["https://rp.example.com/callback"],
                 "token_endpoint_auth_method": "client_secret_basic"
@@ -1669,8 +1676,8 @@ async fn registration_rejects_unsafe_or_non_https_backchannel_logout_uri() {
         "https://localhost/backchannel_logout",
         "https://rp.example.com/backchannel_logout#frag",
     ] {
-        let mut repo = MockOpenIdConnectClientRegistrationRepository::new();
-        repo.expect_create().never();
+        let mut repo = MockClientRepository::new();
+        repo.expect_register().never();
         let service = registration_service_with(registration_settings(true), Arc::new(repo));
         let request = from_value(json!({
             "redirect_uris": ["https://rp.example.com/callback"],

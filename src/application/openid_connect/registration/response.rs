@@ -118,9 +118,14 @@ pub(super) fn response_from_client(
     let scope = (!client.assigned_scopes().is_empty()).then(|| client.assigned_scopes().join(" "));
 
     Ok(DynamicClientRegistrationResponse {
-        client_id: identity_domain::openid_connect::identifier::client_id(client.client().oid),
+        client_id: identity_domain::openid_connect::identifier::client_id(
+            client.client().oid.as_uuid(),
+        ),
         registration_access_token,
-        registration_client_uri: Some(registration_client_uri(issuer, client.client().oid)?),
+        registration_client_uri: Some(registration_client_uri(
+            issuer,
+            client.client().oid.as_uuid(),
+        )?),
         client_secret: None,
         client_secret_expires_at: None,
         redirect_uris,

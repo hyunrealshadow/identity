@@ -52,7 +52,7 @@ impl AuthorizeService {
         let record = self
             .client_authorization_repo
             .create(
-                request.client_id,
+                identity_domain::client::ClientOid::from_uuid(request.client_id),
                 data,
                 Timestamp::now() + SignedDuration::from_mins(10),
             )

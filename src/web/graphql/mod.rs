@@ -251,7 +251,11 @@ async fn graphql_handler(depot: &mut Depot, req: &mut Request, res: &mut Respons
         };
         ActorContext::for_user(user_oid, authentication, request_id, trace_id)
     } else {
-        ActorContext::for_client(claims.client_oid, request_id, trace_id)
+        ActorContext::for_client(
+            identity_domain::client::ClientOid::from_uuid(claims.client_oid),
+            request_id,
+            trace_id,
+        )
     };
 
     let Some(schema) = depot.get_typed::<ApiSchema>().ok().cloned() else {

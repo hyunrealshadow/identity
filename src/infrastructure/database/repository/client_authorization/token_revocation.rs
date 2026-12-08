@@ -133,7 +133,7 @@ pub(super) async fn lock_refresh_family(
     reject_compromised: bool,
 ) -> Result<Uuid, ClientAuthorizationRepositoryError> {
     let root = transaction
-        .query_one(&query::refresh_root(refresh_oid, client_oid))
+        .query_one(&query::refresh_root(refresh_oid, client_oid.as_uuid()))
         .await
         .map_err(query_error("client_authorization.lock_refresh_family"))?
         .ok_or_else(|| {
@@ -349,7 +349,7 @@ pub(super) async fn terminate_replayed_grant(
     transaction
         .execute(&query::revoke_refresh_family(
             root_oid,
-            client_oid,
+            client_oid.as_uuid(),
             authorization_code_oid,
             device_authorization_oid,
             now,
@@ -362,7 +362,7 @@ pub(super) async fn terminate_replayed_grant(
                 Expr::col(ClientAuthorizationColumn::Oid)
                     .cast_as("text")
                     .eq(device_authorization_oid),
-                client_oid,
+                client_oid.as_uuid(),
                 "device_authorization",
                 now,
             ))
@@ -378,7 +378,7 @@ pub(super) async fn terminate_replayed_grant(
                 None,
             ),
             grant_user(data),
-            Some(client_oid),
+            Some(client_oid.as_uuid()),
         ),
     )
     .await
@@ -399,7 +399,7 @@ pub(super) async fn revoke_access_token_for_client(
     let result = transaction
         .execute(&query::revoke_token_for_client(
             Expr::col(ClientAuthorizationColumn::Oid).eq(access_oid),
-            client_oid,
+            client_oid.as_uuid(),
             "access_token",
             now,
         ))
@@ -418,7 +418,7 @@ pub(super) async fn revoke_access_token_for_client(
                         "client_authorization.revoke_access_token_for_client",
                     ))?
                     .0,
-                Some(client_oid),
+                Some(client_oid.as_uuid()),
             ),
         )
         .await
@@ -470,7 +470,7 @@ pub(super) async fn revoke_refresh_grant_for_client(
     let mut revoked = transaction
         .execute(&query::revoke_refresh_family(
             root_oid,
-            client_oid,
+            client_oid.as_uuid(),
             authorization_code_oid,
             device_authorization_oid,
             now,
@@ -486,7 +486,7 @@ pub(super) async fn revoke_refresh_grant_for_client(
                 Expr::col(ClientAuthorizationColumn::Oid)
                     .cast_as("text")
                     .eq(device_authorization_oid),
-                client_oid,
+                client_oid.as_uuid(),
                 "device_authorization",
                 now,
             ))
@@ -504,7 +504,7 @@ pub(super) async fn revoke_refresh_grant_for_client(
             token_record(
                 AuditRecord::success(AuditAction::TokenRevoke, None),
                 grant_user(&data),
-                Some(client_oid),
+                Some(client_oid.as_uuid()),
             ),
         )
         .await

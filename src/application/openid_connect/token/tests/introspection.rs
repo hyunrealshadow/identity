@@ -35,7 +35,7 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
     let mut service = fixtures::build_token_service(repo.clone(), user_oid);
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AccessToken(AccessTokenData {
                 scope: "openid".to_owned(),
                 resources: Vec::new(),
@@ -58,7 +58,7 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
     let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
     let client = service
         .client_repo
-        .find_by_oid(Uuid::nil())
+        .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();
@@ -153,7 +153,7 @@ async fn refresh_token_checks_owner_expiry_revocation_and_unknown_tokens() {
     ] {
         let record = repo
             .create(
-                owner,
+                ClientOid::from_uuid(owner),
                 ClientAuthorizationData::RefreshToken(RefreshTokenData {
                     resources: Vec::new(),
                     scope: "openid offline_access".into(),
@@ -215,7 +215,7 @@ async fn machine_access_token_introspects_with_the_client_subject() {
     });
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AccessToken(AccessTokenData {
                 scope: "management.user.read".to_owned(),
                 resources: Vec::new(),
@@ -239,7 +239,7 @@ async fn machine_access_token_introspects_with_the_client_subject() {
     let resources = vec!["urn:identity:graphql".to_owned()];
     let client = service
         .client_repo
-        .find_by_oid(Uuid::nil())
+        .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();
@@ -306,7 +306,7 @@ async fn introspection_allows_expired_temporary_lock_and_rejects_active_or_perma
         );
         let record = repo
             .create(
-                Uuid::nil(),
+                ClientOid::from_uuid(Uuid::nil()),
                 ClientAuthorizationData::RefreshToken(RefreshTokenData {
                     resources: Vec::new(),
                     scope: "openid offline_access".into(),

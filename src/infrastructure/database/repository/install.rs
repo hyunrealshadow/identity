@@ -33,10 +33,10 @@ use crate::{
         seed::{console, console::ConsoleClientSeedConfig, login, rbac},
     },
     domain::{
+        client::ClientCredentialData,
         key::{KeyData, KeyType, SymmetricKeyAlgorithm, SymmetricKeyData},
         openid_connect::{
-            API_RESOURCE, GrantType, OpenIdConnectCredentialData, ResponseType, SubjectType,
-            TokenEndpointAuthMethod,
+            API_RESOURCE, GrantType, ResponseType, SubjectType, TokenEndpointAuthMethod,
         },
     },
     infrastructure::{
@@ -55,7 +55,7 @@ use crate::{
                 user_credential,
             },
             repository::{
-                openid_connect_credential::serialize_data as serialize_credential_data,
+                client::serialize_credential_data,
                 setting::{read_section, write_settings},
             },
         },
@@ -307,10 +307,9 @@ impl InstallRepository for InstallRepositoryImpl {
         .await
         .map_err(AppError::internal)?;
 
-        let serialized_credential =
-            serialize_credential_data(OpenIdConnectCredentialData::ClientSecret {
-                secret: data.client_secret,
-            });
+        let serialized_credential = serialize_credential_data(ClientCredentialData::ClientSecret {
+            secret: data.client_secret,
+        });
         client_openid_connect_credential::ActiveModel {
             oid: Set(Uuid::new_v4()),
             client_id: Set(created_client.id),

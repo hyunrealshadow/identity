@@ -188,7 +188,7 @@ impl DeviceAuthorizationService {
 
     pub(super) async fn load_client(
         &self,
-        client_oid: Uuid,
+        client_oid: identity_domain::client::ClientOid,
     ) -> Result<OpenIdConnectClient, AppError> {
         self.client_repo
             .find_by_oid(client_oid)

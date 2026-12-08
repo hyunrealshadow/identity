@@ -8,7 +8,7 @@ use identity_domain::{
         AuthorizationInteractionState, ClientAuthorizationType, StoredAuthorizationRequest,
     },
     key::KeyType,
-    openid_connect::{AuthorizationRequestData, OpenIdConnectClientSettings},
+    openid_connect::AuthorizationRequestData,
 };
 use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
@@ -199,7 +199,7 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
         default_acr_values: None,
         initiate_login_uri: None,
         request_uris: None,
-        settings: to_value(OpenIdConnectClientSettings::default()).unwrap(),
+        settings: json!({}),
         created_at: now.into(),
         updated_at: None,
     };

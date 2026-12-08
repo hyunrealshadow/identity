@@ -24,18 +24,18 @@ use crate::{
     },
     domain::{
         authentication::{LoginStatus, SessionOid, model::Login},
-        client::model::ClientOid,
+        client::{
+            ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
+            ClientCredentialSummary, ClientCredentialType, ClientOid, ClientRepository,
+            OpenIdConnectClient,
+        },
         client_authorization::{
             ClientAuthorization, ClientAuthorizationData, ClientAuthorizationRepositoryError,
             ClientAuthorizationType, DeviceAuthorizationRepositoryError,
             DeviceAuthorizationRequestData, DeviceRequestStatus, device_code_digest,
             format_user_code,
         },
-        openid_connect::{
-            ClientAssertionType, GrantType, OpenIdConnectClient, OpenIdConnectClientRepository,
-            OpenIdConnectClientRepositoryError, OpenIdConnectCredential,
-            OpenIdConnectCredentialData, OpenIdConnectCredentialType, TokenEndpointAuthMethod,
-        },
+        openid_connect::{ClientAssertionType, GrantType, TokenEndpointAuthMethod},
     },
     openid_connect::provider::OpenIdProviderSettings,
     openid_connect::{
@@ -47,8 +47,11 @@ use crate::{
         },
         provider::OpenIdProviderService,
         tests::fixtures::{
-            client::{test_client, test_metadata, test_platforms, test_scopes},
-            mocks::{MockDeviceAuthorizationRepository, MockOpenIdConnectCredentialRepository},
+            client::{
+                impl_lookup_client_repository, test_client, test_metadata, test_platforms,
+                test_scopes,
+            },
+            mocks::{MockClientCredentialRepository, MockDeviceAuthorizationRepository},
         },
     },
     setting::{
@@ -82,15 +85,9 @@ struct DeviceClientRepository {
     client: OpenIdConnectClient,
 }
 
-#[async_trait::async_trait]
-impl OpenIdConnectClientRepository for DeviceClientRepository {
-    async fn find_by_oid(
-        &self,
-        _oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        Ok(Some(self.client.clone()))
-    }
-}
+impl_lookup_client_repository!(DeviceClientRepository, |self, _oid| Ok(Some(
+    self.client.clone()
+)));
 
 fn device_client(grant_types: Vec<GrantType>, public: bool) -> OpenIdConnectClient {
     let mut metadata = test_metadata(None, public.then_some("none"));
@@ -101,7 +98,7 @@ fn device_client(grant_types: Vec<GrantType>, public: bool) -> OpenIdConnectClie
     }
 
     OpenIdConnectClient::new(
-        test_client(CLIENT_ID),
+        test_client(ClientOid::from_uuid(CLIENT_ID)),
         metadata,
         test_platforms(),
         test_scopes(),
@@ -109,19 +106,21 @@ fn device_client(grant_types: Vec<GrantType>, public: bool) -> OpenIdConnectClie
     .unwrap()
 }
 
-fn client_secret_credential() -> OpenIdConnectCredential {
-    OpenIdConnectCredential {
-        oid: Uuid::new_v4(),
-        client_oid: CLIENT_ID,
-        r#type: OpenIdConnectCredentialType::ClientSecret,
-        hint: "token".to_owned(),
-        data: OpenIdConnectCredentialData::ClientSecret {
+fn client_secret_credential() -> ClientCredentialRecord {
+    ClientCredentialRecord {
+        summary: ClientCredentialSummary {
+            oid: ClientCredentialOid::generate(),
+            client_oid: ClientOid::from_uuid(CLIENT_ID),
+            kind: ClientCredentialType::ClientSecret,
+            hint: "token".to_owned(),
+            expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+            revoked_at: None,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        data: ClientCredentialData::ClientSecret {
             secret: "secret-123".to_owned(),
         },
-        expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }
 }
 
@@ -167,10 +166,10 @@ fn build_service_with_credential(
     client: OpenIdConnectClient,
     device_repo: Arc<MockDeviceAuthorizationRepository>,
     settings: DeviceAuthorizationSettings,
-    credential: OpenIdConnectCredential,
+    credential: ClientCredentialRecord,
     login_domain: Option<&str>,
 ) -> DeviceAuthorizationService {
-    let mut credential_repo = MockOpenIdConnectCredentialRepository::new();
+    let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
         .returning(move |_, _| Ok(vec![credential.clone()]));
@@ -178,8 +177,7 @@ fn build_service_with_credential(
         .expect_record_authentication_failure()
         .returning(|_| Ok(()));
 
-    let client_repo: Arc<dyn OpenIdConnectClientRepository> =
-        Arc::new(DeviceClientRepository { client });
+    let client_repo: Arc<dyn ClientRepository> = Arc::new(DeviceClientRepository { client });
     let authenticator = Arc::new(ClientAuthenticator::new(ClientAuthenticatorDependencies {
         client_repo: Arc::clone(&client_repo),
         credential_repo: Arc::new(credential_repo),
@@ -326,29 +324,31 @@ async fn request_scopes_and_lifetime_come_from_settings() {
 }
 
 /// Client registered for `private_key_jwt` and the matching credential.
-fn private_key_jwt_client(public_key: String) -> (OpenIdConnectClient, OpenIdConnectCredential) {
+fn private_key_jwt_client(public_key: String) -> (OpenIdConnectClient, ClientCredentialRecord) {
     let mut metadata = test_metadata(None, Some("private_key_jwt"));
     metadata.grant_types = Some(vec![GrantType::DeviceCode]);
     let client = OpenIdConnectClient::new(
-        test_client(CLIENT_ID),
+        test_client(ClientOid::from_uuid(CLIENT_ID)),
         metadata,
         test_platforms(),
         test_scopes(),
     )
     .unwrap();
-    let credential = OpenIdConnectCredential {
-        oid: Uuid::new_v4(),
-        client_oid: CLIENT_ID,
-        r#type: OpenIdConnectCredentialType::ClientPublicKey,
-        hint: "private_key_jwt".to_owned(),
-        data: OpenIdConnectCredentialData::ClientPublicKey {
+    let credential = ClientCredentialRecord {
+        summary: ClientCredentialSummary {
+            oid: ClientCredentialOid::generate(),
+            client_oid: ClientOid::from_uuid(CLIENT_ID),
+            kind: ClientCredentialType::ClientPublicKey,
+            hint: "private_key_jwt".to_owned(),
+            expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+            revoked_at: None,
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        data: ClientCredentialData::ClientPublicKey {
             public_key,
             jwk: None,
         },
-        expires_at: Timestamp::now() + SignedDuration::from_hours(24),
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     };
 
     (client, credential)
@@ -598,7 +598,7 @@ async fn management_scopes_are_rejected_at_device_request_issuance() {
     let mut metadata = test_metadata(None, None);
     metadata.grant_types = Some(device_grant());
     let client = OpenIdConnectClient::new(
-        test_client(CLIENT_ID),
+        test_client(ClientOid::from_uuid(CLIENT_ID)),
         metadata,
         test_platforms(),
         vec!["openid".to_owned(), "management.user.read".to_owned()],
@@ -705,7 +705,7 @@ fn skip_consent_device_client() -> OpenIdConnectClient {
     metadata.logo_uri = Some(Url::parse("https://client.example.com/logo.png").unwrap());
 
     OpenIdConnectClient::new(
-        test_client(CLIENT_ID),
+        test_client(ClientOid::from_uuid(CLIENT_ID)),
         metadata,
         test_platforms(),
         test_scopes(),
@@ -715,7 +715,7 @@ fn skip_consent_device_client() -> OpenIdConnectClient {
 
 fn pending_record(user_code: &str, scope: &str, expires_at: Timestamp) -> ClientAuthorization {
     request_record(
-        CLIENT_ID,
+        ClientOid::from_uuid(CLIENT_ID),
         DeviceAuthorizationRequestData {
             resources: Vec::new(),
             scope: scope.to_owned(),

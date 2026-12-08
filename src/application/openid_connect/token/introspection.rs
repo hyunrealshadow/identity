@@ -66,7 +66,7 @@ impl TokenService {
             }) else {
                 return Ok(json!({"active": false}));
             };
-            if owner != client.client().oid {
+            if owner != client.client().oid.as_uuid() {
                 return Ok(json!({"active": false}));
             }
             access = true;
@@ -166,7 +166,7 @@ impl TokenService {
                 provider_service: &self.provider_service,
             },
             LiveAccessTokenCheck {
-                record_client_oid: record.client_oid,
+                record_client_oid: record.client_oid.as_uuid(),
                 subject: &subject,
                 principal,
                 user_oid,

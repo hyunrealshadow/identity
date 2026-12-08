@@ -7,7 +7,7 @@
 //! policy switch.
 
 use super::authorization_graph::{enabled_user_id, held_resource_scopes};
-use super::client_authority::load_client_scope_authority;
+use super::client::load_client_scope_authority;
 use super::sql_support::begin_snapshot;
 
 use std::collections::BTreeSet;

@@ -2,7 +2,7 @@ use std::iter;
 
 use identity_domain::{
     authentication::AuthenticationContextClass,
-    client::model::ClientOid,
+    client::ClientOid,
     client_authorization::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationType,
         DeviceAuthorizationApproval, DeviceAuthorizationData, DeviceAuthorizationRequestData,
@@ -17,7 +17,6 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::{RecordingSink, decode_unverified_payload};
 use crate::{
-    domain::openid_connect::{OpenIdConnectClientRepository, OpenIdConnectClientRepositoryError},
     observability::EventValue,
     openid_connect::tests::fixtures::{
         client::{test_client, test_metadata, test_platforms, test_scopes},
@@ -52,7 +51,7 @@ fn request_record_with_scope(
 
     ClientAuthorization {
         oid: Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
-        client_oid: Uuid::nil(),
+        client_oid: ClientOid::from_uuid(Uuid::nil()),
         type_: ClientAuthorizationType::DeviceAuthorizationRequest,
         data: ClientAuthorizationData::DeviceAuthorizationRequest(DeviceAuthorizationRequestData {
             resources: Vec::new(),
@@ -88,7 +87,7 @@ fn relation_record(revoked: bool) -> ClientAuthorization {
 fn relation_record_with_scope(revoked: bool, scope: &str) -> ClientAuthorization {
     ClientAuthorization {
         oid: Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap(),
-        client_oid: Uuid::nil(),
+        client_oid: ClientOid::from_uuid(Uuid::nil()),
         type_: ClientAuthorizationType::DeviceAuthorization,
         data: ClientAuthorizationData::DeviceAuthorization(DeviceAuthorizationData {
             resources: Vec::new(),
@@ -116,7 +115,7 @@ fn public_device_client() -> OpenIdConnectClient {
     let mut metadata = test_metadata(None, Some("none"));
     metadata.grant_types = Some(vec![GrantType::DeviceCode]);
     OpenIdConnectClient::new(
-        test_client(Uuid::nil()),
+        test_client(ClientOid::from_uuid(Uuid::nil())),
         metadata,
         test_platforms(),
         test_scopes(),
@@ -134,7 +133,7 @@ fn device_client_with_id_token_algorithm(
         algorithm.map(|value| vec![JwsAlgorithm::Asymmetric(value)]);
 
     OpenIdConnectClient::new(
-        test_client(Uuid::nil()),
+        test_client(ClientOid::from_uuid(Uuid::nil())),
         metadata,
         test_platforms(),
         test_scopes(),
@@ -203,7 +202,7 @@ async fn device_grant_includes_scoped_user_claims_in_access_token_when_enabled()
     metadata.grant_types = Some(vec![GrantType::DeviceCode]);
     metadata.settings.include_scoped_claims_in_access_token = true;
     let client = OpenIdConnectClient::new(
-        test_client(Uuid::nil()),
+        test_client(ClientOid::from_uuid(Uuid::nil())),
         metadata,
         test_platforms(),
         test_scopes(),
@@ -237,7 +236,10 @@ fn device_repo(
     UnboundedReceiver<Vec<PreparedAuthorizationRecord>>,
 ) {
     let mut repo = MockDeviceAuthorizationRepository::new();
-    let client_oid = options.client_oid.unwrap_or(record.client_oid);
+    let client_oid = options
+        .client_oid
+        .map(ClientOid::from_uuid)
+        .unwrap_or(record.client_oid);
     let record_for_lookup = record.clone();
     repo.expect_find_device_request_by_device_code_digest()
         .returning(move |_| {
@@ -304,15 +306,10 @@ struct DeviceClientRepository {
     client: OpenIdConnectClient,
 }
 
-#[async_trait::async_trait]
-impl OpenIdConnectClientRepository for DeviceClientRepository {
-    async fn find_by_oid(
-        &self,
-        _oid: ClientOid,
-    ) -> Result<Option<OpenIdConnectClient>, OpenIdConnectClientRepositoryError> {
-        Ok(Some(self.client.clone()))
-    }
-}
+crate::openid_connect::tests::fixtures::client::impl_lookup_client_repository!(
+    DeviceClientRepository,
+    |self, _oid| Ok(Some(self.client.clone()))
+);
 
 #[tokio::test]
 async fn unknown_device_code_is_invalid_grant() {
@@ -727,7 +724,7 @@ async fn device_refresh_token(repo: &Arc<MockClientAuthorizationRepository>, sco
     };
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(refresh_data),
             Timestamp::now() + SignedDuration::from_hours(24 * 30),
         )
@@ -880,7 +877,7 @@ async fn refreshing_a_device_token_requires_a_live_relation() {
     let repo = Arc::new(mock_client_auth_repo());
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(refresh_data),
             Timestamp::now() + SignedDuration::from_hours(24 * 30),
         )
@@ -945,7 +942,7 @@ async fn a_live_relation_allows_refreshing_a_device_token() {
     let repo = Arc::new(mock_client_auth_repo());
     let record = repo
         .create(
-            Uuid::nil(),
+            ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::RefreshToken(refresh_data),
             Timestamp::now() + SignedDuration::from_hours(24 * 30),
         )
@@ -1023,7 +1020,11 @@ async fn device_redemption_rejects_empty_usable_scope_and_drops_removed_protocol
         DeviceRepoOptions::default(),
     );
     let resources = TestOAuthResources::shared(Vec::new());
-    resources.replace_client_ceiling(Uuid::nil(), "urn:identity:graphql", &[]);
+    resources.replace_client_ceiling(
+        ClientOid::from_uuid(Uuid::nil()),
+        "urn:identity:graphql",
+        &[],
+    );
     let mut service = build_service(
         device_client(vec![GrantType::DeviceCode, GrantType::RefreshToken]),
         device_repo,
@@ -1045,7 +1046,11 @@ async fn device_redemption_rejects_empty_usable_scope_and_drops_removed_protocol
 
     // Only `profile` remains on the client -> `id_token` and `refresh_token`
     // are both omitted.
-    resources.replace_client_ceiling(Uuid::nil(), "urn:identity:graphql", &["profile"]);
+    resources.replace_client_ceiling(
+        ClientOid::from_uuid(Uuid::nil()),
+        "urn:identity:graphql",
+        &["profile"],
+    );
     let response = service.exchange_device_code(params()).await.unwrap();
     assert_eq!(response.scope, "profile");
     assert!(response.id_token.is_none());

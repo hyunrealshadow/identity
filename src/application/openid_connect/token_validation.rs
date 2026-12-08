@@ -5,13 +5,14 @@ use identity_domain::{
         AuthenticationContextClass, SessionOid, SessionStatus, repository::SessionRepository,
     },
     authorization::ManagementAuthorityRepository,
+    client::{ClientOid, ClientRepository, ClientRepositoryError},
     client_authorization::{
         AccessTokenData, AccessTokenPrincipal, DeviceAuthorizationRepository,
         DeviceAuthorizationRepositoryError,
     },
     key::{JwaSigningAlgorithm, KeyData, KeyWithMaterial},
     openid_connect::{
-        OpenIdConnectClientRepository, OpenIdConnectClientRepositoryError, ScopeSet,
+        ScopeSet,
         identifier::{parse_client_id, parse_user_subject},
         model::claim::{JwtClaimNames, JwtTokenType},
         resource::valid_resource_uri,
@@ -77,7 +78,7 @@ pub(super) fn verify_jwt_with_key_and_expected_issuer(
 }
 
 pub(super) struct LiveTokenPorts<'a> {
-    pub client_repo: &'a dyn OpenIdConnectClientRepository,
+    pub client_repo: &'a dyn ClientRepository,
     pub user_repo: &'a dyn UserRepository,
     pub session_repo: &'a Arc<dyn SessionRepository>,
     pub device_repo: &'a Arc<dyn DeviceAuthorizationRepository>,
@@ -141,7 +142,7 @@ pub(super) enum LiveTokenError {
     #[error(transparent)]
     UserLookup(#[from] UserRepositoryError),
     #[error(transparent)]
-    ClientLookup(#[from] OpenIdConnectClientRepositoryError),
+    ClientLookup(#[from] ClientRepositoryError),
     #[error(transparent)]
     DeviceLookup(#[from] DeviceAuthorizationRepositoryError),
     #[error(transparent)]
@@ -180,7 +181,7 @@ pub(super) async fn verify_live_token_authorization(
 
     let live_client = ports
         .client_repo
-        .find_by_oid(check.record_client_oid)
+        .find_by_oid(ClientOid::from_uuid(check.record_client_oid))
         .await
         .map_err(LiveTokenError::ClientLookup)?
         .ok_or(LiveTokenError::Inactive)?;

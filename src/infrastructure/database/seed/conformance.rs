@@ -63,10 +63,7 @@ use crate::{
             user::{Column as UserColumn, Entity as UserEntity},
             user_credential,
         },
-        repository::{
-            openid_connect_credential::serialize_data as serialize_credential_data,
-            setting::write_settings,
-        },
+        repository::{client::serialize_credential_data, setting::write_settings},
         timestamp::DbTimestamp,
     },
 };

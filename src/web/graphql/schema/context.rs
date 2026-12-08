@@ -50,7 +50,9 @@ impl RequestContext {
     pub fn management_principal(&self) -> ManagementPrincipal {
         match self.claims.user_oid {
             Some(user) => ManagementPrincipal::User(user),
-            None => ManagementPrincipal::Client(self.claims.client_oid),
+            None => ManagementPrincipal::Client(identity_domain::client::ClientOid::from_uuid(
+                self.claims.client_oid,
+            )),
         }
     }
 }

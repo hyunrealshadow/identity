@@ -20,7 +20,7 @@ impl AuthorizeService {
 
         let client = self
             .client_repo
-            .find_by_oid(client_id)
+            .find_by_oid(identity_domain::client::ClientOid::from_uuid(client_id))
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;
@@ -37,7 +37,9 @@ impl AuthorizeService {
             query.append_pair("iss", issuer.as_str());
             query.append_pair(
                 "client_id",
-                &identity_domain::openid_connect::identifier::client_id(client.client().oid),
+                &identity_domain::openid_connect::identifier::client_id(
+                    client.client().oid.as_uuid(),
+                ),
             );
             if let Some(login_hint) = request.login_hint.as_deref() {
                 query.append_pair("login_hint", login_hint);

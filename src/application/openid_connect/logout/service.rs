@@ -23,8 +23,9 @@ use crate::{
     },
     domain::{
         authentication::repository::SessionRepository,
+        client::{ClientOid, ClientRepository},
         key::{JwaSigningAlgorithm, KeyData, repository::KeyRepository},
-        openid_connect::{OpenIdConnectClient, OpenIdConnectClientRepository},
+        openid_connect::OpenIdConnectClient,
     },
     key::runtime::RuntimeKeyRingProvider,
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
@@ -99,7 +100,7 @@ struct IdTokenHintClaims {
 }
 
 pub struct LogoutService {
-    client_repo: Arc<dyn OpenIdConnectClientRepository>,
+    client_repo: Arc<dyn ClientRepository>,
     provider_service: Arc<OpenIdProviderService>,
     crypto: OidcTokenCrypto,
     pub(super) backchannel_sender: Arc<dyn BackChannelLogoutSender>,
@@ -108,7 +109,7 @@ pub struct LogoutService {
 }
 
 pub struct LogoutServiceDependencies {
-    pub client_repo: Arc<dyn OpenIdConnectClientRepository>,
+    pub client_repo: Arc<dyn ClientRepository>,
     pub provider_service: Arc<OpenIdProviderService>,
     pub key_repo: Arc<dyn KeyRepository>,
     pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
@@ -264,7 +265,7 @@ impl LogoutService {
 
             let client = self
                 .client_repo
-                .find_by_oid(client_oid)
+                .find_by_oid(ClientOid::from_uuid(client_oid))
                 .await
                 .map_err(openid_connect::error::LogoutClientLookupFailed::map_source())?
                 .ok_or_else(|| openid_connect::error::LogoutClientNotFound.into_error())?;
@@ -374,7 +375,7 @@ impl LogoutService {
                         .append_pair("sid", sid);
                 }
                 Some(FrontChannelLogoutNotification {
-                    client_id: client.client().oid,
+                    client_id: client.client().oid.as_uuid(),
                     logout_uri,
                 })
             })
@@ -442,12 +443,12 @@ impl LogoutService {
                     &private_key,
                     alg,
                     &issuer,
-                    client.client().oid,
+                    client.client().oid.as_uuid(),
                     protected_session_id,
                     subject.as_deref(),
                 )?;
                 Ok(BackChannelLogoutNotification {
-                    client_id: client.client().oid,
+                    client_id: client.client().oid.as_uuid(),
                     logout_uri,
                     logout_token,
                 })
