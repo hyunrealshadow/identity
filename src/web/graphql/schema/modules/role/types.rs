@@ -2,9 +2,9 @@ use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{Context, Enum, ID, InputObject, Object, Result as GraphqlResult};
 use identity_application::{
     authorization::ManagementTarget,
-    rbac::{RoleFilter as RbacRoleFilter, RoleOrder as RbacRoleOrder, RoleRecord},
+    rbac::{RoleFilter as RbacRoleFilter, RoleOrder as RbacRoleOrder},
 };
-use identity_domain::authorization::ManagementScope;
+use identity_domain::authorization::{ManagementScope, Role};
 pub(crate) use identity_domain::global_id::kind::Role as RoleGlobalId;
 use uuid::Uuid;
 
@@ -76,11 +76,11 @@ impl RoleFilter {
 
 pub(crate) struct RoleNode {
     id: ID,
-    record: RoleRecord,
+    record: Role,
 }
 
 impl RoleNode {
-    pub(crate) fn new(record: RoleRecord) -> Self {
+    pub(crate) fn new(record: Role) -> Self {
         Self {
             id: role_global_id(record.oid),
             record,
@@ -109,11 +109,11 @@ impl RoleNode {
     }
 
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        localized::names(&self.record.metadata())
+        localized::names(&self.record.metadata)
     }
 
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        localized::descriptions(&self.record.metadata())
+        localized::descriptions(&self.record.metadata)
     }
 
     async fn enabled(&self) -> bool {
@@ -121,7 +121,7 @@ impl RoleNode {
     }
 
     async fn version(&self) -> Uuid {
-        self.record.version
+        self.record.version.as_uuid()
     }
 
     async fn created_at(&self) -> DateTime {
@@ -291,10 +291,10 @@ pub(crate) struct RolePayload {
 }
 
 impl RolePayload {
-    pub(crate) fn new(record: RoleRecord, client_mutation_id: Option<String>) -> Self {
+    pub(crate) fn new(record: Role, client_mutation_id: Option<String>) -> Self {
         Self {
             role_id: role_global_id(record.oid),
-            version: record.version,
+            version: record.version.as_uuid(),
             role: Some(RoleNode::new(record)),
             client_mutation_id,
         }

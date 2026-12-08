@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::credential::ClientCredentialType;
 use crate::{
     authentication::AuthenticationContextClass,
+    authorization::LocalizedText,
     global_id::{GlobalId, kind},
     key::{JwaEncryptionAlgorithm, JweContentEncryption, JwsAlgorithm},
     openid_connect::{
@@ -25,7 +26,6 @@ use crate::{
             scope,
         },
     },
-    rbac::LocalizedText,
 };
 
 pub type ClientOid = GlobalId<kind::Client>;

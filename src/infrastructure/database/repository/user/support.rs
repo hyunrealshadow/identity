@@ -22,7 +22,7 @@ use crate::database::{
     query::json_text,
     repository::{
         authentication::lock_account_sessions,
-        authorization_lifecycle::{
+        authorization::lifecycle::{
             RecoverableAdminError, ensure_recoverable_authorization_administrator,
             sync_user_authority_in_txn,
         },

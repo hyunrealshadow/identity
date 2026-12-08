@@ -11,16 +11,15 @@ use std::{
     fmt::{Debug as FmtDebug, Display, Formatter, Result as FmtResult},
 };
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use uuid::Uuid;
 
 use crate::{
     authorization::{
         actor::ActorContext,
+        builtin::built_in_permission_oid,
         catalog::{HumanAuthenticationRequirement, ManagementScope},
     },
     client::model::ClientOid,
-    rbac::built_in_permission_oid,
     user::UserOid,
 };
 
@@ -91,32 +90,10 @@ impl FmtDebug for ManagementAuthorizationError {
 }
 
 /// Effective management permissions of one user.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserPermissionAuthority {
-    #[serde(
-        serialize_with = "serialize_user_oid",
-        deserialize_with = "deserialize_user_oid"
-    )]
     pub user_oid: UserOid,
-    #[serde(
-        serialize_with = "serialize_permissions",
-        deserialize_with = "deserialize_permissions"
-    )]
     pub permissions: BTreeSet<ManagementScope>,
-}
-
-fn serialize_user_oid<S>(user_oid: &UserOid, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    user_oid.as_uuid().serialize(serializer)
-}
-
-fn deserialize_user_oid<'de, D>(deserializer: D) -> Result<UserOid, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Uuid::deserialize(deserializer).map(UserOid::from_uuid)
 }
 
 impl UserPermissionAuthority {
@@ -181,13 +158,11 @@ pub fn full_management_permissions() -> BTreeSet<ManagementScope> {
 
 /// Trusted deterministic permission identity for a management scope.
 ///
-/// Delegates to the single trusted derivation owned by `domain::rbac`. A
-/// database `built_in` boolean or a matching display name never creates this
-/// identity by itself. This wrapper exists only so management-authorization
-/// call sites keep their local name; it contains no derivation logic.
+/// A database `built_in` boolean or a matching display name never creates this
+/// identity by itself.
 #[must_use]
 pub fn trusted_built_in_permission_oid(scope: ManagementScope) -> Uuid {
-    built_in_permission_oid(scope).0
+    built_in_permission_oid(scope).as_uuid()
 }
 
 /// Exact trusted management permission identity check.
@@ -201,41 +176,6 @@ pub fn is_trusted_management_permission(
     permission_code: &str,
 ) -> bool {
     permission_code == scope.name() && permission_oid == trusted_built_in_permission_oid(scope)
-}
-
-fn serialize_permissions<S>(
-    permissions: &BTreeSet<ManagementScope>,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    let names = permissions
-        .iter()
-        .map(|scope| scope.name())
-        .collect::<Vec<_>>();
-    names.serialize(serializer)
-}
-
-fn deserialize_permissions<'de, D>(deserializer: D) -> Result<BTreeSet<ManagementScope>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let names = Vec::<String>::deserialize(deserializer)?;
-    let mut permissions = BTreeSet::new();
-    for name in names {
-        let scope = ManagementScope::from_name(&name).ok_or_else(|| {
-            Error::custom(format!(
-                "management permission is not a trusted catalog scope: {name}"
-            ))
-        })?;
-        if !permissions.insert(scope) {
-            return Err(Error::custom(format!(
-                "duplicate management permission: {name}"
-            )));
-        }
-    }
-    Ok(permissions)
 }
 
 #[cfg(test)]
@@ -294,22 +234,5 @@ mod tests {
         let mut subset = all;
         subset.remove(&ManagementScope::SettingsWrite);
         assert!(!UserPermissionAuthority::new(user, subset).has_full_management_permissions());
-    }
-
-    #[test]
-    fn serde_uses_stable_scope_names() {
-        let authority = UserPermissionAuthority::new(
-            UserOid::generate(),
-            [ManagementScope::UsersRead, ManagementScope::GroupsWrite],
-        );
-        let encoded = serde_json::to_value(&authority).unwrap();
-        assert_eq!(
-            encoded["permissions"],
-            serde_json::json!(["management.user.read", "management.group.write"])
-        );
-        assert_eq!(
-            serde_json::from_value::<UserPermissionAuthority>(encoded).unwrap(),
-            authority
-        );
     }
 }

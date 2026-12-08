@@ -1,16 +1,13 @@
 use std::collections::HashMap;
 
 use async_graphql::{Context, Guard, ID, Interface, Object, Result};
-use identity_application::{
-    authorization::ManagementTarget, error::codes::graphql, rbac::ScopeOid,
-};
+use identity_application::{authorization::ManagementTarget, error::codes::graphql};
 use identity_domain::{
     audit::AuditEventOid,
     authentication::SessionOid,
     authorization::ManagementScope,
     global_id::DecodedGlobalId,
     openid_connect::ApiScope,
-    rbac::{GroupOid, ResourceOid, RoleOid},
     user::{PasskeyOid, PasskeySummary, User, UserOid},
 };
 
@@ -232,45 +229,42 @@ async fn load_node(
     } else if decoded.is::<ResourceGlobalId>() {
         let oid = decoded
             .into_typed::<ResourceGlobalId>()
-            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?
-            .oid();
+            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
         loader
             .check_instance_management(ctx, ManagementScope::ResourcesRead)
             .await?;
         let record = request
             .services()
             .rbac_management()
-            .find_resource(ResourceOid(oid))
+            .find_resource(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(ResourceNode::new).map(Box::new).map(Node::from))
     } else if decoded.is::<ScopeGlobalId>() {
         let oid = decoded
             .into_typed::<ScopeGlobalId>()
-            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?
-            .oid();
+            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
         loader
             .check_instance_management(ctx, ManagementScope::ScopesRead)
             .await?;
         let record = request
             .services()
             .rbac_management()
-            .find_scope(ScopeOid(oid))
+            .find_scope(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(ScopeNode::new).map(Box::new).map(Node::from))
     } else if decoded.is::<RoleGlobalId>() {
         let oid = decoded
             .into_typed::<RoleGlobalId>()
-            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?
-            .oid();
+            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
         loader
             .check_instance_management(ctx, ManagementScope::RolesRead)
             .await?;
         let record = request
             .services()
             .rbac_management()
-            .find_role(RoleOid(oid))
+            .find_role(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(RoleNode::new).map(Box::new).map(Node::from))
@@ -291,15 +285,14 @@ async fn load_node(
     } else if decoded.is::<GroupGlobalId>() {
         let oid = decoded
             .into_typed::<GroupGlobalId>()
-            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?
-            .oid();
+            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
         loader
             .check_instance_management(ctx, ManagementScope::GroupsRead)
             .await?;
         let record = request
             .services()
             .group_management()
-            .find_group(GroupOid(oid))
+            .find_group(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(record.map(GroupNode::new).map(Box::new).map(Node::from))

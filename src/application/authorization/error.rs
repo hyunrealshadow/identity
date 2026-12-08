@@ -9,7 +9,7 @@ use identity_domain::{
         catalog::{HumanAuthenticationRequirement, ManagementCatalogError, ManagementScopeError},
         owner::OwnerProtectionError,
         reason::GrantReasonError,
-        repository::ManagementRepositoryError,
+        repository::AuthorityQueryError,
     },
 };
 
@@ -109,16 +109,15 @@ impl From<GrantReasonError> for AppError {
     }
 }
 
-impl From<ManagementRepositoryError> for AppError {
-    fn from(error: ManagementRepositoryError) -> Self {
+impl From<AuthorityQueryError> for AppError {
+    fn from(error: AuthorityQueryError) -> Self {
         match error {
-            error @ ManagementRepositoryError::Storage(_) => {
+            error @ AuthorityQueryError::Storage(_) => {
                 AuthzError::RbacPolicyUnavailable.with_source(error)
             }
-            ManagementRepositoryError::CorruptRecord => AuthzError::RbacPolicyUnavailable.into(),
-            error @ ManagementRepositoryError::AuditFailed(_) => {
-                AuthzError::AuditWriteFailed.with_source(error)
-            }
+            AuthorityQueryError::CorruptRecord
+            | AuthorityQueryError::ResourceNotFound
+            | AuthorityQueryError::UserNotFound => AuthzError::RbacPolicyUnavailable.into(),
         }
     }
 }

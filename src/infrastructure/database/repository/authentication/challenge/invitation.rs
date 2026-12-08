@@ -36,7 +36,7 @@ use crate::{
             user_credential,
         },
         repository::{
-            authorization_lifecycle::renew_user_version_in_txn,
+            authorization::lifecycle::renew_user_version_in_txn,
             shared::lock_user_credentials,
             user::{encode_password, required_actions_value, stored_required_actions, to_domain},
         },

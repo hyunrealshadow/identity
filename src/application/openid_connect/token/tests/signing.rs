@@ -4,8 +4,9 @@ use super::*;
 use crate::error::code::AppErrorCode;
 use crate::key::jwk_wire::PublicJwkWire;
 use crate::openid_connect::token::tests::fixtures::{
-    AssignedScopesClientRepository, TestManagementAuthorityRepository, TestRbacRepository,
-    key_repo_with_keys_and_bindings, mock_grant_artifact_repo, sessions_of, sessions_with,
+    AssignedScopesClientRepository, TestAuthorityQueryRepository,
+    TestManagementAuthorityRepository, key_repo_with_keys_and_bindings, mock_grant_artifact_repo,
+    sessions_of, sessions_with,
 };
 
 pub(super) fn expected_at_hash(access_token: &str) -> String {
@@ -215,8 +216,7 @@ pub(super) fn build_token_service_with_key(
     );
     TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo,
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
             vec![key.clone()],
@@ -265,8 +265,7 @@ pub(super) fn build_token_service_with_scoped_claims(
     (
         TokenService::new(TokenServiceDependencies {
             session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+            authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             grant_artifact_repo: repo,
             key_repo: Arc::new(key_repo_with_keys_and_bindings(
                 vec![key.clone()],
@@ -332,8 +331,7 @@ pub(super) async fn signing_key_provider_avoids_hot_path_repository_queries() {
 
     let service = TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::generate()),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: Arc::new(MockGrantArtifactRepository::new()),
         key_repo: Arc::new(MockKeyRepository::new()),
         user_repo: Arc::new(InMemoryUserRepository {
@@ -473,8 +471,7 @@ pub(super) fn user_info_service_with_provider(
         )),
         provider_service: provider,
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
     })
 }
 
@@ -795,8 +792,9 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
         )),
         provider_service: provider_service(),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-        management_authority_repo: management.clone(),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(
+            TestAuthorityQueryRepository::default().with_management(management.clone()),
+        ),
     });
 
     let client = AssignedScopesClientRepository {

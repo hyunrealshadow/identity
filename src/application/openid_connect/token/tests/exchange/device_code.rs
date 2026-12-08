@@ -1045,12 +1045,15 @@ async fn device_redemption_rejects_empty_usable_scope_and_drops_removed_protocol
     let provider = Arc::try_unwrap(provider_service())
         .ok()
         .unwrap()
-        .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
-            "openid".into(),
-            "profile".into(),
-            "offline_access".into(),
-        ])))
-        .with_resource_repo(resources.clone());
+        .with_authority_query_repository(Arc::new(
+            TestAuthorityQueryRepository::default()
+                .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+                    "openid".into(),
+                    "profile".into(),
+                    "offline_access".into(),
+                ])))
+                .with_resources(resources.clone()),
+        ));
     service.provider_service = Arc::new(provider);
 
     // No protocol scopes left on the client -> redemption is rejected rather

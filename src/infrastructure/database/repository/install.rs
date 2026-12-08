@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
-    rbac::{GroupMembershipOid, OWNER_PRESET},
+    authorization::{GroupMembershipOid, OWNER_PRESET},
     user::normalization::{normalize_email, normalize_username},
 };
 use jiff::Timestamp;
@@ -15,7 +15,7 @@ use serde_json::{json, to_value};
 use url::Url;
 use uuid::Uuid;
 
-use super::authorization_lifecycle;
+use super::authorization::lifecycle as authorization_lifecycle;
 use crate::{
     application::{
         error::{
@@ -175,7 +175,7 @@ impl InstallRepository for InstallRepositoryImpl {
             .map_err(AppError::internal)?
             .ok_or_else(|| common::error::InternalError.into_error())?;
         group_membership::ActiveModel {
-            oid: Set(GroupMembershipOid::new().0),
+            oid: Set(GroupMembershipOid::new(Uuid::new_v4()).as_uuid()),
             group_id: Set(owner_group_id),
             user_id: Set(created_user.id),
             granted_by_user_id: Set(None),

@@ -1,7 +1,5 @@
 use crate::openid_connect::tests::fixtures::{
-    rbac::{TestManagementAuthorityRepository, TestRbacRepository},
-    scope_catalog::TestScopeCatalog,
-    sessions::own_sessions,
+    rbac::TestAuthorityQueryRepository, sessions::own_sessions,
 };
 use base64::engine::general_purpose::STANDARD;
 use identity_domain::key::{DataProtectionError, DataProtectionKeyRing};
@@ -144,10 +142,8 @@ pub(in crate::openid_connect) fn build_test_service(
     let grant_artifact_repo = Arc::new(mock_grant_artifact_repo_with_state(Arc::clone(&state)));
     let user_consent_repo = Arc::new(mock_user_consent_repo_with_state(state));
     AuthorizeService::new(AuthorizeServiceDependencies {
-        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         session_repo: own_sessions(),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo,
         credential_repo,
         grant_artifact_repo,

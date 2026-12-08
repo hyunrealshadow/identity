@@ -10,10 +10,7 @@ use serde_json::Value;
 use strum::{AsRefStr, Display, EnumIter, EnumString, IntoStaticStr};
 use uuid::Uuid;
 
-use crate::{
-    authorization::{ActorContext, ActorPrincipal},
-    rbac::LocalizedMetadata,
-};
+use crate::authorization::{ActorContext, ActorPrincipal, LocalizedMetadata, LocalizedText};
 
 /// Which audit log an event belongs to.
 #[derive(
@@ -530,11 +527,15 @@ impl AuditChanges {
         before: &LocalizedMetadata,
         after: &LocalizedMetadata,
     ) -> &mut Self {
-        self.diff(AuditField::Names, &before.names, &after.names)
+        let before_names = localized_values(&before.names);
+        let after_names = localized_values(&after.names);
+        let before_descriptions = localized_values(&before.descriptions);
+        let after_descriptions = localized_values(&after.descriptions);
+        self.diff(AuditField::Names, &before_names, &after_names)
             .diff(
                 AuditField::Descriptions,
-                &before.descriptions,
-                &after.descriptions,
+                &before_descriptions,
+                &after_descriptions,
             )
     }
 
@@ -556,6 +557,18 @@ impl AuditChanges {
     pub fn as_slice(&self) -> &[AuditChange] {
         &self.0
     }
+}
+
+fn localized_values(entries: &[LocalizedText]) -> Vec<Value> {
+    entries
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "locale": entry.locale,
+                "value": entry.value,
+            })
+        })
+        .collect()
 }
 
 impl From<Vec<AuditChange>> for AuditChanges {

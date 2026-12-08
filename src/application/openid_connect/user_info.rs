@@ -24,7 +24,7 @@ use crate::{
     },
     domain::{
         authentication::{SessionOid, repository::SessionRepository},
-        authorization::ManagementAuthorityRepository,
+        authorization::AuthorityQueryRepository,
         client::{ClientCredentialRepository, ClientOid, ClientRepository},
         key::KeyData,
         oauth_grant::{
@@ -32,7 +32,6 @@ use crate::{
             GrantArtifactRepository,
         },
         openid_connect::{ClaimsRequest, ScopeSet, model::claim::JwtClaimNames},
-        rbac::RbacAuthorizationRepository,
         user::{UserOid, repository::UserRepository},
     },
 };
@@ -47,10 +46,8 @@ pub struct UserInfoService {
     /// Live browser sessions, so a token cannot outlive a revoked, expired or
     /// mismatched session.
     session_repo: Arc<dyn SessionRepository>,
-    /// Live business RBAC state.
-    rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
-    /// Live management permissions for user principals.
-    management_authority_repo: Arc<dyn ManagementAuthorityRepository>,
+    /// Live authorization and permission state.
+    authority_repo: Arc<dyn AuthorityQueryRepository>,
 }
 
 pub struct UserInfoServiceDependencies {
@@ -61,8 +58,7 @@ pub struct UserInfoServiceDependencies {
     pub key_service: Arc<AsymmetricKeyService>,
     pub provider_service: Arc<OpenIdProviderService>,
     pub session_repo: Arc<dyn SessionRepository>,
-    pub rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
-    pub management_authority_repo: Arc<dyn ManagementAuthorityRepository>,
+    pub authority_repo: Arc<dyn AuthorityQueryRepository>,
 }
 
 /// Explicit principal returned to protocol consumers such as GraphQL. A
@@ -106,8 +102,7 @@ impl UserInfoService {
             key_service: deps.key_service,
             provider_service: deps.provider_service,
             session_repo: deps.session_repo,
-            rbac_authorization_repo: deps.rbac_authorization_repo,
-            management_authority_repo: deps.management_authority_repo,
+            authority_repo: deps.authority_repo,
         }
     }
 
@@ -358,8 +353,7 @@ impl UserInfoService {
                 user_repo: &*self.user_repo,
                 session_repo: &self.session_repo,
                 grant_artifact_repo: &self.grant_artifact_repo,
-                management_authority_repo: &self.management_authority_repo,
-                rbac_authorization_repo: &self.rbac_authorization_repo,
+                authority_repo: &self.authority_repo,
                 provider_service: &self.provider_service,
             },
             super::token_validation::LiveAccessTokenCheck::from_access_token(

@@ -1,7 +1,6 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use identity_domain::{
-    authentication::SessionOid,
-    openid_connect::{ScopeSet, resource::OAuthResource},
+    authentication::SessionOid, authorization::OAuthResource, openid_connect::ScopeSet,
 };
 use jiff::SignedDuration;
 
@@ -25,24 +24,27 @@ fn provider_with_business_catalog() -> Arc<OpenIdProviderService> {
         Arc::try_unwrap(provider_service())
             .ok()
             .unwrap()
-            .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
-                "openid".into(),
-                "offline_access".into(),
-                "orders.read".into(),
-                "orders.write".into(),
-                "billing.read".into(),
-            ])))
-            .with_resource_repo(Arc::new(TestOAuthResources::new(vec![
-                oauth_resource(ORDERS, &["orders.read", "orders.write"]),
-                oauth_resource(ORDERS_ALT, &["orders.read"]),
-                oauth_resource(BILLING, &["billing.read"]),
-                OAuthResource {
-                    uri: DISABLED.into(),
-                    scopes: vec!["orders.read".into()],
-                    enabled: false,
-                },
-            ])))
-            .with_rbac_authorization_repository(rbac),
+            .with_authority_query_repository(Arc::new(
+                TestAuthorityQueryRepository::default()
+                    .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+                        "openid".into(),
+                        "offline_access".into(),
+                        "orders.read".into(),
+                        "orders.write".into(),
+                        "billing.read".into(),
+                    ])))
+                    .with_resources(Arc::new(TestOAuthResources::new(vec![
+                        oauth_resource(ORDERS, &["orders.read", "orders.write"]),
+                        oauth_resource(ORDERS_ALT, &["orders.read"]),
+                        oauth_resource(BILLING, &["billing.read"]),
+                        OAuthResource {
+                            uri: DISABLED.into(),
+                            scopes: vec!["orders.read".into()],
+                            enabled: false,
+                        },
+                    ])))
+                    .with_rbac(rbac),
+            )),
     )
 }
 
@@ -171,29 +173,33 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
     let resource = business_resource(ORDERS, &["orders.read", "orders.write"]);
     let user_state = delegated_user_state(&resource, UserOid::from_uuid(user_oid));
     let rbac = TestRbacRepository::shared(vec![user_state]);
+    let authority = Arc::new(
+        TestAuthorityQueryRepository::default()
+            .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+                "openid".into(),
+                "offline_access".into(),
+                "orders.read".into(),
+                "orders.write".into(),
+            ])))
+            .with_resources(Arc::new(
+                TestOAuthResources::new(vec![oauth_resource(
+                    ORDERS,
+                    &["orders.read", "orders.write"],
+                )])
+                .with_client_ceiling(
+                    ClientOid::from_uuid(Uuid::nil()),
+                    ORDERS,
+                    &["openid", "offline_access", "orders.read", "orders.write"],
+                ),
+            ))
+            .with_rbac(rbac),
+    );
     let provider = Arc::try_unwrap(provider_service())
         .ok()
         .unwrap()
-        .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
-            "openid".into(),
-            "offline_access".into(),
-            "orders.read".into(),
-            "orders.write".into(),
-        ])))
-        .with_resource_repo(Arc::new(
-            TestOAuthResources::new(vec![oauth_resource(
-                ORDERS,
-                &["orders.read", "orders.write"],
-            )])
-            .with_client_ceiling(
-                ClientOid::from_uuid(Uuid::nil()),
-                ORDERS,
-                &["openid", "offline_access", "orders.read", "orders.write"],
-            ),
-        ))
-        .with_rbac_authorization_repository(rbac.clone());
+        .with_authority_query_repository(authority.clone());
     service.provider_service = Arc::new(provider);
-    service = service.with_rbac_authorization_repository(rbac);
+    service = service.with_authority_query_repository(authority);
     service.client_repo = Arc::new(AssignedScopesClientRepository {
         scopes: vec![
             "openid".into(),

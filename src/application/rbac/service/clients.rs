@@ -9,7 +9,7 @@ use crate::rbac::client::{ClientScopeAssignment, ClientScopePage};
 impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.client_scope.count")]
     pub async fn count_client_scopes(&self, client_oid: ClientOid) -> Result<u64, AppError> {
-        self.repository
+        self.resources
             .count_client_scopes(client_oid)
             .await
             .map_err(map_repository_error)
@@ -27,7 +27,7 @@ impl RbacManagementService {
             (order.as_u8(), client_oid.as_uuid()),
             request.page,
             |_, window| async move {
-                self.repository
+                self.resources
                     .list_client_scopes(ClientScopeQuery {
                         client_oid,
                         order,
@@ -58,7 +58,7 @@ impl RbacManagementService {
             }
             let scopes = normalize_client_scope_assignments(command.scopes)?;
             let result = self
-                .repository
+                .resources
                 .set_client_scopes(SetClientScopesTransaction {
                     client_oid: command.client_oid,
                     scopes,
@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn duplicate_assignments_collapse_but_conflicting_grants_are_rejected() {
-        let scope = ScopeOid(Uuid::new_v4());
+        let scope = ScopeOid::from_uuid(Uuid::new_v4());
         assert_eq!(
             normalize_client_scope_assignments(vec![
                 assignment(scope, true),

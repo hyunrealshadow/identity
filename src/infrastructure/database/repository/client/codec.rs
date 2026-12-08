@@ -4,6 +4,7 @@ use std::str::FromStr;
 
 use identity_application::key::jwk_wire::PublicJwkWire;
 use identity_domain::{
+    authorization::LocalizedText,
     client::{
         Client, ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
         ClientCredentialSummary, ClientCredentialType, ClientOid, ClientRepositoryError,
@@ -11,7 +12,6 @@ use identity_domain::{
         OpenIdConnectClientPlatformType, OpenIdConnectClientSettings,
     },
     key::PublicJwk,
-    rbac::LocalizedText,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_value, json, to_value};
@@ -519,13 +519,13 @@ pub(super) fn credential_record_from_model(
 #[cfg(test)]
 mod tests {
     use identity_domain::{
+        authorization::LocalizedText,
         client::{
             ClientCredentialData, ClientCredentialType, ClientRepositoryError,
             OAuthProtocolVersion, OpenIdConnectClientPlatform, OpenIdConnectClientPlatformType,
             OpenIdConnectClientSettings,
         },
         key::PublicJwk,
-        rbac::LocalizedText,
     };
     use jiff::{SignedDuration, Timestamp};
     use serde_json::{from_value, json};

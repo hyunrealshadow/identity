@@ -1,14 +1,12 @@
 use std::sync::Arc;
 
 use identity_domain::{
-    authorization::ManagementScope,
-    openid_connect::{
-        API_RESOURCE, ApiScope, model::claim::StandardScopes, resource::OAuthResource,
-    },
+    authorization::{ManagementScope, OAuthResource},
+    openid_connect::{API_RESOURCE, ApiScope, model::claim::StandardScopes},
 };
 
 use super::{
-    rbac::{TestOAuthResources, TestRbacRepository},
+    rbac::{TestAuthorityQueryRepository, TestOAuthResources},
     scope_catalog::TestScopeCatalog,
 };
 use crate::openid_connect::provider::{
@@ -47,12 +45,10 @@ pub(in crate::openid_connect) fn test_provider(
             .collect(),
         enabled: true,
     };
-    OpenIdProviderService::new(
-        settings,
-        OpenIdProviderPorts {
-            resource_repo: TestOAuthResources::shared(vec![resource]),
-            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
-            scope_catalog: Arc::new(TestScopeCatalog(scopes)),
-        },
-    )
+    let authority = Arc::new(
+        TestAuthorityQueryRepository::default()
+            .with_resources(TestOAuthResources::shared(vec![resource]))
+            .with_scope_catalog(Arc::new(TestScopeCatalog(scopes))),
+    );
+    OpenIdProviderService::new(settings, OpenIdProviderPorts { authority })
 }

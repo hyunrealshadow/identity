@@ -6,11 +6,9 @@ use crate::{
 
 use super::*;
 
-use identity_domain::authorization::ManagementAuthorityRepository;
-
 #[derive(Clone)]
 pub struct AuthorizeService {
-    pub(super) scope_catalog: Arc<dyn ScopeCatalogRepository>,
+    pub(super) authority_repo: Arc<dyn AuthorityQueryRepository>,
     pub(super) client_repo: Arc<dyn ClientRepository>,
     pub(super) credential_repo: Arc<dyn ClientCredentialRepository>,
     pub(super) grant_artifact_repo: Arc<dyn GrantArtifactRepository>,
@@ -25,9 +23,6 @@ pub struct AuthorizeService {
     /// Live sessions, so an approval cannot mint a code or front-channel token
     /// from a revoked, expired or mismatched session.
     pub(super) session_repo: Arc<dyn SessionRepository>,
-    pub(super) management_authority_repo: Arc<dyn ManagementAuthorityRepository>,
-    /// Live resource-owned canonical scope state.
-    pub(super) rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
 }
 
 pub struct AuthorizeServiceDependencies {
@@ -42,10 +37,8 @@ pub struct AuthorizeServiceDependencies {
     pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub data_protector: Arc<dyn DataProtector>,
     pub remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
-    pub scope_catalog: Arc<dyn ScopeCatalogRepository>,
+    pub authority_repo: Arc<dyn AuthorityQueryRepository>,
     pub session_repo: Arc<dyn SessionRepository>,
-    pub management_authority_repo: Arc<dyn ManagementAuthorityRepository>,
-    pub rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
 }
 
 impl AuthorizeService {
@@ -57,7 +50,7 @@ impl AuthorizeService {
         let crypto = OidcTokenCrypto::new(deps.key_repo, deps.signing_algorithm_detector)
             .with_credential_repo(Arc::clone(&deps.credential_repo));
         Self {
-            scope_catalog: deps.scope_catalog,
+            authority_repo: deps.authority_repo,
             client_repo: deps.client_repo,
             credential_repo: deps.credential_repo,
             grant_artifact_repo: deps.grant_artifact_repo,
@@ -70,35 +63,16 @@ impl AuthorizeService {
             data_protector: deps.data_protector,
             events: Arc::new(NoopEventSink),
             session_repo: deps.session_repo,
-            management_authority_repo: deps.management_authority_repo,
-            rbac_authorization_repo: deps.rbac_authorization_repo,
         }
     }
 
     #[cfg(test)]
     #[must_use]
-    pub fn with_scope_catalog(mut self, repository: Arc<dyn ScopeCatalogRepository>) -> Self {
-        self.scope_catalog = repository;
-        self
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn with_management_authority_repository(
+    pub fn with_authority_query_repository(
         mut self,
-        repository: Arc<dyn ManagementAuthorityRepository>,
+        repository: Arc<dyn AuthorityQueryRepository>,
     ) -> Self {
-        self.management_authority_repo = repository;
-        self
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn with_rbac_authorization_repository(
-        mut self,
-        repository: Arc<dyn RbacAuthorizationRepository>,
-    ) -> Self {
-        self.rbac_authorization_repo = repository;
+        self.authority_repo = repository;
         self
     }
 
@@ -108,8 +82,8 @@ impl AuthorizeService {
         resources: &[String],
     ) -> Result<Vec<ScopeDescription>, AppError> {
         let descriptions = self
-            .scope_catalog
-            .find_by_names_for_resources(&scope.names(), resources)
+            .authority_repo
+            .find_scope_descriptions_for_resources(&scope.names(), resources)
             .await
             .map_err(authorize::error::LoadRequestFailed::map_source())?;
         if scope

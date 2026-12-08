@@ -39,8 +39,8 @@ use crate::database::{
     },
     query::{advisory_transaction_lock, json_text},
     repository::{
+        authorization::authority_guard::{append_guarded_audit, recheck_authority},
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
-        management_authority::{append_guarded_audit, recheck_authority},
     },
     timestamp::{DbTimestamp, ToDb},
 };

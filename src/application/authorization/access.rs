@@ -7,9 +7,9 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use identity_domain::{
-    authorization::{ActorContext, ManagementAuthorityRepository, ManagementScope},
+    authorization::{ActorContext, AuthorityQueryRepository, ManagementScope},
     client::model::ClientOid,
-    openid_connect::{API_RESOURCE, ScopeSet, resource::OAuthResourceRepository},
+    openid_connect::{API_RESOURCE, ScopeSet},
     user::UserOid,
 };
 use jiff::Timestamp;
@@ -47,19 +47,14 @@ pub struct EffectiveManagementPermissions {
 
 #[derive(Clone)]
 pub struct ManagementAccessService {
-    authority: Arc<dyn ManagementAuthorityRepository>,
-    resources: Arc<dyn OAuthResourceRepository>,
+    authority: Arc<dyn AuthorityQueryRepository>,
     session: Setting<SessionSettings>,
 }
 
 impl ManagementAccessService {
-    pub fn new(
-        authority: Arc<dyn ManagementAuthorityRepository>,
-        resources: Arc<dyn OAuthResourceRepository>,
-    ) -> Self {
+    pub fn new(authority: Arc<dyn AuthorityQueryRepository>) -> Self {
         Self {
             authority,
-            resources,
             session: Setting::default(),
         }
     }
@@ -134,8 +129,8 @@ impl ManagementAccessService {
             CurrentManagementAuthority::ClientScopes(authority) => &authority.permissions,
         };
         let resource = self
-            .resources
-            .find_by_uri(API_RESOURCE)
+            .authority
+            .find_resource_by_uri(API_RESOURCE)
             .await
             .map_err(common::error::ResourceLookupFailed::map_source())?
             .ok_or_else(|| common::error::ResourceLookupFailed.into_error())?;

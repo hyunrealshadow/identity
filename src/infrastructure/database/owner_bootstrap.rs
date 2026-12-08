@@ -13,8 +13,7 @@ use identity_domain::audit::{
     AuditAction, AuditActor, AuditCorrelation, AuditField, AuditRecord, AuditRef, AuditTargetKind,
 };
 use identity_domain::{
-    authorization::{GrantReason, RequestId},
-    rbac::{GroupMembershipOid, GroupOid, OWNER_PRESET},
+    authorization::{GrantReason, GroupMembershipOid, GroupOid, OWNER_PRESET, RequestId},
     user::UserOid,
 };
 use jiff::Timestamp;
@@ -30,7 +29,9 @@ use crate::database::{
 };
 
 use super::repository::{
-    self, authorization_graph, authorization_lifecycle, shared::available_user,
+    self,
+    authorization::{graph, lifecycle},
+    shared::available_user,
 };
 
 #[tracing::instrument(
@@ -45,7 +46,7 @@ pub async fn bootstrap_owner(
     request_id: RequestId,
 ) -> Result<Uuid, AppError> {
     let transaction = db.begin().await.map_err(AppError::internal)?;
-    authorization_lifecycle::lock_owner_lifecycle(&transaction)
+    lifecycle::lock_owner_lifecycle(&transaction)
         .await
         .map_err(AppError::internal)?;
     let installed =
@@ -53,23 +54,22 @@ pub async fn bootstrap_owner(
     if !installed.initialized {
         return Err(authorization::error::InvalidTarget::new().into_error());
     }
-    let Some(user_id) = authorization_graph::user_id_by_oid(&transaction, user)
+    let Some(user_id) = graph::user_id_by_oid(&transaction, user)
         .await
         .map_err(AppError::internal)?
     else {
         return Err(authorization::error::InvalidTarget::new().into_error());
     };
-    let target_version = authorization_graph::user_version(&transaction, user_id)
+    let target_version = graph::user_version(&transaction, user_id)
         .await
         .map_err(AppError::internal)?;
 
     // Capability-based guard: a local bootstrap is only for recovering an
     // instance with no remaining usable full-capability user. Group membership
     // count, display names and role keys never decide this.
-    let snapshot =
-        authorization_lifecycle::recoverable_authorization_snapshot_in_txn(&transaction, user)
-            .await
-            .map_err(AppError::internal)?;
+    let snapshot = lifecycle::recoverable_authorization_snapshot_in_txn(&transaction, user)
+        .await
+        .map_err(AppError::internal)?;
     if snapshot.target_is_active_owner || snapshot.other_active_owner_count > 0 {
         return Err(authorization::error::VersionConflict::new(target_version).into_error());
     }
@@ -83,11 +83,11 @@ pub async fn bootstrap_owner(
             ))
         })?;
 
-    let membership_oid = GroupMembershipOid::new();
+    let membership_oid = GroupMembershipOid::new(Uuid::new_v4());
     let eligible = user::Entity::find_by_id(user_id)
         .filter(available_user())
         .filter(Expr::exists(
-            authorization_lifecycle::sign_in_credentials(user_id).into_query(),
+            lifecycle::sign_in_credentials(user_id).into_query(),
         ))
         .lock_exclusive()
         .one(&transaction)
@@ -97,7 +97,7 @@ pub async fn bootstrap_owner(
         return Err(authorization::error::InvalidTarget::new().into_error());
     }
     group_membership::ActiveModel {
-        oid: Set(membership_oid.0),
+        oid: Set(membership_oid.as_uuid()),
         group_id: Set(owner_group_id),
         user_id: Set(user_id),
         granted_by_user_id: Set(None),
@@ -110,12 +110,12 @@ pub async fn bootstrap_owner(
     .insert(&transaction)
     .await
     .map_err(AppError::internal)?;
-    authorization_lifecycle::renew_user_version_in_txn(&transaction, user_id)
+    lifecycle::renew_user_version_in_txn(&transaction, user_id)
         .await
         .map_err(AppError::internal)?;
     record_owner_membership_audit(&transaction, user, Some(&request_id)).await?;
     transaction.commit().await.map_err(AppError::internal)?;
-    Ok(membership_oid.0)
+    Ok(membership_oid.as_uuid())
 }
 
 pub(crate) async fn built_in_group_id(
@@ -125,7 +125,7 @@ pub(crate) async fn built_in_group_id(
     user_group::Entity::find()
         .select_only()
         .column(user_group::Column::Id)
-        .filter(user_group::Column::Oid.eq(group_oid.0))
+        .filter(user_group::Column::Oid.eq(group_oid.as_uuid()))
         .filter(user_group::Column::BuiltIn.eq(true))
         .filter(user_group::Column::Enabled.eq(true))
         .into_tuple::<i64>()
@@ -139,7 +139,10 @@ pub(crate) async fn record_owner_membership_audit(
     user: UserOid,
     request_id: Option<&RequestId>,
 ) -> Result<(), AppError> {
-    let mut record = AuditRecord::success(AuditAction::GroupMemberAdd, OWNER_PRESET.group_oid.0);
+    let mut record = AuditRecord::success(
+        AuditAction::GroupMemberAdd,
+        OWNER_PRESET.group_oid.as_uuid(),
+    );
     if let Some(request_id) = request_id {
         record.correlation = Some(AuditCorrelation {
             request_id: Some(request_id.as_str().to_owned()),

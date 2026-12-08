@@ -1,4 +1,6 @@
-use crate::openid_connect::tests::fixtures::scope_catalog::TestScopeCatalog;
+use crate::openid_connect::tests::fixtures::{
+    rbac::TestAuthorityQueryRepository, scope_catalog::TestScopeCatalog,
+};
 
 use super::*;
 use identity_domain::{
@@ -21,10 +23,11 @@ async fn validation_uses_catalog_and_discovery_lists_only_standard_scopes() {
             }),
             ..Default::default()
         })
-        .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
-            "openid".into(),
-            "orders.read".into(),
-        ])));
+        .with_authority_query_repository(Arc::new(
+            TestAuthorityQueryRepository::default().with_scope_catalog(Arc::new(TestScopeCatalog(
+                vec!["openid".into(), "orders.read".into()],
+            ))),
+        ));
     // The scope catalog grows with every API resource; discovery publishes only standard OIDC scopes.
     let discovery = serde_json::to_value(provider.discovery_metadata().await.unwrap()).unwrap();
     assert_eq!(
@@ -52,15 +55,19 @@ async fn wildcard_requests_expand_known_names_at_any_depth_without_crossing_boun
     let provider = crate::openid_connect::tests::fixtures::provider::test_provider(
         OpenIdProviderSettings::default(),
     )
-    .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
-        "openid".into(),
-        "user.read".into(),
-        "user.write".into(),
-        "orders.read".into(),
-        "orders.item.read".into(),
-        "orders2.read".into(),
-        "management.unknown".into(),
-    ])));
+    .with_authority_query_repository(Arc::new(
+        TestAuthorityQueryRepository::default().with_scope_catalog(Arc::new(TestScopeCatalog(
+            vec![
+                "openid".into(),
+                "user.read".into(),
+                "user.write".into(),
+                "orders.read".into(),
+                "orders.item.read".into(),
+                "orders2.read".into(),
+                "management.unknown".into(),
+            ],
+        ))),
+    ));
     let scopes = provider
         .resolve_scope("openid user.* orders.*")
         .await

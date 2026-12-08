@@ -1,86 +1,10 @@
-//! Global scope catalog management types.
+//! Global scope catalog management commands and page aliases.
 
-use identity_domain::rbac::{LocalizedText, ResourceOid, RoleOid};
-use jiff::Timestamp;
-use serde::Serialize;
+use identity_domain::authorization::{LocalizedText, ResourceOid, ScopeOid};
+pub use identity_domain::authorization::{Scope, ScopeFilter, ScopeOrder};
 use uuid::Uuid;
 
-use super::model::ScopeOid;
 use crate::pagination::{Cursor, Page, PageInput, PageItem, cursor_kind};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScopeRecord {
-    pub oid: ScopeOid,
-    /// Owning API resource. `None` marks a protocol/identity scope.
-    pub resource_oid: Option<ResourceOid>,
-    /// Stable machine token used in protocol requests and assignments.
-    pub code: String,
-    /// Independent fallback name.
-    pub name: String,
-    pub names: Vec<LocalizedText>,
-    /// Independent fallback description.
-    pub description: String,
-    pub descriptions: Vec<LocalizedText>,
-    pub built_in: bool,
-    pub enabled: bool,
-    pub version: Uuid,
-    pub created_at: Timestamp,
-    pub updated_at: Option<Timestamp>,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
-pub struct ScopeFilter {
-    /// Case-insensitive literal substring of the scope code only.
-    pub query: Option<String>,
-    pub built_in: Option<bool>,
-    pub enabled: Option<bool>,
-    /// Direct `scope.resource_id` ownership filter.
-    pub resource_oid: Option<ResourceOid>,
-    /// Roles that explicitly contain this scope.
-    pub role_oid: Option<RoleOid>,
-    /// Restrict to concrete, resource-owned API scopes. Excludes protocol scopes
-    /// and wildcard selector definitions.
-    pub api_only: bool,
-    /// Restrict to concrete protocol/identity scopes owned by no resource.
-    pub protocol_only: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ScopeOrder {
-    CreatedAtAsc,
-    #[default]
-    CreatedAtDesc,
-    CodeAsc,
-    CodeDesc,
-}
-
-impl ScopeOrder {
-    #[must_use]
-    pub const fn as_u8(self) -> u8 {
-        match self {
-            Self::CreatedAtAsc => 0,
-            Self::CreatedAtDesc => 1,
-            Self::CodeAsc => 2,
-            Self::CodeDesc => 3,
-        }
-    }
-
-    #[must_use]
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::CreatedAtAsc),
-            1 => Some(Self::CreatedAtDesc),
-            2 => Some(Self::CodeAsc),
-            3 => Some(Self::CodeDesc),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub const fn is_descending(self) -> bool {
-        matches!(self, Self::CreatedAtDesc | Self::CodeDesc)
-    }
-}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ScopePageRequest {
@@ -89,8 +13,8 @@ pub struct ScopePageRequest {
     pub page: PageInput,
 }
 
-pub type ScopePageItem = PageItem<ScopeRecord, Cursor<cursor_kind::Scope>>;
-pub type ScopePage = Page<ScopeRecord, Cursor<cursor_kind::Scope>>;
+pub type ScopePageItem = PageItem<Scope, Cursor<cursor_kind::Scope>>;
+pub type ScopePage = Page<Scope, Cursor<cursor_kind::Scope>>;
 
 #[derive(Debug, Clone)]
 pub struct CreateScopeCommand {

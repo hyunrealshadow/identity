@@ -3,16 +3,13 @@
 
 use std::collections::BTreeSet;
 
-use identity_application::{
-    authorization::ManagementAuthority,
-    rbac::{
-        ClientScopeAssignment, RbacManagementRepository, RbacManagementRepositoryError, ScopeOid,
-        SetClientScopesTransaction,
-    },
-};
 use identity_domain::{
     audit::AuditAction,
-    authorization::{ActorContext, HumanAuthenticationContext, ManagementScope, RequestId},
+    authorization::{
+        ActorContext, AuthorizationRepositoryError, ClientScopeAssignment,
+        HumanAuthenticationContext, ManagementAuthority, ManagementScope, RequestId,
+        ResourceRepository, ScopeOid, SetClientScopesTransaction,
+    },
     client::{
         AddClientCredentialTransaction, ClientAdvancedSettings, ClientCredentialData,
         ClientCredentialOid, ClientCredentialRepository, ClientOid, ClientPlatform,
@@ -26,8 +23,8 @@ use identity_domain::{
 };
 use identity_infrastructure::database::{
     repository::{
+        authorization::PgResourceRepository,
         client::{PgClientCredentialRepository, PgClientRepository},
-        rbac_management::RbacManagementRepositoryImpl,
     },
     seed,
 };
@@ -548,7 +545,7 @@ async fn assigned_codes(db: &DatabaseConnection, client: Uuid) -> Vec<String> {
 }
 
 async fn scope_oid(db: &DatabaseConnection, code: &str) -> ScopeOid {
-    ScopeOid(
+    ScopeOid::from_uuid(
         scalar::<Uuid>(
             db,
             &format!("SELECT oid AS value FROM scope WHERE code='{code}'"),
@@ -565,7 +562,7 @@ async fn postgres_client_protocol_scopes_default_on_create_and_replace_with_the_
         owner(&db).await;
         let authority = machine(&db, &[ManagementScope::ClientsWrite]).await;
         let clients = PgClientRepository::new(db.clone());
-        let rbac = RbacManagementRepositoryImpl::new(db.clone());
+        let rbac = PgResourceRepository::new(db.clone());
 
         // An interactive client can sign users in from the start; a machine
         // client starts with no protocol scopes.
@@ -614,7 +611,7 @@ async fn postgres_client_protocol_scopes_default_on_create_and_replace_with_the_
             expected_version: replaced.version,
             authority,
         }).await.unwrap_err();
-        assert!(matches!(rejected, RbacManagementRepositoryError::ClientGrantNotAllowed { ref scope } if scope == "openid"), "{rejected:?}");
+        assert!(matches!(rejected, AuthorizationRepositoryError::ClientGrantNotAllowed { ref scope } if scope == "openid"), "{rejected:?}");
         assert_eq!(assigned_codes(&db, web.client().oid.as_uuid()).await, ["openid"]);
         assert_eq!(clients.find_client(web.client().oid).await.unwrap().unwrap().client().version, replaced.version);
     }).await;
@@ -661,11 +658,11 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
 
-        let owner_role_oid = identity_domain::rbac::OWNER_PRESET.role_oid.0;
-        let owner_group_oid = identity_domain::rbac::OWNER_PRESET.group_oid.0;
-        let admin_role_oid = identity_domain::rbac::ADMIN_PRESET.role_oid.0;
-        let admin_group_oid = identity_domain::rbac::ADMIN_PRESET.group_oid.0;
-        let viewer_role_oid = identity_domain::rbac::VIEWER_PRESET.role_oid.0;
+        let owner_role_oid = identity_domain::authorization::OWNER_PRESET.role_oid.as_uuid();
+        let owner_group_oid = identity_domain::authorization::OWNER_PRESET.group_oid.as_uuid();
+        let admin_role_oid = identity_domain::authorization::ADMIN_PRESET.role_oid.as_uuid();
+        let admin_group_oid = identity_domain::authorization::ADMIN_PRESET.group_oid.as_uuid();
+        let viewer_role_oid = identity_domain::authorization::VIEWER_PRESET.role_oid.as_uuid();
 
         sql(&db, &format!(r#"
             INSERT INTO "user"(oid,name,name_normalized,email,email_normalized,email_verified)

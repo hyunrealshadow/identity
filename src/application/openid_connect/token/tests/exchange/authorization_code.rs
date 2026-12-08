@@ -621,8 +621,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
     let user = test_user(user_oid);
     let service = TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo.clone(),
         key_repo: key_repo.clone(),
         user_repo: Arc::new(InMemoryUserRepository { user: user.clone() }),
@@ -739,8 +738,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
         )),
         provider_service: provider_service(),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
     });
     assert!(
         user_info_service
@@ -992,8 +990,7 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
 
     let service = TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
             vec![key.clone()],

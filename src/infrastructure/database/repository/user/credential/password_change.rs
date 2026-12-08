@@ -34,7 +34,7 @@ use crate::database::{
     query::{json_text, jsonb_exists},
     repository::{
         authentication::lock_account_sessions,
-        authorization_lifecycle::withdraw_user_authority_for_login_in_txn, setting::read_section,
+        authorization::lifecycle::withdraw_user_authority_for_login_in_txn, setting::read_section,
         shared::lock_user_credentials,
     },
     timestamp::{DbTimestamp, ToDb},

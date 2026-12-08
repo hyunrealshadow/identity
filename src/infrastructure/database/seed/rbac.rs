@@ -15,15 +15,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
-use identity_domain::{
-    authorization::catalog::{
-        ManagementScope, RENAMED_MANAGEMENT_SCOPES, RETIRED_MANAGEMENT_SCOPE_NAMES,
-        validate_catalog,
-    },
-    rbac::{
-        ADMIN_PRESET, BUILT_IN_PRESETS, BuiltInPreset, LocalizedMetadata, LocalizedText,
-        OWNER_PRESET, RolePermissionOid, VIEWER_PRESET, built_in_permission_oid,
-    },
+use identity_domain::authorization::{
+    ADMIN_PRESET, BUILT_IN_PRESETS, BuiltInPreset, LocalizedMetadata, LocalizedText,
+    ManagementScope, OWNER_PRESET, RolePermissionOid, VIEWER_PRESET, built_in_permission_oid,
+    catalog::{RENAMED_MANAGEMENT_SCOPES, RETIRED_MANAGEMENT_SCOPE_NAMES, validate_catalog},
 };
 use jiff::Timestamp;
 use sea_orm::{
@@ -41,7 +36,10 @@ use crate::{
     application::error::{AppError, codes::rbac},
     database::{
         entity::{group_role, role, role_permission, scope, user_group},
-        repository::{authorization_graph::live_group_role, authorization_lifecycle, localized},
+        repository::{
+            authorization::{graph::live_group_role, lifecycle as authorization_lifecycle},
+            localized,
+        },
     },
 };
 
@@ -105,10 +103,10 @@ pub async fn ensure_built_in_rbac(transaction: &DatabaseTransaction) -> Result<(
 
     for preset in &BUILT_IN_PRESETS {
         let text = preset_text(preset)?;
-        let role_id = ensure_role(transaction, preset.role_oid.0, text.role).await?;
+        let role_id = ensure_role(transaction, preset.role_oid.as_uuid(), text.role).await?;
         ensure_role_permissions(transaction, role_id, preset, &scope_ids).await?;
-        let group_id = ensure_group(transaction, preset.group_oid.0, text.group).await?;
-        ensure_group_role(transaction, group_id, role_id, preset.group_oid.0).await?;
+        let group_id = ensure_group(transaction, preset.group_oid.as_uuid(), text.group).await?;
+        ensure_group_role(transaction, group_id, role_id, preset.group_oid.as_uuid()).await?;
     }
 
     Ok(())
@@ -262,7 +260,7 @@ async fn ensure_scope_id(
         .await
         .map_err(AppError::internal)?
         .ok_or_else(|| internal("a trusted management scope row is missing"))?;
-    if !scope.built_in || scope.oid != built_in_permission_oid(management_scope).0 {
+    if !scope.built_in || scope.oid != built_in_permission_oid(management_scope).as_uuid() {
         return Err(identity_conflict());
     }
     Ok(scope.id)
@@ -375,7 +373,7 @@ async fn ensure_role_permissions(
         .map_err(AppError::internal)?;
     for scope_id in desired.difference(&current) {
         role_permission::ActiveModel {
-            oid: Set(Uuid::from(RolePermissionOid::new())),
+            oid: Set(RolePermissionOid::new(Uuid::new_v4()).as_uuid()),
             role_id: Set(role_id),
             scope_id: Set(*scope_id),
             ..Default::default()
@@ -384,7 +382,7 @@ async fn ensure_role_permissions(
         .await
         .map_err(AppError::internal)?;
     }
-    record_role_permission_change(transaction, role_id, preset.role_oid.0).await
+    record_role_permission_change(transaction, role_id, preset.role_oid.as_uuid()).await
 }
 
 async fn ensure_group_role(

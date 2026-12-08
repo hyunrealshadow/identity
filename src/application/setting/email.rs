@@ -768,7 +768,7 @@ impl TemplateCheck {
 }
 
 fn canonical_locale(locale: &str, field: &str) -> Result<String, AppError> {
-    identity_domain::rbac::metadata::canonicalize_locale(locale).map_err(|_| {
+    identity_domain::authorization::metadata::canonicalize_locale(locale).map_err(|_| {
         instance::error::UnsupportedEmailLocale::new(locale).with_field(field.to_owned())
     })
 }

@@ -4,7 +4,7 @@ use identity_domain::{
     authentication::{
         AuthenticationContextClass, SessionOid, SessionStatus, repository::SessionRepository,
     },
-    authorization::ManagementAuthorityRepository,
+    authorization::{AuthorityQueryRepository, valid_resource_uri},
     client::{ClientOid, ClientRepository, ClientRepositoryError},
     key::{JwaSigningAlgorithm, KeyData, KeyWithMaterial},
     oauth_grant::{
@@ -15,9 +15,7 @@ use identity_domain::{
         ScopeSet,
         identifier::{parse_client_id, parse_user_subject},
         model::claim::{JwtClaimNames, JwtTokenType},
-        resource::valid_resource_uri,
     },
-    rbac::RbacAuthorizationRepository,
     user::{
         UserOid,
         repository::{UserRepository, UserRepositoryError},
@@ -82,9 +80,8 @@ pub(super) struct LiveTokenPorts<'a> {
     pub user_repo: &'a dyn UserRepository,
     pub session_repo: &'a Arc<dyn SessionRepository>,
     pub grant_artifact_repo: &'a Arc<dyn GrantArtifactRepository>,
-    /// See [`LiveScopePorts::management`].
-    pub management_authority_repo: &'a Arc<dyn ManagementAuthorityRepository>,
-    pub rbac_authorization_repo: &'a Arc<dyn RbacAuthorizationRepository>,
+    /// See [`LiveScopePorts::authority`].
+    pub authority_repo: &'a Arc<dyn AuthorityQueryRepository>,
     pub provider_service: &'a Arc<OpenIdProviderService>,
 }
 
@@ -260,8 +257,7 @@ pub(super) async fn verify_live_token_authorization(
         .collect::<Vec<_>>();
     let usable = current_scope(
         &LiveScopePorts {
-            management: ports.management_authority_repo,
-            rbac: ports.rbac_authorization_repo,
+            authority: ports.authority_repo,
             provider: ports.provider_service,
         },
         &live_client,

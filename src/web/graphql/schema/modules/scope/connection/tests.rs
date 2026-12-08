@@ -5,8 +5,10 @@ use async_graphql::{EmptyMutation, EmptySubscription, Object, Schema};
 use identity_application::error::{
     code::AppErrorCode, codes::graphql_transport::GraphqlTransportErrorCode,
 };
-use identity_application::rbac::{ScopeOid, ScopeRecord};
-use identity_domain::{pagination::Cursor, rbac::LocalizedText};
+use identity_domain::{
+    authorization::{LocalizedText, Scope, ScopeOid},
+    pagination::Cursor,
+};
 use jiff::Timestamp;
 use std::sync::{
     Arc,
@@ -27,8 +29,8 @@ impl Query {
         for index in 0..first {
             connection.edges.push(ScopeEdge::new(
                 OpaqueCursor::from_cursor(Cursor::from_token(format!("cursor-{index}"))),
-                ScopeNode::new(ScopeRecord {
-                    oid: ScopeOid(Uuid::new_v4()),
+                ScopeNode::new(Scope {
+                    oid: ScopeOid::new(Uuid::new_v4()),
                     resource_oid: None,
                     code: format!("item.{index}"),
                     name: "Read item".into(),

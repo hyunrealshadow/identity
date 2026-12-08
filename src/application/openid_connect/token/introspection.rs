@@ -155,8 +155,7 @@ impl TokenService {
                 user_repo: &*self.user_repo,
                 session_repo: &self.session_repo,
                 grant_artifact_repo: &self.grant_artifact_repo,
-                management_authority_repo: &self.management_authority_repo,
-                rbac_authorization_repo: &self.rbac_authorization_repo,
+                authority_repo: &self.authority_repo,
                 provider_service: &self.provider_service,
             },
             LiveAccessTokenCheck {

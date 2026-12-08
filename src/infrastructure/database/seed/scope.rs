@@ -1,9 +1,9 @@
 use identity_domain::audit::AuditAction;
 
 use async_trait::async_trait;
-use identity_domain::{
-    authorization::catalog::{ManagementScope, RETIRED_MANAGEMENT_SCOPE_NAMES},
-    rbac::built_in_permission_oid,
+use identity_domain::authorization::{
+    built_in_permission_oid,
+    catalog::{ManagementScope, RETIRED_MANAGEMENT_SCOPE_NAMES},
 };
 use jiff::Timestamp;
 use sea_orm::{
@@ -33,7 +33,7 @@ use crate::{
             scope::{Column as ScopeColumn, Entity as ScopeEntity},
             user_client_consent,
         },
-        repository::authorization_lifecycle,
+        repository::authorization::lifecycle as authorization_lifecycle,
     },
 };
 
@@ -421,7 +421,7 @@ pub async fn ensure_built_in_scopes(db: &DatabaseConnection) -> Result<(), AppEr
             &transaction,
             ScopeUpsert {
                 resource_id: Some(graphql_resource_oid),
-                canonical_oid: Some(built_in_permission_oid(management_scope).0),
+                canonical_oid: Some(built_in_permission_oid(management_scope).as_uuid()),
                 code: management_scope.name(),
                 name: management_name(management_scope),
                 name_zh_cn: management_name_zh_cn(management_scope),

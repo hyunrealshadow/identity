@@ -13,7 +13,8 @@ use crate::database::{
         },
     },
     repository::{
-        authorization_lifecycle, client as client_authority,
+        authorization::lifecycle as authorization_lifecycle,
+        client as client_authority,
         oauth_grant::codec::{parse_device_request, request_data_with_markers, serialize_data},
         shared::lock_resource_rows,
     },

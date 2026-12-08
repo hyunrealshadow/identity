@@ -4,11 +4,9 @@ use async_graphql::{
 };
 use identity_application::{
     authorization::ManagementTarget,
-    rbac::{
-        ApiResourceRecord, ResourceFilter as ApplicationFilter, ResourceOrder as RbacResourceOrder,
-    },
+    rbac::{ResourceFilter as ApplicationFilter, ResourceOrder as RbacResourceOrder},
 };
-use identity_domain::authorization::ManagementScope;
+use identity_domain::authorization::{ApiResource, ManagementScope};
 pub(crate) use identity_domain::global_id::kind::Resource as ResourceGlobalId;
 use uuid::Uuid;
 
@@ -63,11 +61,11 @@ impl ResourceFilter {
 
 pub(crate) struct ResourceNode {
     id: ID,
-    record: ApiResourceRecord,
+    record: ApiResource,
 }
 
 impl ResourceNode {
-    pub(crate) fn new(record: ApiResourceRecord) -> Self {
+    pub(crate) fn new(record: ApiResource) -> Self {
         Self {
             id: resource_global_id(record.oid),
             record,
@@ -186,7 +184,7 @@ pub(crate) struct ResourcePayload {
 }
 
 impl ResourcePayload {
-    pub(crate) fn new(record: ApiResourceRecord, client_mutation_id: Option<String>) -> Self {
+    pub(crate) fn new(record: ApiResource, client_mutation_id: Option<String>) -> Self {
         Self {
             resource_id: resource_global_id(record.oid),
             version: record.version,

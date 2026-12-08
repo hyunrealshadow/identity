@@ -12,22 +12,23 @@ use std::{
 
 use identity_domain::{
     authorization::{
-        ClientScopeAuthority, ManagementAuthorityRepository, ManagementRepositoryError,
-        ManagementScope, UserPermissionAuthority,
+        AccountPermission, AccountPermissionQuery, AccountRoleGrant, AccountRoleQuery,
+        AuthorityQueryError, AuthorityQueryRepository, AuthorizationSource, ClientScopeAuthority,
+        EffectivePermissionPageData, EffectivePermissionQuery, GroupRolePath, ManagementScope,
+        OAuthResource, RbacAuthorizationState, RbacResourceState, ResourceOid, ResourcePermission,
+        Role, RoleOid, RolePermission, RolePermissionOid, STANDARD_OIDC_SCOPES, ScopeDescription,
+        ScopeOid, UserPermissionAuthority, UserRole, UserRoleGrantPageData, UserRoleGrantQuery,
+        UserRoleOid,
     },
     client::model::ClientOid,
     oauth_grant::AccessTokenPrincipal,
-    openid_connect::resource::{
-        OAuthResource, OAuthResourceRepository, OAuthResourceRepositoryError,
-    },
-    rbac::{
-        RbacAuthorizationError, RbacAuthorizationRepository, RbacAuthorizationState,
-        RbacResourceState, ResourceOid, ResourcePermission, ResourcePermissionOid, Role, RoleOid,
-        RolePermission, RolePermissionOid, STANDARD_OIDC_SCOPES, UserRole, UserRoleOid,
-    },
+    pagination::Page,
     user::UserOid,
 };
 use jiff::Timestamp;
+use uuid::Uuid;
+
+use super::scope_catalog::TestScopeCatalog;
 
 /// `(client, resource, scopes, granted to the client itself)`.
 type ClientCeiling = (ClientOid, String, Vec<String>, bool);
@@ -109,29 +110,22 @@ impl TestOAuthResources {
         ));
         self
     }
-}
 
-#[async_trait::async_trait]
-impl OAuthResourceRepository for TestOAuthResources {
-    async fn find_by_uri(
-        &self,
-        uri: &str,
-    ) -> Result<Option<OAuthResource>, OAuthResourceRepositoryError> {
-        Ok(self
-            .resources
+    fn find_by_uri(&self, uri: &str) -> Option<OAuthResource> {
+        self.resources
             .lock()
             .unwrap()
             .iter()
             .find(|resource| resource.uri == uri)
-            .cloned())
+            .cloned()
     }
 
-    async fn client_scope_codes(
+    fn client_scope_codes(
         &self,
         client: ClientOid,
         resource_uri: &str,
         principal: AccessTokenPrincipal,
-    ) -> Result<Option<Vec<String>>, OAuthResourceRepositoryError> {
+    ) -> Option<Vec<String>> {
         if self
             .resources
             .lock()
@@ -139,33 +133,28 @@ impl OAuthResourceRepository for TestOAuthResources {
             .iter()
             .any(|resource| resource.uri == resource_uri && !resource.enabled)
         {
-            return Ok(Some(Vec::new()));
+            return Some(Vec::new());
         }
         let client_scopes = self.client_scopes.lock().unwrap();
         let mut rows = client_scopes
             .iter()
             .filter(|(candidate, uri, _, _)| *candidate == client && uri.as_str() == resource_uri)
             .peekable();
-        if rows.peek().is_none() {
-            return Ok(None);
-        }
-        Ok(Some(
+        rows.peek()?;
+        Some(
             rows.filter(|(_, _, _, granted)| *granted || principal == AccessTokenPrincipal::User)
                 .flat_map(|(_, _, scopes, _)| scopes.iter().cloned())
                 .collect(),
-        ))
+        )
     }
 
-    async fn client_protocol_scope_codes(
-        &self,
-        client: ClientOid,
-    ) -> Result<Option<Vec<String>>, OAuthResourceRepositoryError> {
+    fn client_protocol_scope_codes(&self, client: ClientOid) -> Option<Vec<String>> {
         let client_scopes = self.client_scopes.lock().unwrap();
         if !client_scopes
             .iter()
             .any(|(candidate, _, _, _)| *candidate == client)
         {
-            return Ok(None);
+            return None;
         }
         let mut protocol = BTreeSet::new();
         for (candidate, _, scopes, _) in client_scopes.iter() {
@@ -178,7 +167,7 @@ impl OAuthResourceRepository for TestOAuthResources {
                 );
             }
         }
-        Ok(Some(protocol.into_iter().collect()))
+        Some(protocol.into_iter().collect())
     }
 }
 
@@ -195,29 +184,6 @@ impl TestManagementAuthorityRepository {
 
     pub(in crate::openid_connect) fn set_permissions(&self, scopes: &[ManagementScope]) {
         *self.permissions.lock().unwrap() = scopes.iter().copied().collect();
-    }
-}
-
-#[async_trait::async_trait]
-impl ManagementAuthorityRepository for TestManagementAuthorityRepository {
-    async fn find_user_permission_authority(
-        &self,
-        user_oid: UserOid,
-    ) -> Result<Option<UserPermissionAuthority>, ManagementRepositoryError> {
-        Ok(Some(UserPermissionAuthority {
-            user_oid,
-            permissions: self.permissions.lock().unwrap().clone(),
-        }))
-    }
-
-    async fn find_client_scope_authority(
-        &self,
-        client_oid: ClientOid,
-    ) -> Result<Option<ClientScopeAuthority>, ManagementRepositoryError> {
-        Ok(Some(ClientScopeAuthority {
-            client_oid,
-            permissions: self.permissions.lock().unwrap().clone(),
-        }))
     }
 }
 
@@ -247,33 +213,200 @@ impl TestRbacRepository {
     }
 }
 
+pub(in crate::openid_connect) struct TestAuthorityQueryRepository {
+    pub resources: Arc<TestOAuthResources>,
+    pub management: Arc<TestManagementAuthorityRepository>,
+    pub rbac: Arc<TestRbacRepository>,
+    pub scope_catalog: Arc<TestScopeCatalog>,
+}
+
+impl Default for TestAuthorityQueryRepository {
+    fn default() -> Self {
+        Self {
+            resources: TestOAuthResources::shared(Vec::new()),
+            management: TestManagementAuthorityRepository::shared(&[]),
+            rbac: TestRbacRepository::shared(Vec::new()),
+            scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        }
+    }
+}
+
+impl TestAuthorityQueryRepository {
+    pub(in crate::openid_connect) fn with_resources(
+        mut self,
+        resources: Arc<TestOAuthResources>,
+    ) -> Self {
+        self.resources = resources;
+        self
+    }
+
+    pub(in crate::openid_connect) fn with_management(
+        mut self,
+        management: Arc<TestManagementAuthorityRepository>,
+    ) -> Self {
+        self.management = management;
+        self
+    }
+
+    pub(in crate::openid_connect) fn with_rbac(mut self, rbac: Arc<TestRbacRepository>) -> Self {
+        self.rbac = rbac;
+        self
+    }
+
+    pub(in crate::openid_connect) fn with_scope_catalog(
+        mut self,
+        scope_catalog: Arc<TestScopeCatalog>,
+    ) -> Self {
+        self.scope_catalog = scope_catalog;
+        self
+    }
+}
+
 #[async_trait::async_trait]
-impl RbacAuthorizationRepository for TestRbacRepository {
+impl AuthorityQueryRepository for TestAuthorityQueryRepository {
+    async fn find_user_permission_authority(
+        &self,
+        user_oid: UserOid,
+    ) -> Result<Option<UserPermissionAuthority>, AuthorityQueryError> {
+        Ok(Some(UserPermissionAuthority {
+            user_oid,
+            permissions: self.management.permissions.lock().unwrap().clone(),
+        }))
+    }
+
+    async fn find_client_scope_authority(
+        &self,
+        client_oid: ClientOid,
+    ) -> Result<Option<ClientScopeAuthority>, AuthorityQueryError> {
+        Ok(Some(ClientScopeAuthority {
+            client_oid,
+            permissions: self.management.permissions.lock().unwrap().clone(),
+        }))
+    }
+
     async fn resource_state(
         &self,
         resource_uri: &str,
-    ) -> Result<RbacResourceState, RbacAuthorizationError> {
-        self.states
+    ) -> Result<RbacResourceState, AuthorityQueryError> {
+        self.rbac
+            .states
             .lock()
             .unwrap()
             .iter()
             .find(|state| state.resource.resource_uri == resource_uri)
             .map(|state| state.resource.clone())
-            .ok_or(RbacAuthorizationError::ResourceNotFound)
+            .ok_or(AuthorityQueryError::ResourceNotFound)
     }
 
     async fn authorization_state(
         &self,
         user: UserOid,
         resource_uri: &str,
-    ) -> Result<RbacAuthorizationState, RbacAuthorizationError> {
-        self.states
+    ) -> Result<RbacAuthorizationState, AuthorityQueryError> {
+        self.rbac
+            .states
             .lock()
             .unwrap()
             .iter()
             .find(|state| state.resource.resource_uri == resource_uri && state.user_oid == user)
             .cloned()
-            .ok_or(RbacAuthorizationError::UserNotFound)
+            .ok_or(AuthorityQueryError::UserNotFound)
+    }
+
+    async fn find_resource_by_uri(
+        &self,
+        uri: &str,
+    ) -> Result<Option<OAuthResource>, AuthorityQueryError> {
+        Ok(self.resources.find_by_uri(uri))
+    }
+
+    async fn client_scope_codes(
+        &self,
+        client: ClientOid,
+        resource_uri: &str,
+        principal: AccessTokenPrincipal,
+    ) -> Result<Option<Vec<String>>, AuthorityQueryError> {
+        Ok(self
+            .resources
+            .client_scope_codes(client, resource_uri, principal))
+    }
+
+    async fn client_protocol_scope_codes(
+        &self,
+        client: ClientOid,
+    ) -> Result<Option<Vec<String>>, AuthorityQueryError> {
+        Ok(self.resources.client_protocol_scope_codes(client))
+    }
+
+    async fn list_scope_names(&self) -> Result<Vec<String>, AuthorityQueryError> {
+        Ok(self.scope_catalog.list_names())
+    }
+
+    async fn find_scope_descriptions(
+        &self,
+        names: &[&str],
+    ) -> Result<Vec<ScopeDescription>, AuthorityQueryError> {
+        Ok(self.scope_catalog.find_by_names(names))
+    }
+
+    async fn list_user_role_grants(
+        &self,
+        _query: UserRoleGrantQuery,
+    ) -> Result<UserRoleGrantPageData, AuthorityQueryError> {
+        Ok(UserRoleGrantPageData {
+            page: Page::empty(),
+            user_version: Uuid::nil(),
+        })
+    }
+
+    async fn count_effective_permissions(
+        &self,
+        _user_oid: UserOid,
+        _resource_oid: ResourceOid,
+        _source: Option<AuthorizationSource>,
+    ) -> Result<u64, AuthorityQueryError> {
+        Ok(0)
+    }
+
+    async fn list_effective_permissions(
+        &self,
+        _query: EffectivePermissionQuery,
+    ) -> Result<EffectivePermissionPageData, AuthorityQueryError> {
+        Ok(EffectivePermissionPageData {
+            page: Page::empty(),
+            user_version: Uuid::nil(),
+        })
+    }
+
+    async fn count_account_roles(
+        &self,
+        _user_oid: UserOid,
+        _source: Option<AuthorizationSource>,
+    ) -> Result<u64, AuthorityQueryError> {
+        Ok(0)
+    }
+
+    async fn list_account_roles(
+        &self,
+        _query: AccountRoleQuery,
+    ) -> Result<Page<AccountRoleGrant>, AuthorityQueryError> {
+        Ok(Page::empty())
+    }
+
+    async fn count_account_permissions(
+        &self,
+        _user_oid: UserOid,
+        _resource_oid: Option<ResourceOid>,
+        _source: Option<AuthorizationSource>,
+    ) -> Result<u64, AuthorityQueryError> {
+        Ok(0)
+    }
+
+    async fn list_account_permissions(
+        &self,
+        _query: AccountPermissionQuery,
+    ) -> Result<Page<AccountPermission>, AuthorityQueryError> {
+        Ok(Page::empty())
     }
 }
 
@@ -281,11 +414,11 @@ impl RbacAuthorizationRepository for TestRbacRepository {
 /// `codes`. These are the only API scopes the resource can own.
 pub(in crate::openid_connect) fn business_resource(uri: &str, codes: &[&str]) -> RbacResourceState {
     let now = Timestamp::now();
-    let resource_oid = ResourceOid::new();
+    let resource_oid = ResourceOid::generate();
     let permissions = codes
         .iter()
         .map(|code| {
-            ResourcePermission::new(ResourcePermissionOid::new(), resource_oid, *code, None, now)
+            ResourcePermission::new(ScopeOid::generate(), resource_oid, *code, None, now)
                 .expect("test permission code")
         })
         .collect::<Vec<_>>();
@@ -304,14 +437,21 @@ pub(in crate::openid_connect) fn delegated_user_state(
     user: UserOid,
 ) -> RbacAuthorizationState {
     let now = Timestamp::now();
-    let role = Role::new(RoleOid::new(), "Business reader", "", now).expect("test role");
-    let binding = UserRole::new(UserRoleOid::new(), user, role.oid, None, "test grant", now)
-        .expect("test binding");
+    let role = Role::new(RoleOid::generate(), "Business reader", "", now).expect("test role");
+    let binding = UserRole::new(
+        UserRoleOid::generate(),
+        user,
+        role.oid,
+        None,
+        "test grant",
+        now,
+    )
+    .expect("test binding");
     let memberships = resource
         .permissions
         .iter()
         .map(|permission| RolePermission {
-            oid: RolePermissionOid::new(),
+            oid: RolePermissionOid::generate(),
             role_oid: role.oid,
             permission_oid: permission.oid,
             created_at: now,
@@ -323,7 +463,7 @@ pub(in crate::openid_connect) fn delegated_user_state(
         user_enabled: true,
         user_locked: false,
         bindings: vec![binding],
-        group_paths: Vec::new(),
+        group_paths: Vec::<GroupRolePath>::new(),
         roles: vec![role],
         memberships,
     }

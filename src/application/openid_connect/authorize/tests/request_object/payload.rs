@@ -1,7 +1,5 @@
 use crate::openid_connect::tests::fixtures::{
-    rbac::{TestManagementAuthorityRepository, TestRbacRepository},
-    scope_catalog::TestScopeCatalog,
-    sessions::own_sessions,
+    rbac::TestAuthorityQueryRepository, sessions::own_sessions,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
@@ -101,10 +99,8 @@ async fn parse_request_object_payload_preserves_registered_claims() {
 #[tokio::test]
 async fn parse_unsecured_request_object_is_accepted() {
     let service = AuthorizeService::new(AuthorizeServiceDependencies {
-        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         session_repo: own_sessions(),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(empty_cred_repo()),
         grant_artifact_repo: Arc::new(mock_grant_artifact_repo_with_state(Arc::new(
@@ -387,10 +383,8 @@ async fn parse_rs256_request_object_extracts_payload() {
         .returning(move |_, _| Ok(creds.clone()));
 
     let service = AuthorizeService::new(AuthorizeServiceDependencies {
-        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         session_repo: own_sessions(),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(credential_repo),
         grant_artifact_repo: Arc::new(mock_grant_artifact_repo_with_state(Arc::new(
@@ -457,10 +451,8 @@ async fn parse_request_object_uses_registered_signing_algorithm() {
         .expect_find_active_by_client_oid_and_type()
         .returning(move |_, _| Ok(creds.clone()));
     let service = AuthorizeService::new(AuthorizeServiceDependencies {
-        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         session_repo: own_sessions(),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(credential_repo),
         grant_artifact_repo: Arc::new(mock_grant_artifact_repo_with_state(Arc::new(

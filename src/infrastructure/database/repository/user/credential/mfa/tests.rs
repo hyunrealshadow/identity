@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
 
 use identity_domain::{
-    authorization::ManagementScope,
-    rbac,
+    authorization::{self as rbac, ManagementScope},
     user::{
         Argon2Options, Argon2Password, Argon2Variant, Argon2Version, CredentialType, PasskeyOid,
         Password, RecoveryCodeCredentialData, UserCredentialOid, UserOid,
@@ -121,7 +120,7 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                             BTreeMap::from([
                                 (
                                     "a_oid".to_owned(),
-                                    Value::from(rbac::built_in_permission_oid(scope).0),
+                                    Value::from(rbac::built_in_permission_oid(scope).as_uuid()),
                                 ),
                                 ("b_code".to_owned(), Value::from(scope.name())),
                             ])

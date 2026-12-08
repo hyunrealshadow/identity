@@ -35,7 +35,8 @@ use crate::database::{
     },
     query::json_text,
     repository::{
-        authorization_lifecycle, client as client_authority, shared, shared::lock_resource_rows,
+        authorization::lifecycle as authorization_lifecycle, client as client_authority, shared,
+        shared::lock_resource_rows,
     },
     timestamp::ToDb,
 };

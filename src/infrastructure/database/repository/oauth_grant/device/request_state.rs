@@ -16,7 +16,7 @@ use crate::database::{
         session::{Column as SessionColumn, Entity as SessionEntity},
     },
     repository::{
-        authorization_lifecycle,
+        authorization::lifecycle as authorization_lifecycle,
         oauth_grant::codec::{
             parse_device_request, request_data_with_markers, serialize_device_authorization,
         },

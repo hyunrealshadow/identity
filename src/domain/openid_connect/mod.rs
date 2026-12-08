@@ -1,7 +1,5 @@
 pub mod identifier;
 pub mod model;
-pub mod resource;
-pub mod scope_catalog;
 pub mod workload;
 
 pub use crate::client::{

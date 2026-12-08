@@ -1,10 +1,10 @@
 use super::*;
-use crate::rbac::scope::{ScopeFilter, ScopeRecord};
+use crate::rbac::scope::{Scope, ScopeFilter};
 
 impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.scope.find")]
-    pub async fn find_scope(&self, oid: ScopeOid) -> Result<Option<ScopeRecord>, AppError> {
-        self.repository
+    pub async fn find_scope(&self, oid: ScopeOid) -> Result<Option<Scope>, AppError> {
+        self.resources
             .find_scope(oid)
             .await
             .map_err(map_repository_error)
@@ -12,7 +12,7 @@ impl RbacManagementService {
 
     #[tracing::instrument(skip_all, name = "rbac.scope.count")]
     pub async fn count_scopes(&self, filter: ScopeFilter) -> Result<u64, AppError> {
-        self.repository
+        self.resources
             .count_scopes(normalize_scope_filter(filter)?)
             .await
             .map_err(map_repository_error)
@@ -24,17 +24,29 @@ impl RbacManagementService {
         let order = request.order;
         paginate::<cursor_kind::Scope, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), filter),
+            (
+                order.as_u8(),
+                filter.query.clone(),
+                filter.built_in,
+                filter.enabled,
+                filter.resource_oid.map(|oid| oid.as_uuid()),
+                filter.role_oid.map(|oid| oid.as_uuid()),
+                filter.api_only,
+                filter.protocol_only,
+            ),
             request.page,
-            |(_, filter), window| async move {
-                self.repository
-                    .list_scopes(ScopeQuery {
-                        filter,
-                        order,
-                        window,
-                    })
-                    .await
-                    .map_err(map_repository_error)
+            |_, window| {
+                let filter = filter.clone();
+                async move {
+                    self.resources
+                        .list_scopes(ScopeQuery {
+                            filter,
+                            order,
+                            window,
+                        })
+                        .await
+                        .map_err(map_repository_error)
+                }
             },
         )
         .await
@@ -45,7 +57,7 @@ impl RbacManagementService {
         &self,
         authority: &ManagementAuthority,
         command: CreateScopeCommand,
-    ) -> Result<ScopeRecord, AppError> {
+    ) -> Result<Scope, AppError> {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -55,9 +67,9 @@ impl RbacManagementService {
             let description = validate_scope_description(&command.description, "description")?;
             let descriptions = validate_descriptions(command.descriptions)?;
             let record = self
-                .repository
+                .resources
                 .create_scope(CreateScopeTransaction {
-                    scope_oid: ScopeOid::new(),
+                    scope_oid: ScopeOid::generate(),
                     resource_oid: command.resource_oid,
                     code,
                     name,
@@ -80,7 +92,7 @@ impl RbacManagementService {
         &self,
         authority: &ManagementAuthority,
         command: UpdateScopeCommand,
-    ) -> Result<ScopeRecord, AppError> {
+    ) -> Result<Scope, AppError> {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -108,7 +120,7 @@ impl RbacManagementService {
                 .map(validate_descriptions)
                 .transpose()?;
             let record = self
-                .repository
+                .resources
                 .update_scope(UpdateScopeTransaction {
                     scope_oid: command.scope_oid,
                     name,
@@ -132,7 +144,7 @@ impl RbacManagementService {
         &self,
         authority: &ManagementAuthority,
         command: ScopeStateCommand,
-    ) -> Result<ScopeRecord, AppError> {
+    ) -> Result<Scope, AppError> {
         self.set_scope_enabled(authority, command, true).await
     }
 
@@ -141,7 +153,7 @@ impl RbacManagementService {
         &self,
         authority: &ManagementAuthority,
         command: ScopeStateCommand,
-    ) -> Result<ScopeRecord, AppError> {
+    ) -> Result<Scope, AppError> {
         self.set_scope_enabled(authority, command, false).await
     }
 
@@ -150,7 +162,7 @@ impl RbacManagementService {
         authority: &ManagementAuthority,
         command: ScopeStateCommand,
         enabled: bool,
-    ) -> Result<ScopeRecord, AppError> {
+    ) -> Result<Scope, AppError> {
         let action = if enabled {
             "rbac.scope.enable"
         } else {
@@ -161,7 +173,7 @@ impl RbacManagementService {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
 
             let record = self
-                .repository
+                .resources
                 .set_scope_enabled(
                     ScopeStateTransaction {
                         scope_oid: command.scope_oid,

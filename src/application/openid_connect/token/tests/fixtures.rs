@@ -22,8 +22,8 @@ mod clients;
 
 pub(super) use crate::openid_connect::tests::fixtures::{
     rbac::{
-        TestManagementAuthorityRepository, TestOAuthResources, TestRbacRepository,
-        business_resource, delegated_user_state, oauth_resource,
+        TestAuthorityQueryRepository, TestManagementAuthorityRepository, TestOAuthResources,
+        TestRbacRepository, business_resource, delegated_user_state, oauth_resource,
     },
     sessions::{active_session, sessions_of, sessions_with},
 };
@@ -360,8 +360,7 @@ pub(super) fn build_token_service_with_client_repo(
 
     TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo,
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
             vec![key.clone()],

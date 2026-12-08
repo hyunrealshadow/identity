@@ -1,84 +1,10 @@
-//! Business Role management types.
+//! Business Role management commands and page aliases.
 
-use identity_domain::rbac::{LocalizedMetadata, LocalizedText, RoleOid};
-use jiff::Timestamp;
-use serde::Serialize;
+use identity_domain::authorization::{LocalizedMetadata, LocalizedText, RoleOid, ScopeOid};
+pub use identity_domain::authorization::{Role, RoleFilter, RoleOrder};
 use uuid::Uuid;
 
-use super::model::ScopeOid;
 use crate::pagination::{Cursor, Page, PageInput, PageItem, cursor_kind};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleRecord {
-    pub oid: RoleOid,
-    /// Independent fallback name.
-    pub name: String,
-    /// Independent fallback description.
-    pub description: String,
-    pub built_in: bool,
-    pub names: Vec<LocalizedText>,
-    pub descriptions: Vec<LocalizedText>,
-    pub enabled: bool,
-    pub version: Uuid,
-    pub created_at: Timestamp,
-    pub updated_at: Option<Timestamp>,
-}
-
-impl RoleRecord {
-    #[must_use]
-    pub fn metadata(&self) -> LocalizedMetadata {
-        LocalizedMetadata {
-            names: self.names.clone(),
-            descriptions: self.descriptions.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
-pub struct RoleFilter {
-    pub query: Option<String>,
-    pub enabled: Option<bool>,
-    pub built_in: Option<bool>,
-    /// Restricts the list to roles that explicitly contain this scope.
-    pub scope_oid: Option<ScopeOid>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum RoleOrder {
-    CreatedAtAsc,
-    #[default]
-    CreatedAtDesc,
-    NameAsc,
-    NameDesc,
-}
-
-impl RoleOrder {
-    #[must_use]
-    pub const fn as_u8(self) -> u8 {
-        match self {
-            Self::CreatedAtAsc => 0,
-            Self::CreatedAtDesc => 1,
-            Self::NameAsc => 2,
-            Self::NameDesc => 3,
-        }
-    }
-
-    #[must_use]
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::CreatedAtAsc),
-            1 => Some(Self::CreatedAtDesc),
-            2 => Some(Self::NameAsc),
-            3 => Some(Self::NameDesc),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub const fn is_descending(self) -> bool {
-        matches!(self, Self::CreatedAtDesc | Self::NameDesc)
-    }
-}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RolePageRequest {
@@ -87,8 +13,8 @@ pub struct RolePageRequest {
     pub page: PageInput,
 }
 
-pub type RolePageItem = PageItem<RoleRecord, Cursor<cursor_kind::Role>>;
-pub type RolePage = Page<RoleRecord, Cursor<cursor_kind::Role>>;
+pub type RolePageItem = PageItem<Role, Cursor<cursor_kind::Role>>;
+pub type RolePage = Page<Role, Cursor<cursor_kind::Role>>;
 
 #[derive(Debug, Clone)]
 pub struct CreateRoleCommand {

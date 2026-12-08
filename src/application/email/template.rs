@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use identity_domain::rbac::metadata::{MAX_LOCALIZED_ENTRIES, canonicalize_locale};
+use identity_domain::authorization::metadata::{MAX_LOCALIZED_ENTRIES, canonicalize_locale};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;

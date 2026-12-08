@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::rbac::role::RoleRecord;
+use crate::rbac::role::Role;
 
 impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.user_roles.list", fields(source = ?request.source))]
@@ -17,12 +17,12 @@ impl RbacManagementService {
             (
                 order.as_u8(),
                 request.user_oid.as_uuid(),
-                request.source,
+                request.source.map(AuthorizationSource::as_u8),
                 request.enabled,
             ),
             request.page,
             |_, window| async move {
-                self.repository
+                self.authority
                     .list_user_role_grants(UserRoleGrantQuery {
                         user_oid: request.user_oid,
                         source: request.source,
@@ -31,7 +31,7 @@ impl RbacManagementService {
                         window,
                     })
                     .await
-                    .map_err(map_repository_error)
+                    .map_err(map_authority_query_error)
             },
         )
         .await
@@ -48,12 +48,12 @@ impl RbacManagementService {
             (
                 order.as_u8(),
                 None::<uuid::Uuid>,
-                Some(request.role_oid),
+                Some(request.role_oid.as_uuid()),
                 request.enabled,
             ),
             request.page,
             |_, window| async move {
-                self.repository
+                self.roles
                     .list_user_roles(UserRoleQuery {
                         user_oid: None,
                         role_oid: Some(request.role_oid),
@@ -70,11 +70,11 @@ impl RbacManagementService {
 
     /// Roles referenced by one page of relation edges.
     #[tracing::instrument(skip_all, name = "rbac.role.find_many")]
-    pub async fn find_roles(&self, oids: Vec<RoleOid>) -> Result<Vec<RoleRecord>, AppError> {
+    pub async fn find_roles(&self, oids: Vec<RoleOid>) -> Result<Vec<Role>, AppError> {
         let oids = dedupe_batch_lookups(oids, |max| {
             rbac_codes::error::InvalidCollectionSize::new(max).into()
         })?;
-        self.repository
+        self.roles
             .find_roles(oids)
             .await
             .map_err(map_repository_error)
@@ -86,10 +86,10 @@ impl RbacManagementService {
         user_oid: UserOid,
         source: Option<AuthorizationSource>,
     ) -> Result<u64, AppError> {
-        self.repository
+        self.authority
             .count_account_roles(user_oid, source)
             .await
-            .map_err(map_repository_error)
+            .map_err(map_authority_query_error)
     }
 
     #[tracing::instrument(skip_all, name = "rbac.account_roles.list", fields(source = ?request.source))]
@@ -100,10 +100,14 @@ impl RbacManagementService {
         let order = request.order;
         paginate::<cursor_kind::AccountRole, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), request.user_oid.as_uuid(), request.source),
+            (
+                order.as_u8(),
+                request.user_oid.as_uuid(),
+                request.source.map(AuthorizationSource::as_u8),
+            ),
             request.page,
             |_, window| async move {
-                self.repository
+                self.authority
                     .list_account_roles(AccountRoleQuery {
                         user_oid: request.user_oid,
                         source: request.source,
@@ -111,7 +115,7 @@ impl RbacManagementService {
                         window,
                     })
                     .await
-                    .map_err(map_repository_error)
+                    .map_err(map_authority_query_error)
             },
         )
         .await
@@ -124,10 +128,10 @@ impl RbacManagementService {
         resource_oid: ResourceOid,
         source: Option<AuthorizationSource>,
     ) -> Result<u64, AppError> {
-        self.repository
+        self.authority
             .count_effective_permissions(user_oid, resource_oid, source)
             .await
-            .map_err(map_repository_error)
+            .map_err(map_authority_query_error)
     }
 
     #[tracing::instrument(skip_all, name = "rbac.effective_permissions.list", fields(source = ?request.source))]
@@ -141,12 +145,12 @@ impl RbacManagementService {
             (
                 order.as_u8(),
                 request.user_oid.as_uuid(),
-                request.resource_oid,
-                request.source,
+                request.resource_oid.as_uuid(),
+                request.source.map(AuthorizationSource::as_u8),
             ),
             request.page,
             |_, window| async move {
-                self.repository
+                self.authority
                     .list_effective_permissions(EffectivePermissionQuery {
                         user_oid: request.user_oid,
                         resource_oid: request.resource_oid,
@@ -155,7 +159,7 @@ impl RbacManagementService {
                         window,
                     })
                     .await
-                    .map_err(map_repository_error)
+                    .map_err(map_authority_query_error)
             },
         )
         .await
@@ -168,10 +172,10 @@ impl RbacManagementService {
         resource_oid: Option<ResourceOid>,
         source: Option<AuthorizationSource>,
     ) -> Result<u64, AppError> {
-        self.repository
+        self.authority
             .count_account_permissions(user_oid, resource_oid, source)
             .await
-            .map_err(map_repository_error)
+            .map_err(map_authority_query_error)
     }
 
     #[tracing::instrument(skip_all, name = "rbac.account_permissions.list", fields(source = ?request.source))]
@@ -185,12 +189,12 @@ impl RbacManagementService {
             (
                 order.as_u8(),
                 request.user_oid.as_uuid(),
-                request.resource_oid,
-                request.source,
+                request.resource_oid.map(|oid| oid.as_uuid()),
+                request.source.map(AuthorizationSource::as_u8),
             ),
             request.page,
             |_, window| async move {
-                self.repository
+                self.authority
                     .list_account_permissions(AccountPermissionQuery {
                         user_oid: request.user_oid,
                         resource_oid: request.resource_oid,
@@ -199,7 +203,7 @@ impl RbacManagementService {
                         window,
                     })
                     .await
-                    .map_err(map_repository_error)
+                    .map_err(map_authority_query_error)
             },
         )
         .await
@@ -216,7 +220,7 @@ impl RbacManagementService {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
             let role_oids = dedupe_limit_roles(command.role_oids)?;
             let result = self
-                .repository
+                .roles
                 .assign_user_roles(AssignUserRolesTransaction {
                     user_oid: command.user_oid,
                     role_oids,
@@ -244,7 +248,7 @@ impl RbacManagementService {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
             let role_oids = dedupe_limit_roles(command.role_oids)?;
             let result = self
-                .repository
+                .roles
                 .revoke_user_roles(RevokeUserRolesTransaction {
                     user_oid: command.user_oid,
                     role_oids,

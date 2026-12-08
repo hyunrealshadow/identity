@@ -52,8 +52,8 @@ use crate::database::{
         scope::{Column as ScopeColumn, Entity as ScopeEntity},
     },
     repository::{
+        authorization::authority_guard::{append_guarded_audit, recheck_authority},
         localized,
-        management_authority::{append_guarded_audit, recheck_authority},
     },
     timestamp::ToDb,
 };

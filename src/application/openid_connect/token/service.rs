@@ -9,8 +9,6 @@ use crate::{
 
 use super::*;
 
-use identity_domain::authorization::ManagementAuthorityRepository;
-
 pub struct TokenService {
     pub(super) client_authentication: Arc<ClientAuthenticator>,
     pub(super) grant_artifact_repo: Arc<dyn GrantArtifactRepository>,
@@ -21,9 +19,7 @@ pub struct TokenService {
     pub(super) crypto: OidcTokenCrypto,
     pub(super) session_repo: Arc<dyn SessionRepository>,
     pub(super) events: Arc<dyn EventSink>,
-    pub(super) management_authority_repo: Arc<dyn ManagementAuthorityRepository>,
-    /// Live resource-owned canonical scope state.
-    pub(super) rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
+    pub(super) authority_repo: Arc<dyn AuthorityQueryRepository>,
 }
 
 pub struct TokenServiceDependencies {
@@ -36,8 +32,7 @@ pub struct TokenServiceDependencies {
     pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub data_protector: Arc<dyn DataProtector>,
     pub session_repo: Arc<dyn SessionRepository>,
-    pub management_authority_repo: Arc<dyn ManagementAuthorityRepository>,
-    pub rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
+    pub authority_repo: Arc<dyn AuthorityQueryRepository>,
 }
 
 impl TokenService {
@@ -60,28 +55,17 @@ impl TokenService {
                 .with_credential_repo(deps.credential_repo),
             session_repo: deps.session_repo,
             events: Arc::new(NoopEventSink),
-            management_authority_repo: deps.management_authority_repo,
-            rbac_authorization_repo: deps.rbac_authorization_repo,
+            authority_repo: deps.authority_repo,
         }
     }
 
     #[cfg(test)]
     #[must_use]
-    pub fn with_management_authority_repository(
+    pub fn with_authority_query_repository(
         mut self,
-        repository: Arc<dyn ManagementAuthorityRepository>,
+        repository: Arc<dyn AuthorityQueryRepository>,
     ) -> Self {
-        self.management_authority_repo = repository;
-        self
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn with_rbac_authorization_repository(
-        mut self,
-        repository: Arc<dyn RbacAuthorizationRepository>,
-    ) -> Self {
-        self.rbac_authorization_repo = repository;
+        self.authority_repo = repository;
         self
     }
 
@@ -136,8 +120,7 @@ impl TokenService {
             Uuid::parse_str(user_oid).map_err(token::error::StoredUserOidInvalid::map_source())?;
         current_scope(
             &LiveScopePorts {
-                management: &self.management_authority_repo,
-                rbac: &self.rbac_authorization_repo,
+                authority: &self.authority_repo,
                 provider: &self.provider_service,
             },
             client,

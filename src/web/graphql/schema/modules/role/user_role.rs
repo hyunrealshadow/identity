@@ -6,18 +6,19 @@ use async_graphql::{
 use identity_application::{
     authorization::ManagementTarget,
     rbac::{
-        AuthorizationSource as RbacAuthorizationSource, EffectiveGroupPermissionSourceRecord,
-        EffectivePermissionOrder as RbacEffectivePermissionOrder, EffectivePermissionRecord,
-        EffectivePermissionSourceRecord, RoleUserPageRequest, ScopeOid, UserRoleGrant,
-        UserRoleMutationResult, UserRoleOrder as RbacUserRoleOrder, UserRolePage,
-        UserRolePageRequest, UserRoleRecord,
+        AuthorizationSource as RbacAuthorizationSource,
+        EffectivePermissionOrder as RbacEffectivePermissionOrder, RoleUserPageRequest,
+        UserRoleGrant, UserRoleMutationResult, UserRoleOrder as RbacUserRoleOrder, UserRolePage,
+        UserRolePageRequest,
     },
 };
 use identity_domain::{
-    authorization::ManagementScope,
+    authorization::{
+        EffectiveGroupSource, EffectivePermission, EffectivePermissionSource, GroupOid,
+        ManagementScope, RoleOid, UserRole,
+    },
     openid_connect::ApiScope,
     pagination::{PageInput, cursor_kind},
-    rbac::{GroupOid, RoleOid},
     user::UserOid,
 };
 use uuid::Uuid;
@@ -222,7 +223,7 @@ impl Guard for EffectivePermissionVersionGuard {
     }
 }
 
-fn facts(record: &UserRoleRecord) -> RelationFacts {
+fn facts(record: &UserRole) -> RelationFacts {
     RelationFacts {
         granted_by_user_oid: record.granted_by_user_oid,
         reason: record.reason.clone(),
@@ -270,13 +271,13 @@ pub(crate) async fn load_user_roles(
         )
         .await
         .map_err(|error| app_error(ctx, error))?;
-    let roles = index_by(roles, |role| role.oid.0);
+    let roles = index_by(roles, |role| role.oid.as_uuid());
     Ok(page.page.into_edge_connection(
         UserVersionFields {
             user_version: page.user_version,
         },
         |grant| {
-            let role = roles.get(&grant.role_oid().0)?;
+            let role = roles.get(&grant.role_oid().as_uuid())?;
             let fields = match &grant {
                 UserRoleGrant::Direct(record) => UserRoleFacts {
                     facts: facts(record),
@@ -342,11 +343,11 @@ pub(crate) async fn load_role_users(
 }
 
 pub(crate) struct EffectivePermissionSourceNode {
-    record: EffectivePermissionSourceRecord,
+    record: EffectivePermissionSource,
 }
 
-impl From<EffectivePermissionSourceRecord> for EffectivePermissionSourceNode {
-    fn from(record: EffectivePermissionSourceRecord) -> Self {
+impl From<EffectivePermissionSource> for EffectivePermissionSourceNode {
+    fn from(record: EffectivePermissionSource) -> Self {
         Self { record }
     }
 }
@@ -369,15 +370,15 @@ impl EffectivePermissionSourceNode {
 }
 
 pub(crate) struct EffectivePermissionNode {
-    record: EffectivePermissionRecord,
+    record: EffectivePermission,
 }
 
 pub(crate) struct EffectiveGroupPermissionSourceNode {
-    record: EffectiveGroupPermissionSourceRecord,
+    record: EffectiveGroupSource,
 }
 
-impl From<EffectiveGroupPermissionSourceRecord> for EffectiveGroupPermissionSourceNode {
-    fn from(record: EffectiveGroupPermissionSourceRecord) -> Self {
+impl From<EffectiveGroupSource> for EffectiveGroupPermissionSourceNode {
+    fn from(record: EffectiveGroupSource) -> Self {
         Self { record }
     }
 }
@@ -429,7 +430,7 @@ async fn find_role(ctx: &Context<'_>, oid: RoleOid) -> GraphqlResult<Option<Role
 }
 
 impl EffectivePermissionNode {
-    pub(crate) fn new(record: EffectivePermissionRecord) -> Self {
+    pub(crate) fn new(record: EffectivePermission) -> Self {
         Self { record }
     }
 }
@@ -439,7 +440,7 @@ impl EffectivePermissionNode {
     /// Canonical `Scope` identity; the field name retains authorization meaning.
     #[graphql(complexity = 0)]
     async fn permission_id(&self) -> ID {
-        scope_global_id(ScopeOid(self.record.permission_oid.0))
+        scope_global_id(self.record.permission_oid)
     }
 
     #[graphql(complexity = 0)]

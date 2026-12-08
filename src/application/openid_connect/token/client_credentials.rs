@@ -1,7 +1,7 @@
 use identity_domain::{
+    authorization::STANDARD_OIDC_SCOPES,
     oauth_grant::{AccessTokenPrincipal, ClientAuthenticationMode},
     openid_connect::{API_RESOURCE, ScopeSet},
-    rbac::STANDARD_OIDC_SCOPES,
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -125,7 +125,7 @@ impl TokenService {
                 return Err(token::error::ClientCredentialsScopeNotAllowed.into_error());
             }
             let resource = self
-                .rbac_authorization_repo
+                .authority_repo
                 .resource_state(&selection.resources[0])
                 .await
                 .map_err(token::error::ClientCredentialsScopeNotAllowed::map_source())?;

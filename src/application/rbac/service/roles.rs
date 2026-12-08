@@ -2,21 +2,21 @@ use std::collections::BTreeSet;
 
 use super::*;
 
-use crate::rbac::role::{RoleFilter, RoleRecord};
-use identity_domain::rbac::LocalizedMetadata;
+use crate::rbac::role::{Role, RoleFilter};
+use identity_domain::authorization::LocalizedMetadata;
 
 impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.role.count")]
     pub async fn count_roles(&self, filter: RoleFilter) -> Result<u64, AppError> {
-        self.repository
+        self.roles
             .count_roles(normalize_role_filter(filter)?)
             .await
             .map_err(map_repository_error)
     }
 
     #[tracing::instrument(skip_all, name = "rbac.role.find")]
-    pub async fn find_role(&self, oid: RoleOid) -> Result<Option<RoleRecord>, AppError> {
-        self.repository
+    pub async fn find_role(&self, oid: RoleOid) -> Result<Option<Role>, AppError> {
+        self.roles
             .find_role(oid)
             .await
             .map_err(map_repository_error)
@@ -28,17 +28,26 @@ impl RbacManagementService {
         let order = request.order;
         paginate::<cursor_kind::Role, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), filter),
+            (
+                order.as_u8(),
+                filter.query.clone(),
+                filter.enabled,
+                filter.built_in,
+                filter.scope_oid.map(|oid| oid.as_uuid()),
+            ),
             request.page,
-            |(_, filter), window| async move {
-                self.repository
-                    .list_roles(RoleQuery {
-                        filter,
-                        order,
-                        window,
-                    })
-                    .await
-                    .map_err(map_repository_error)
+            |_, window| {
+                let filter = filter.clone();
+                async move {
+                    self.roles
+                        .list_roles(RoleQuery {
+                            filter,
+                            order,
+                            window,
+                        })
+                        .await
+                        .map_err(map_repository_error)
+                }
             },
         )
         .await
@@ -49,7 +58,7 @@ impl RbacManagementService {
         &self,
         authority: &ManagementAuthority,
         command: CreateRoleCommand,
-    ) -> Result<RoleRecord, AppError> {
+    ) -> Result<Role, AppError> {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -63,9 +72,9 @@ impl RbacManagementService {
             let name = validate_role_name(&command.name)?;
             let description = validate_role_description(&command.description)?;
             let record = self
-                .repository
+                .roles
                 .create_role(CreateRoleTransaction {
-                    role_oid: RoleOid::new(),
+                    role_oid: RoleOid::generate(),
                     name,
                     description,
                     metadata,
@@ -85,7 +94,7 @@ impl RbacManagementService {
         &self,
         authority: &ManagementAuthority,
         command: UpdateRoleCommand,
-    ) -> Result<RoleRecord, AppError> {
+    ) -> Result<Role, AppError> {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -103,7 +112,7 @@ impl RbacManagementService {
                 .map(canonicalize_role_descriptions)
                 .transpose()?;
             let record = self
-                .repository
+                .roles
                 .update_role(UpdateRoleTransaction {
                     role_oid: command.role_oid,
                     name: command
@@ -135,7 +144,7 @@ impl RbacManagementService {
         &self,
         authority: &ManagementAuthority,
         command: RoleStateCommand,
-    ) -> Result<RoleRecord, AppError> {
+    ) -> Result<Role, AppError> {
         self.set_role_enabled(authority, command, true).await
     }
 
@@ -144,7 +153,7 @@ impl RbacManagementService {
         &self,
         authority: &ManagementAuthority,
         command: RoleStateCommand,
-    ) -> Result<RoleRecord, AppError> {
+    ) -> Result<Role, AppError> {
         self.set_role_enabled(authority, command, false).await
     }
 
@@ -153,7 +162,7 @@ impl RbacManagementService {
         authority: &ManagementAuthority,
         command: RoleStateCommand,
         enabled: bool,
-    ) -> Result<RoleRecord, AppError> {
+    ) -> Result<Role, AppError> {
         let action = if enabled {
             "rbac.role.enable"
         } else {
@@ -164,7 +173,7 @@ impl RbacManagementService {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
 
             let record = self
-                .repository
+                .roles
                 .set_role_enabled(
                     RoleStateTransaction {
                         role_oid: command.role_oid,
@@ -187,7 +196,7 @@ impl RbacManagementService {
         &self,
         authority: &ManagementAuthority,
         command: SetRolePermissionsCommand,
-    ) -> Result<RoleRecord, AppError> {
+    ) -> Result<Role, AppError> {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -205,7 +214,7 @@ impl RbacManagementService {
                 .into_iter()
                 .collect::<Vec<_>>();
             let record = self
-                .repository
+                .roles
                 .set_role_permissions(SetRolePermissionsTransaction {
                     role_oid: command.role_oid,
                     scope_oids,

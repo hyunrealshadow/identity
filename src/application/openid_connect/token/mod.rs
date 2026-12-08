@@ -14,6 +14,7 @@ use crate::{
     data_protection::DataProtector,
     domain::{
         authentication::repository::SessionRepository,
+        authorization::AuthorityQueryRepository,
         client::{ClientCredentialRepository, ClientOid, ClientRepository},
         key::{JwsAlgorithm, repository::KeyRepository},
         oauth_grant::{
@@ -23,7 +24,6 @@ use crate::{
             device_code_digest,
         },
         openid_connect::{GrantType, OpenIdConnectClient, ScopeSet},
-        rbac::RbacAuthorizationRepository,
         user::{User, UserOid, repository::UserRepository},
     },
     key::runtime::RuntimeKeyRingProvider,

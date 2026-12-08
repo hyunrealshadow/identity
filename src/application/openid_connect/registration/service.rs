@@ -1,8 +1,8 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use identity_domain::{
+    authorization::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
     openid_connect::{API_RESOURCE, model::scope},
-    rbac::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
 };
 use jiff::{SignedDuration, Timestamp};
 use url::Url;
@@ -26,6 +26,7 @@ use crate::{
         setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
     },
     domain::{
+        authorization::AuthorityQueryRepository,
         client::{
             Client, ClientCredentialData, ClientCredentialRepository, ClientCredentialType,
             ClientOid, ClientProtocol, ClientRepository, ClientRepositoryError,
@@ -34,7 +35,7 @@ use crate::{
         },
         openid_connect::{
             DEFAULT_GRANT_TYPES, GrantType, ResponseType, ScopeSet, SubjectType,
-            TokenEndpointAuthMethod, scope_catalog::ScopeCatalogRepository,
+            TokenEndpointAuthMethod,
         },
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
@@ -102,7 +103,7 @@ pub struct DynamicClientRegistrationService {
     oidc: Setting<OpenIdConnectSettings>,
     repo: Arc<dyn ClientRepository>,
     credential_repo: Arc<dyn ClientCredentialRepository>,
-    scope_catalog: Arc<dyn ScopeCatalogRepository>,
+    authority_repo: Arc<dyn AuthorityQueryRepository>,
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
     default_skip_consent: bool,
     cors_origins: Option<Arc<dyn RefreshableSetting>>,
@@ -115,13 +116,13 @@ impl DynamicClientRegistrationService {
         oidc: Setting<OpenIdConnectSettings>,
         repo: Arc<dyn ClientRepository>,
         credential_repo: Arc<dyn ClientCredentialRepository>,
-        scope_catalog: Arc<dyn ScopeCatalogRepository>,
+        authority_repo: Arc<dyn AuthorityQueryRepository>,
     ) -> Self {
         Self {
             oidc,
             repo,
             credential_repo,
-            scope_catalog,
+            authority_repo,
             remote_fetcher: Arc::new(UnconfiguredRemoteDocumentFetcher),
             default_skip_consent: false,
             cors_origins: None,
@@ -157,8 +158,8 @@ impl DynamicClientRegistrationService {
 
     #[cfg(test)]
     #[must_use]
-    pub fn with_scope_catalog(mut self, repo: Arc<dyn ScopeCatalogRepository>) -> Self {
-        self.scope_catalog = repo;
+    pub fn with_authority_repo(mut self, repo: Arc<dyn AuthorityQueryRepository>) -> Self {
+        self.authority_repo = repo;
         self
     }
 
@@ -405,8 +406,8 @@ impl DynamicClientRegistrationService {
             return Err(registration::error::InvalidClientMetadata.into_error());
         }
         let available = self
-            .scope_catalog
-            .list_names_for_resources(&[API_RESOURCE.to_owned()])
+            .authority_repo
+            .list_scope_names_for_resources(&[API_RESOURCE.to_owned()])
             .await
             .map_err(AppError::internal)?;
         let mut concrete = BTreeSet::new();

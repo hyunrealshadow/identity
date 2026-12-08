@@ -4,6 +4,7 @@ use std::{
 };
 
 use identity_domain::{
+    authorization::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
     client::{
         Client, ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
         ClientCredentialSummary, ClientCredentialType, ClientOid, ClientProtocol, ClientRepository,
@@ -13,7 +14,6 @@ use identity_domain::{
     },
     key::PublicJwk,
     openid_connect::{GrantType, ResponseType, TokenEndpointAuthMethod, model::scope},
-    rbac::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, from_value, json, to_value};
@@ -31,6 +31,7 @@ use crate::{
         },
         tests::fixtures::{
             mocks::{MockClientCredentialRepository, MockClientRepository},
+            rbac::TestAuthorityQueryRepository,
             scope_catalog::TestScopeCatalog,
         },
     },
@@ -66,7 +67,10 @@ fn registration_service_with(
         oidc,
         repo,
         Arc::new(credentials),
-        Arc::new(TestScopeCatalog(scopes)),
+        Arc::new(
+            TestAuthorityQueryRepository::default()
+                .with_scope_catalog(Arc::new(TestScopeCatalog(scopes))),
+        ),
     )
 }
 
@@ -77,14 +81,17 @@ async fn public_registration_never_self_declares_api_scopes() {
         captured.clone(),
         Arc::new(Mutex::new(Vec::new())),
     ));
-    let service = registration_service_with(registration_settings(true), repo).with_scope_catalog(
-        Arc::new(TestScopeCatalog(vec![
-            "openid".into(),
-            "profile".into(),
-            "user.read".into(),
-            "orders.read".into(),
-        ])),
-    );
+    let service =
+        registration_service_with(registration_settings(true), repo).with_authority_repo(Arc::new(
+            TestAuthorityQueryRepository::default().with_scope_catalog(Arc::new(TestScopeCatalog(
+                vec![
+                    "openid".into(),
+                    "profile".into(),
+                    "user.read".into(),
+                    "orders.read".into(),
+                ],
+            ))),
+        ));
     for scope in [
         "openid missing",
         "openid orders\tread",

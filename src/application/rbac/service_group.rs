@@ -8,10 +8,10 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use identity_domain::{
-    rbac,
-    rbac::{
-        GroupOid, GroupValidationError, LocalizedMetadata, LocalizedTextError, RoleOid, group,
-        group::MAX_GROUP_REASON_LENGTH, validate_group_descriptions, validate_group_names,
+    authorization::{
+        self, GroupOid, GroupValidationError, LocalizedMetadata, LocalizedTextError,
+        MAX_GROUP_REASON_LENGTH, RoleOid, validate_group_default, validate_group_descriptions,
+        validate_group_names,
     },
     user::UserOid,
 };
@@ -22,32 +22,29 @@ use crate::{
     data_protection::DataProtector,
     error::{
         AppError,
-        codes::{authorization, group as group_codes},
+        codes::{authorization as authz_codes, group as group_codes},
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     pagination::{cursor_kind, paginate},
     rbac::{
+        AccountGroupQuery, AddGroupMemberTransaction, CreateGroupTransaction,
+        DeleteGroupTransaction, GroupEntityKind, GroupMembershipQuery, GroupQuery, GroupRepository,
+        GroupRepositoryError, GroupRoleQuery, GroupStateTransaction, MAX_QUERY_FILTER_LENGTH,
+        RemoveGroupMemberTransaction, SetGroupRolesTransaction, UpdateGroupTransaction,
+        dedupe_batch_lookups,
         group::{
             AccountGroupPage, AccountGroupPageRequest, AddGroupMemberCommand, CreateGroupCommand,
-            DeleteGroupCommand, DeleteGroupResult, GroupFilter, GroupMembershipMutationResult,
-            GroupMembershipPage, GroupMembershipPageRequest, GroupPage, GroupPageRequest,
-            GroupRecord, GroupRoleMutationResult, GroupRolePage, GroupRolePageRequest,
-            GroupStateCommand, MAX_GROUP_ROLES, RemoveGroupMemberCommand, SetGroupRolesCommand,
-            UpdateGroupCommand,
+            DeleteGroupCommand, DeleteGroupResult, Group, GroupFilter,
+            GroupMembershipMutationResult, GroupMembershipPage, GroupMembershipPageRequest,
+            GroupPage, GroupPageRequest, GroupRoleMutationResult, GroupRolePage,
+            GroupRolePageRequest, GroupStateCommand, MAX_GROUP_ROLES, RemoveGroupMemberCommand,
+            SetGroupRolesCommand, UpdateGroupCommand,
         },
-        group_repository::{
-            AccountGroupQuery, AddGroupMemberTransaction, CreateGroupTransaction,
-            DeleteGroupTransaction, GroupEntityKind, GroupManagementRepository,
-            GroupManagementRepositoryError, GroupMembershipQuery, GroupQuery, GroupRoleQuery,
-            GroupStateTransaction, RemoveGroupMemberTransaction, SetGroupRolesTransaction,
-            UpdateGroupTransaction,
-        },
-        model::{MAX_QUERY_FILTER_LENGTH, dedupe_batch_lookups},
     },
 };
 
 pub struct GroupManagementService {
-    repository: Arc<dyn GroupManagementRepository>,
+    repository: Arc<dyn GroupRepository>,
     data_protector: Arc<dyn DataProtector>,
     events: Arc<dyn EventSink>,
 }
@@ -55,7 +52,7 @@ pub struct GroupManagementService {
 impl GroupManagementService {
     #[must_use]
     pub fn new(
-        repository: Arc<dyn GroupManagementRepository>,
+        repository: Arc<dyn GroupRepository>,
         data_protector: Arc<dyn DataProtector>,
     ) -> Self {
         Self {
@@ -76,7 +73,7 @@ impl GroupManagementService {
     // ------------------------------------------------------------------
 
     #[tracing::instrument(skip_all, name = "rbac.group.find")]
-    pub async fn find_group(&self, oid: GroupOid) -> Result<Option<GroupRecord>, AppError> {
+    pub async fn find_group(&self, oid: GroupOid) -> Result<Option<Group>, AppError> {
         self.repository
             .find_group(oid)
             .await
@@ -84,7 +81,7 @@ impl GroupManagementService {
     }
 
     #[tracing::instrument(skip_all, name = "rbac.group.find_many")]
-    pub async fn find_groups(&self, oids: Vec<GroupOid>) -> Result<Vec<GroupRecord>, AppError> {
+    pub async fn find_groups(&self, oids: Vec<GroupOid>) -> Result<Vec<Group>, AppError> {
         let oids = dedupe_batch_lookups(oids, |max| {
             group_codes::error::InvalidCollectionSize::new(max).into()
         })?;
@@ -141,17 +138,27 @@ impl GroupManagementService {
         let order = request.order;
         paginate::<cursor_kind::Group, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), filter),
+            (
+                order.as_u8(),
+                filter.query.clone(),
+                filter.enabled,
+                filter.built_in,
+                filter.user_oid.map(|oid| oid.as_uuid()),
+                filter.role_oid.map(|oid| oid.as_uuid()),
+            ),
             request.page,
-            |(_, filter), window| async move {
-                self.repository
-                    .list_groups(GroupQuery {
-                        filter,
-                        order,
-                        window,
-                    })
-                    .await
-                    .map_err(map_repository_error)
+            |_, window| {
+                let filter = filter.clone();
+                async move {
+                    self.repository
+                        .list_groups(GroupQuery {
+                            filter,
+                            order,
+                            window,
+                        })
+                        .await
+                        .map_err(map_repository_error)
+                }
             },
         )
         .await
@@ -167,18 +174,26 @@ impl GroupManagementService {
         let filter = request.filter;
         paginate::<cursor_kind::GroupMembership, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), group_oid, filter),
+            (
+                order.as_u8(),
+                group_oid.as_uuid(),
+                filter.enabled,
+                filter.user_oid.map(|oid| oid.as_uuid()),
+            ),
             request.page,
-            |(_, _, filter), window| async move {
-                self.repository
-                    .list_group_memberships(GroupMembershipQuery {
-                        group_oid,
-                        filter,
-                        order,
-                        window,
-                    })
-                    .await
-                    .map_err(map_repository_error)
+            |_, window| {
+                let filter = filter.clone();
+                async move {
+                    self.repository
+                        .list_group_memberships(GroupMembershipQuery {
+                            group_oid,
+                            filter,
+                            order,
+                            window,
+                        })
+                        .await
+                        .map_err(map_repository_error)
+                }
             },
         )
         .await
@@ -194,18 +209,26 @@ impl GroupManagementService {
         let filter = request.filter;
         paginate::<cursor_kind::GroupRole, _, _, _, _>(
             self.data_protector.as_ref(),
-            (order.as_u8(), group_oid, filter),
+            (
+                order.as_u8(),
+                group_oid.as_uuid(),
+                filter.enabled,
+                filter.role_oid.map(|oid| oid.as_uuid()),
+            ),
             request.page,
-            |(_, _, filter), window| async move {
-                self.repository
-                    .list_group_roles(GroupRoleQuery {
-                        group_oid,
-                        filter,
-                        order,
-                        window,
-                    })
-                    .await
-                    .map_err(map_repository_error)
+            |_, window| {
+                let filter = filter.clone();
+                async move {
+                    self.repository
+                        .list_group_roles(GroupRoleQuery {
+                            group_oid,
+                            filter,
+                            order,
+                            window,
+                        })
+                        .await
+                        .map_err(map_repository_error)
+                }
             },
         )
         .await
@@ -220,7 +243,7 @@ impl GroupManagementService {
         &self,
         authority: &ManagementAuthority,
         command: CreateGroupCommand,
-    ) -> Result<GroupRecord, AppError> {
+    ) -> Result<Group, AppError> {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -228,7 +251,7 @@ impl GroupManagementService {
                 .map_err(map_localized_error)?;
             self.repository
                 .create_group(CreateGroupTransaction {
-                    group_oid: GroupOid::new(),
+                    group_oid: GroupOid::generate(),
                     name: validate_default_text(&command.name, true)?,
                     description: validate_default_text(&command.description, false)?,
                     names: metadata.names,
@@ -248,7 +271,7 @@ impl GroupManagementService {
         &self,
         authority: &ManagementAuthority,
         command: UpdateGroupCommand,
-    ) -> Result<GroupRecord, AppError> {
+    ) -> Result<Group, AppError> {
         let result = async {
             validate_reason(&command.reason)?;
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -297,7 +320,7 @@ impl GroupManagementService {
         &self,
         authority: &ManagementAuthority,
         command: GroupStateCommand,
-    ) -> Result<GroupRecord, AppError> {
+    ) -> Result<Group, AppError> {
         self.set_group_enabled(authority, command, true).await
     }
 
@@ -306,7 +329,7 @@ impl GroupManagementService {
         &self,
         authority: &ManagementAuthority,
         command: GroupStateCommand,
-    ) -> Result<GroupRecord, AppError> {
+    ) -> Result<Group, AppError> {
         self.set_group_enabled(authority, command, false).await
     }
 
@@ -315,7 +338,7 @@ impl GroupManagementService {
         authority: &ManagementAuthority,
         command: GroupStateCommand,
         enabled: bool,
-    ) -> Result<GroupRecord, AppError> {
+    ) -> Result<Group, AppError> {
         let action = if enabled {
             "rbac.group.enable"
         } else {
@@ -470,7 +493,7 @@ impl GroupManagementService {
 /// mutation. Blank input becomes an empty reason; only over-long supplied text
 /// is rejected.
 fn validate_reason(reason: &str) -> Result<String, AppError> {
-    rbac::validate_group_reason(reason).map_err(map_validation)
+    authorization::validate_group_reason(reason).map_err(map_validation)
 }
 
 fn validate_client_mutation_id(value: Option<&str>) -> Result<(), AppError> {
@@ -560,13 +583,13 @@ fn map_localized_error(error: LocalizedTextError) -> AppError {
     }
 }
 
-fn map_repository_error(error: GroupManagementRepositoryError) -> AppError {
-    use GroupManagementRepositoryError as Error;
+fn map_repository_error(error: GroupRepositoryError) -> AppError {
+    use GroupRepositoryError as Error;
     match error {
         error @ Error::Storage(_) => group_codes::error::StorageFailed.with_source(error),
         Error::Authorization(source) => AppError::from(source),
-        error @ Error::AuditFailed(_) => authorization::error::AuditWriteFailed.with_source(error),
-        Error::LastRecoveryProtected => authorization::error::LastOwnerProtected.into_error(),
+        error @ Error::AuditFailed(_) => authz_codes::error::AuditWriteFailed.with_source(error),
+        Error::LastRecoveryProtected => authz_codes::error::LastOwnerProtected.into_error(),
         Error::CorruptRecord => group_codes::error::StorageFailed.into_error(),
         Error::NotFound(kind) => not_found_error(kind),
         Error::VersionConflict { current_version } => {
@@ -603,7 +626,7 @@ fn not_found_error(kind: GroupEntityKind) -> AppError {
 }
 
 fn validate_default_text(value: &str, name: bool) -> Result<String, AppError> {
-    group::validate_group_default(value, name).map_err(|error| {
+    validate_group_default(value, name).map_err(|error| {
         map_validation(error).with_field(if name { "name" } else { "description" })
     })
 }

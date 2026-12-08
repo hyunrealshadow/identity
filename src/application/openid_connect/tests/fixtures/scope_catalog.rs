@@ -1,21 +1,14 @@
-use identity_domain::openid_connect::scope_catalog::{
-    ScopeCatalogError, ScopeCatalogRepository, ScopeDescription,
-};
+use identity_domain::authorization::ScopeDescription;
 
 pub(crate) struct TestScopeCatalog(pub Vec<String>);
 
-#[async_trait::async_trait]
-impl ScopeCatalogRepository for TestScopeCatalog {
-    async fn list_names(&self) -> Result<Vec<String>, ScopeCatalogError> {
-        Ok(self.0.clone())
+impl TestScopeCatalog {
+    pub(crate) fn list_names(&self) -> Vec<String> {
+        self.0.clone()
     }
 
-    async fn find_by_names(
-        &self,
-        names: &[&str],
-    ) -> Result<Vec<ScopeDescription>, ScopeCatalogError> {
-        Ok(self
-            .0
+    pub(crate) fn find_by_names(&self, names: &[&str]) -> Vec<ScopeDescription> {
+        self.0
             .iter()
             .filter(|name| names.contains(&name.as_str()))
             .map(|name| ScopeDescription {
@@ -25,6 +18,6 @@ impl ScopeCatalogRepository for TestScopeCatalog {
                 description: name.clone(),
                 descriptions: Default::default(),
             })
-            .collect())
+            .collect()
     }
 }

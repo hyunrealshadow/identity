@@ -10,6 +10,7 @@ use std::sync::Arc;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     audit::AuditAction,
+    authorization::{LocalizedMetadata, LocalizedTextError},
     client::{
         AddClientCredentialTransaction, ClientAdvancedSettings, ClientCredentialData,
         ClientCredentialOid, ClientCredentialRepository, ClientCredentialResult,
@@ -25,7 +26,6 @@ use identity_domain::{
     },
     key::PublicJwk,
     openid_connect::SubjectType,
-    rbac::{LocalizedMetadata, LocalizedTextError},
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt as _, rng};

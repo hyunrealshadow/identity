@@ -1,6 +1,7 @@
 pub mod public_key;
 pub mod service;
 
+use identity_domain::authorization::LocalizedText;
 pub use identity_domain::client::{
     AddClientCredentialTransaction, Client, ClientAdvancedSettings, ClientCredentialData,
     ClientCredentialOid, ClientCredentialRecord, ClientCredentialResult,
@@ -16,7 +17,6 @@ pub use identity_domain::client::{
     OpenIdConnectClient, OpenIdConnectCredentialType, RevokeClientCredentialTransaction,
     UpdateClientTransaction, derived_auth_methods, max_active_credentials,
 };
-use identity_domain::rbac::LocalizedText;
 use jiff::Timestamp;
 pub use service::ClientManagementService;
 use uuid::Uuid;

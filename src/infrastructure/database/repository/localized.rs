@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use identity_domain::rbac::{
+use identity_domain::authorization::{
     LocalizedMetadata, LocalizedText, LocalizedTextError, canonicalize_locale,
 };
 use serde_json::{Map, Value};
@@ -75,4 +75,61 @@ pub(crate) fn encode_metadata(metadata: &LocalizedMetadata) -> (Value, Value) {
         encode_text(&metadata.names),
         encode_text(&metadata.descriptions),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{LocalizedJsonError, decode_metadata, decode_text, encode_metadata, encode_text};
+    use identity_domain::authorization::{LocalizedMetadata, LocalizedText};
+
+    #[test]
+    fn localized_text_round_trips_in_canonical_locale_order() {
+        let input = vec![
+            LocalizedText::new("zh-CN", "管理员"),
+            LocalizedText::new("en-US", "Administrator"),
+        ];
+        let encoded = encode_text(&input);
+        assert_eq!(
+            encoded,
+            json!({
+                "en-US": "Administrator",
+                "zh-CN": "管理员",
+            })
+        );
+        let decoded = decode_text(encoded).unwrap();
+        assert_eq!(
+            decoded,
+            vec![
+                LocalizedText::new("en-US", "Administrator"),
+                LocalizedText::new("zh-CN", "管理员"),
+            ]
+        );
+    }
+
+    #[test]
+    fn localized_metadata_canonicalizes_aliases_and_rejects_invalid_jsonb() {
+        let metadata =
+            decode_metadata(json!({ "en_us": "Orders" }), json!({ "zh_cn": "订单" })).unwrap();
+        let (names, descriptions) = encode_metadata(&metadata);
+        assert_eq!(names, json!({ "en-US": "Orders" }));
+        assert_eq!(descriptions, json!({ "zh-CN": "订单" }));
+
+        let empty = LocalizedMetadata::default();
+        assert_eq!(encode_metadata(&empty), (json!({}), json!({})));
+
+        assert!(matches!(
+            decode_text(json!(["not-an-object"])),
+            Err(LocalizedJsonError::NotObject)
+        ));
+        assert!(matches!(
+            decode_text(json!({ "en-US": 42 })),
+            Err(LocalizedJsonError::NotObject)
+        ));
+        assert!(matches!(
+            decode_text(json!({ "en-US": "A", "en_us": "B" })),
+            Err(LocalizedJsonError::Metadata(_))
+        ));
+    }
 }

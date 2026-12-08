@@ -1,4 +1,4 @@
-//! Stable identities and opaque UUID values for management authorization.
+//! Stable identities and opaque UUID values for authorization.
 //!
 //! Display names, role names, array positions and user/client supplied strings
 //! are never identities. Grant records own stable OIDs and independent UUID
@@ -8,12 +8,20 @@ use std::fmt;
 
 use uuid::Uuid;
 
+use crate::global_id::{GlobalId, kind};
+
+pub type ResourceOid = GlobalId<kind::Resource>;
+pub type ScopeOid = GlobalId<kind::Scope>;
+pub type RoleOid = GlobalId<kind::Role>;
+pub type RolePermissionOid = GlobalId<kind::RolePermission>;
+pub type UserRoleOid = GlobalId<kind::UserRole>;
+pub type GroupOid = GlobalId<kind::Group>;
+pub type GroupMembershipOid = GlobalId<kind::GroupMembership>;
+pub type GroupRoleOid = GlobalId<kind::GroupRole>;
+
 /// Optimistic-lock token of an authorization record: compared for equality and
 /// replaced on change, never a counter and never proof of authority.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-#[serde(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AuthorizationVersion(pub Uuid);
 
 impl AuthorizationVersion {

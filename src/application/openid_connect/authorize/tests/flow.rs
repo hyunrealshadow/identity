@@ -1,8 +1,6 @@
 use crate::openid_connect::authorize::AuthorizationApproval;
 use crate::openid_connect::tests::fixtures::{
-    rbac::{TestManagementAuthorityRepository, TestRbacRepository},
-    scope_catalog::TestScopeCatalog,
-    sessions::own_sessions,
+    rbac::TestAuthorityQueryRepository, sessions::own_sessions,
 };
 use std::{collections::HashMap, str};
 
@@ -170,10 +168,8 @@ fn default_authorize_service_with_request_repo() -> AuthorizeServiceWithRequestR
     let grant_artifact_repo = Arc::new(mock_grant_artifact_repo_with_state(state.clone()));
     let user_consent_repo = Arc::new(mock_user_consent_repo_with_state(state.clone()));
     let service = AuthorizeService::new(AuthorizeServiceDependencies {
-        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         session_repo: own_sessions(),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(empty_cred_repo()),
         grant_artifact_repo,
@@ -930,10 +926,8 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
     let service = {
         let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
-            scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+            authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             session_repo: own_sessions(),
-            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(FoundClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
             grant_artifact_repo: request_repo.clone(),
@@ -1003,10 +997,8 @@ async fn approve_implicit_flow_returns_session_state() {
         let binding_oid = Uuid::new_v4();
         let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
-            scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+            authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             session_repo: own_sessions(),
-            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(FoundClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
             grant_artifact_repo: request_repo,
@@ -1056,10 +1048,8 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
         let binding_oid = Uuid::new_v4();
         let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
-            scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+            authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             session_repo: own_sessions(),
-            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(LegacyClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
             grant_artifact_repo: request_repo,
@@ -1132,10 +1122,8 @@ async fn approve_code_token_hybrid_returns_code_and_access_token_without_nonce()
         let binding_oid = Uuid::new_v4();
         let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
-            scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+            authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             session_repo: own_sessions(),
-            management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-            rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(LegacyClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
             grant_artifact_repo: request_repo,

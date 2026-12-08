@@ -21,29 +21,33 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
     let resource = business_resource("urn:orders", &["orders.read", "orders.write"]);
     let user_state = delegated_user_state(&resource, UserOid::from_uuid(user_oid));
     let rbac = TestRbacRepository::shared(vec![user_state]);
+    let authority = Arc::new(
+        TestAuthorityQueryRepository::default()
+            .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+                "openid".into(),
+                "offline_access".into(),
+                "orders.read".into(),
+                "orders.write".into(),
+            ])))
+            .with_resources(Arc::new(
+                TestOAuthResources::new(vec![oauth_resource(
+                    "urn:orders",
+                    &["orders.read", "orders.write"],
+                )])
+                .with_client_ceiling(
+                    ClientOid::from_uuid(Uuid::nil()),
+                    "urn:orders",
+                    &["openid", "offline_access", "orders.read", "orders.write"],
+                ),
+            ))
+            .with_rbac(rbac.clone()),
+    );
     let provider = Arc::try_unwrap(provider_service())
         .ok()
         .unwrap()
-        .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
-            "openid".into(),
-            "offline_access".into(),
-            "orders.read".into(),
-            "orders.write".into(),
-        ])))
-        .with_resource_repo(Arc::new(
-            TestOAuthResources::new(vec![oauth_resource(
-                "urn:orders",
-                &["orders.read", "orders.write"],
-            )])
-            .with_client_ceiling(
-                ClientOid::from_uuid(Uuid::nil()),
-                "urn:orders",
-                &["openid", "offline_access", "orders.read", "orders.write"],
-            ),
-        ))
-        .with_rbac_authorization_repository(rbac.clone());
+        .with_authority_query_repository(authority.clone());
     service.provider_service = Arc::new(provider);
-    service = service.with_rbac_authorization_repository(rbac.clone());
+    service = service.with_authority_query_repository(authority);
     service.client_repo = Arc::new(AssignedScopesClientRepository {
         scopes: vec![
             "openid".into(),
@@ -189,19 +193,23 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
                 &["openid", "profile", "offline_access", "orders.read"],
             ),
     );
+    let authority = Arc::new(
+        TestAuthorityQueryRepository::default()
+            .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
+                "openid".into(),
+                "profile".into(),
+                "offline_access".into(),
+                "orders.read".into(),
+            ])))
+            .with_resources(resources.clone())
+            .with_rbac(rbac.clone()),
+    );
     let provider = Arc::try_unwrap(provider_service())
         .ok()
         .unwrap()
-        .with_scope_catalog(Arc::new(TestScopeCatalog(vec![
-            "openid".into(),
-            "profile".into(),
-            "offline_access".into(),
-            "orders.read".into(),
-        ])))
-        .with_resource_repo(resources.clone())
-        .with_rbac_authorization_repository(rbac.clone());
+        .with_authority_query_repository(authority.clone());
     service.provider_service = Arc::new(provider);
-    service = service.with_rbac_authorization_repository(rbac.clone());
+    service = service.with_authority_query_repository(authority);
     service.client_repo = Arc::new(AssignedScopesClientRepository {
         scopes: vec![
             "openid".into(),

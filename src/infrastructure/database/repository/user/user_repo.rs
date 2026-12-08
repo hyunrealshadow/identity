@@ -31,7 +31,7 @@ use crate::{
         entity::user::{self, Column as UserColumn, Entity as UserEntity},
         repository::{
             authentication::{discard_for_user_in_txn, discard_invitation_in_txn},
-            authorization_lifecycle::{renew_user_version_in_txn, sync_user_authority_in_txn},
+            authorization::lifecycle::{renew_user_version_in_txn, sync_user_authority_in_txn},
         },
         timestamp::{DbTimestamp, ToDb},
     },

@@ -8,9 +8,8 @@ use identity_application::{
     },
 };
 use identity_domain::{
-    authorization::ManagementScope,
+    authorization::{GroupOid, ManagementScope},
     pagination::{PageInput, cursor_kind},
-    rbac::GroupOid,
 };
 
 use super::types::{
@@ -207,9 +206,9 @@ pub(crate) async fn load_group_roles(
         .find_roles(page.items.iter().map(|edge| edge.item.role_oid).collect())
         .await
         .map_err(|error| app_error(ctx, error))?;
-    let mut roles = index_by(roles, |role| role.oid.0);
+    let mut roles = index_by(roles, |role| role.oid.as_uuid());
     Ok(page.into_edge_connection(EmptyFields, |record| {
-        let role = roles.remove(&record.role_oid.0)?;
+        let role = roles.remove(&record.role_oid.as_uuid())?;
         Some((
             RoleNode::new(role),
             RelationFacts {

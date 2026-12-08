@@ -338,8 +338,7 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
     );
     let service = TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
             vec![signing_key],
@@ -501,8 +500,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
     );
     let service = TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
             vec![signing_key],

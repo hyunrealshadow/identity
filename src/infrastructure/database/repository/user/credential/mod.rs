@@ -31,7 +31,7 @@ use crate::database::{
     },
     query::{json_field, json_text, jsonb_exists, jsonb_set},
     repository::{
-        authorization_lifecycle::{
+        authorization::lifecycle::{
             RecoverableAdminError, ensure_recoverable_authorization_administrator,
             lock_owner_lifecycle, withdraw_user_authority_for_enrollment_in_txn,
             withdraw_user_authority_in_txn,

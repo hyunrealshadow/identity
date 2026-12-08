@@ -20,7 +20,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, TransactionTrait
 use serde_json::Value;
 
 use super::{
-    management_authority::{append_guarded_audit, recheck_authority},
+    authorization::authority_guard::{append_guarded_audit, recheck_authority},
     setting::write_settings,
 };
 use crate::{

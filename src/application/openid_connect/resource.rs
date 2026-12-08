@@ -1,12 +1,11 @@
 use std::collections::BTreeSet;
 
 use identity_domain::{
-    oauth_grant::AccessTokenPrincipal,
-    openid_connect::{
-        API_RESOURCE, OpenIdConnectClient, ResourceScopeCoverage, ScopeSet,
-        resource::valid_resource_uri,
+    authorization::{
+        ACCOUNT_SELF_SERVICE_SCOPES, AuthorityQueryError, STANDARD_OIDC_SCOPES, valid_resource_uri,
     },
-    rbac::{ACCOUNT_SELF_SERVICE_SCOPES, RbacAuthorizationError, STANDARD_OIDC_SCOPES},
+    oauth_grant::AccessTokenPrincipal,
+    openid_connect::{API_RESOURCE, OpenIdConnectClient, ResourceScopeCoverage, ScopeSet},
 };
 
 use crate::{
@@ -83,8 +82,8 @@ impl OpenIdProviderService {
         let mut rbac_resources = Vec::new();
         for uri in &resources {
             let definition = self
-                .resource_repo
-                .find_by_uri(uri)
+                .authority
+                .find_resource_by_uri(uri)
                 .await
                 .map_err(common::error::ResourceLookupFailed::map_source())?
                 .filter(|resource| resource.enabled)
@@ -112,7 +111,7 @@ impl OpenIdProviderService {
                 return Err(common::error::InvalidTarget.into_error());
             }
             let state = self
-                .rbac_authorization_repo
+                .authority
                 .resource_state(&rbac_resources[0])
                 .await
                 .map_err(rbac_scope_error)?;
@@ -223,9 +222,9 @@ impl OpenIdProviderService {
 
 /// Missing/unusable RBAC state is a safe target error; storage or corrupt
 /// state is an internal fail-closed condition. There is no scope-only fallback.
-fn rbac_scope_error(error: RbacAuthorizationError) -> AppError {
+fn rbac_scope_error(error: AuthorityQueryError) -> AppError {
     match error {
-        RbacAuthorizationError::ResourceNotFound => common::error::InvalidTarget.into_error(),
+        AuthorityQueryError::ResourceNotFound => common::error::InvalidTarget.into_error(),
         other => authorization::error::RbacPolicyUnavailable.with_source(other),
     }
 }

@@ -16,7 +16,8 @@ use crate::database::{
     },
     query::json_text,
     repository::{
-        authorization_lifecycle, client as client_authority,
+        authorization::lifecycle as authorization_lifecycle,
+        client as client_authority,
         shared::{lock_available_user, lock_resource_rows, lock_session, lock_user_credentials},
     },
 };

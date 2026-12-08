@@ -8,43 +8,39 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use identity_domain::{
-    rbac,
-    rbac::{
+    authorization::{
+        self, AuthorityQueryError, AuthorizationDuplicateKind, AuthorizationEntityKind,
+        AuthorizationProtectedKind, AuthorizationRepositoryError, BusinessScopeBoundaryError,
         LocalizedMetadata, LocalizedText, LocalizedTextError, PermissionCode, RbacValidationError,
-        ResourceOid, RoleOid, boundary::BusinessScopeBoundaryError,
+        ResourceOid, RoleOid,
     },
     user::UserOid,
 };
 
-use super::model::MAX_SCOPE_ASSIGNMENTS;
+use super::{MAX_SCOPE_ASSIGNMENTS, ScopeOid};
 use crate::{
     authorization::ManagementAuthority,
     data_protection::DataProtector,
     error::{
         AppError,
-        codes::{authorization, rbac as rbac_codes},
+        codes::{authorization as authz_codes, rbac as rbac_codes},
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     pagination::{cursor_kind, paginate, paginate_versioned},
     rbac::{
+        AccountPermissionQuery, AccountRoleQuery, AssignUserRolesTransaction,
+        AuthorityQueryRepository, ClientScopeQuery, CreateResourceTransaction,
+        CreateRoleTransaction, CreateScopeTransaction, EffectivePermissionQuery,
+        MAX_QUERY_FILTER_LENGTH, MAX_ROLE_PERMISSIONS, MAX_USER_ROLES, ResourceQuery,
+        ResourceRepository, ResourceStateTransaction, RevokeUserRolesTransaction, RoleQuery,
+        RoleRepository, RoleStateTransaction, ScopeQuery, ScopeStateTransaction,
+        SetClientScopesTransaction, SetRolePermissionsTransaction, UpdateResourceTransaction,
+        UpdateRoleTransaction, UpdateScopeTransaction, UserRoleGrantQuery, UserRoleQuery,
         client::{ClientScopePageRequest, ClientScopeSetResult, SetClientScopesCommand},
-        model::{
-            MAX_QUERY_FILTER_LENGTH, MAX_ROLE_PERMISSIONS, MAX_USER_ROLES, ScopeOid,
-            dedupe_batch_lookups,
-        },
-        repository::{
-            AccountPermissionQuery, AccountRoleQuery, AssignUserRolesTransaction, ClientScopeQuery,
-            CreateResourceTransaction, CreateRoleTransaction, CreateScopeTransaction,
-            EffectivePermissionQuery, RbacDuplicateKind, RbacEntityKind, RbacManagementRepository,
-            RbacManagementRepositoryError, RbacProtectedKind, ResourceQuery,
-            ResourceStateTransaction, RevokeUserRolesTransaction, RoleQuery, RoleStateTransaction,
-            ScopeQuery, ScopeStateTransaction, SetClientScopesTransaction,
-            SetRolePermissionsTransaction, UpdateResourceTransaction, UpdateRoleTransaction,
-            UpdateScopeTransaction, UserRoleGrantQuery, UserRoleQuery,
-        },
+        dedupe_batch_lookups,
         resource::{
-            ApiResourceRecord, CreateResourceCommand, ResourceFilter, ResourcePage,
-            ResourcePageRequest, ResourceStateCommand, UpdateResourceCommand,
+            ApiResource, CreateResourceCommand, ResourceFilter, ResourcePage, ResourcePageRequest,
+            ResourceStateCommand, UpdateResourceCommand,
         },
         role::{
             CreateRoleCommand, RoleFilter, RolePage, RolePageRequest, RoleStateCommand,
@@ -71,7 +67,9 @@ mod scopes;
 mod user_roles;
 
 pub struct RbacManagementService {
-    repository: Arc<dyn RbacManagementRepository>,
+    resources: Arc<dyn ResourceRepository>,
+    roles: Arc<dyn RoleRepository>,
+    authority: Arc<dyn AuthorityQueryRepository>,
     data_protector: Arc<dyn DataProtector>,
     events: Arc<dyn EventSink>,
 }
@@ -79,11 +77,15 @@ pub struct RbacManagementService {
 impl RbacManagementService {
     #[must_use]
     pub fn new(
-        repository: Arc<dyn RbacManagementRepository>,
+        resources: Arc<dyn ResourceRepository>,
+        roles: Arc<dyn RoleRepository>,
+        authority: Arc<dyn AuthorityQueryRepository>,
         data_protector: Arc<dyn DataProtector>,
     ) -> Self {
         Self {
-            repository,
+            resources,
+            roles,
+            authority,
             data_protector,
             events: Arc::new(NoopEventSink),
         }
@@ -143,9 +145,9 @@ fn validate_client_mutation_id(value: Option<&str>) -> Result<(), AppError> {
 
 fn validate_resource_name(value: &str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.is_empty() || value.chars().count() > rbac::MAX_LOCALIZED_NAME_LENGTH {
+    if value.is_empty() || value.chars().count() > authorization::MAX_LOCALIZED_NAME_LENGTH {
         return Err(rbac_codes::error::InvalidResourceName::new()
-            .max(rbac::MAX_LOCALIZED_NAME_LENGTH)
+            .max(authorization::MAX_LOCALIZED_NAME_LENGTH)
             .with_field("name"));
     }
     Ok(value.to_owned())
@@ -153,9 +155,9 @@ fn validate_resource_name(value: &str) -> Result<String, AppError> {
 
 fn validate_scope_name(value: &str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.is_empty() || value.chars().count() > rbac::MAX_LOCALIZED_NAME_LENGTH {
+    if value.is_empty() || value.chars().count() > authorization::MAX_LOCALIZED_NAME_LENGTH {
         return Err(rbac_codes::error::InvalidScopeDescription::new()
-            .max(rbac::MAX_LOCALIZED_NAME_LENGTH)
+            .max(authorization::MAX_LOCALIZED_NAME_LENGTH)
             .with_field("name"));
     }
     Ok(value.to_owned())
@@ -169,7 +171,7 @@ fn map_scope_localized_error(
     match error {
         LocalizedTextError::InvalidLocale { .. } => {
             rbac_codes::error::InvalidDescriptionLocale::new()
-                .max(rbac::MAX_LOCALE_LENGTH)
+                .max(authorization::MAX_LOCALE_LENGTH)
                 .with_field(locale_field)
         }
         LocalizedTextError::DuplicateLocale { locale } => {
@@ -198,9 +200,9 @@ fn validate_scope_names(names: Vec<LocalizedText>) -> Result<Vec<LocalizedText>,
 
 fn validate_scope_description(value: &str, field: &'static str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.chars().count() > rbac::MAX_LOCALIZED_DESCRIPTION_LENGTH {
+    if value.chars().count() > authorization::MAX_LOCALIZED_DESCRIPTION_LENGTH {
         return Err(rbac_codes::error::InvalidScopeDescription::new()
-            .max(rbac::MAX_LOCALIZED_DESCRIPTION_LENGTH)
+            .max(authorization::MAX_LOCALIZED_DESCRIPTION_LENGTH)
             .with_field(field));
     }
     Ok(value.to_owned())
@@ -208,7 +210,7 @@ fn validate_scope_description(value: &str, field: &'static str) -> Result<String
 
 fn validate_role_description(value: &str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.chars().count() > rbac::MAX_LOCALIZED_DESCRIPTION_LENGTH {
+    if value.chars().count() > authorization::MAX_LOCALIZED_DESCRIPTION_LENGTH {
         return Err(rbac_codes::error::ValidationFailed::new().with_field("description"));
     }
     Ok(value.to_owned())
@@ -234,9 +236,9 @@ fn validate_descriptions(descriptions: Vec<LocalizedText>) -> Result<Vec<Localiz
 
 fn validate_role_name(value: &str) -> Result<String, AppError> {
     let value = value.trim();
-    if value.is_empty() || value.chars().count() > rbac::MAX_LOCALIZED_NAME_LENGTH {
+    if value.is_empty() || value.chars().count() > authorization::MAX_LOCALIZED_NAME_LENGTH {
         return Err(rbac_codes::error::InvalidRoleName::new()
-            .max(rbac::MAX_LOCALIZED_NAME_LENGTH)
+            .max(authorization::MAX_LOCALIZED_NAME_LENGTH)
             .with_field("name"));
     }
     Ok(value.to_owned())
@@ -244,7 +246,7 @@ fn validate_role_name(value: &str) -> Result<String, AppError> {
 
 fn validate_new_scope_code(value: &str) -> Result<String, AppError> {
     let value = value.trim();
-    if let Err(error) = rbac::validate_business_scope_reference(value) {
+    if let Err(error) = authorization::validate_business_scope_reference(value) {
         return Err(map_business_scope_error(error, "code"));
     }
     // The same row is later projected as a ResourcePermission, whose machine
@@ -308,7 +310,7 @@ fn normalize_filter_text(
 }
 
 fn map_localized_metadata_error(error: LocalizedTextError) -> AppError {
-    use identity_domain::rbac::LocalizedTextError as Error;
+    use identity_domain::authorization::LocalizedTextError as Error;
     match error {
         Error::InvalidLocale { locale } => rbac_codes::error::InvalidLocalizedMetadata::new()
             .locale(locale)
@@ -335,18 +337,18 @@ fn map_localized_metadata_error(error: LocalizedTextError) -> AppError {
 }
 
 fn map_business_scope_error(error: BusinessScopeBoundaryError, field: &'static str) -> AppError {
-    use identity_domain::rbac::boundary::BusinessScopeBoundaryError as Error;
+    use identity_domain::authorization::BusinessScopeBoundaryError as Error;
     match error {
         Error::ManagementScopeReserved => {
-            authorization::error::ReservedManagementScope::new("management").with_field(field)
+            authz_codes::error::ReservedManagementScope::new("management").with_field(field)
         }
         Error::StandardOidcScope(scope) => {
-            authorization::error::BusinessScopeBoundaryViolation::new(scope)
+            authz_codes::error::BusinessScopeBoundaryViolation::new(scope)
                 .reason_code("standard_oidc")
                 .with_field(field)
         }
         Error::SelfServiceScope(scope) => {
-            authorization::error::BusinessScopeBoundaryViolation::new(scope)
+            authz_codes::error::BusinessScopeBoundaryViolation::new(scope)
                 .reason_code("self_service")
                 .with_field(field)
         }
@@ -369,9 +371,9 @@ fn permission_code_error(error: RbacValidationError) -> AppError {
     }
 }
 
-fn map_delegation_error(error: RbacManagementRepositoryError, field: &'static str) -> AppError {
+fn map_delegation_error(error: AuthorizationRepositoryError, field: &'static str) -> AppError {
     match error {
-        RbacManagementRepositoryError::DelegationCeilingExceeded { permission } => {
+        AuthorizationRepositoryError::DelegationCeilingExceeded { permission } => {
             rbac_codes::error::DelegationCeilingExceeded::new()
                 .permission(permission)
                 .with_field(field)
@@ -380,16 +382,25 @@ fn map_delegation_error(error: RbacManagementRepositoryError, field: &'static st
     }
 }
 
-fn map_repository_error(error: RbacManagementRepositoryError) -> AppError {
-    use RbacManagementRepositoryError as Error;
+fn map_authority_query_error(error: AuthorityQueryError) -> AppError {
+    match error {
+        error @ AuthorityQueryError::Storage(_) => {
+            rbac_codes::error::StorageFailed::new().with_source(error)
+        }
+        AuthorityQueryError::CorruptRecord => rbac_codes::error::StorageFailed::new().into(),
+        AuthorityQueryError::ResourceNotFound => rbac_codes::error::ResourceNotFound::new().into(),
+        AuthorityQueryError::UserNotFound => rbac_codes::error::UserNotFound::new().into(),
+    }
+}
+
+fn map_repository_error(error: AuthorizationRepositoryError) -> AppError {
+    use AuthorizationRepositoryError as Error;
     match error {
         error @ Error::Storage(_) => rbac_codes::error::StorageFailed::new().with_source(error),
         Error::Authorization(source) => AppError::from(source),
-        Error::LastRecoverableAdministrator => {
-            authorization::error::LastOwnerProtected::new().into()
-        }
+        Error::LastRecoverableAdministrator => authz_codes::error::LastOwnerProtected::new().into(),
         error @ Error::AuditFailed(_) => {
-            authorization::error::AuditWriteFailed::new().with_source(error)
+            authz_codes::error::AuditWriteFailed::new().with_source(error)
         }
         Error::CorruptRecord => rbac_codes::error::StorageFailed::new().into(),
         Error::NotFound(kind) => not_found_error(kind),
@@ -408,7 +419,7 @@ fn map_repository_error(error: RbacManagementRepositoryError) -> AppError {
         Error::Duplicate(kind) => duplicate_error(kind),
         Error::Protected(kind) => protected_error(kind),
         Error::ScopeNotBusiness { scope } => {
-            authorization::error::BusinessScopeBoundaryViolation::new(scope)
+            authz_codes::error::BusinessScopeBoundaryViolation::new(scope)
                 .reason_code("not_business")
                 .with_field("scope_ids")
         }
@@ -424,10 +435,10 @@ fn map_repository_error(error: RbacManagementRepositoryError) -> AppError {
             rbac_codes::error::InvalidCollectionSize::new(limit.to_string()).into()
         }
         Error::RoleDisabled { role_oid } => rbac_codes::error::RoleDisabled::new()
-            .role_id(role_oid.to_string())
+            .role_id(role_oid.as_uuid().to_string())
             .with_field("role_ids"),
         Error::RoleNotAssigned { role_oid } => rbac_codes::error::RoleNotAssigned::new()
-            .role_id(role_oid.to_string())
+            .role_id(role_oid.as_uuid().to_string())
             .with_field("role_ids"),
         Error::EmptyUpdate => rbac_codes::error::EmptyUpdate::new().into(),
         Error::BuiltInIdentityConflict => rbac_codes::error::BuiltInIdentityConflict::new().into(),
@@ -444,47 +455,55 @@ fn map_repository_error(error: RbacManagementRepositoryError) -> AppError {
     }
 }
 
-fn not_found_error(kind: RbacEntityKind) -> AppError {
+fn not_found_error(kind: AuthorizationEntityKind) -> AppError {
     match kind {
-        RbacEntityKind::Resource => rbac_codes::error::ResourceNotFound::new().into(),
-        RbacEntityKind::Scope => rbac_codes::error::ScopeNotFound::new().into(),
-        RbacEntityKind::Role => rbac_codes::error::RoleNotFound::new().into(),
-        RbacEntityKind::Binding => rbac_codes::error::BindingNotFound::new().into(),
-        RbacEntityKind::User => rbac_codes::error::UserNotFound::new().into(),
-        RbacEntityKind::Client => rbac_codes::error::ClientNotFound::new().into(),
+        AuthorizationEntityKind::Resource => rbac_codes::error::ResourceNotFound::new().into(),
+        AuthorizationEntityKind::Scope => rbac_codes::error::ScopeNotFound::new().into(),
+        AuthorizationEntityKind::Role => rbac_codes::error::RoleNotFound::new().into(),
+        AuthorizationEntityKind::Binding => rbac_codes::error::BindingNotFound::new().into(),
+        AuthorizationEntityKind::User => rbac_codes::error::UserNotFound::new().into(),
+        AuthorizationEntityKind::Client => rbac_codes::error::ClientNotFound::new().into(),
     }
 }
 
-fn duplicate_error(kind: RbacDuplicateKind) -> AppError {
+fn duplicate_error(kind: AuthorizationDuplicateKind) -> AppError {
     match kind {
-        RbacDuplicateKind::ResourceUri => {
+        AuthorizationDuplicateKind::ResourceUri => {
             rbac_codes::error::DuplicateResourceUri::new().with_field("uri")
         }
-        RbacDuplicateKind::ScopeCode => {
+        AuthorizationDuplicateKind::ScopeCode => {
             rbac_codes::error::DuplicateScopeCode::new().with_field("code")
         }
     }
 }
 
-fn protected_error(kind: RbacProtectedKind) -> AppError {
+fn protected_error(kind: AuthorizationProtectedKind) -> AppError {
     match kind {
-        RbacProtectedKind::ReservedResource => {
+        AuthorizationProtectedKind::ReservedResource => {
             rbac_codes::error::ReservedResourceProtected::new().into()
         }
-        RbacProtectedKind::BuiltInScope => rbac_codes::error::BuiltInScopeProtected::new().into(),
-        RbacProtectedKind::BuiltInClient => rbac_codes::error::ClientProtected::new().into(),
-        RbacProtectedKind::BuiltInRole => rbac_codes::error::BuiltInDefinitionProtected::new()
-            .kind("role")
-            .into(),
-        RbacProtectedKind::BuiltInGroup => rbac_codes::error::BuiltInDefinitionProtected::new()
-            .kind("group")
-            .into(),
+        AuthorizationProtectedKind::BuiltInScope => {
+            rbac_codes::error::BuiltInScopeProtected::new().into()
+        }
+        AuthorizationProtectedKind::BuiltInClient => {
+            rbac_codes::error::ClientProtected::new().into()
+        }
+        AuthorizationProtectedKind::BuiltInRole => {
+            rbac_codes::error::BuiltInDefinitionProtected::new()
+                .kind("role")
+                .into()
+        }
+        AuthorizationProtectedKind::BuiltInGroup => {
+            rbac_codes::error::BuiltInDefinitionProtected::new()
+                .kind("group")
+                .into()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::rbac::LocalizedText;
+    use identity_domain::authorization::LocalizedText;
 
     use super::validate_descriptions;
     use crate::error::{code::AppErrorCode, codes::rbac::RbacErrorCode};

@@ -4,13 +4,14 @@ use identity_application::{
     authorization::ManagementTarget,
     rbac::{
         GroupFilter as RbacGroupFilter, GroupMembershipFilter as RbacGroupMembershipFilter,
-        GroupMembershipMutationResult, GroupMembershipOrder as RbacGroupMembershipOrder,
-        GroupOrder as RbacGroupOrder, GroupRecord, GroupRoleFilter as RbacGroupRoleFilter,
-        GroupRoleMutationResult, GroupRoleOrder as RbacGroupRoleOrder,
+        GroupMembershipOrder as RbacGroupMembershipOrder, GroupOrder as RbacGroupOrder,
+        GroupRoleFilter as RbacGroupRoleFilter, GroupRoleOrder as RbacGroupRoleOrder,
     },
 };
+use identity_domain::authorization::{
+    Group, GroupMembershipMutationResult, GroupOid, GroupRoleMutationResult, ManagementScope,
+};
 pub(crate) use identity_domain::global_id::kind::Group as GroupGlobalId;
-use identity_domain::{authorization::ManagementScope, rbac::GroupOid};
 use uuid::Uuid;
 
 use super::{
@@ -131,11 +132,11 @@ impl GroupFilter {
 
 pub(crate) struct GroupNode {
     id: ID,
-    record: GroupRecord,
+    record: Group,
 }
 
 impl GroupNode {
-    pub(crate) fn new(record: GroupRecord) -> Self {
+    pub(crate) fn new(record: Group) -> Self {
         Self {
             id: group_global_id(record.oid),
             record,
@@ -162,11 +163,11 @@ impl GroupNode {
     }
 
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        super::super::localized::nodes(&self.record.names)
+        super::super::localized::nodes(&self.record.metadata.names)
     }
 
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        super::super::localized::nodes(&self.record.descriptions)
+        super::super::localized::nodes(&self.record.metadata.descriptions)
     }
 
     async fn enabled(&self) -> bool {
@@ -174,7 +175,7 @@ impl GroupNode {
     }
 
     async fn version(&self) -> Uuid {
-        self.record.version
+        self.record.version.as_uuid()
     }
 
     async fn created_at(&self) -> DateTime {
@@ -387,10 +388,10 @@ pub(crate) struct GroupPayload {
 }
 
 impl GroupPayload {
-    pub(crate) fn new(record: GroupRecord, client_mutation_id: Option<String>) -> Self {
+    pub(crate) fn new(record: Group, client_mutation_id: Option<String>) -> Self {
         Self {
             group_id: group_global_id(record.oid),
-            version: record.version,
+            version: record.version.as_uuid(),
             client_mutation_id,
         }
     }

@@ -14,8 +14,7 @@ use crate::{client::model::ClientOid, user::UserOid};
 
 /// Correlation identifier with the same bounded character set as the trusted
 /// request-ID contract.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RequestId(String);
 
 impl RequestId {
@@ -46,8 +45,7 @@ impl fmt::Display for RequestId {
 
 /// W3C trace identifier. Kept optional because a request may have no valid
 /// incoming trace context.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TraceId(String);
 
 impl TraceId {

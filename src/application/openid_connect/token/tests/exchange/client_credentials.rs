@@ -48,14 +48,18 @@ fn with_business_resource_ceiling(mut service: TokenService, client_granted: boo
     let resource = business_resource("urn:orders", &["orders.read"]);
     let rbac =
         TestRbacRepository::shared(vec![delegated_user_state(&resource, UserOid::generate())]);
+    let authority = Arc::new(
+        TestAuthorityQueryRepository::default()
+            .with_scope_catalog(Arc::new(TestScopeCatalog(vec!["orders.read".to_owned()])))
+            .with_resources(Arc::new(resources))
+            .with_rbac(rbac),
+    );
     let provider = Arc::try_unwrap(provider_service())
         .ok()
         .unwrap()
-        .with_scope_catalog(Arc::new(TestScopeCatalog(vec!["orders.read".to_owned()])))
-        .with_resource_repo(Arc::new(resources))
-        .with_rbac_authorization_repository(rbac.clone());
+        .with_authority_query_repository(authority.clone());
     service.provider_service = Arc::new(provider);
-    service.with_rbac_authorization_repository(rbac)
+    service.with_authority_query_repository(authority)
 }
 
 #[tokio::test]

@@ -4,9 +4,8 @@ use identity_application::{
     rbac::{EffectivePermissionPageRequest, RolePageRequest},
 };
 use identity_domain::{
-    authorization::ManagementScope,
+    authorization::{ManagementScope, ResourceOid},
     pagination::{PageInput, cursor_kind},
-    rbac::ResourceOid,
     user::UserOid,
 };
 

@@ -1,30 +1,21 @@
 //! Role, scope and group changes against PostgreSQL: the delegation ceiling,
 //! optimistic locking and the permissions held through direct and group paths.
 
-use identity_application::{
-    authorization::ManagementAuthority,
-    rbac::{
-        AddGroupMemberTransaction, AssignUserRolesTransaction, CreateGroupTransaction,
-        CreateRoleTransaction, DeleteGroupTransaction, GroupManagementRepository,
-        GroupManagementRepositoryError, GroupStateTransaction, RbacManagementRepository,
-        RbacManagementRepositoryError, RemoveGroupMemberTransaction, ScopeOid,
-        ScopeStateTransaction, SetGroupRolesTransaction, SetRolePermissionsTransaction,
-    },
-};
 use identity_domain::{
-    authorization::{ManagementAuthorityRepository, ManagementScope},
-    rbac::{
-        GroupOid, LocalizedMetadata, RbacAuthorizationRepository, RoleOid, built_in_permission_oid,
-        effective_scope_names,
+    authorization::{
+        AddGroupMemberTransaction, AssignUserRolesTransaction, AuthorityQueryRepository,
+        AuthorizationRepositoryError, CreateGroupTransaction, CreateRoleTransaction,
+        DeleteGroupTransaction, GroupOid, GroupRepository, GroupRepositoryError,
+        GroupStateTransaction, LocalizedMetadata, ManagementAuthority, ManagementScope,
+        RemoveGroupMemberTransaction, ResourceRepository, RoleOid, RoleRepository, ScopeOid,
+        ScopeStateTransaction, SetGroupRolesTransaction, SetRolePermissionsTransaction,
+        built_in_permission_oid, effective_scope_names,
     },
     user::UserOid,
 };
 use identity_infrastructure::database::{
-    repository::{
-        authorization::AuthorizationRepositoryImpl,
-        group_management::GroupManagementRepositoryImpl,
-        rbac_authorization::RbacAuthorizationRepositoryImpl,
-        rbac_management::RbacManagementRepositoryImpl,
+    repository::authorization::{
+        PgAuthorityQueryRepository, PgGroupRepository, PgResourceRepository, PgRoleRepository,
     },
     seed,
 };
@@ -66,7 +57,7 @@ async fn issue(db: &DatabaseConnection, user: UserOid) -> Uuid {
 }
 
 async fn holds_users_read(db: &DatabaseConnection, user: UserOid) -> bool {
-    AuthorizationRepositoryImpl::new(db.clone())
+    PgAuthorityQueryRepository::new(db.clone())
         .find_user_permission_authority(user)
         .await
         .unwrap()
@@ -74,7 +65,7 @@ async fn holds_users_read(db: &DatabaseConnection, user: UserOid) -> bool {
 }
 
 async fn holds_orders(db: &DatabaseConnection, user: UserOid) -> bool {
-    let state = RbacAuthorizationRepositoryImpl::new(db.clone())
+    let state = PgAuthorityQueryRepository::new(db.clone())
         .authorization_state(user, "urn:orders")
         .await
         .unwrap();
@@ -113,13 +104,13 @@ async fn user(db: &DatabaseConnection, name: &str) -> UserOid {
 }
 
 async fn role(
-    repo: &RbacManagementRepositoryImpl,
+    repo: &PgRoleRepository,
     authority: &ManagementAuthority,
     name: &str,
 ) -> (RoleOid, Uuid) {
     let record = repo
         .create_role(CreateRoleTransaction {
-            role_oid: RoleOid(Uuid::new_v4()),
+            role_oid: RoleOid::from_uuid(Uuid::new_v4()),
             name: name.to_owned(),
             description: String::new(),
             metadata: LocalizedMetadata::single("en-US", name, ""),
@@ -127,7 +118,7 @@ async fn role(
         })
         .await
         .unwrap();
-    (record.oid, record.version)
+    (record.oid, record.version.as_uuid())
 }
 
 #[tokio::test]
@@ -140,7 +131,9 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
         sql(&db, "INSERT INTO resource(oid,uri,name) VALUES(gen_random_uuid(),'urn:orders','Orders');
             INSERT INTO scope(oid,resource_id,code,name,description)
               SELECT gen_random_uuid(),oid,'orders.read','Read','' FROM resource WHERE uri='urn:orders'").await;
-        let custom = ScopeOid(scalar(&db, "SELECT oid AS value FROM scope WHERE code='orders.read'").await);
+        let custom = ScopeOid::from_uuid(
+            scalar(&db, "SELECT oid AS value FROM scope WHERE code='orders.read'").await,
+        );
         let authority = administrator(&db, &[
             ManagementScope::RolesWrite,
             ManagementScope::ScopesWrite,
@@ -149,12 +142,12 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
             ManagementScope::GroupMembersWrite,
             ManagementScope::RoleAssignmentsWrite,
         ]).await;
-        let rbac = RbacManagementRepositoryImpl::new(db.clone());
-        let groups = GroupManagementRepositoryImpl::new(db.clone());
+        let rbac = PgRoleRepository::new(db.clone());
+        let groups = PgGroupRepository::new(db.clone());
 
         // The owner may hand out what it holds and nothing else.
         let (viewer, version) = role(&rbac, &authority, "Viewer role").await;
-        let viewer_permission = ScopeOid(built_in_permission_oid(ManagementScope::UsersRead).0);
+        let viewer_permission = built_in_permission_oid(ManagementScope::UsersRead);
         rbac.set_role_permissions(SetRolePermissionsTransaction {
             role_oid: viewer,
             scope_oids: vec![viewer_permission],
@@ -170,7 +163,7 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
         }).await;
         assert!(matches!(
             refused,
-            Err(RbacManagementRepositoryError::DelegationCeilingExceeded { permission })
+            Err(AuthorizationRepositoryError::DelegationCeilingExceeded { permission })
                 if permission == "orders.read"
         ));
         // The same ceiling applies to a role that already carries it.
@@ -183,7 +176,7 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
         let group = groups.create_group(CreateGroupTransaction {
             name: "Team".to_owned(),
             description: String::new(),
-            group_oid: GroupOid(Uuid::new_v4()),
+            group_oid: GroupOid::from_uuid(Uuid::new_v4()),
             names: Vec::new(),
             descriptions: Vec::new(),
             authority: authority.clone(),
@@ -198,14 +191,14 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
             })
         };
         assert!(matches!(
-            set_roles(vec![viewer, orders], group.version).await,
-            Err(GroupManagementRepositoryError::DelegationCeilingExceeded { scope }) if scope == "orders.read"
+            set_roles(vec![viewer, orders], group.version.as_uuid()).await,
+            Err(GroupRepositoryError::DelegationCeilingExceeded { scope }) if scope == "orders.read"
         ));
-        let set = set_roles(vec![viewer], group.version).await.unwrap();
+        let set = set_roles(vec![viewer], group.version.as_uuid()).await.unwrap();
         assert_eq!((set.added_count, set.removed_count), (1, 0));
         assert!(matches!(
-            set_roles(Vec::new(), group.version).await,
-            Err(GroupManagementRepositoryError::VersionConflict { current_version })
+            set_roles(Vec::new(), group.version.as_uuid()).await,
+            Err(GroupRepositoryError::VersionConflict { current_version })
                 if current_version == set.group_version
         ));
         // An identical set changes nothing.
@@ -233,14 +226,14 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
         assert!(!disabled.enabled && !holds_users_read(&db, member).await);
         let enabled = groups.set_group_enabled(GroupStateTransaction {
             group_oid: group.oid,
-            expected_version: disabled.version,
+            expected_version: disabled.version.as_uuid(),
             authority: authority.clone(),
         }, true).await.unwrap();
 
         let removed = groups.remove_group_member(RemoveGroupMemberTransaction {
             group_oid: group.oid,
             user_oid: member,
-            expected_version: enabled.version,
+            expected_version: enabled.version.as_uuid(),
             authority: authority.clone(),
         }).await.unwrap();
         assert!(!removed.membership.enabled && removed.membership.revoked_at.is_some());
@@ -303,16 +296,17 @@ async fn postgres_scope_state_applies_to_holders_through_direct_and_group_paths(
             ManagementScope::ScopesWrite,
             ManagementScope::RoleAssignmentsWrite,
         ]).await;
-        let rbac = RbacManagementRepositoryImpl::new(db.clone());
+        let roles = PgRoleRepository::new(db.clone());
+        let resources = PgResourceRepository::new(db.clone());
         // The owner does not hold the custom permission, so assigning is refused.
-        let assign = rbac.assign_user_roles(AssignUserRolesTransaction {
+        let assign = roles.assign_user_roles(AssignUserRolesTransaction {
             user_oid: direct,
-            role_oids: vec![RoleOid(scalar(&db, "SELECT oid AS value FROM role WHERE name='Orders role'").await)],
+            role_oids: vec![RoleOid::from_uuid(scalar(&db, "SELECT oid AS value FROM role WHERE name='Orders role'").await)],
             expected_user_version: scalar(&db, "SELECT version AS value FROM \"user\" WHERE name='direct'").await,
             reason: "test".to_owned(),
             authority: authority.clone(),
         }).await;
-        assert!(matches!(assign, Err(RbacManagementRepositoryError::DelegationCeilingExceeded { .. })));
+        assert!(matches!(assign, Err(AuthorizationRepositoryError::DelegationCeilingExceeded { .. })));
         sql(&db, "INSERT INTO user_role(oid,user_id,role_id,reason)
             SELECT gen_random_uuid(),u.id,r.id,'' FROM \"user\" u, role r
             WHERE u.name='direct' AND r.name='Orders role'").await;
@@ -321,8 +315,8 @@ async fn postgres_scope_state_applies_to_holders_through_direct_and_group_paths(
             issue(&db, grouped).await,
             issue(&db, dormant).await,
         ];
-        let scope = ScopeOid(scalar(&db, "SELECT oid AS value FROM scope WHERE code='orders.read'").await);
-        let disabled = rbac.set_scope_enabled(ScopeStateTransaction {
+        let scope = ScopeOid::from_uuid(scalar(&db, "SELECT oid AS value FROM scope WHERE code='orders.read'").await);
+        let disabled = resources.set_scope_enabled(ScopeStateTransaction {
             scope_oid: scope,
             expected_version: scalar(&db, "SELECT version AS value FROM scope WHERE code='orders.read'").await,
             authority: authority.clone(),
@@ -330,7 +324,7 @@ async fn postgres_scope_state_applies_to_holders_through_direct_and_group_paths(
         for holder in [direct, grouped, dormant] {
             assert!(!holds_orders(&db, holder).await);
         }
-        rbac.set_scope_enabled(ScopeStateTransaction {
+        resources.set_scope_enabled(ScopeStateTransaction {
             scope_oid: scope,
             expected_version: disabled.version,
             authority,

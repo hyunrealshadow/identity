@@ -16,7 +16,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use identity_domain::{
     audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
-    rbac::builtin::deterministic_oid,
+    authorization::builtin::deterministic_oid,
 };
 use jiff::Timestamp;
 use serde::Serialize;

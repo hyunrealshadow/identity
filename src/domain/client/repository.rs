@@ -22,10 +22,10 @@ use super::{
 use crate::{
     audit::AuditAction,
     authentication::SessionOid,
+    authorization::LocalizedText,
     authorization::{ManagementAuthority, ManagementAuthorizationError},
     openid_connect::model::provider::{ParseSubjectTypeError, ParseTokenEndpointAuthMethodError},
     pagination::{Page, PageWindow},
-    rbac::LocalizedText,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

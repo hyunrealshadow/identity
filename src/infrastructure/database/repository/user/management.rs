@@ -51,13 +51,15 @@ use crate::database::{
             InvitationIssueOutcome, discard_for_user_in_txn, discard_invitation_in_txn,
             has_password, issue_in_txn, live_passwords, lock_account_sessions,
         },
-        authorization_graph::user_version,
-        authorization_lifecycle::{renew_user_version_in_txn, sync_user_authority_in_txn},
-        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
-        management_authority::{
-            append_semantic_audit, lock_management_write, recheck_actor_authority,
-            recheck_authority,
+        authorization::{
+            authority_guard::{
+                append_semantic_audit, lock_management_write, recheck_actor_authority,
+                recheck_authority,
+            },
+            graph::user_version,
+            lifecycle::{renew_user_version_in_txn, sync_user_authority_in_txn},
         },
+        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
         shared::lock_user_credentials,
     },
     timestamp::DbTimestamp,

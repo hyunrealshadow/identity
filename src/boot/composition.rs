@@ -48,10 +48,7 @@ use identity_application::{
         security_notification::SecurityNotifier,
     },
 };
-use identity_domain::{
-    openid_connect::{BUILTIN_CLIENT_SECRET_LIFETIME, WorkloadAuthenticator},
-    rbac::RbacAuthorizationRepository,
-};
+use identity_domain::openid_connect::{BUILTIN_CLIENT_SECRET_LIFETIME, WorkloadAuthenticator};
 type Error = Box<dyn StdError + Send + Sync>;
 use sea_orm::DatabaseConnection;
 
@@ -73,18 +70,16 @@ use identity_infrastructure::{
         repository::{
             audit_query::AuditQueryRepositoryImpl,
             authentication::{PgChallengeRepository, PgLoginRepository, PgSessionRepository},
-            authorization::AuthorizationRepositoryImpl,
+            authorization::{
+                PgAuthorityQueryRepository, PgGroupRepository, PgResourceRepository,
+                PgRoleRepository,
+            },
             client::{PgClientCredentialRepository, PgClientRepository},
-            group_management::GroupManagementRepositoryImpl,
             install::InstallRepositoryImpl,
-            instance_overview::InstanceOverviewRepositoryImpl,
             instance_setting::InstanceSettingRepositoryImpl,
             key::PgKeyRepository,
             oauth_grant::{PgGrantArtifactRepository, PgUserConsentRepository},
-            oauth_resource::OAuthResourceRepositoryImpl,
-            rbac_authorization::RbacAuthorizationRepositoryImpl,
-            rbac_management::RbacManagementRepositoryImpl,
-            scope_catalog::ScopeCatalogRepositoryImpl,
+            overview::PgInstanceOverviewRepository,
             user::{PgUserCredentialRepository, PgUserRepository},
         },
         seed::console::ConsoleClientSeedConfig,
@@ -132,9 +127,11 @@ pub fn build_services(
         settings.key_ring(),
         Arc::new(XChaCha20DataProtectionCipher),
     ));
-    let scope_catalog = Arc::new(ScopeCatalogRepositoryImpl::new(db.clone()));
+    let resource_repo = Arc::new(PgResourceRepository::new(db.clone()));
+    let role_repo = Arc::new(PgRoleRepository::new(db.clone()));
+    let group_repo = Arc::new(PgGroupRepository::new(db.clone()));
+    let authority_query = Arc::new(PgAuthorityQueryRepository::new(db.clone()));
     let client_repo = Arc::new(PgClientRepository::new(db.clone()));
-    let oauth_resource_repo = Arc::new(OAuthResourceRepositoryImpl::new(db.clone()));
     let client_credential_repo = Arc::new(PgClientCredentialRepository::new(db.clone()));
     let email_queue = identity_infrastructure::email::EmailQueue::new(data_protector.clone());
     let user_credential_repo = Arc::new(PgUserCredentialRepository::new(db.clone()));
@@ -162,7 +159,6 @@ pub fn build_services(
     });
 
     let events = sink();
-    let authorization = Arc::new(AuthorizationRepositoryImpl::new(db.clone()));
     let breach_checker = Arc::new(PwnedPasswordChecker::new()?);
     // Challenges sent by email are queued with it.
     let challenge_repo =
@@ -191,9 +187,6 @@ pub fn build_services(
         .with_notifier(Arc::clone(&security_notifier)),
     );
 
-    let rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository> =
-        Arc::new(RbacAuthorizationRepositoryImpl::new(db.clone()));
-
     let grant_artifact_repo = Arc::new(PgGrantArtifactRepository::new(db.clone()));
     let user_consent_repo = Arc::new(PgUserConsentRepository::new(db.clone()));
     let oidc_provider = Arc::new(
@@ -205,9 +198,7 @@ pub fn build_services(
                 session: settings.setting(),
             },
             OpenIdProviderPorts {
-                resource_repo: oauth_resource_repo.clone(),
-                rbac_authorization_repo: rbac_authorization_repo.clone(),
-                scope_catalog: scope_catalog.clone(),
+                authority: authority_query.clone(),
             },
         )
         .with_key_repo(key_repo.clone())
@@ -225,10 +216,8 @@ pub fn build_services(
         signing_algorithm_detector: signing_algorithm_detector.clone(),
         data_protector: data_protector.clone(),
         remote_fetcher: Arc::clone(&remote_fetcher),
-        scope_catalog: scope_catalog.clone(),
+        authority_repo: authority_query.clone(),
         session_repo: session_repo.clone(),
-        management_authority_repo: authorization.clone(),
-        rbac_authorization_repo: rbac_authorization_repo.clone(),
     })
     .with_runtime_key_ring(settings.key_ring())
     .with_events(Arc::clone(&events));
@@ -249,11 +238,8 @@ pub fn build_services(
         .with_runtime_key_ring(settings.key_ring()),
     );
     Ok(AppServices {
-        management_access: ManagementAccessService::new(
-            authorization.clone(),
-            oauth_resource_repo.clone(),
-        )
-        .with_session_settings(settings.setting()),
+        management_access: ManagementAccessService::new(authority_query.clone())
+            .with_session_settings(settings.setting()),
         passkey: passkey.clone(),
         login: LoginService::new(
             user_repo.clone(),
@@ -343,7 +329,7 @@ pub fn build_services(
             data_protector.clone(),
         ),
         instance_overview: InstanceOverviewService::new(Arc::new(
-            InstanceOverviewRepositoryImpl::new(db.clone()),
+            PgInstanceOverviewRepository::new(db.clone()),
         )),
         user_management: UserManagementService::new(
             user_repo.clone(),
@@ -371,15 +357,14 @@ pub fn build_services(
         )
         .with_events(Arc::clone(&events)),
         rbac_management: RbacManagementService::new(
-            Arc::new(RbacManagementRepositoryImpl::new(db.clone())),
+            resource_repo,
+            role_repo,
+            authority_query.clone(),
             data_protector.clone(),
         )
         .with_events(Arc::clone(&events)),
-        group_management: GroupManagementService::new(
-            Arc::new(GroupManagementRepositoryImpl::new(db.clone())),
-            data_protector.clone(),
-        )
-        .with_events(Arc::clone(&events)),
+        group_management: GroupManagementService::new(group_repo, data_protector.clone())
+            .with_events(Arc::clone(&events)),
         client_management: ClientManagementService::new(
             client_repo.clone(),
             client_credential_repo.clone(),
@@ -408,8 +393,7 @@ pub fn build_services(
             signing_algorithm_detector: signing_algorithm_detector.clone(),
             data_protector: data_protector.clone(),
             session_repo: session_repo.clone(),
-            management_authority_repo: authorization.clone(),
-            rbac_authorization_repo: rbac_authorization_repo.clone(),
+            authority_repo: authority_query.clone(),
         })
         .with_remote_fetcher(Arc::clone(&remote_fetcher))
         .with_runtime_key_ring(settings.key_ring())
@@ -432,14 +416,13 @@ pub fn build_services(
             key_service,
             provider_service: Arc::clone(&oidc_provider),
             session_repo: session_repo.clone(),
-            management_authority_repo: authorization.clone(),
-            rbac_authorization_repo: rbac_authorization_repo.clone(),
+            authority_repo: authority_query.clone(),
         }),
         dynamic_client_registration: DynamicClientRegistrationService::new(
             settings.setting::<OpenIdConnectSettings>(),
             client_repo.clone(),
             client_credential_repo.clone(),
-            scope_catalog.clone(),
+            authority_query,
         )
         .with_remote_fetcher(Arc::clone(&remote_fetcher))
         .with_default_skip_consent(conformance_mode_active())

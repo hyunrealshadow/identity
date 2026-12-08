@@ -7,13 +7,12 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use identity_domain::{
-    authorization::{ManagementAuthorityRepository, catalog::is_management_scope_name},
+    authorization::{
+        ACCOUNT_SELF_SERVICE_SCOPES, AuthorityQueryError, AuthorityQueryRepository,
+        STANDARD_OIDC_SCOPES, catalog::is_management_scope_name, effective_scope_names,
+    },
     oauth_grant::AccessTokenPrincipal,
     openid_connect::{API_RESOURCE, OpenIdConnectClient, ScopeSet},
-    rbac::{
-        ACCOUNT_SELF_SERVICE_SCOPES, RbacAuthorizationError, RbacAuthorizationRepository,
-        STANDARD_OIDC_SCOPES, effective_scope_names,
-    },
     user::UserOid,
 };
 
@@ -63,8 +62,7 @@ pub(crate) fn clip_scope(requested: &ScopeSet, business_scopes: &BTreeSet<String
 }
 
 pub(crate) struct LiveScopePorts<'a> {
-    pub management: &'a Arc<dyn ManagementAuthorityRepository>,
-    pub rbac: &'a Arc<dyn RbacAuthorizationRepository>,
+    pub authority: &'a Arc<dyn AuthorityQueryRepository>,
     pub provider: &'a Arc<OpenIdProviderService>,
 }
 
@@ -141,12 +139,11 @@ pub(crate) async fn current_scope(
             && ceiling.iter().any(|name| is_business_scope_name(name))
         {
             let state = ports
-                .rbac
+                .authority
                 .authorization_state(user, resource)
                 .await
                 .map_err(|error| match error {
-                    RbacAuthorizationError::ResourceNotFound
-                    | RbacAuthorizationError::UserNotFound => {
+                    AuthorityQueryError::ResourceNotFound | AuthorityQueryError::UserNotFound => {
                         openid_connect::error::InvalidToken.with_source(error)
                     }
                     error => authorization::error::RbacPolicyUnavailable.with_source(error),
@@ -171,10 +168,7 @@ pub(crate) async fn current_scope(
     if let ScopeSubject::User(user) = subject
         && scope.has_management_scopes()
     {
-        let authority = ports
-            .management
-            .find_user_permission_authority(user)
-            .await?;
+        let authority = ports.authority.find_user_permission_authority(user).await?;
         let held = scope
             .management_scopes()
             .into_iter()

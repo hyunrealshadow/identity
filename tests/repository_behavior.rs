@@ -7,14 +7,18 @@ mod effective_permission_totals;
 use common::isolated;
 use identity_infrastructure::database::timestamp::DbTimestamp;
 
-use identity_application::{
-    rbac::{RbacManagementRepository, RoleFilter, RoleOrder, RoleQuery},
-    setting::{AppSettings, DynamicRegistrationSettings, OpenIdConnectSettings, SettingChanges},
+use identity_application::setting::{
+    AppSettings, DynamicRegistrationSettings, OpenIdConnectSettings, SettingChanges,
 };
 use identity_domain::{
     authentication::{
         SessionOid,
         repository::{SessionPageDirection, SessionRepository},
+    },
+    authorization::{
+        AuthorityQueryRepository, GroupFilter, GroupRepository, ManagementScope, ResourceOid,
+        ResourceRepository, RoleFilter, RoleOid, RoleOrder, RoleQuery, RoleRepository, ScopeFilter,
+        ScopeOid, ScopeOrder, ScopeQuery,
     },
     client::{ClientCredentialRepository, ClientCredentialType, ClientOid},
     oauth_grant::{
@@ -37,9 +41,11 @@ use identity_infrastructure::database::{
     repository,
     repository::{
         authentication::PgSessionRepository,
+        authorization::{
+            PgAuthorityQueryRepository, PgGroupRepository, PgResourceRepository, PgRoleRepository,
+        },
         client::PgClientCredentialRepository,
         oauth_grant::{PgGrantArtifactRepository, PgUserConsentRepository},
-        rbac_management::RbacManagementRepositoryImpl,
         setting::{read_section, write_settings},
         user::PgUserRepository,
     },
@@ -328,9 +334,9 @@ async fn postgres_role_membership_filters_before_pagination() {
             sql(&db, &format!("INSERT INTO role(id,oid,name,names) VALUES({id},'{}','{name}','{{\"en-US\":\"{name}\"}}')",Uuid::new_v4())).await;
             if matching { sql(&db, &format!("INSERT INTO role_permission(oid,role_id,scope_id) VALUES('{}',{id},1)",Uuid::new_v4())).await; }
         }
-        let repo = RbacManagementRepositoryImpl::new(db);
+        let repo = PgRoleRepository::new(db);
         let query = |after| RoleQuery {
-            filter: RoleFilter { scope_oid: Some(scope.into()), ..Default::default() },
+            filter: RoleFilter { scope_oid: Some(ScopeOid::from_uuid(scope)), ..Default::default() },
             order: RoleOrder::NameAsc,
             window: PageWindow { direction: PageDirection::Forward, after, before: None, limit: 1 },
         };
@@ -490,13 +496,8 @@ async fn postgres_account_updates_preserve_preferences_and_reverify_changed_emai
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_collection_totals_match_filters_without_page_limits_or_join_duplicates() {
-    use identity_application::rbac::{
-        GroupFilter, GroupManagementRepository, ScopeFilter, ScopeOrder, ScopeQuery,
-    };
     use identity_domain::user::{UserFilter, UserRepository};
-    use identity_infrastructure::database::repository::{
-        group_management::GroupManagementRepositoryImpl, user::PgUserRepository,
-    };
+    use identity_infrastructure::database::repository::user::PgUserRepository;
 
     isolated(|db| async move {
         let (first_user, user_oid) = user(&db, "total_one").await;
@@ -525,10 +526,11 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
           DELETE FROM role WHERE id=3;
           INSERT INTO role_permission(oid,role_id,scope_id) VALUES('{}',1,1),('{}',2,1);",
           Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4())).await;
-        let rbac = RbacManagementRepositoryImpl::new(db.clone());
-        let role_filter = RoleFilter { scope_oid: Some(read.into()), ..Default::default() };
-        assert_eq!(rbac.count_roles(role_filter.clone()).await.unwrap(), 2);
-        let first = rbac
+        let roles = PgRoleRepository::new(db.clone());
+        let resources = PgResourceRepository::new(db.clone());
+        let role_filter = RoleFilter { scope_oid: Some(ScopeOid::from_uuid(read)), ..Default::default() };
+        assert_eq!(roles.count_roles(role_filter.clone()).await.unwrap(), 2);
+        let first = roles
             .list_roles(RoleQuery {
                 filter: role_filter.clone(),
                 order: RoleOrder::NameAsc,
@@ -542,7 +544,7 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
             .await
             .unwrap();
         assert_eq!(first.items.len(), 1);
-        let next = rbac
+        let next = roles
             .list_roles(RoleQuery {
                 filter: role_filter.clone(),
                 order: RoleOrder::NameAsc,
@@ -556,25 +558,25 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
             .await
             .unwrap();
         assert_eq!(next.items.len(), 1);
-        assert_eq!(rbac.count_roles(role_filter).await.unwrap(), 2);
-        assert_eq!(rbac.count_roles(RoleFilter { enabled:Some(true),..Default::default() }).await.unwrap(), 1);
-        assert_eq!(rbac.count_scopes(ScopeFilter { resource_oid:Some(resource.into()),..Default::default() }).await.unwrap(), 2);
-        assert_eq!(rbac.count_scopes(ScopeFilter { api_only:true,enabled:Some(true),role_oid:Some(role.into()),..Default::default() }).await.unwrap(), 1);
+        assert_eq!(roles.count_roles(role_filter).await.unwrap(), 2);
+        assert_eq!(roles.count_roles(RoleFilter { enabled:Some(true),..Default::default() }).await.unwrap(), 1);
+        assert_eq!(resources.count_scopes(ScopeFilter { resource_oid:Some(ResourceOid::from_uuid(resource)),..Default::default() }).await.unwrap(), 2);
+        assert_eq!(resources.count_scopes(ScopeFilter { api_only:true,enabled:Some(true),role_oid:Some(RoleOid::from_uuid(role)),..Default::default() }).await.unwrap(), 1);
 
         sql(&db, r#"UPDATE scope SET name='Read metadata',description='read',
           names='{"en-US":"read"}',descriptions='{"en-US":"read"}' WHERE id=2"#).await;
         for (term, expected) in [("ReAd", vec!["read"]), ("read%", vec![]), ("read_", vec![])] {
             let filter = ScopeFilter {
                 query: Some(term.into()),
-                resource_oid: Some(resource.into()),
+                resource_oid: Some(ResourceOid::from_uuid(resource)),
                 ..Default::default()
             };
-            let scopes = rbac.list_scopes(ScopeQuery {
+            let scopes = resources.list_scopes(ScopeQuery {
                 filter: filter.clone(), order: ScopeOrder::CodeAsc,
                 window: PageWindow { direction: PageDirection::Forward, after: None, before: None, limit: 100 },
             }).await.unwrap();
             assert_eq!(scopes.items.iter().map(|item| item.item.code.as_str()).collect::<Vec<_>>(), expected);
-            assert_eq!(rbac.count_scopes(filter).await.unwrap(), expected.len() as u64);
+            assert_eq!(resources.count_scopes(filter).await.unwrap(), expected.len() as u64);
         }
 
         let group = Uuid::new_v4();
@@ -585,32 +587,23 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
           ('{}',1,{first_user},true,NULL,''),('{}',1,{second_user},true,NULL,''),('{}',2,{first_user},false,now(),'');
           INSERT INTO group_role(oid,group_id,role_id,enabled,reason) VALUES('{}',1,1,true,''),('{}',1,2,true,''),('{}',2,1,false,'');",
           Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4())).await;
-        let groups = GroupManagementRepositoryImpl::new(db.clone());
+        let groups = PgGroupRepository::new(db.clone());
         assert_eq!(groups.count_groups(GroupFilter { query:Some("Totals".into()),..Default::default() }).await.unwrap(), 2);
-        assert_eq!(groups.count_groups(GroupFilter { user_oid:Some(identity_domain::user::UserOid::from_uuid(user_oid)),role_oid:Some(role.into()),..Default::default() }).await.unwrap(), 1);
+        assert_eq!(groups.count_groups(GroupFilter { user_oid:Some(UserOid::from_uuid(user_oid)),role_oid:Some(RoleOid::from_uuid(role)),..Default::default() }).await.unwrap(), 1);
 
         let (app_id, app_oid) = client(&db, "count-app").await;
         let (other_app_id, other_app_oid) = client(&db, "count-other-app").await;
         sql(&db, &format!("INSERT INTO client_scope(client_id,scope_id) VALUES({app_id},1),({app_id},2),({other_app_id},1)")).await;
-        assert_eq!(rbac.count_client_scopes(ClientOid::from_uuid(app_oid)).await.unwrap(), 2);
-        assert_eq!(rbac.count_client_scopes(ClientOid::from_uuid(other_app_oid)).await.unwrap(), 1);
+        assert_eq!(resources.count_client_scopes(ClientOid::from_uuid(app_oid)).await.unwrap(), 2);
+        assert_eq!(resources.count_client_scopes(ClientOid::from_uuid(other_app_oid)).await.unwrap(), 1);
     }).await;
 }
 
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
-    use identity_domain::{
-        authorization::{ManagementAuthorityRepository, ManagementScope},
-        oauth_grant::AccessTokenPrincipal,
-        openid_connect::resource::OAuthResourceRepository,
-    };
-    use identity_infrastructure::database::{
-        repository::{
-            authorization::AuthorizationRepositoryImpl, oauth_resource::OAuthResourceRepositoryImpl,
-        },
-        seed,
-    };
+    use identity_domain::oauth_grant::AccessTokenPrincipal;
+    use identity_infrastructure::database::seed;
 
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
@@ -621,11 +614,10 @@ async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
           INSERT INTO client_scope(client_id,scope_id) SELECT {client_id}, id FROM scope WHERE code IN ('orders.read','management.user.read') AND resource_id IS NOT NULL;",
           Uuid::new_v4())).await;
 
-        let resources = OAuthResourceRepositoryImpl::new(db.clone());
-        let authority = AuthorizationRepositoryImpl::new(db.clone());
+        let authority = PgAuthorityQueryRepository::new(db.clone());
         let codes = |principal| {
-            let resources = &resources;
-            async move { resources.client_scope_codes(ClientOid::from_uuid(client_oid), "urn:orders", principal).await.unwrap().unwrap() }
+            let authority = &authority;
+            async move { authority.client_scope_codes(ClientOid::from_uuid(client_oid), "urn:orders", principal).await.unwrap().unwrap() }
         };
 
         // Assigned rows bound user-delegated requests only.
@@ -646,10 +638,7 @@ async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_relation_node_batches_return_only_existing_records() {
-    use identity_domain::{
-        rbac::RoleOid,
-        user::{UserOid, UserRepository},
-    };
+    use identity_domain::user::{UserOid, UserRepository};
     use identity_infrastructure::database::repository::user::PgUserRepository;
 
     isolated(|db| async move {
@@ -659,13 +648,17 @@ async fn postgres_relation_node_batches_return_only_existing_records() {
         sql(&db, &format!("INSERT INTO role(oid,name,names) VALUES('{first_role}','First','{{}}'),('{second_role}','Second','{{}}')")).await;
         let missing = Uuid::new_v4();
 
-        let rbac = RbacManagementRepositoryImpl::new(db.clone());
+        let rbac = PgRoleRepository::new(db.clone());
         let mut roles = rbac
-            .find_roles(vec![RoleOid(first_role), RoleOid(missing), RoleOid(second_role)])
+            .find_roles(vec![
+                RoleOid::from_uuid(first_role),
+                RoleOid::from_uuid(missing),
+                RoleOid::from_uuid(second_role),
+            ])
             .await
             .unwrap()
             .into_iter()
-            .map(|role| (Uuid::from(role.oid), role.name))
+            .map(|role| (role.oid.as_uuid(), role.name))
             .collect::<Vec<_>>();
         roles.sort();
         let mut expected = vec![(first_role, "First".to_owned()), (second_role, "Second".to_owned())];

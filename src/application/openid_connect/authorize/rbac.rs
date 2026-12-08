@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use identity_domain::{
+    authorization::{AuthorityQueryError, effective_scope_names},
     openid_connect::{AuthorizationRequestData, CodeChallengeMethod, ResponseType, ScopeSet},
-    rbac::{RbacAuthorizationError, effective_scope_names},
     user::UserOid,
 };
 use tracing::Span;
@@ -128,7 +128,7 @@ impl AuthorizeService {
         }
 
         let state = self
-            .rbac_authorization_repo
+            .authority_repo
             .authorization_state(UserOid::from_uuid(user_oid), resource_uri)
             .await
             .map_err(rbac_authorization_error)?;
@@ -183,7 +183,7 @@ impl AuthorizeService {
                 )
                 .attribute(
                     "resource_oid",
-                    EventValue::Text(state.resource.resource_oid.to_string()),
+                    EventValue::Text(state.resource.resource_oid.as_uuid().to_string()),
                 ),
         );
 
@@ -191,13 +191,13 @@ impl AuthorizeService {
     }
 }
 
-fn rbac_authorization_error(error: RbacAuthorizationError) -> AppError {
+fn rbac_authorization_error(error: AuthorityQueryError) -> AppError {
     match error {
-        RbacAuthorizationError::UserNotFound => authorize::error::ImplicitUserNotFound.into_error(),
-        RbacAuthorizationError::ResourceNotFound | RbacAuthorizationError::CorruptRecord => {
+        AuthorityQueryError::UserNotFound => authorize::error::ImplicitUserNotFound.into_error(),
+        AuthorityQueryError::ResourceNotFound | AuthorityQueryError::CorruptRecord => {
             common::error::InvalidTarget.into_error()
         }
-        other @ RbacAuthorizationError::Storage(_) => {
+        other @ AuthorityQueryError::Storage(_) => {
             authorization::error::RbacPolicyUnavailable.with_source(other)
         }
     }

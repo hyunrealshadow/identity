@@ -1,7 +1,5 @@
 use crate::openid_connect::tests::fixtures::{
-    rbac::{TestManagementAuthorityRepository, TestRbacRepository},
-    scope_catalog::TestScopeCatalog,
-    sessions::own_sessions,
+    rbac::TestAuthorityQueryRepository, sessions::own_sessions,
 };
 use jiff::Timestamp;
 use serde_json::Value;
@@ -50,10 +48,8 @@ pub(in crate::openid_connect) fn authorize_service_with_public_key(
         .returning(move |_, _| Ok(creds.clone()));
 
     AuthorizeService::new(AuthorizeServiceDependencies {
-        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         session_repo: own_sessions(),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(credential_repo),
         grant_artifact_repo: Arc::new(mock_grant_artifact_repo_with_state(Arc::new(
@@ -173,10 +169,8 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
         .returning(move || Ok(vec![binding.clone()]));
 
     AuthorizeService::new(AuthorizeServiceDependencies {
-        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         session_repo: own_sessions(),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(credential_repo),
         grant_artifact_repo: Arc::new(mock_grant_artifact_repo_with_state(Arc::new(
@@ -199,10 +193,8 @@ pub(in crate::openid_connect) fn authorize_service_with_request_uri(
     request_uri: &str,
 ) -> AuthorizeService {
     AuthorizeService::new(AuthorizeServiceDependencies {
-        scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
+        authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         session_repo: own_sessions(),
-        management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
-        rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(RequestUriClientRepository {
             request_uris: vec![Url::parse(request_uri).unwrap()],
         }),

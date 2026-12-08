@@ -5,16 +5,18 @@
 //! localized internal error envelope. Each method loads one aggregate so the
 //! GraphQL adapter can authorize every protected root independently.
 
+pub mod port;
+
 use std::{collections::BTreeMap, sync::Arc};
 
-use identity_domain::{
-    instance_overview::{
-        InstanceDailyCount, InstanceOverviewRepository, InstanceOverviewRepositoryError,
-        NewUserWindow, REGISTRATION_WINDOW_DAYS,
-    },
-    time_zone::TimeZone,
-};
+use identity_domain::time_zone::TimeZone;
 use jiff::{Timestamp, civil::Date};
+
+pub use port::{
+    InstanceClientCounts, InstanceDailyCount, InstanceOverviewReadError, InstanceOverviewReadPort,
+    InstanceResourceCounts, InstanceSessionCounts, InstanceUserCounts, NewUserWindow,
+    REGISTRATION_WINDOW_DAYS,
+};
 
 use crate::error::{
     AppError,
@@ -55,12 +57,12 @@ pub struct InstanceResourceOverviewView {
 }
 
 pub struct InstanceOverviewService {
-    repository: Arc<dyn InstanceOverviewRepository>,
+    repository: Arc<dyn InstanceOverviewReadPort>,
 }
 
 impl InstanceOverviewService {
     #[must_use]
-    pub fn new(repository: Arc<dyn InstanceOverviewRepository>) -> Self {
+    pub fn new(repository: Arc<dyn InstanceOverviewReadPort>) -> Self {
         Self { repository }
     }
 
@@ -159,11 +161,11 @@ fn checked_count(metric: &'static str, value: i64) -> Result<i32, AppError> {
 }
 
 fn count_out_of_range(metric: &'static str) -> AppError {
-    AppError::internal(InstanceOverviewRepositoryError::CountOutOfRange { metric })
+    AppError::internal(InstanceOverviewReadError::CountOutOfRange { metric })
 }
 
-impl From<InstanceOverviewRepositoryError> for AppError {
-    fn from(error: InstanceOverviewRepositoryError) -> Self {
+impl From<InstanceOverviewReadError> for AppError {
+    fn from(error: InstanceOverviewReadError) -> Self {
         AppError::internal(error)
     }
 }
@@ -173,37 +175,34 @@ mod tests {
     use std::{io::Error, sync::Arc};
 
     use async_trait::async_trait;
-    use identity_domain::instance_overview::{
-        InstanceClientCounts, InstanceDailyCount, InstanceOverviewRepository,
-        InstanceOverviewRepositoryError, InstanceResourceCounts, InstanceSessionCounts,
-        InstanceUserCounts, NewUserWindow,
-    };
     use jiff::Timestamp;
 
-    use super::InstanceOverviewService;
+    use super::{
+        InstanceClientCounts, InstanceDailyCount, InstanceOverviewReadError,
+        InstanceOverviewReadPort, InstanceOverviewService, InstanceResourceCounts,
+        InstanceSessionCounts, InstanceUserCounts, NewUserWindow,
+    };
     use crate::error::kind::ErrorKind;
 
     struct StubRepository {
-        users: Result<InstanceUserCounts, InstanceOverviewRepositoryError>,
+        users: Result<InstanceUserCounts, InstanceOverviewReadError>,
     }
 
     #[async_trait]
-    impl InstanceOverviewRepository for StubRepository {
+    impl InstanceOverviewReadPort for StubRepository {
         async fn user_counts(
             &self,
             _window: NewUserWindow,
-        ) -> Result<InstanceUserCounts, InstanceOverviewRepositoryError> {
+        ) -> Result<InstanceUserCounts, InstanceOverviewReadError> {
             match &self.users {
                 Ok(counts) => Ok(counts.clone()),
-                Err(_) => Err(InstanceOverviewRepositoryError::QueryFailed(Box::new(
+                Err(_) => Err(InstanceOverviewReadError::QueryFailed(Box::new(
                     Error::other("storage unavailable"),
                 ))),
             }
         }
 
-        async fn client_counts(
-            &self,
-        ) -> Result<InstanceClientCounts, InstanceOverviewRepositoryError> {
+        async fn client_counts(&self) -> Result<InstanceClientCounts, InstanceOverviewReadError> {
             Ok(InstanceClientCounts {
                 total: 0,
                 enabled: 0,
@@ -214,7 +213,7 @@ mod tests {
         async fn session_counts(
             &self,
             _generated_at: Timestamp,
-        ) -> Result<InstanceSessionCounts, InstanceOverviewRepositoryError> {
+        ) -> Result<InstanceSessionCounts, InstanceOverviewReadError> {
             Ok(InstanceSessionCounts {
                 active: 0,
                 created_last_24_hours: 0,
@@ -223,7 +222,7 @@ mod tests {
 
         async fn resource_counts(
             &self,
-        ) -> Result<InstanceResourceCounts, InstanceOverviewRepositoryError> {
+        ) -> Result<InstanceResourceCounts, InstanceOverviewReadError> {
             Ok(InstanceResourceCounts {
                 total: 0,
                 enabled: 0,

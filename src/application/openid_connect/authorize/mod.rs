@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use identity_domain::openid_connect::scope_catalog::{ScopeCatalogRepository, ScopeDescription};
+use identity_domain::authorization::{AuthorityQueryRepository, ScopeDescription};
 use url::Url;
 use uuid::Uuid;
 
@@ -23,7 +23,6 @@ use crate::{
             AuthorizationRequest, AuthorizationRequestData, OpenIdConnectClient, ResponseType,
             ScopeSet, model::claim::JwtClaimNames,
         },
-        rbac::RbacAuthorizationRepository,
         user::{UserOid, repository::UserRepository},
     },
     observability::EventSink,

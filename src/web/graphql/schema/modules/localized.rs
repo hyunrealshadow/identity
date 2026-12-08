@@ -1,6 +1,6 @@
 use async_graphql::{Context, InputObject, Object, Result};
 use identity_application::error::codes::rbac;
-use identity_domain::rbac::{LocalizedMetadata, LocalizedText};
+use identity_domain::authorization::{LocalizedMetadata, LocalizedText};
 
 use crate::graphql::schema::error::app_error;
 

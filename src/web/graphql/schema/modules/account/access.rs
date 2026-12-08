@@ -8,13 +8,13 @@ use async_graphql::{Context, ID, Object, Result, connection::CursorType};
 use identity_application::{
     error::AppError,
     rbac::{
-        AccountGroupPageRequest, AccountPermissionPageRequest, AccountPermissionRecord,
-        AccountRoleGrant, AccountRolePageRequest, GroupRecord, RoleRecord, ScopeOid,
+        AccountGroupPageRequest, AccountPermissionPageRequest, AccountRoleGrant,
+        AccountRolePageRequest,
     },
 };
 use identity_domain::{
+    authorization::{AccountPermission, Group, GroupOid, Role, RoleOid},
     pagination::{PageInput, cursor_kind},
-    rbac::{GroupOid, RoleOid},
 };
 use jiff::Timestamp;
 
@@ -38,11 +38,11 @@ const BATCH_LOOKUP_CHUNK: usize = 100;
 #[derive(Clone)]
 pub(crate) struct AccountGroupNode {
     id: ID,
-    record: GroupRecord,
+    record: Group,
 }
 
-impl From<GroupRecord> for AccountGroupNode {
-    fn from(record: GroupRecord) -> Self {
+impl From<Group> for AccountGroupNode {
+    fn from(record: Group) -> Self {
         Self {
             id: group_global_id(record.oid),
             record,
@@ -69,12 +69,12 @@ impl AccountGroupNode {
 
     #[graphql(complexity = 0)]
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        super::super::localized::nodes(&self.record.names)
+        super::super::localized::nodes(&self.record.metadata.names)
     }
 
     #[graphql(complexity = 0)]
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        super::super::localized::nodes(&self.record.descriptions)
+        super::super::localized::nodes(&self.record.metadata.descriptions)
     }
 
     #[graphql(complexity = 0)]
@@ -112,11 +112,11 @@ define_connection!(flat pub(crate) struct AccountGroupConnection, AccountGroupEd
 #[derive(Clone)]
 pub(crate) struct AccountRoleNode {
     id: ID,
-    record: RoleRecord,
+    record: Role,
 }
 
-impl From<RoleRecord> for AccountRoleNode {
-    fn from(record: RoleRecord) -> Self {
+impl From<Role> for AccountRoleNode {
+    fn from(record: Role) -> Self {
         Self {
             id: role_global_id(record.oid),
             record,
@@ -143,12 +143,12 @@ impl AccountRoleNode {
 
     #[graphql(complexity = 0)]
     async fn names(&self) -> Vec<LocalizedTextNode> {
-        super::super::localized::nodes(&self.record.names)
+        super::super::localized::nodes(&self.record.metadata.names)
     }
 
     #[graphql(complexity = 0)]
     async fn descriptions(&self) -> Vec<LocalizedTextNode> {
-        super::super::localized::nodes(&self.record.descriptions)
+        super::super::localized::nodes(&self.record.metadata.descriptions)
     }
 
     #[graphql(complexity = 0)]
@@ -252,7 +252,7 @@ impl AccountPermissionGroupSource {
 pub(crate) struct AccountPermissionNode {
     permission_id: ID,
     resource_id: ID,
-    record: AccountPermissionRecord,
+    record: AccountPermission,
     sources: Vec<AccountPermissionRoleSource>,
     group_sources: Vec<AccountPermissionGroupSource>,
 }
@@ -340,7 +340,7 @@ define_connection!(
 async fn batch_find_roles(
     request: &RequestContext,
     oids: impl IntoIterator<Item = RoleOid>,
-) -> std::result::Result<HashMap<RoleOid, RoleRecord>, AppError> {
+) -> std::result::Result<HashMap<RoleOid, Role>, AppError> {
     let unique = oids.into_iter().collect::<BTreeSet<_>>();
     if unique.is_empty() {
         return Ok(HashMap::new());
@@ -361,7 +361,7 @@ async fn batch_find_roles(
 async fn batch_find_groups(
     request: &RequestContext,
     oids: impl IntoIterator<Item = GroupOid>,
-) -> std::result::Result<HashMap<GroupOid, GroupRecord>, AppError> {
+) -> std::result::Result<HashMap<GroupOid, Group>, AppError> {
     let unique = oids.into_iter().collect::<BTreeSet<_>>();
     if unique.is_empty() {
         return Ok(HashMap::new());
@@ -595,7 +595,7 @@ pub(crate) async fn load_account_permissions(
                 })
                 .collect();
             AccountPermissionNode {
-                permission_id: scope_global_id(ScopeOid(record.permission_oid.0)),
+                permission_id: scope_global_id(record.permission_oid),
                 resource_id: resource_global_id(record.resource_oid),
                 record,
                 sources,

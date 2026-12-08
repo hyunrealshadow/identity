@@ -31,7 +31,7 @@ use crate::{
         audit,
         entity::user::{self, Column as UserColumn, Entity as UserEntity},
         repository::{
-            authorization_lifecycle::renew_user_version_in_txn, user::user_attribute_changes,
+            authorization::lifecycle::renew_user_version_in_txn, user::user_attribute_changes,
         },
     },
     email::EmailQueue,

@@ -2,9 +2,9 @@ use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{Context, Enum, ID, InputObject, Object, Result as GraphqlResult};
 use identity_application::{
     authorization::ManagementTarget,
-    rbac::{ScopeFilter as ApplicationFilter, ScopeOrder as RbacScopeOrder, ScopeRecord},
+    rbac::{ScopeFilter as ApplicationFilter, ScopeOrder as RbacScopeOrder},
 };
-use identity_domain::authorization::ManagementScope;
+use identity_domain::authorization::{ManagementScope, Scope};
 pub(crate) use identity_domain::global_id::kind::Scope as ScopeGlobalId;
 use uuid::Uuid;
 
@@ -85,11 +85,11 @@ impl ScopeFilter {
 
 pub(crate) struct ScopeNode {
     id: ID,
-    record: ScopeRecord,
+    record: Scope,
 }
 
 impl ScopeNode {
-    pub(crate) fn new(record: ScopeRecord) -> Self {
+    pub(crate) fn new(record: Scope) -> Self {
         Self {
             id: scope_global_id(record.oid),
             record,
@@ -265,7 +265,7 @@ pub(crate) struct ScopePayload {
 }
 
 impl ScopePayload {
-    pub(crate) fn new(record: ScopeRecord, client_mutation_id: Option<String>) -> Self {
+    pub(crate) fn new(record: Scope, client_mutation_id: Option<String>) -> Self {
         Self {
             scope_id: scope_global_id(record.oid),
             version: record.version,

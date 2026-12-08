@@ -10,15 +10,13 @@ use crate::{
     },
 };
 use identity_domain::{
-    authorization::{catalog, catalog::ManagementScope},
+    authorization::{AuthorityQueryRepository, catalog, catalog::ManagementScope},
     key::repository::KeyRepository,
     oauth_grant::AccessTokenPrincipal,
     openid_connect::{
         API_RESOURCE, OAuthProtocolVersion, OpenIdConnectClient, ScopeSet, is_scope_pattern,
-        resource::OAuthResourceRepository, scope_catalog::ScopeCatalogRepository,
         scope_pattern_matches,
     },
-    rbac::RbacAuthorizationRepository,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -42,18 +40,14 @@ pub struct OpenIdProviderSettings {
 
 /// Live scope and resource state the provider decides on.
 pub struct OpenIdProviderPorts {
-    pub resource_repo: Arc<dyn OAuthResourceRepository>,
-    pub rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
-    pub scope_catalog: Arc<dyn ScopeCatalogRepository>,
+    pub authority: Arc<dyn AuthorityQueryRepository>,
 }
 
 #[derive(Clone)]
 pub struct OpenIdProviderService {
     settings: OpenIdProviderSettings,
     pub(super) capabilities: OpenIdProviderCapabilities,
-    pub(super) resource_repo: Arc<dyn OAuthResourceRepository>,
-    pub(super) rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
-    scope_catalog: Arc<dyn ScopeCatalogRepository>,
+    pub(super) authority: Arc<dyn AuthorityQueryRepository>,
     key_repo: Option<Arc<dyn KeyRepository>>,
     signing_algorithm_detector: Option<Arc<dyn SigningAlgorithmDetector>>,
 }
@@ -63,9 +57,7 @@ impl OpenIdProviderService {
         Self {
             settings,
             capabilities: OpenIdProviderCapabilities::default(),
-            resource_repo: ports.resource_repo,
-            rbac_authorization_repo: ports.rbac_authorization_repo,
-            scope_catalog: ports.scope_catalog,
+            authority: ports.authority,
             key_repo: None,
             signing_algorithm_detector: None,
         }
@@ -73,18 +65,11 @@ impl OpenIdProviderService {
 
     #[cfg(test)]
     #[must_use]
-    pub fn with_resource_repo(mut self, repo: Arc<dyn OAuthResourceRepository>) -> Self {
-        self.resource_repo = repo;
-        self
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn with_rbac_authorization_repository(
+    pub fn with_authority_query_repository(
         mut self,
-        repo: Arc<dyn RbacAuthorizationRepository>,
+        repo: Arc<dyn AuthorityQueryRepository>,
     ) -> Self {
-        self.rbac_authorization_repo = repo;
+        self.authority = repo;
         self
     }
 
@@ -97,8 +82,8 @@ impl OpenIdProviderService {
                 continue;
             }
             let found = self
-                .resource_repo
-                .find_by_uri(resource)
+                .authority
+                .find_resource_by_uri(resource)
                 .await
                 .map_err(common::error::ResourceLookupFailed::map_source())?;
             return match found {
@@ -123,7 +108,7 @@ impl OpenIdProviderService {
         principal: AccessTokenPrincipal,
     ) -> Result<BTreeSet<String>, AppError> {
         if let Some(codes) = self
-            .resource_repo
+            .authority
             .client_scope_codes(client.client().oid, resource_uri, principal)
             .await
             .map_err(common::error::ResourceLookupFailed::map_source())?
@@ -141,7 +126,7 @@ impl OpenIdProviderService {
         client: &OpenIdConnectClient,
     ) -> Result<BTreeSet<String>, AppError> {
         if let Some(codes) = self
-            .resource_repo
+            .authority
             .client_protocol_scope_codes(client.client().oid)
             .await
             .map_err(common::error::ResourceLookupFailed::map_source())?
@@ -149,13 +134,6 @@ impl OpenIdProviderService {
             return Ok(codes.into_iter().collect());
         }
         Ok(client.assigned_scopes().iter().cloned().collect())
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn with_scope_catalog(mut self, repo: Arc<dyn ScopeCatalogRepository>) -> Self {
-        self.scope_catalog = repo;
-        self
     }
 
     pub async fn validate_scope_names(&self, scope: &str) -> Result<(), AppError> {
@@ -166,8 +144,8 @@ impl OpenIdProviderService {
         &self,
         resources: &[String],
     ) -> Result<Vec<String>, AppError> {
-        self.scope_catalog
-            .list_names_for_resources(resources)
+        self.authority
+            .list_scope_names_for_resources(resources)
             .await
             .map_err(AppError::internal)
     }

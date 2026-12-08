@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use identity_application::openid_connect::device::DeviceVerificationStatus;
-use identity_domain::openid_connect::{
-    ScopeSet, model::claim::StandardScopes, scope_catalog::ScopeDescription,
+use identity_domain::{
+    authorization::ScopeDescription,
+    openid_connect::{ScopeSet, model::claim::StandardScopes},
 };
 use identity_infrastructure::observability::context::current_request_correlation;
 use serde::{Deserialize, Serialize};

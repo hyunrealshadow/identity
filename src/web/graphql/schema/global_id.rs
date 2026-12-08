@@ -1,13 +1,13 @@
 //! Typed encoding and decoding of the Global IDs used by GraphQL fields.
 
 use async_graphql::{Context, ID, Result};
-use identity_application::{error::codes::graphql, rbac::ScopeOid};
+use identity_application::error::codes::graphql;
 use identity_domain::{
     audit::AuditEventOid,
+    authorization::{GroupOid, ResourceOid, RoleOid, ScopeOid},
     client::{ClientCredentialOid, ClientOid},
     global_id::{GlobalId, GlobalIdType, kind},
     key::KeyOid,
-    rbac::{GroupOid, ResourceOid, RoleOid},
     user::UserOid,
 };
 use uuid::Uuid;
@@ -66,11 +66,39 @@ pub(crate) fn decode_credential_oid(ctx: &Context<'_>, id: &ID) -> Result<Client
     decode_global_id(ctx, id)
 }
 
+pub(crate) fn group_global_id(oid: GroupOid) -> ID {
+    encode_global_id(oid)
+}
+
+pub(crate) fn decode_group_oid(ctx: &Context<'_>, id: &ID) -> Result<GroupOid> {
+    decode_global_id(ctx, id)
+}
+
+pub(crate) fn role_global_id(oid: RoleOid) -> ID {
+    encode_global_id(oid)
+}
+
+pub(crate) fn decode_role_oid(ctx: &Context<'_>, id: &ID) -> Result<RoleOid> {
+    decode_global_id(ctx, id)
+}
+
+pub(crate) fn scope_global_id(oid: ScopeOid) -> ID {
+    encode_global_id(oid)
+}
+
+pub(crate) fn decode_scope_oid(ctx: &Context<'_>, id: &ID) -> Result<ScopeOid> {
+    decode_global_id(ctx, id)
+}
+
+pub(crate) fn resource_global_id(oid: ResourceOid) -> ID {
+    encode_global_id(oid)
+}
+
+pub(crate) fn decode_resource_oid(ctx: &Context<'_>, id: &ID) -> Result<ResourceOid> {
+    decode_global_id(ctx, id)
+}
+
 global_ids! {
-    Group: GroupOid, GroupOid, Uuid::from => group_global_id, decode_group_oid;
-    Role: RoleOid, RoleOid, Uuid::from => role_global_id, decode_role_oid;
-    Scope: ScopeOid, ScopeOid, |oid: ScopeOid| oid.0 => scope_global_id, decode_scope_oid;
-    Resource: ResourceOid, ResourceOid, Uuid::from => resource_global_id, decode_resource_oid;
     Key: KeyOid, KeyOid::from_uuid, |oid: KeyOid| oid.as_uuid() => key_global_id, decode_key_oid;
     AuditEvent: AuditEventOid, AuditEventOid::from_uuid, |oid: AuditEventOid| oid.as_uuid()
         => audit_event_global_id, decode_audit_event_oid;

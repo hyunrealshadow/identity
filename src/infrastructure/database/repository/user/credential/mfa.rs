@@ -26,7 +26,7 @@ use crate::database::{
         },
     },
     repository::{
-        authorization_lifecycle::withdraw_user_authority_in_txn, shared::lock_user_credentials,
+        authorization::lifecycle::withdraw_user_authority_in_txn, shared::lock_user_credentials,
     },
     timestamp::ToDb,
 };

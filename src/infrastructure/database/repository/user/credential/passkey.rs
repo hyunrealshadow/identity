@@ -29,7 +29,7 @@ use crate::database::{
     },
     query::json_text,
     repository::{
-        authorization_lifecycle::{
+        authorization::lifecycle::{
             RecoverableAdminError, ensure_recoverable_authorization_administrator,
             lock_owner_lifecycle, withdraw_user_authority_for_enrollment_in_txn,
             withdraw_user_authority_in_txn,

@@ -1,75 +1,10 @@
-//! API resource management types.
+//! API resource management commands and page aliases.
 
-use identity_domain::rbac::ResourceOid;
-use jiff::Timestamp;
-use serde::Serialize;
+use identity_domain::authorization::ResourceOid;
+pub use identity_domain::authorization::{ApiResource, ResourceFilter, ResourceOrder};
 use uuid::Uuid;
 
 use crate::pagination::{Cursor, Page, PageInput, PageItem, cursor_kind};
-
-/// One API resource plus its own UUID optimistic-lock version.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApiResourceRecord {
-    pub oid: ResourceOid,
-    pub uri: String,
-    pub name: String,
-    pub enabled: bool,
-    /// Read-only projection derived from scope rows owned by this resource.
-    pub accepted_scopes: Vec<String>,
-    /// `resource.version`; UUID optimistic lock.
-    pub version: Uuid,
-    pub created_at: Timestamp,
-    pub updated_at: Option<Timestamp>,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
-pub struct ResourceFilter {
-    pub query: Option<String>,
-    pub enabled: Option<bool>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ResourceOrder {
-    CreatedAtAsc,
-    #[default]
-    CreatedAtDesc,
-    NameAsc,
-    NameDesc,
-    UriAsc,
-    UriDesc,
-}
-
-impl ResourceOrder {
-    #[must_use]
-    pub const fn as_u8(self) -> u8 {
-        match self {
-            Self::CreatedAtAsc => 0,
-            Self::CreatedAtDesc => 1,
-            Self::NameAsc => 2,
-            Self::NameDesc => 3,
-            Self::UriAsc => 4,
-            Self::UriDesc => 5,
-        }
-    }
-
-    #[must_use]
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::CreatedAtAsc),
-            1 => Some(Self::CreatedAtDesc),
-            2 => Some(Self::NameAsc),
-            3 => Some(Self::NameDesc),
-            4 => Some(Self::UriAsc),
-            5 => Some(Self::UriDesc),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub const fn is_descending(self) -> bool {
-        matches!(self, Self::CreatedAtDesc | Self::NameDesc | Self::UriDesc)
-    }
-}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ResourcePageRequest {
@@ -78,8 +13,8 @@ pub struct ResourcePageRequest {
     pub page: PageInput,
 }
 
-pub type ResourcePageItem = PageItem<ApiResourceRecord, Cursor<cursor_kind::Resource>>;
-pub type ResourcePage = Page<ApiResourceRecord, Cursor<cursor_kind::Resource>>;
+pub type ResourcePageItem = PageItem<ApiResource, Cursor<cursor_kind::Resource>>;
+pub type ResourcePage = Page<ApiResource, Cursor<cursor_kind::Resource>>;
 
 #[derive(Debug, Clone)]
 pub struct CreateResourceCommand {
