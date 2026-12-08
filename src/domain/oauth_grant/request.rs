@@ -1,44 +1,14 @@
-use std::{
-    collections::{BTreeMap, HashSet},
-    error::Error,
-    fmt,
-    str::FromStr,
-};
+use std::{collections::HashSet, error::Error, fmt, str::FromStr};
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeError};
-use serde_json::{Map, Value, to_string};
 use strum::{AsRefStr, Display, EnumIter, IntoEnumIterator};
 use url::Url;
-use uuid::Uuid;
 
+use super::claims::ClaimsRequest;
 use crate::{
     authentication::AuthenticationContextClass,
-    client_authorization::model::transitional_auth_serde,
-    openid_connect::{GrantType, ScopeSet},
+    client::{ClientOid, GrantType},
+    openid_connect::ScopeSet,
 };
-
-macro_rules! impl_string_serde {
-    ($type:ty) => {
-        impl Serialize for $type {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where
-                S: Serializer,
-            {
-                serializer.serialize_str(self.as_ref())
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $type {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                let value = String::deserialize(deserializer)?;
-                value.parse().map_err(DeError::custom)
-            }
-        }
-    };
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Display, AsRefStr)]
 pub enum ResponseType {
@@ -61,14 +31,18 @@ impl ResponseType {
     pub fn as_str(&self) -> &str {
         self.as_ref()
     }
+
+    #[must_use]
     pub fn is_implicit(&self) -> bool {
         matches!(self, Self::IdToken | Self::TokenIdToken)
     }
 
+    #[must_use]
     pub fn uses_front_channel_response(&self) -> bool {
         !matches!(self, Self::Code)
     }
 
+    #[must_use]
     pub fn includes_code(&self) -> bool {
         matches!(
             self,
@@ -76,6 +50,7 @@ impl ResponseType {
         )
     }
 
+    #[must_use]
     pub fn includes_id_token(&self) -> bool {
         matches!(
             self,
@@ -83,6 +58,7 @@ impl ResponseType {
         )
     }
 
+    #[must_use]
     pub fn includes_access_token(&self) -> bool {
         matches!(
             self,
@@ -140,8 +116,6 @@ impl FromStr for ResponseType {
     }
 }
 
-impl_string_serde!(ResponseType);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display, AsRefStr, EnumIter)]
 #[strum(serialize_all = "snake_case")]
 pub enum ResponseMode {
@@ -170,8 +144,6 @@ impl FromStr for ResponseMode {
             .ok_or(ParseResponseModeError)
     }
 }
-
-impl_string_serde!(ResponseMode);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Display, AsRefStr, EnumIter)]
 #[strum(serialize_all = "snake_case")]
@@ -203,8 +175,6 @@ impl FromStr for PromptValue {
     }
 }
 
-impl_string_serde!(PromptValue);
-
 #[derive(Debug, Clone, PartialEq, Eq, Display, AsRefStr, EnumIter)]
 #[strum(serialize_all = "snake_case")]
 pub enum Display {
@@ -235,14 +205,10 @@ impl FromStr for Display {
     }
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Display, AsRefStr, EnumIter, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, AsRefStr, EnumIter)]
 pub enum CodeChallengeMethod {
-    #[serde(rename = "S256")]
     #[strum(serialize = "S256")]
     S256,
-    #[serde(rename = "plain")]
     #[strum(serialize = "plain")]
     Plain,
 }
@@ -268,90 +234,13 @@ impl FromStr for CodeChallengeMethod {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(transparent)]
-pub struct ClaimRequestSpec {
-    value: Value,
-}
-
-impl ClaimRequestSpec {
-    #[must_use]
-    pub fn from_json(value: Value) -> Self {
-        Self { value }
-    }
-
-    #[must_use]
-    pub fn is_essential(&self) -> bool {
-        self.value
-            .as_object()
-            .and_then(|spec| spec.get("essential"))
-            .and_then(|value| value.as_bool())
-            == Some(true)
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(transparent)]
-pub struct ClaimRequestMap {
-    claims: BTreeMap<String, ClaimRequestSpec>,
-}
-
-impl ClaimRequestMap {
-    #[must_use]
-    pub fn from_json_map(map: Map<String, Value>) -> Self {
-        Self {
-            claims: map
-                .into_iter()
-                .map(|(name, spec)| (name, ClaimRequestSpec::from_json(spec)))
-                .collect(),
-        }
-    }
-
-    pub fn essential_claim_names(&self) -> impl Iterator<Item = &str> {
-        self.claims
-            .iter()
-            .filter(|(_, spec)| spec.is_essential())
-            .map(|(name, _)| name.as_str())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClaimsRequestSection {
-    IdToken,
-    UserInfo,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ClaimsRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id_token: Option<ClaimRequestMap>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub userinfo: Option<ClaimRequestMap>,
-}
-
-impl ClaimsRequest {
-    #[must_use]
-    pub fn essential_claim_names(&self, sections: &[ClaimsRequestSection]) -> Vec<&str> {
-        sections
-            .iter()
-            .filter_map(|section| match section {
-                ClaimsRequestSection::IdToken => self.id_token.as_ref(),
-                ClaimsRequestSection::UserInfo => self.userinfo.as_ref(),
-            })
-            .flat_map(ClaimRequestMap::essential_claim_names)
-            .collect()
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct AuthorizationRequest {
     pub response_type: ResponseType,
     pub response_mode: Option<ResponseMode>,
-    pub client_id: Uuid,
+    pub client_id: ClientOid,
     pub redirect_uri: Url,
-    /// Exact redirect URI value received in the authorization request.
     pub redirect_uri_raw: String,
-    /// Whether the client supplied redirect_uri in the authorization request.
     pub redirect_uri_was_supplied: bool,
     pub scope: ScopeSet,
     pub resources: Vec<String>,
@@ -371,32 +260,24 @@ pub struct AuthorizationRequest {
     pub code_challenge_method: Option<CodeChallengeMethod>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizationRequestData {
     pub response_type: ResponseType,
-    #[serde(default)]
     pub response_mode: Option<ResponseMode>,
-    pub client_id: String,
+    pub client_id: ClientOid,
     pub redirect_uri: String,
-    #[serde(default = "default_redirect_uri_was_supplied")]
     pub redirect_uri_was_supplied: bool,
     pub scope: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<String>,
     pub state: String,
     pub nonce: Option<String>,
-    #[serde(default)]
-    #[serde(with = "optional_prompt_values")]
     pub prompt: Option<HashSet<PromptValue>>,
-    #[serde(default)]
     pub max_age: Option<i32>,
     pub login_hint: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<CodeChallengeMethod>,
-    #[serde(default, with = "transitional_auth_serde::opt_vec_acr")]
     pub acr_values: Option<Vec<AuthenticationContextClass>>,
-    pub claims: Option<String>,
-    #[serde(default)]
+    pub claims: Option<ClaimsRequest>,
     pub ui_locales: Option<Vec<String>>,
 }
 
@@ -405,7 +286,7 @@ impl From<&AuthorizationRequest> for AuthorizationRequestData {
         Self {
             response_type: value.response_type.clone(),
             response_mode: value.response_mode,
-            client_id: value.client_id.to_string(),
+            client_id: value.client_id,
             redirect_uri: value.redirect_uri_raw.clone(),
             redirect_uri_was_supplied: value.redirect_uri_was_supplied,
             scope: value.scope.to_scope_string(),
@@ -418,67 +299,47 @@ impl From<&AuthorizationRequest> for AuthorizationRequestData {
             code_challenge: value.code_challenge.clone(),
             code_challenge_method: value.code_challenge_method,
             acr_values: value.acr_values.clone(),
+            claims: value.claims.clone(),
             ui_locales: value.ui_locales.clone(),
-            claims: value.claims.as_ref().and_then(|c| to_string(c).ok()),
         }
     }
 }
 
-fn default_redirect_uri_was_supplied() -> bool {
-    true
-}
-
-mod optional_prompt_values {
-    use std::collections::HashSet;
-
-    use serde::{Deserialize as _, Deserializer, Serializer, de::Error};
-
-    use super::PromptValue;
-
-    pub fn serialize<S>(
-        value: &Option<HashSet<PromptValue>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        match value {
-            Some(values) => {
-                let mut values = values.iter().map(AsRef::as_ref).collect::<Vec<_>>();
-                values.sort_unstable();
-                serializer.serialize_some(&values.join(" "))
-            }
-            None => serializer.serialize_none(),
-        }
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<HashSet<PromptValue>>, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Option::<String>::deserialize(deserializer)?
-            .map(|value| {
-                value
-                    .split_whitespace()
-                    .map(|item| item.parse().map_err(Error::custom))
-                    .collect()
-            })
-            .transpose()
-    }
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthorizationRequestParams {
+    pub response_type: String,
+    pub response_mode: Option<String>,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub scope: String,
+    pub resources: Vec<String>,
+    pub state: String,
+    pub nonce: Option<String>,
+    pub display: Option<String>,
+    pub prompt: Option<String>,
+    pub max_age: Option<String>,
+    pub ui_locales: Option<String>,
+    pub claims_locales: Option<String>,
+    pub id_token_hint: Option<String>,
+    pub login_hint: Option<String>,
+    pub acr_values: Option<String>,
+    pub claims: Option<String>,
+    pub request: Option<String>,
+    pub request_uri: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
 
-    use serde_json::{Value, from_str, from_value, to_string};
     use url::Url;
-    use uuid::Uuid;
 
     use super::{
         AuthorizationRequest, AuthorizationRequestData, PromptValue, ResponseMode, ResponseType,
     };
-    use crate::openid_connect::ScopeSet;
+    use crate::{client::ClientOid, openid_connect::ScopeSet};
 
     #[test]
     fn parse_response_type_code() {
@@ -562,58 +423,12 @@ mod tests {
     }
 
     #[test]
-    fn authorization_request_data_round_trips() {
-        let request = AuthorizationRequest {
-            resources: Vec::new(),
-            response_type: ResponseType::Code,
-            response_mode: None,
-            client_id: Uuid::nil(),
-            redirect_uri: Url::parse("http://127.0.0.1:80/callback").unwrap(),
-            redirect_uri_raw: "http://127.0.0.1:80/callback".to_owned(),
-            redirect_uri_was_supplied: false,
-            scope: ScopeSet::parse("openid email").unwrap(),
-            state: "abc123".to_string(),
-            nonce: Some("nonce123".to_string()),
-            display: None,
-            prompt: None,
-            max_age: None,
-            ui_locales: None,
-            claims_locales: None,
-            id_token_hint: None,
-            login_hint: None,
-            acr_values: None,
-            claims: None,
-            request_uri: None,
-            code_challenge: None,
-            code_challenge_method: None,
-        };
-
-        let data = AuthorizationRequestData::from(&request);
-        let json = to_string(&data).unwrap();
-        let parsed: AuthorizationRequestData = from_str(&json).unwrap();
-
-        assert_eq!(parsed.response_type, ResponseType::Code);
-        assert_eq!(parsed.scope, "openid email");
-        assert_eq!(parsed.redirect_uri, "http://127.0.0.1:80/callback");
-        assert!(!parsed.redirect_uri_was_supplied);
-        assert_eq!(parsed.nonce.as_deref(), Some("nonce123"));
-        assert_eq!(parsed.login_hint, None);
-        let mut old_json: Value = from_str(&json).unwrap();
-        old_json
-            .as_object_mut()
-            .unwrap()
-            .remove("redirect_uri_was_supplied");
-        let old: AuthorizationRequestData = from_value(old_json).unwrap();
-        assert!(old.redirect_uri_was_supplied);
-    }
-
-    #[test]
     fn authorization_request_data_preserves_prompt_values() {
         let request = AuthorizationRequest {
             resources: Vec::new(),
             response_type: ResponseType::Code,
             response_mode: None,
-            client_id: Uuid::nil(),
+            client_id: ClientOid::generate(),
             redirect_uri: Url::parse("https://client.example.com/callback").unwrap(),
             redirect_uri_raw: "https://client.example.com/callback".to_owned(),
             redirect_uri_was_supplied: true,
@@ -648,30 +463,4 @@ mod tests {
         );
         assert!(data.prompt.as_ref().unwrap().contains(&PromptValue::Login));
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AuthorizationRequestParams {
-    pub response_type: String,
-    pub response_mode: Option<String>,
-    pub client_id: String,
-    pub redirect_uri: String,
-    pub scope: String,
-    #[serde(default)]
-    pub resources: Vec<String>,
-    pub state: String,
-    pub nonce: Option<String>,
-    pub display: Option<String>,
-    pub prompt: Option<String>,
-    pub max_age: Option<String>,
-    pub ui_locales: Option<String>,
-    pub claims_locales: Option<String>,
-    pub id_token_hint: Option<String>,
-    pub login_hint: Option<String>,
-    pub acr_values: Option<String>,
-    pub claims: Option<String>,
-    pub request: Option<String>,
-    pub request_uri: Option<String>,
-    pub code_challenge: Option<String>,
-    pub code_challenge_method: Option<String>,
 }

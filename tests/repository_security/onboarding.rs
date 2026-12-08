@@ -380,7 +380,7 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
         let login = logins
             .create_pending(
                 client,
-                relation,
+                identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(relation),
                 &[],
                 Timestamp::now() + SignedDuration::from_mins(5),
             )

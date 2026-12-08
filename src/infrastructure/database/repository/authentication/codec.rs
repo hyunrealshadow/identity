@@ -47,7 +47,7 @@ pub(super) fn decode_acr_list(value: Value) -> Result<Vec<AuthenticationContextC
 pub(super) fn decode_login(
     model: login::Model,
     client_oid: Uuid,
-    client_authorization_oid: Uuid,
+    client_authorization_oid: identity_domain::oauth_grant::ClientAuthorizationOid,
     session_oid: Option<SessionOid>,
     user_oid: Option<UserOid>,
 ) -> Result<Login, LoginRepositoryError> {
@@ -605,8 +605,14 @@ mod tests {
             created_at: now.into(),
             updated_at: None,
         };
-        let decoded_login =
-            decode_login(login_row, Uuid::new_v4(), Uuid::new_v4(), None, None).unwrap();
+        let decoded_login = decode_login(
+            login_row,
+            Uuid::new_v4(),
+            identity_domain::oauth_grant::ClientAuthorizationOid::generate(),
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(decoded_login.status, LoginStatus::CREATED);
         assert_eq!(
             decoded_login.acr,

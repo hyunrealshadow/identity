@@ -8,14 +8,14 @@
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use strum::{AsRefStr, Display};
-use uuid::Uuid;
 
-use super::model::ClientAuthenticationMode;
-use crate::authentication::AuthenticationContextClass;
-use crate::client_authorization::model::transitional_auth_serde;
+use super::model::{ClientAuthenticationMode, ClientAuthorizationOid};
+use crate::{
+    authentication::{AuthenticationContextClass, LoginOid},
+    user::UserOid,
+};
 
 /// Characters used for user codes: upper-case consonants without vowels, so a
 /// generated code cannot spell a word and stays unambiguous when typed.
@@ -65,92 +65,59 @@ pub fn device_code_digest(device_code: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest.finalize())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, AsRefStr, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, AsRefStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum DeviceRequestStatus {
-    /// Waiting for the user to approve or deny at the verification URI.
     #[default]
     Pending,
-    /// Approved by the user; the client has not redeemed the device code yet.
     Approved,
-    /// Denied by the user.
     Denied,
-    /// Redeemed: tokens were issued in the same transaction.
     Consumed,
 }
 
-/// Outcome of a completed user decision on a device request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// User approval recorded on a pending device request.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceAuthorizationApproval {
-    pub user_oid: String,
+    pub user_oid: UserOid,
     pub approved_scope: String,
     pub auth_time: Option<i64>,
-    #[serde(with = "transitional_auth_serde::opt_acr")]
     pub acr: Option<AuthenticationContextClass>,
-    #[serde(default)]
     pub amr: Vec<String>,
-    /// Relation created by this approval.
-    pub device_authorization_oid: Uuid,
+    pub device_authorization_oid: ClientAuthorizationOid,
 }
 
-/// Short-lived device authorization request (stored as its own
-/// `client_authorization` row).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Ephemeral device authorization request stored in `client_authorization`
+/// under `type = "device_authorization_request"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceAuthorizationRequestData {
-    /// Requested scope, exactly as parsed from the device authorization request.
     pub scope: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<String>,
-    /// Digest of the device code handed to the client.
     pub device_code_digest: String,
-    /// Normalized user code used for lookups.
     pub user_code: String,
-    /// Login that consumed the user code. The request stays pending until consent.
-    #[serde(default)]
-    pub claimed_login_oid: Option<Uuid>,
-    /// Display form of the user code.
+    pub claimed_login_oid: Option<LoginOid>,
     pub user_code_display: String,
-    /// Polling interval advertised to the client.
     pub interval_seconds: i64,
-    /// Extra seconds accumulated by too-frequent polling.
-    #[serde(default)]
     pub slow_down_seconds: i64,
-    /// When the last poll was accepted.
-    #[serde(default)]
     pub last_polled_at: Option<Timestamp>,
     pub status: DeviceRequestStatus,
-    /// Set once the user approves the request.
-    #[serde(default)]
     pub approval: Option<DeviceAuthorizationApproval>,
-    /// Set once the user denies the request.
-    #[serde(default)]
-    pub denied_by_user_oid: Option<String>,
-    #[serde(default)]
+    pub denied_by_user_oid: Option<UserOid>,
     pub decided_at: Option<Timestamp>,
-    /// Relation created by the approval, mirrored from `approval`.
-    #[serde(default)]
-    pub device_authorization_oid: Option<Uuid>,
-    /// The mode established when the device request was created.
-    #[serde(default)]
+    pub device_authorization_oid: Option<ClientAuthorizationOid>,
     pub client_authentication_mode: Option<ClientAuthenticationMode>,
 }
 
-/// Long-lived grant established by approving a device request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Durable grant relation stored in `client_authorization` under
+/// `type = "device_authorization"` once a user approves a device request.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceAuthorizationData {
-    /// Scope actually granted (a subset of the requested scope).
     pub scope: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<String>,
-    pub user_oid: String,
+    pub user_oid: UserOid,
     pub auth_time: Option<i64>,
-    #[serde(with = "transitional_auth_serde::opt_acr")]
     pub acr: Option<AuthenticationContextClass>,
-    #[serde(default)]
     pub amr: Vec<String>,
-    /// Request row this relation was created from.
-    pub request_oid: Uuid,
+    pub request_oid: ClientAuthorizationOid,
     pub approved_at: Timestamp,
 }
 
@@ -194,14 +161,14 @@ impl DeviceAuthorizationRequestData {
     /// Records a denial. Only a pending request can be denied.
     pub fn deny(
         &mut self,
-        user_oid: Uuid,
+        user_oid: UserOid,
         decided_at: Timestamp,
     ) -> Result<(), DeviceRequestTransitionError> {
         if !self.is_pending() {
             return Err(DeviceRequestTransitionError::NotPending);
         }
 
-        self.denied_by_user_oid = Some(user_oid.to_string());
+        self.denied_by_user_oid = Some(user_oid);
         self.status = DeviceRequestStatus::Denied;
         self.decided_at = Some(decided_at);
         Ok(())
@@ -243,18 +210,23 @@ pub enum DevicePollOutcome {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{from_value, json};
+    use jiff::Timestamp;
 
-    use super::*;
+    use super::{
+        DeviceAuthorizationApproval, DeviceAuthorizationRequestData, DeviceRequestStatus,
+        DeviceRequestTransitionError, SLOW_DOWN_INCREMENT_SECONDS, device_code_digest,
+        format_user_code, normalize_user_code,
+    };
+    use crate::{oauth_grant::ClientAuthorizationOid, user::UserOid};
 
-    fn request_data() -> DeviceAuthorizationRequestData {
+    fn pending_request() -> DeviceAuthorizationRequestData {
         DeviceAuthorizationRequestData {
+            scope: "openid offline_access".to_owned(),
             resources: Vec::new(),
-            scope: "openid profile offline_access".to_owned(),
-            device_code_digest: device_code_digest("device-code"),
+            device_code_digest: device_code_digest("secret-device-code"),
+            user_code: "BCDFGHJK".to_owned(),
             claimed_login_oid: None,
-            user_code: "WDJBMJHT".to_owned(),
-            user_code_display: "WDJB-MJHT".to_owned(),
+            user_code_display: "BCDF-GHJK".to_owned(),
             interval_seconds: 5,
             slow_down_seconds: 0,
             last_polled_at: None,
@@ -267,97 +239,83 @@ mod tests {
         }
     }
 
-    fn approval() -> DeviceAuthorizationApproval {
+    fn sample_approval() -> DeviceAuthorizationApproval {
         DeviceAuthorizationApproval {
-            user_oid: Uuid::nil().to_string(),
-            approved_scope: "openid profile".to_owned(),
+            user_oid: UserOid::generate(),
+            approved_scope: "openid".to_owned(),
             auth_time: Some(1_700_000_000),
-            acr: Some(AuthenticationContextClass::SingleFactor),
+            acr: None,
             amr: vec!["pwd".to_owned()],
-            device_authorization_oid: Uuid::new_v4(),
+            device_authorization_oid: ClientAuthorizationOid::generate(),
         }
     }
 
     #[test]
     fn user_codes_normalize_and_display() {
-        assert_eq!(normalize_user_code("wdjb-mjht"), "WDJBMJHT");
-        assert_eq!(normalize_user_code("WDJB MJHT"), "WDJBMJHT");
-        // Characters outside the alphabet (vowels, digits, punctuation) drop out.
-        assert_eq!(normalize_user_code("w4jb-mj1t"), "WJBMJT");
-        assert_eq!(format_user_code("WDJBMJHT"), "WDJB-MJHT");
+        let normalized = normalize_user_code(" bcd-fgh jkaeiou01 ");
+        assert_eq!(normalized, "BCDFGHJK");
+        assert_eq!(format_user_code(&normalized), "BCDF-GHJK");
     }
 
     #[test]
     fn device_code_digest_is_stable_and_hides_the_code() {
-        let digest = device_code_digest("device-code");
-
-        assert_eq!(digest, device_code_digest("device-code"));
-        assert_ne!(digest, device_code_digest("other-code"));
-        assert!(!digest.contains("device-code"));
+        let first = device_code_digest("device-secret");
+        let second = device_code_digest("device-secret");
+        assert_eq!(first, second);
+        assert!(!first.contains("device-secret"));
     }
 
     #[test]
     fn approved_request_cannot_be_approved_or_denied_again() {
+        let mut request = pending_request();
         let now = Timestamp::now();
-        let mut request = request_data();
-        request.approve(approval(), now).unwrap();
+        request.approve(sample_approval(), now).unwrap();
 
-        assert_eq!(request.status, DeviceRequestStatus::Approved);
-        assert!(request.approve(approval(), now).is_err());
-        assert!(request.deny(Uuid::new_v4(), now).is_err());
-        assert_eq!(request.status, DeviceRequestStatus::Approved);
+        assert_eq!(
+            request.approve(sample_approval(), now),
+            Err(DeviceRequestTransitionError::NotPending)
+        );
+        assert_eq!(
+            request.deny(UserOid::generate(), now),
+            Err(DeviceRequestTransitionError::NotPending)
+        );
     }
 
     #[test]
     fn denied_request_cannot_be_approved() {
+        let mut request = pending_request();
         let now = Timestamp::now();
-        let mut request = request_data();
-        request.deny(Uuid::new_v4(), now).unwrap();
+        request.deny(UserOid::generate(), now).unwrap();
 
-        assert_eq!(request.status, DeviceRequestStatus::Denied);
-        assert!(request.approve(approval(), now).is_err());
-        assert_eq!(request.approval, None);
+        assert_eq!(
+            request.approve(sample_approval(), now),
+            Err(DeviceRequestTransitionError::NotPending)
+        );
     }
 
     #[test]
     fn only_approved_requests_can_be_consumed() {
-        let now = Timestamp::now();
-        let mut request = request_data();
-        assert!(request.consume().is_err());
+        let mut request = pending_request();
+        assert_eq!(
+            request.consume(),
+            Err(DeviceRequestTransitionError::NotApproved)
+        );
 
-        request.approve(approval(), now).unwrap();
+        request
+            .approve(sample_approval(), Timestamp::now())
+            .unwrap();
         request.consume().unwrap();
-        assert_eq!(request.status, DeviceRequestStatus::Consumed);
-        assert!(request.consume().is_err());
+        assert_eq!(
+            request.consume(),
+            Err(DeviceRequestTransitionError::NotApproved)
+        );
     }
 
     #[test]
     fn effective_interval_grows_with_slow_downs() {
-        let mut request = request_data();
+        let mut request = pending_request();
         assert_eq!(request.effective_interval_seconds(), 5);
-
-        request.slow_down_seconds = SLOW_DOWN_INCREMENT_SECONDS * 2;
-        assert_eq!(request.effective_interval_seconds(), 15);
-    }
-
-    #[test]
-    fn stored_requests_survive_missing_optional_fields() {
-        let stored = json!({
-            "scope": "openid",
-            "device_code_digest": "digest",
-            "user_code": "WDJBMJHT",
-            "user_code_display": "WDJB-MJHT",
-            "interval_seconds": 5,
-            "status": "pending",
-        });
-
-        let parsed: DeviceAuthorizationRequestData = from_value(stored).unwrap();
-
-        assert_eq!(parsed.status, DeviceRequestStatus::Pending);
-        assert_eq!(parsed.slow_down_seconds, 0);
-        assert!(parsed.last_polled_at.is_none());
-        assert!(parsed.approval.is_none());
-        assert!(parsed.decided_at.is_none());
-        assert!(parsed.device_authorization_oid.is_none());
+        request.slow_down_seconds += SLOW_DOWN_INCREMENT_SECONDS;
+        assert_eq!(request.effective_interval_seconds(), 10);
     }
 }

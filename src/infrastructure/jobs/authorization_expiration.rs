@@ -5,9 +5,7 @@ use identity_application::error::ErrorDiagnostics;
 use tracing::{error, info};
 
 use super::periodic::PeriodicJob;
-use crate::{
-    database::repository::client_authorization::expire_due_authorizations_batch, state::AppState,
-};
+use crate::{database::repository::oauth_grant::expire_due_authorizations_batch, state::AppState};
 
 pub(super) const EXPIRATION: PeriodicJob = PeriodicJob {
     worker: "authorization-expiration",

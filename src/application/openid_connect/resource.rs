@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use identity_domain::{
-    client_authorization::AccessTokenPrincipal,
+    oauth_grant::AccessTokenPrincipal,
     openid_connect::{
         API_RESOURCE, OpenIdConnectClient, ResourceScopeCoverage, ScopeSet,
         resource::valid_resource_uri,

@@ -9,7 +9,7 @@
 //! (ADR 0005).
 
 use identity_domain::{
-    client_authorization::{AccessTokenPrincipal, ClientAuthenticationMode, ClientAuthorization},
+    oauth_grant::{AccessTokenPrincipal, ClientAuthenticationMode, ClientAuthorization},
     openid_connect::API_RESOURCE,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     domain::{
-        client_authorization::{
+        oauth_grant::{
             ClientAuthorizationData, DeviceAuthorizationApproval, DeviceConsumeOutcome,
             RefreshTokenData,
         },
@@ -91,7 +91,7 @@ impl TokenService {
 
         let digest = device_code_digest(&params.device_code);
         let record = self
-            .device_repo
+            .grant_artifact_repo
             .find_device_request_by_device_code_digest(&digest)
             .await
             .map_err(token::error::DeviceRequestLookupFailed::map_source())?
@@ -100,9 +100,10 @@ impl TokenService {
         if record.client_oid.as_uuid() != authenticated_client_oid {
             return Err(token::error::DeviceCodeClientMismatch.into_error());
         }
-        event
-            .attributes
-            .push(("request_oid", EventValue::Text(record.oid.to_string())));
+        event.attributes.push((
+            "request_oid",
+            EventValue::Text(record.oid.as_uuid().to_string()),
+        ));
 
         let data = match &record.data {
             ClientAuthorizationData::DeviceAuthorizationRequest(data) => data.clone(),
@@ -140,10 +141,10 @@ impl TokenService {
         let device_authorization_oid = approval.device_authorization_oid;
         event.attributes.push((
             "device_authorization_oid",
-            EventValue::Text(device_authorization_oid.to_string()),
+            EventValue::Text(device_authorization_oid.as_uuid().to_string()),
         ));
         let relation = self
-            .device_repo
+            .grant_artifact_repo
             .find_device_authorization_by_oid(device_authorization_oid)
             .await
             .map_err(token::error::DeviceRelationLookupFailed::map_source())?
@@ -172,7 +173,12 @@ impl TokenService {
             &data.resources
         };
         let usable_scope = self
-            .current_user_scope(client, &approval.user_oid, device_resources, &scope)
+            .current_user_scope(
+                client,
+                &approval.user_oid.as_uuid().to_string(),
+                device_resources,
+                &scope,
+            )
             .await
             .map_err(scope_denial(token::error::DeviceCodeRevoked::map_source()))?;
         if !scope.names().is_empty() && usable_scope.names().is_empty() {
@@ -191,11 +197,9 @@ impl TokenService {
         } else {
             &data.resources
         };
-        let user_oid = Uuid::parse_str(&approval.user_oid)
-            .map_err(token::error::DeviceRequestStateInvalid::map_source())?;
         let user = self
             .user_repo
-            .find_by_oid(UserOid::from_uuid(user_oid))
+            .find_by_oid(approval.user_oid)
             .await
             .map_err(token::error::UserLookupFailed::map_source())?
             .ok_or_else(|| token::error::DeviceCodeUserNotFound.into_error())?;
@@ -227,7 +231,7 @@ impl TokenService {
         now: Timestamp,
     ) -> Result<PollDecision, AppError> {
         match self
-            .device_repo
+            .grant_artifact_repo
             .record_device_poll(record.oid, now)
             .await
             .map_err(token::error::DeviceRequestLookupFailed::map_source())?
@@ -238,7 +242,7 @@ impl TokenService {
                 // The request left the pending state between the read and the
                 // poll: report the terminal state instead of pending.
                 let current = self
-                    .device_repo
+                    .grant_artifact_repo
                     .find_device_request_by_oid(record.oid)
                     .await
                     .map_err(token::error::DeviceRequestLookupFailed::map_source())?;
@@ -287,8 +291,8 @@ impl TokenService {
         selection: &ResourceSelection,
         refresh_resources: &[String],
         user: &User,
-        request_oid: Uuid,
-        device_authorization_oid: Uuid,
+        request_oid: ClientAuthorizationOid,
+        device_authorization_oid: ClientAuthorizationOid,
         now: Timestamp,
         client_authentication_mode: ClientAuthenticationMode,
     ) -> Result<TokenResponse, AppError> {
@@ -311,7 +315,7 @@ impl TokenService {
         let access_token = self
             .sign_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,
-                token_oid: access_token_oid,
+                token_oid: AccessTokenOid::from_uuid(access_token_oid),
                 key_id: &signing_key_id,
                 private_key_pem: &signing_key_pem,
                 alg: signing_alg,
@@ -366,17 +370,17 @@ impl TokenService {
         };
 
         let mut records = vec![PreparedAuthorizationRecord {
-            oid: access_token_oid,
+            oid: ClientAuthorizationOid::from_uuid(access_token_oid),
             data: ClientAuthorizationData::AccessToken(AccessTokenData {
                 scope: scope_string.clone(),
                 resources: selection.resources.clone(),
-                user_oid: Some(approval.user_oid.clone()),
+                user_oid: Some(approval.user_oid),
                 principal: AccessTokenPrincipal::User,
                 session_oid: None,
                 protected_session_id: None,
                 authorization_code_oid: None,
                 refresh_token_oid: None,
-                device_authorization_oid: Some(device_authorization_oid.to_string()),
+                device_authorization_oid: Some(device_authorization_oid),
                 client_authentication_mode: Some(client_authentication_mode),
                 claims: None,
             }),
@@ -385,11 +389,11 @@ impl TokenService {
         }];
         if refresh_token.is_some() {
             records.push(PreparedAuthorizationRecord {
-                oid: refresh_token_oid,
+                oid: ClientAuthorizationOid::from_uuid(refresh_token_oid),
                 data: ClientAuthorizationData::RefreshToken(RefreshTokenData {
                     scope: grant_scope.to_scope_string(),
                     resources: refresh_resources.to_vec(),
-                    user_oid: approval.user_oid.clone(),
+                    user_oid: approval.user_oid,
                     session_oid: None,
                     protected_session_id: None,
                     auth_time: approval.auth_time,
@@ -398,7 +402,7 @@ impl TokenService {
                     amr: approval.amr.clone(),
                     rotated_from: None,
                     authorization_code_oid: None,
-                    device_authorization_oid: Some(device_authorization_oid.to_string()),
+                    device_authorization_oid: Some(device_authorization_oid),
                     client_authentication_mode: Some(client_authentication_mode),
                 }),
                 expires_at: now
@@ -409,7 +413,7 @@ impl TokenService {
         }
 
         let outcome = self
-            .device_repo
+            .grant_artifact_repo
             .consume_device_request_with_tokens(request_oid, records, Timestamp::now())
             .await
             .map_err(token::error::DeviceRedemptionFailed::map_source())?;
@@ -426,20 +430,23 @@ impl TokenService {
         let mut event = BusinessEvent::business("token.device_code.issued")
             .outcome("success")
             .attribute("client_oid", EventValue::Text(client_id.to_owned()))
-            .attribute("request_oid", EventValue::Text(request_oid.to_string()))
+            .attribute(
+                "request_oid",
+                EventValue::Text(request_oid.as_uuid().to_string()),
+            )
             .attribute(
                 "access_token_oid",
                 EventValue::Text(access_token_oid.to_string()),
             )
             .attribute(
                 "device_authorization_oid",
-                EventValue::Text(device_authorization_oid.to_string()),
+                EventValue::Text(device_authorization_oid.as_uuid().to_string()),
             )
             .attribute(
                 "user_oid",
                 EventValue::Pseudonymized {
                     purpose: "user_oid",
-                    value: approval.user_oid.clone(),
+                    value: approval.user_oid.as_uuid().to_string(),
                 },
             );
         if refresh_token.is_some() {

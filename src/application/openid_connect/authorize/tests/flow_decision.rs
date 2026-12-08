@@ -6,7 +6,8 @@ use std::{
 
 use identity_domain::{
     authentication::{AMR_PASSWORD, AuthenticationContextClass, model::ActiveSession},
-    client_authorization::SelectionSource,
+    client::ClientOid,
+    oauth_grant::SelectionSource,
     openid_connect::{AuthorizationRequest, OAuthErrorCode, PromptValue, ResponseType, ScopeSet},
 };
 use jiff::{SignedDuration, Timestamp};
@@ -24,7 +25,7 @@ fn request(prompt: Option<HashSet<PromptValue>>, max_age: Option<i32>) -> Author
         resources: Vec::new(),
         response_type: ResponseType::Code,
         response_mode: None,
-        client_id: Uuid::nil(),
+        client_id: ClientOid::from_uuid(Uuid::nil()),
         redirect_uri: Url::parse("https://client.example.com/callback").unwrap(),
         redirect_uri_raw: "https://client.example.com/callback".to_owned(),
         redirect_uri_was_supplied: true,

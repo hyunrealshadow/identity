@@ -64,14 +64,14 @@ impl LoginRepository for MockLoginRepository {
     async fn create_pending(
         &self,
         client_oid: Uuid,
-        client_authorization_oid: Uuid,
+        client_authorization_oid: identity_domain::oauth_grant::ClientAuthorizationOid,
         requested_acr_values: &[AuthenticationContextClass],
         expires_at: Timestamp,
     ) -> Result<Login, LoginRepositoryError> {
         self.create_pending_calls
             .lock()
             .unwrap()
-            .push(client_authorization_oid);
+            .push(client_authorization_oid.as_uuid());
         if let Some(err) = self.create_pending_error.lock().unwrap().take() {
             return Err(err);
         }
@@ -206,7 +206,8 @@ pub fn mock_login_repo() -> MockLoginRepository {
         create_pending_login: Mutex::new(Some(Login {
             oid: LoginOid::generate(),
             client_oid: Uuid::nil(),
-            client_authorization_oid: Uuid::nil(),
+            client_authorization_oid:
+                identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(Uuid::nil()),
             session_oid: None,
             user_oid: None,
             status: LoginStatus::CREATED,
@@ -223,7 +224,8 @@ pub fn mock_login_repo() -> MockLoginRepository {
         bind_user_login: Mutex::new(Some(Login {
             oid: LoginOid::from_uuid(Uuid::nil()),
             client_oid: Uuid::nil(),
-            client_authorization_oid: Uuid::nil(),
+            client_authorization_oid:
+                identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(Uuid::nil()),
             session_oid: None,
             user_oid: None,
             status: LoginStatus::AUTHENTICATED,

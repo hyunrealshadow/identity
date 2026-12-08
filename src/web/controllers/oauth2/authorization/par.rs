@@ -214,7 +214,7 @@ mod tests {
         Writer,
         test::{ResponseExt, TestClient},
     };
-    use serde_json::{Value, to_value};
+    use serde_json::Value;
 
     use super::*;
 
@@ -339,8 +339,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed.authorization.resources, ["urn:x", "urn:y"]);
-        let stored = to_value(parsed.authorization).unwrap();
-        assert!(stored.get("client_secret").is_none());
+        assert_eq!(parsed.authorization.client_id, "a");
         let mut basic = HeaderMap::new();
         basic.insert(
             header::AUTHORIZATION,

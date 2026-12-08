@@ -6,11 +6,11 @@ use std::{
 use identity_domain::{
     authentication::AuthenticationContextClass,
     client::ClientCredentialRepository,
-    client_authorization::AccessTokenPrincipal,
     key::{
         JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyJwk, KeyWithMaterial,
         repository::{KeyRepository, KeyRepositoryError},
     },
+    oauth_grant::{AccessTokenOid, AccessTokenPrincipal},
     openid_connect::{
         ClaimsRequest, OpenIdConnectClient, ScopeParseError, ScopeSet,
         identifier::{access_token_id, key_id as format_key_id, parse_key_id},
@@ -265,7 +265,7 @@ pub(super) enum JwtSigningError {
 
 pub(super) struct AccessTokenJwtInput<'a> {
     pub resources: &'a [String],
-    pub token_oid: Uuid,
+    pub token_oid: AccessTokenOid,
     pub key_id: &'a str,
     pub private_key_pem: &'a str,
     pub alg: JwaSigningAlgorithm,

@@ -4,138 +4,232 @@ use std::{
 };
 
 use identity_domain::{
-    authentication::SessionOid,
-    client::model::ClientOid,
-    client_authorization::{
-        ClientAuthorization, ClientAuthorizationData, ClientAuthorizationType, ConsentState,
+    authentication::{LoginOid, SessionOid},
+    client::ClientOid,
+    oauth_grant::{
+        ClientAuthorization, ClientAuthorizationData, ClientAuthorizationOid,
+        ClientAuthorizationType, ConsentState, DeviceAuthorizationApproval,
+        DeviceAuthorizationRequestData, DeviceConsumeOutcome, DevicePollOutcome,
         PreparedAuthorizationRecord, PushedAuthorizationRequestData, RefreshRotation,
         SelectionSource, SpentRefreshToken,
     },
     openid_connect::ScopeSet,
+    user::UserOid,
 };
 use jiff::Timestamp;
 use mockall::mock;
-use uuid::Uuid;
 
-// Re-export ClientAuthorizationRepository trait types
-
-pub use identity_domain::client_authorization::repository::{
-    ClientAuthorizationRepository, ClientAuthorizationRepositoryError,
+pub use identity_domain::oauth_grant::{
+    GrantArtifactRepository, GrantArtifactRepositoryError, UserConsentRepository,
+    UserConsentRepositoryError,
 };
 
 mock! {
-    pub ClientAuthorizationRepository {}
+    pub GrantArtifactRepository {}
 
     #[async_trait::async_trait]
-    impl ClientAuthorizationRepository for ClientAuthorizationRepository {
+    impl GrantArtifactRepository for GrantArtifactRepository {
         async fn consume_pushed_authorization_request(
             &self,
             digest: &str,
             client_oid: ClientOid,
             now: Timestamp,
-        ) -> Result<Option<PushedAuthorizationRequestData>, ClientAuthorizationRepositoryError>;
+        ) -> Result<Option<PushedAuthorizationRequestData>, GrantArtifactRepositoryError>;
 
         async fn create(
             &self,
             client_oid: ClientOid,
             data: ClientAuthorizationData,
             expires_at: Timestamp,
-        ) -> Result<ClientAuthorization, ClientAuthorizationRepositoryError>;
+        ) -> Result<ClientAuthorization, GrantArtifactRepositoryError>;
+
         async fn find_by_oid(
             &self,
-            oid: Uuid,
-        ) -> Result<Option<ClientAuthorization>, ClientAuthorizationRepositoryError>;
+            oid: ClientAuthorizationOid,
+        ) -> Result<Option<ClientAuthorization>, GrantArtifactRepositoryError>;
+
         async fn update_authorization_request_selection(
             &self,
-            oid: Uuid,
+            oid: ClientAuthorizationOid,
             session_oid: SessionOid,
-            user_oid: Uuid,
+            user_oid: UserOid,
             protected_session_id: Option<String>,
             source: SelectionSource,
-        ) -> Result<bool, ClientAuthorizationRepositoryError>;
-        async fn record_authorization_request_consent(
-            &self,
-            oid: Uuid,
-            consent_state: ConsentState,
-            decided_at: Timestamp,
-        ) -> Result<bool, ClientAuthorizationRepositoryError>;
-        async fn user_consented_scope_names(
-            &self,
-            user_oid: Uuid,
-            client_oid: ClientOid,
-            resources: &[String],
-        ) -> Result<Vec<String>, ClientAuthorizationRepositoryError>;
-        async fn has_user_consent(
-            &self,
-            user_oid: Uuid,
-            client_oid: ClientOid,
-            requested_scope: &ScopeSet,
-            resources: &[String],
-        ) -> Result<bool, ClientAuthorizationRepositoryError>;
+        ) -> Result<bool, GrantArtifactRepositoryError>;
+
         async fn mark_authorization_request_completed(
             &self,
-            oid: Uuid,
+            oid: ClientAuthorizationOid,
             completed_at: Timestamp,
-        ) -> Result<bool, ClientAuthorizationRepositoryError>;
+        ) -> Result<bool, GrantArtifactRepositoryError>;
+
         async fn complete_authorization_request_with_existing_session(
             &self,
-            oid: Uuid,
+            oid: ClientAuthorizationOid,
             completed_at: Timestamp,
-            user_oid: Uuid,
+            user_oid: UserOid,
             client_oid: ClientOid,
-        ) -> Result<bool, ClientAuthorizationRepositoryError>;
+        ) -> Result<bool, GrantArtifactRepositoryError>;
+
         async fn revoke_access_tokens_for_authorization_code(
             &self,
-            authorization_code_oid: Uuid,
-        ) -> Result<(), ClientAuthorizationRepositoryError>;
+            authorization_code_oid: ClientAuthorizationOid,
+        ) -> Result<(), GrantArtifactRepositoryError>;
+
         async fn revoke_if_active(
             &self,
-            oid: Uuid,
+            oid: ClientAuthorizationOid,
             type_: ClientAuthorizationType,
             now: Timestamp,
-        ) -> Result<bool, ClientAuthorizationRepositoryError>;
+        ) -> Result<bool, GrantArtifactRepositoryError>;
+
         async fn rotate_refresh_token(
             &self,
-            refresh_oid: Uuid,
+            refresh_oid: ClientAuthorizationOid,
             client_oid: ClientOid,
             issued: Vec<PreparedAuthorizationRecord>,
             now: Timestamp,
-        ) -> Result<RefreshRotation, ClientAuthorizationRepositoryError>;
+        ) -> Result<RefreshRotation, GrantArtifactRepositoryError>;
+
         async fn reject_spent_refresh_token(
             &self,
-            refresh_oid: Uuid,
+            refresh_oid: ClientAuthorizationOid,
             client_oid: ClientOid,
             now: Timestamp,
-        ) -> Result<SpentRefreshToken, ClientAuthorizationRepositoryError>;
+        ) -> Result<SpentRefreshToken, GrantArtifactRepositoryError>;
+
         async fn revoke_access_token_for_client(
             &self,
-            access_oid: Uuid,
+            access_oid: ClientAuthorizationOid,
             client_oid: ClientOid,
             now: Timestamp,
-        ) -> Result<(), ClientAuthorizationRepositoryError>;
+        ) -> Result<(), GrantArtifactRepositoryError>;
+
         async fn revoke_refresh_grant_for_client(
             &self,
-            refresh_oid: Uuid,
+            refresh_oid: ClientAuthorizationOid,
             client_oid: ClientOid,
             now: Timestamp,
-        ) -> Result<(), ClientAuthorizationRepositoryError>;
+        ) -> Result<(), GrantArtifactRepositoryError>;
+
+        async fn create_device_request(
+            &self,
+            client_oid: ClientOid,
+            data: DeviceAuthorizationRequestData,
+            expires_at: Timestamp,
+        ) -> Result<ClientAuthorization, GrantArtifactRepositoryError>;
+
+        async fn find_device_request_by_oid(
+            &self,
+            oid: ClientAuthorizationOid,
+        ) -> Result<Option<ClientAuthorization>, GrantArtifactRepositoryError>;
+
+        async fn find_device_request_by_device_code_digest(
+            &self,
+            digest: &str,
+        ) -> Result<Option<ClientAuthorization>, GrantArtifactRepositoryError>;
+
+        async fn find_active_device_request_by_user_code(
+            &self,
+            user_code: &str,
+        ) -> Result<Option<ClientAuthorization>, GrantArtifactRepositoryError>;
+
+        async fn find_device_authorization_by_oid(
+            &self,
+            oid: ClientAuthorizationOid,
+        ) -> Result<Option<ClientAuthorization>, GrantArtifactRepositoryError>;
+
+        async fn claim_device_request(
+            &self,
+            request_oid: ClientAuthorizationOid,
+            login_oid: LoginOid,
+            session_oid: SessionOid,
+            now: Timestamp,
+        ) -> Result<bool, GrantArtifactRepositoryError>;
+
+        async fn record_device_poll(
+            &self,
+            request_oid: ClientAuthorizationOid,
+            polled_at: Timestamp,
+        ) -> Result<DevicePollOutcome, GrantArtifactRepositoryError>;
+
+        async fn approve_device_request(
+            &self,
+            request_oid: ClientAuthorizationOid,
+            approval: DeviceAuthorizationApproval,
+            decided_at: Timestamp,
+        ) -> Result<Option<ClientAuthorizationOid>, GrantArtifactRepositoryError>;
+
+        async fn deny_device_request(
+            &self,
+            request_oid: ClientAuthorizationOid,
+            user_oid: UserOid,
+            decided_at: Timestamp,
+        ) -> Result<bool, GrantArtifactRepositoryError>;
+
+        async fn consume_device_request_with_tokens(
+            &self,
+            request_oid: ClientAuthorizationOid,
+            records: Vec<PreparedAuthorizationRecord>,
+            now: Timestamp,
+        ) -> Result<DeviceConsumeOutcome, GrantArtifactRepositoryError>;
+
+        async fn revoke_device_authorization(
+            &self,
+            device_authorization_oid: ClientAuthorizationOid,
+            revoked_at: Timestamp,
+        ) -> Result<bool, GrantArtifactRepositoryError>;
+
+        async fn revoke_device_authorizations_for_user(
+            &self,
+            user_oid: UserOid,
+            revoked_at: Timestamp,
+        ) -> Result<u64, GrantArtifactRepositoryError>;
     }
 }
 
-/// Creates a MockClientAuthorizationRepository backed by internal state,
-/// matching the previous InMemoryClientAuthorizationRepository from token tests.
-pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
-    let records: Arc<Mutex<HashMap<Uuid, ClientAuthorization>>> =
+mock! {
+    pub UserConsentRepository {}
+
+    #[async_trait::async_trait]
+    impl UserConsentRepository for UserConsentRepository {
+        async fn record_authorization_request_consent(
+            &self,
+            oid: ClientAuthorizationOid,
+            consent_state: ConsentState,
+            decided_at: Timestamp,
+        ) -> Result<bool, UserConsentRepositoryError>;
+
+        async fn user_consented_scope_names(
+            &self,
+            user_oid: UserOid,
+            client_oid: ClientOid,
+            resources: &[String],
+        ) -> Result<Vec<String>, UserConsentRepositoryError>;
+
+        async fn has_user_consent(
+            &self,
+            user_oid: UserOid,
+            client_oid: ClientOid,
+            requested_scope: &ScopeSet,
+            resources: &[String],
+        ) -> Result<bool, UserConsentRepositoryError>;
+    }
+}
+
+/// Creates a MockGrantArtifactRepository backed by internal state.
+pub fn mock_grant_artifact_repo() -> MockGrantArtifactRepository {
+    let records: Arc<Mutex<HashMap<ClientAuthorizationOid, ClientAuthorization>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
-    let mut mock = MockClientAuthorizationRepository::new();
+    let mut mock = MockGrantArtifactRepository::new();
 
     let r = records.clone();
     mock.expect_create()
         .returning(move |client_oid, data, expires_at| {
             let type_ = data.authorization_type();
             let record = ClientAuthorization {
-                oid: Uuid::new_v4(),
+                oid: ClientAuthorizationOid::generate(),
                 client_oid,
                 type_,
                 data,
@@ -155,23 +249,17 @@ pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
 
     mock.expect_update_authorization_request_selection()
         .returning(|_oid, _session_oid, _user_oid, _protected_session_id, _source| Ok(false));
-    mock.expect_record_authorization_request_consent()
-        .returning(|_oid, _consent_state, _decided_at| Ok(false));
-    mock.expect_has_user_consent()
-        .returning(|_user_oid, _client_oid, _requested_scope, _resources| Ok(false));
     mock.expect_mark_authorization_request_completed()
         .returning(|_oid, _completed_at| Ok(false));
 
     let r = records.clone();
     mock.expect_revoke_access_tokens_for_authorization_code()
         .returning(move |authorization_code_oid| {
-            let authorization_code_oid = authorization_code_oid.to_string();
             for record in r.lock().unwrap().values_mut() {
                 let should_revoke = record.type_ == ClientAuthorizationType::AccessToken
                     && match &record.data {
                         ClientAuthorizationData::AccessToken(data) => {
-                            data.authorization_code_oid.as_deref()
-                                == Some(authorization_code_oid.as_str())
+                            data.authorization_code_oid == Some(authorization_code_oid)
                         }
                         _ => false,
                     };
@@ -199,7 +287,7 @@ pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
         });
 
     // Roots of grants that a replay already terminated.
-    let ended: Arc<Mutex<HashSet<Uuid>>> = Arc::default();
+    let ended: Arc<Mutex<HashSet<ClientAuthorizationOid>>> = Arc::default();
 
     let r = records.clone();
     let e = ended.clone();
@@ -260,18 +348,20 @@ pub fn mock_client_auth_repo() -> MockClientAuthorizationRepository {
     mock
 }
 
-fn has_successor(records: &HashMap<Uuid, ClientAuthorization>, refresh_oid: Uuid) -> bool {
-    let parent = refresh_oid.to_string();
+fn has_successor(
+    records: &HashMap<ClientAuthorizationOid, ClientAuthorization>,
+    refresh_oid: ClientAuthorizationOid,
+) -> bool {
     records.values().any(|record| {
         matches!(&record.data, ClientAuthorizationData::RefreshToken(data)
-            if data.rotated_from.as_deref() == Some(parent.as_str()))
+            if data.rotated_from == Some(refresh_oid))
     })
 }
 
 fn reject_spent(
-    records: &mut HashMap<Uuid, ClientAuthorization>,
-    ended: &mut HashSet<Uuid>,
-    refresh_oid: Uuid,
+    records: &mut HashMap<ClientAuthorizationOid, ClientAuthorization>,
+    ended: &mut HashSet<ClientAuthorizationOid>,
+    refresh_oid: ClientAuthorizationOid,
     client_oid: ClientOid,
     now: Timestamp,
 ) -> SpentRefreshToken {
@@ -288,11 +378,7 @@ fn reject_spent(
     while let Some(ClientAuthorizationData::RefreshToken(data)) =
         records.get(&root_oid).map(|record| &record.data)
     {
-        let Some(parent) = data
-            .rotated_from
-            .as_deref()
-            .and_then(|oid| oid.parse().ok())
-        else {
+        let Some(parent) = data.rotated_from else {
             break;
         };
         root_oid = parent;
@@ -301,10 +387,9 @@ fn reject_spent(
         return SpentRefreshToken::Ended;
     }
     let (code_oid, device_oid) = match &records[&root_oid].data {
-        ClientAuthorizationData::RefreshToken(data) => (
-            data.authorization_code_oid.clone(),
-            data.device_authorization_oid.clone(),
-        ),
+        ClientAuthorizationData::RefreshToken(data) => {
+            (data.authorization_code_oid, data.device_authorization_oid)
+        }
         _ => return SpentRefreshToken::Ended,
     };
     let mut family = HashSet::from([root_oid]);
@@ -314,8 +399,6 @@ fn reject_spent(
             if let ClientAuthorizationData::RefreshToken(data) = &record.data
                 && data
                     .rotated_from
-                    .as_deref()
-                    .and_then(|parent| parent.parse().ok())
                     .is_some_and(|parent| family.contains(&parent))
             {
                 family.insert(*oid);
@@ -333,19 +416,12 @@ fn reject_spent(
             || match &record.data {
                 ClientAuthorizationData::AccessToken(data) => {
                     data.refresh_token_oid
-                        .as_deref()
-                        .and_then(|value| value.parse().ok())
                         .is_some_and(|parent| family.contains(&parent))
-                        || code_oid
-                            .as_ref()
-                            .is_some_and(|code| data.authorization_code_oid.as_ref() == Some(code))
-                        || device_oid.as_ref().is_some_and(|device| {
-                            data.device_authorization_oid.as_ref() == Some(device)
-                        })
+                        || code_oid.is_some_and(|code| data.authorization_code_oid == Some(code))
+                        || device_oid
+                            .is_some_and(|device| data.device_authorization_oid == Some(device))
                 }
-                ClientAuthorizationData::DeviceAuthorization(_) => device_oid
-                    .as_ref()
-                    .is_some_and(|device| device == &oid.to_string()),
+                ClientAuthorizationData::DeviceAuthorization(_) => device_oid == Some(*oid),
                 _ => false,
             };
         if revoke {

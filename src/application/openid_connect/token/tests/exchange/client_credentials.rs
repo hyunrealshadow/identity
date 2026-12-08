@@ -61,7 +61,7 @@ fn with_business_resource_ceiling(mut service: TokenService, client_granted: boo
 #[tokio::test]
 async fn client_credentials_issues_only_access_token_for_assigned_api_scope() {
     let sink = Arc::new(RecordingSink::default());
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let service = with_business_resource(
         build_token_service_with_client_repo(
             repo,
@@ -88,6 +88,7 @@ async fn client_credentials_issues_only_access_token_for_assigned_api_scope() {
                 access["jti"].as_str().unwrap(),
             )
             .unwrap()
+            .as_uuid()
             .to_string(),
         ),
     );
@@ -95,7 +96,7 @@ async fn client_credentials_issues_only_access_token_for_assigned_api_scope() {
 
 #[tokio::test]
 async fn client_credentials_rejects_scopes_assigned_only_for_user_delegation() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let service = with_business_resource_ceiling(
         build_token_service_with_client_repo(
             repo,
@@ -119,7 +120,7 @@ async fn client_credentials_rejects_scopes_assigned_only_for_user_delegation() {
 
 #[tokio::test]
 async fn client_credentials_uses_client_id_token_algorithm_for_access_token() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let mut service = with_business_resource(build_token_service_with_client_repo(
         repo,
         Uuid::new_v4(),
@@ -171,7 +172,7 @@ async fn client_credentials_uses_client_id_token_algorithm_for_access_token() {
 
 #[tokio::test]
 async fn client_credentials_rejects_user_scope_and_unassigned_scope() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let service = build_token_service_with_client_repo(
         repo,
         Uuid::new_v4(),
@@ -197,7 +198,7 @@ async fn client_credentials_rejects_user_scope_and_unassigned_scope() {
 
 #[tokio::test]
 async fn client_credentials_requires_confidential_client_and_grant_permission() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let public_service = build_token_service_with_client_repo(
         repo.clone(),
         Uuid::new_v4(),
@@ -227,7 +228,7 @@ async fn client_credentials_requires_confidential_client_and_grant_permission() 
 
 #[tokio::test]
 async fn client_credentials_enforces_registered_authentication_method() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let basic_service = build_token_service_with_client_repo(
         repo.clone(),
         Uuid::new_v4(),

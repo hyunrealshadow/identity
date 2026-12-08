@@ -1,11 +1,11 @@
 use std::sync::Mutex;
 
 use identity_domain::{
-    client_authorization::{
-        ClientAuthorization, ClientAuthorizationData, ClientAuthorizationRepositoryError,
-        PushedAuthorizationRequestData,
+    oauth_grant::{
+        ClientAuthorization, ClientAuthorizationData, ClientAuthorizationOid,
+        PAR_REQUEST_URI_PREFIX, PushedAuthorizationRequestData,
     },
-    openid_connect::{API_RESOURCE, ClientAssertionType, par::PAR_REQUEST_URI_PREFIX},
+    openid_connect::{API_RESOURCE, ClientAssertionType},
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::join;
@@ -20,7 +20,7 @@ use crate::{
                 impl_lookup_client_repository, test_client, test_metadata, test_platforms,
                 test_scopes,
             },
-            mocks::MockClientAuthorizationRepository,
+            mocks::MockGrantArtifactRepository,
         },
     },
 };
@@ -40,7 +40,7 @@ impl MemoryPar {
         client: ClientOid,
         params: AuthorizationRequestParams,
         expires: Timestamp,
-    ) -> Result<(), ClientAuthorizationRepositoryError> {
+    ) -> Result<(), identity_domain::oauth_grant::GrantArtifactRepositoryError> {
         self.0
             .lock()
             .unwrap()
@@ -81,7 +81,7 @@ fn setup() -> (PushedAuthorizationService, AuthorizeService, Arc<MemoryPar>) {
         Arc::new(empty_cred_repo()),
         Arc::new(mock_login_repo()),
     );
-    let mut auth_repo = MockClientAuthorizationRepository::new();
+    let mut auth_repo = MockGrantArtifactRepository::new();
     let records = repository.clone();
     auth_repo
         .expect_create()
@@ -94,7 +94,7 @@ fn setup() -> (PushedAuthorizationService, AuthorizeService, Arc<MemoryPar>) {
                 (client_oid, pushed.parameters.clone(), expires_at),
             );
             Ok(ClientAuthorization {
-                oid: Uuid::new_v4(),
+                oid: ClientAuthorizationOid::generate(),
                 client_oid,
                 type_: data.authorization_type(),
                 data,
@@ -124,7 +124,7 @@ fn setup() -> (PushedAuthorizationService, AuthorizeService, Arc<MemoryPar>) {
                 }))
         });
     let auth_repo = Arc::new(auth_repo);
-    authorize.client_authorization_repo = auth_repo.clone();
+    authorize.grant_artifact_repo = auth_repo.clone();
     let auth = ClientAuthenticator::new(ClientAuthenticatorDependencies {
         client_repo,
         credential_repo: Arc::new(empty_cred_repo()),

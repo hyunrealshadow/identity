@@ -2,10 +2,12 @@ use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
-    client_authorization::{
-        ClientAuthorizationData, ClientAuthorizationRepository, PushedAuthorizationRequestData,
+    client::ClientOid,
+    oauth_grant::{
+        ClientAuthorizationData, GrantArtifactRepository, PAR_REQUEST_URI_PREFIX,
+        PushedAuthorizationRequestData,
     },
-    openid_connect::{ClientAssertionType, par::PAR_REQUEST_URI_PREFIX},
+    openid_connect::ClientAssertionType,
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng};
@@ -47,14 +49,14 @@ pub struct PushedAuthorizationResponse {
 pub struct PushedAuthorizationService {
     client_authentication: Arc<ClientAuthenticator>,
     authorize: AuthorizeService,
-    repository: Arc<dyn ClientAuthorizationRepository>,
+    repository: Arc<dyn GrantArtifactRepository>,
     provider: Arc<OpenIdProviderService>,
 }
 impl PushedAuthorizationService {
     pub fn new(
         client_authentication: Arc<ClientAuthenticator>,
         authorize: AuthorizeService,
-        repository: Arc<dyn ClientAuthorizationRepository>,
+        repository: Arc<dyn GrantArtifactRepository>,
         provider: Arc<OpenIdProviderService>,
     ) -> Self {
         Self {
@@ -119,7 +121,7 @@ impl PushedAuthorizationService {
         let request_uri = format!("{PAR_REQUEST_URI_PREFIX}{}", URL_SAFE_NO_PAD.encode(random));
         self.repository
             .create(
-                identity_domain::client::ClientOid::from_uuid(client_oid),
+                ClientOid::from_uuid(client_oid),
                 ClientAuthorizationData::PushedAuthorizationRequest(
                     PushedAuthorizationRequestData {
                         request_uri_digest: request_uri_digest(&request_uri),

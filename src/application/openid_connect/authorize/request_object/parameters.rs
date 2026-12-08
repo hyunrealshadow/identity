@@ -5,10 +5,7 @@ use super::super::AuthorizeService;
 use crate::error::codes::common;
 use crate::error::{AppError, codes::authorize};
 use crate::openid_connect::jwt_checks::numeric_date;
-use identity_domain::openid_connect::{
-    ClaimRequestMap,
-    model::{authorization_request::ClaimsRequest, claim::JwtClaimNames},
-};
+use identity_domain::openid_connect::{ClaimsRequest, model::claim::JwtClaimNames};
 use jiff::Timestamp;
 use serde_json::{Value, from_str};
 use url::Url;
@@ -323,31 +320,6 @@ impl AuthorizeService {
     }
 
     pub(in super::super) fn parse_claims_request(raw: &str) -> Result<ClaimsRequest, AppError> {
-        let value =
-            from_str::<Value>(raw).map_err(authorize::error::ClaimsParamInvalid::map_source())?;
-        let object = value
-            .as_object()
-            .ok_or_else(|| authorize::error::ClaimsNotObject.into_error())?;
-
-        // A `null` value (e.g. from a serialized `Option::None`) is treated as
-        // absent. Without this, a claims document produced by serializing
-        // `ClaimsRequest` — which emits `"id_token": null` when that section is
-        // unset — would be rejected on re-parse as "field not an object".
-        let map_field = |field: &str| -> Result<Option<ClaimRequestMap>, AppError> {
-            match object.get(field) {
-                None | Some(Value::Null) => Ok(None),
-                Some(value) => value
-                    .as_object()
-                    .cloned()
-                    .map(ClaimRequestMap::from_json_map)
-                    .map(Some)
-                    .ok_or_else(|| authorize::error::ClaimsFieldNotObject.into_error()),
-            }
-        };
-
-        Ok(ClaimsRequest {
-            id_token: map_field("id_token")?,
-            userinfo: map_field("userinfo")?,
-        })
+        crate::openid_connect::claims_wire::parse_claims_request(raw)
     }
 }

@@ -31,8 +31,8 @@ use uuid::Uuid;
 
 use self::fixtures::{
     InMemoryClientRepository, InMemoryDataProtector, InMemoryUserRepository,
-    MockClientAuthorizationRepository, ScopedClaimsClientRepository, cred_repo_with,
-    provider_service, signing_algorithm_detector,
+    MockGrantArtifactRepository, ScopedClaimsClientRepository, cred_repo_with, provider_service,
+    signing_algorithm_detector,
 };
 use super::{
     AuthorizationCodeGrantParams, ClientCredentialsGrantParams, DeviceCodeGrantParams,
@@ -50,15 +50,15 @@ use crate::{
             ClientCredentialSummary, ClientCredentialType, ClientOid, ClientRepository,
             OpenIdConnectClient,
         },
-        client_authorization::{
-            AuthorizationCodeData, ClientAuthorizationData, ClientAuthorizationRepository,
-            ClientAuthorizationType, RefreshTokenData,
-        },
         key::{
             JwaSigningAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid, KeyType,
             KeyUse, KeyWithMaterial,
             generator::{AsymmetricKeyGenerator, AsymmetricKeySpec, KeyMaterialError},
             material::AsymmetricKeyData,
+        },
+        oauth_grant::{
+            AuthorizationCodeData, ClientAuthorizationData, ClientAuthorizationType,
+            GrantArtifactRepository, RefreshTokenData,
         },
         openid_connect::model::claim::JwtClaimNames,
         user::{
@@ -70,7 +70,7 @@ use crate::{
     openid_connect::{
         tests::fixtures::{
             client::{test_client, test_metadata, test_platforms, test_scopes},
-            mocks::{MockDeviceAuthorizationRepository, MockKeyRepository},
+            mocks::MockKeyRepository,
         },
         user_info::{UserInfoService, UserInfoServiceDependencies},
     },

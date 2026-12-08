@@ -6,10 +6,11 @@ use super::{TokenRevocationParams, TokenService, resolve_client_id};
 use crate::{
     application::error::{AppError, codes::token},
     domain::{
-        client_authorization::{
-            ClientAuthenticationMode, ClientAuthorizationData, ClientAuthorizationType,
-        },
         key::DataProtectionError,
+        oauth_grant::{
+            ClientAuthenticationMode, ClientAuthorizationData, ClientAuthorizationOid,
+            ClientAuthorizationType,
+        },
         openid_connect::{
             OpenIdConnectClientMetadata, TokenEndpointAuthMethod, model::claim::JwtClaimNames,
         },
@@ -84,7 +85,7 @@ impl TokenService {
         let client_oid_id = client.client().oid;
         if let Some(oid) = self.presented_refresh_token_oid(&params.token).await? {
             let record = self
-                .client_authorization_repo
+                .grant_artifact_repo
                 .find_by_oid(oid)
                 .await
                 .map_err(token::error::RefreshTokenLookupFailed::map_source())?;
@@ -101,7 +102,7 @@ impl TokenService {
                 if effective_issued_mode(issued_mode, client.metadata()) != request_mode {
                     return Err(token::error::ClientAuthRequired.into_error());
                 }
-                self.client_authorization_repo
+                self.grant_artifact_repo
                     .revoke_refresh_grant_for_client(oid, client_oid_id, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
@@ -112,7 +113,7 @@ impl TokenService {
         if let Some((oid, token_client_oid)) = self.verified_access_token_oid(&params.token).await?
         {
             let record = self
-                .client_authorization_repo
+                .grant_artifact_repo
                 .find_by_oid(oid)
                 .await
                 .map_err(token::error::RefreshTokenLookupFailed::map_source())?;
@@ -130,7 +131,7 @@ impl TokenService {
                 if effective_issued_mode(issued_mode, client.metadata()) != request_mode {
                     return Err(token::error::ClientAuthRequired.into_error());
                 }
-                self.client_authorization_repo
+                self.grant_artifact_repo
                     .revoke_access_token_for_client(oid, client_oid_id, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
@@ -151,7 +152,7 @@ impl TokenService {
         let client_oid_id = identity_domain::client::ClientOid::from_uuid(client_oid);
         if let Some(oid) = self.presented_refresh_token_oid(token).await? {
             let record = self
-                .client_authorization_repo
+                .grant_artifact_repo
                 .find_by_oid(oid)
                 .await
                 .map_err(token::error::RefreshTokenLookupFailed::map_source())?;
@@ -163,7 +164,7 @@ impl TokenService {
                         if data.client_authentication_mode == Some(ClientAuthenticationMode::Public)
                 )
             {
-                self.client_authorization_repo
+                self.grant_artifact_repo
                     .revoke_refresh_grant_for_client(oid, client_oid_id, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
@@ -174,7 +175,7 @@ impl TokenService {
             && token_client_oid == client_oid
         {
             let record = self
-                .client_authorization_repo
+                .grant_artifact_repo
                 .find_by_oid(oid)
                 .await
                 .map_err(token::error::RefreshTokenLookupFailed::map_source())?;
@@ -186,7 +187,7 @@ impl TokenService {
                         if data.client_authentication_mode == Some(ClientAuthenticationMode::Public)
                 )
             {
-                self.client_authorization_repo
+                self.grant_artifact_repo
                     .revoke_access_token_for_client(oid, client_oid_id, Timestamp::now())
                     .await
                     .map_err(token::error::RevokeRefreshFailed::map_source())?;
@@ -202,7 +203,7 @@ impl TokenService {
     pub(super) async fn presented_refresh_token_oid(
         &self,
         token: &str,
-    ) -> Result<Option<Uuid>, AppError> {
+    ) -> Result<Option<ClientAuthorizationOid>, AppError> {
         if token.contains('.') {
             return Ok(None);
         }
@@ -217,9 +218,11 @@ impl TokenService {
         &self,
         purpose: &str,
         value: &str,
-    ) -> Result<Option<Uuid>, AppError> {
+    ) -> Result<Option<ClientAuthorizationOid>, AppError> {
         match self.data_protector.unprotect(purpose, value).await {
-            Ok(bytes) => Ok(Uuid::from_slice(&bytes).ok()),
+            Ok(bytes) => Ok(Uuid::from_slice(&bytes)
+                .ok()
+                .map(ClientAuthorizationOid::from_uuid)),
             Err(DataProtectionError::InvalidProtectedPayload) => Ok(None),
             Err(error) => Err(error.into()),
         }
@@ -228,7 +231,7 @@ impl TokenService {
     pub(super) async fn verified_access_token_oid(
         &self,
         token: &str,
-    ) -> Result<Option<(Uuid, Uuid)>, AppError> {
+    ) -> Result<Option<(ClientAuthorizationOid, Uuid)>, AppError> {
         Ok(self
             .verified_access_token_payload(token)
             .await?
@@ -238,6 +241,7 @@ impl TokenService {
                     .and_then(|value| {
                         identity_domain::openid_connect::identifier::parse_access_token_id(value)
                             .ok()
+                            .map(|oid| ClientAuthorizationOid::from_uuid(oid.as_uuid()))
                     })
                     .zip(
                         payload

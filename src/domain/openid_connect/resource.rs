@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{client::model::ClientOid, client_authorization::AccessTokenPrincipal};
+use crate::{client::ClientOid, oauth_grant::AccessTokenPrincipal};
 
 /// A resource server accepted by this authorization server.
 ///

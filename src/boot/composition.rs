@@ -75,13 +75,12 @@ use identity_infrastructure::{
             authentication::{PgChallengeRepository, PgLoginRepository, PgSessionRepository},
             authorization::AuthorizationRepositoryImpl,
             client::{PgClientCredentialRepository, PgClientRepository},
-            client_authorization::ClientAuthorizationRepositoryImpl,
-            device_authorization::DeviceAuthorizationRepositoryImpl,
             group_management::GroupManagementRepositoryImpl,
             install::InstallRepositoryImpl,
             instance_overview::InstanceOverviewRepositoryImpl,
             instance_setting::InstanceSettingRepositoryImpl,
             key::PgKeyRepository,
+            oauth_grant::{PgGrantArtifactRepository, PgUserConsentRepository},
             oauth_resource::OAuthResourceRepositoryImpl,
             rbac_authorization::RbacAuthorizationRepositoryImpl,
             rbac_management::RbacManagementRepositoryImpl,
@@ -143,7 +142,6 @@ pub fn build_services(
         Arc::new(PgUserRepository::new(db.clone()).with_email_queue(email_queue.clone()));
     let session_repo = Arc::new(PgSessionRepository::new(db.clone()));
     let login_repo = Arc::new(PgLoginRepository::new(db.clone()));
-    let device_repo = Arc::new(DeviceAuthorizationRepositoryImpl::new(db.clone()));
     let totp = Arc::new(TotpVerifierImpl);
     let password_hasher = Arc::new(PasswordHasherImpl::new());
     let key_generator = Arc::new(AsymmetricKeyGeneratorImpl);
@@ -196,7 +194,8 @@ pub fn build_services(
     let rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository> =
         Arc::new(RbacAuthorizationRepositoryImpl::new(db.clone()));
 
-    let client_authorization_repo = Arc::new(ClientAuthorizationRepositoryImpl::new(db.clone()));
+    let grant_artifact_repo = Arc::new(PgGrantArtifactRepository::new(db.clone()));
+    let user_consent_repo = Arc::new(PgUserConsentRepository::new(db.clone()));
     let oidc_provider = Arc::new(
         OpenIdProviderService::new(
             OpenIdProviderSettings {
@@ -217,7 +216,8 @@ pub fn build_services(
     let oidc_authorize = AuthorizeService::new(AuthorizeServiceDependencies {
         client_repo: client_repo.clone(),
         credential_repo: client_credential_repo.clone(),
-        client_authorization_repo: client_authorization_repo.clone(),
+        grant_artifact_repo: grant_artifact_repo.clone(),
+        user_consent_repo: user_consent_repo.clone(),
         login_repo: login_repo.clone(),
         user_repo: user_repo.clone(),
         key_repo: key_repo.clone(),
@@ -395,12 +395,11 @@ pub fn build_services(
         pushed_authorization: PushedAuthorizationService::new(
             Arc::clone(&client_authenticator),
             oidc_authorize,
-            client_authorization_repo.clone(),
+            grant_artifact_repo.clone(),
             Arc::clone(&oidc_provider),
         ),
         oidc_token: TokenService::new(TokenServiceDependencies {
-            client_authorization_repo: client_authorization_repo.clone(),
-            device_repo: device_repo.clone(),
+            grant_artifact_repo: grant_artifact_repo.clone(),
             key_repo: key_repo.clone(),
             user_repo: user_repo.clone(),
             client_repo: client_repo.clone(),
@@ -429,10 +428,9 @@ pub fn build_services(
             user_repo: user_repo.clone(),
             client_repo: client_repo.clone(),
             credential_repo: client_credential_repo.clone(),
-            client_authorization_repo: client_authorization_repo.clone(),
+            grant_artifact_repo: grant_artifact_repo.clone(),
             key_service,
             provider_service: Arc::clone(&oidc_provider),
-            device_repo: device_repo.clone(),
             session_repo: session_repo.clone(),
             management_authority_repo: authorization.clone(),
             rbac_authorization_repo: rbac_authorization_repo.clone(),
@@ -451,7 +449,7 @@ pub fn build_services(
             DeviceAuthorizationServiceDependencies {
                 client_authentication: client_authenticator,
                 client_repo: client_repo.clone(),
-                device_repo: device_repo.clone(),
+                grant_artifact_repo: grant_artifact_repo.clone(),
                 provider_service: Arc::clone(&oidc_provider),
                 app: settings.setting(),
                 oidc: settings.setting(),

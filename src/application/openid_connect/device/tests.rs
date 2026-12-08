@@ -29,11 +29,10 @@ use crate::{
             ClientCredentialSummary, ClientCredentialType, ClientOid, ClientRepository,
             OpenIdConnectClient,
         },
-        client_authorization::{
-            ClientAuthorization, ClientAuthorizationData, ClientAuthorizationRepositoryError,
-            ClientAuthorizationType, DeviceAuthorizationRepositoryError,
-            DeviceAuthorizationRequestData, DeviceRequestStatus, device_code_digest,
-            format_user_code,
+        oauth_grant::{
+            ClientAuthorization, ClientAuthorizationData, ClientAuthorizationOid,
+            ClientAuthorizationType, DeviceAuthorizationRequestData, DeviceRequestStatus,
+            GrantArtifactRepositoryError, device_code_digest, format_user_code,
         },
         openid_connect::{ClientAssertionType, GrantType, TokenEndpointAuthMethod},
     },
@@ -51,7 +50,7 @@ use crate::{
                 impl_lookup_client_repository, test_client, test_metadata, test_platforms,
                 test_scopes,
             },
-            mocks::{MockClientCredentialRepository, MockDeviceAuthorizationRepository},
+            mocks::{MockClientCredentialRepository, MockGrantArtifactRepository},
         },
     },
     setting::{
@@ -127,7 +126,7 @@ fn client_secret_credential() -> ClientCredentialRecord {
 /// Builds the service under test around the caller's repository mocks.
 fn build_service(
     client: OpenIdConnectClient,
-    device_repo: Arc<MockDeviceAuthorizationRepository>,
+    device_repo: Arc<MockGrantArtifactRepository>,
 ) -> DeviceAuthorizationService {
     build_service_with_login_domain(client, device_repo, None)
 }
@@ -136,7 +135,7 @@ fn build_service(
 /// time.
 fn build_service_with_login_domain(
     client: OpenIdConnectClient,
-    device_repo: Arc<MockDeviceAuthorizationRepository>,
+    device_repo: Arc<MockGrantArtifactRepository>,
     login_domain: Option<&str>,
 ) -> DeviceAuthorizationService {
     build_service_with_credential(
@@ -150,7 +149,7 @@ fn build_service_with_login_domain(
 
 fn build_service_with_settings(
     client: OpenIdConnectClient,
-    device_repo: Arc<MockDeviceAuthorizationRepository>,
+    device_repo: Arc<MockGrantArtifactRepository>,
     settings: DeviceAuthorizationSettings,
 ) -> DeviceAuthorizationService {
     build_service_with_credential(
@@ -164,7 +163,7 @@ fn build_service_with_settings(
 
 fn build_service_with_credential(
     client: OpenIdConnectClient,
-    device_repo: Arc<MockDeviceAuthorizationRepository>,
+    grant_artifact_repo: Arc<MockGrantArtifactRepository>,
     settings: DeviceAuthorizationSettings,
     credential: ClientCredentialRecord,
     login_domain: Option<&str>,
@@ -187,7 +186,7 @@ fn build_service_with_credential(
     DeviceAuthorizationService::new(DeviceAuthorizationServiceDependencies {
         client_authentication: authenticator,
         client_repo,
-        device_repo,
+        grant_artifact_repo,
         provider_service: provider_service(),
         app: Setting::fixed(AppSettings {
             login_domain: login_domain.map(str::to_owned),
@@ -206,7 +205,7 @@ fn request_record(
     expires_at: Timestamp,
 ) -> ClientAuthorization {
     ClientAuthorization {
-        oid: Uuid::new_v4(),
+        oid: ClientAuthorizationOid::generate(),
         client_oid,
         type_: ClientAuthorizationType::DeviceAuthorizationRequest,
         data: ClientAuthorizationData::DeviceAuthorizationRequest(data),
@@ -220,11 +219,11 @@ fn request_record(
 
 /// Device repository mock that accepts one request and reports it back.
 fn accepting_device_repo() -> (
-    Arc<MockDeviceAuthorizationRepository>,
+    Arc<MockGrantArtifactRepository>,
     UnboundedReceiver<DeviceAuthorizationRequestData>,
 ) {
     let (sender, receiver) = unbounded_channel();
-    let mut repo = MockDeviceAuthorizationRepository::new();
+    let mut repo = MockGrantArtifactRepository::new();
     repo.expect_create_device_request()
         .returning(move |client_oid, data, expires_at| {
             let _ = sender.send(data.clone());
@@ -430,7 +429,7 @@ async fn request_rejects_an_assertion_signed_by_another_key() {
     let (client, credential) = private_key_jwt_client(public_key);
     let service = build_service_with_credential(
         client,
-        Arc::new(MockDeviceAuthorizationRepository::new()),
+        Arc::new(MockGrantArtifactRepository::new()),
         DeviceAuthorizationSettings::default(),
         credential,
         None,
@@ -459,7 +458,7 @@ async fn request_rejects_an_assertion_for_another_audience() {
     let (client, credential) = private_key_jwt_client(public_key);
     let service = build_service_with_credential(
         client,
-        Arc::new(MockDeviceAuthorizationRepository::new()),
+        Arc::new(MockGrantArtifactRepository::new()),
         DeviceAuthorizationSettings::default(),
         credential,
         None,
@@ -487,7 +486,7 @@ async fn request_rejects_an_assertion_for_another_audience() {
 async fn request_requires_client_id() {
     let service = build_service(
         device_client(device_grant(), false),
-        Arc::new(MockDeviceAuthorizationRepository::new()),
+        Arc::new(MockGrantArtifactRepository::new()),
     );
 
     let error = service
@@ -506,7 +505,7 @@ async fn request_requires_client_id() {
 async fn confidential_client_without_credentials_is_rejected() {
     let service = build_service(
         device_client(device_grant(), false),
-        Arc::new(MockDeviceAuthorizationRepository::new()),
+        Arc::new(MockGrantArtifactRepository::new()),
     );
 
     let error = service.authorize(params(None, None)).await.unwrap_err();
@@ -518,7 +517,7 @@ async fn confidential_client_without_credentials_is_rejected() {
 async fn confidential_client_with_wrong_secret_is_rejected() {
     let service = build_service(
         device_client(device_grant(), false),
-        Arc::new(MockDeviceAuthorizationRepository::new()),
+        Arc::new(MockGrantArtifactRepository::new()),
     );
 
     let error = service
@@ -543,7 +542,7 @@ async fn registered_public_client_authenticates_with_client_id_only() {
 async fn client_without_device_grant_is_rejected() {
     let service = build_service(
         device_client(vec![GrantType::AuthorizationCode], false),
-        Arc::new(MockDeviceAuthorizationRepository::new()),
+        Arc::new(MockGrantArtifactRepository::new()),
     );
 
     let error = service
@@ -561,7 +560,7 @@ async fn client_without_device_grant_is_rejected() {
 async fn scope_must_be_assigned_to_the_client() {
     let service = build_service(
         device_client(device_grant(), false),
-        Arc::new(MockDeviceAuthorizationRepository::new()),
+        Arc::new(MockGrantArtifactRepository::new()),
     );
 
     let error = service
@@ -579,7 +578,7 @@ async fn scope_must_be_assigned_to_the_client() {
 async fn unparsable_scope_is_rejected() {
     let service = build_service(
         device_client(device_grant(), false),
-        Arc::new(MockDeviceAuthorizationRepository::new()),
+        Arc::new(MockGrantArtifactRepository::new()),
     );
 
     let error = service
@@ -604,7 +603,7 @@ async fn management_scopes_are_rejected_at_device_request_issuance() {
         vec!["openid".to_owned(), "management.user.read".to_owned()],
     )
     .unwrap();
-    let service = build_service(client, Arc::new(MockDeviceAuthorizationRepository::new()));
+    let service = build_service(client, Arc::new(MockGrantArtifactRepository::new()));
 
     let error = service
         .authorize(params(
@@ -649,11 +648,11 @@ async fn management_scopes_are_rejected_at_device_approval() {
 #[tokio::test]
 async fn user_code_collision_is_retried() {
     let (sender, mut receiver) = unbounded_channel();
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut device_repo = MockGrantArtifactRepository::new();
     device_repo
         .expect_create_device_request()
         .times(1)
-        .returning(|_, _, _| Err(DeviceAuthorizationRepositoryError::UserCodeConflict));
+        .returning(|_, _, _| Err(GrantArtifactRepositoryError::UserCodeConflict));
     device_repo
         .expect_create_device_request()
         .returning(move |client_oid, data, expires_at| {
@@ -673,12 +672,12 @@ async fn user_code_collision_is_retried() {
 
 #[tokio::test]
 async fn storage_failures_surface_as_server_errors() {
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut device_repo = MockGrantArtifactRepository::new();
     device_repo
         .expect_create_device_request()
         .returning(|_, _, _| {
-            Err(DeviceAuthorizationRepositoryError::QueryFailed(Box::new(
-                ClientAuthorizationRepositoryError::QueryFailed(Box::new(Error::other(
+            Err(GrantArtifactRepositoryError::QueryFailed(Box::new(
+                GrantArtifactRepositoryError::QueryFailed(Box::new(Error::other(
                     "database unavailable",
                 ))),
             )))
@@ -759,12 +758,12 @@ fn bound_login(record: &mut ClientAuthorization) -> Login {
     let ClientAuthorizationData::DeviceAuthorizationRequest(data) = &mut record.data else {
         panic!("a device request");
     };
-    data.claimed_login_oid = Some(login.oid.as_uuid());
+    data.claimed_login_oid = Some(login.oid);
     login
 }
 
-fn device_repo_with(record: ClientAuthorization) -> Arc<MockDeviceAuthorizationRepository> {
-    let mut repo = MockDeviceAuthorizationRepository::new();
+fn device_repo_with(record: ClientAuthorization) -> Arc<MockGrantArtifactRepository> {
+    let mut repo = MockGrantArtifactRepository::new();
     let bound = record.clone();
     repo.expect_find_device_request_by_oid()
         .returning(move |_| Ok(Some(bound.clone())));
@@ -843,7 +842,7 @@ async fn trusted_clients_still_approve_through_the_decision_path() {
         Timestamp::now() + SignedDuration::from_mins(10),
     );
     let login = bound_login(&mut record);
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut device_repo = MockGrantArtifactRepository::new();
     let record_for_lookup = record.clone();
     device_repo
         .expect_find_device_request_by_oid()
@@ -868,7 +867,7 @@ async fn trusted_clients_still_approve_through_the_decision_path() {
         .unwrap();
 
     let approval = approvals.try_recv().unwrap();
-    assert_eq!(approval.user_oid, verification_user().user_oid.to_string());
+    assert_eq!(approval.user_oid.as_uuid(), verification_user().user_oid);
     assert_eq!(approval.approved_scope, "openid");
 }
 
@@ -880,7 +879,7 @@ async fn decide_approves_with_the_session_authentication_context() {
         Timestamp::now() + SignedDuration::from_mins(10),
     );
     let login = bound_login(&mut record);
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut device_repo = MockGrantArtifactRepository::new();
     let record_for_lookup = record.clone();
     device_repo
         .expect_find_device_request_by_oid()
@@ -905,7 +904,7 @@ async fn decide_approves_with_the_session_authentication_context() {
         .unwrap();
 
     let approval = approvals.try_recv().unwrap();
-    assert_eq!(approval.user_oid, verification_user().user_oid.to_string());
+    assert_eq!(approval.user_oid.as_uuid(), verification_user().user_oid);
     assert_eq!(approval.auth_time, Some(1_700_000_000));
     assert_eq!(approval.acr, Some(AuthenticationContextClass::SingleFactor));
     assert_eq!(approval.amr, vec!["pwd".to_owned()]);
@@ -920,7 +919,7 @@ async fn decide_denies_the_request() {
         Timestamp::now() + SignedDuration::from_mins(10),
     );
     let login = bound_login(&mut record);
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut device_repo = MockGrantArtifactRepository::new();
     device_repo
         .expect_find_device_request_by_oid()
         .returning(move |_| Ok(Some(record.clone())));
@@ -943,7 +942,10 @@ async fn decide_denies_the_request() {
         .await
         .unwrap();
 
-    assert_eq!(denials.try_recv().unwrap(), verification_user().user_oid);
+    assert_eq!(
+        denials.try_recv().unwrap().as_uuid(),
+        verification_user().user_oid
+    );
 }
 
 #[tokio::test]
@@ -989,7 +991,7 @@ async fn decide_is_rejected_when_another_decision_won_the_race() {
         Timestamp::now() + SignedDuration::from_mins(10),
     );
     let login = bound_login(&mut record);
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut device_repo = MockGrantArtifactRepository::new();
     device_repo
         .expect_find_device_request_by_oid()
         .returning(move |_| Ok(Some(record.clone())));
@@ -1056,7 +1058,7 @@ async fn expired_requests_cannot_be_decided() {
 
 #[tokio::test]
 async fn unknown_and_malformed_user_codes_are_rejected() {
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut device_repo = MockGrantArtifactRepository::new();
     device_repo
         .expect_find_active_device_request_by_user_code()
         .returning(|_| Ok(None));

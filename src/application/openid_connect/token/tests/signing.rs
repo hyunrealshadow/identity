@@ -5,7 +5,7 @@ use crate::error::code::AppErrorCode;
 use crate::key::jwk_wire::PublicJwkWire;
 use crate::openid_connect::token::tests::fixtures::{
     AssignedScopesClientRepository, TestManagementAuthorityRepository, TestRbacRepository,
-    key_repo_with_keys_and_bindings, mock_client_auth_repo, sessions_of, sessions_with,
+    key_repo_with_keys_and_bindings, mock_grant_artifact_repo, sessions_of, sessions_with,
 };
 
 pub(super) fn expected_at_hash(access_token: &str) -> String {
@@ -204,7 +204,7 @@ pub(super) fn decode_jwt_with_alg(token: &str, public_key_pem: &str, alg: &str) 
 }
 
 pub(super) fn build_token_service_with_key(
-    repo: Arc<MockClientAuthorizationRepository>,
+    repo: Arc<MockGrantArtifactRepository>,
     key: KeyWithMaterial,
     user_oid: Uuid,
 ) -> TokenService {
@@ -217,8 +217,7 @@ pub(super) fn build_token_service_with_key(
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
-        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
-        client_authorization_repo: repo,
+        grant_artifact_repo: repo,
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
             vec![key.clone()],
             vec![binding],
@@ -249,7 +248,7 @@ pub(super) fn build_token_service_with_key(
 }
 
 pub(super) fn build_token_service_with_scoped_claims(
-    repo: Arc<MockClientAuthorizationRepository>,
+    repo: Arc<MockGrantArtifactRepository>,
     user_oid: Uuid,
 ) -> (TokenService, Vec<u8>) {
     let key = key_for_algorithm("RS256");
@@ -268,8 +267,7 @@ pub(super) fn build_token_service_with_scoped_claims(
             session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
             management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
             rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
-            device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
-            client_authorization_repo: repo,
+            grant_artifact_repo: repo,
             key_repo: Arc::new(key_repo_with_keys_and_bindings(
                 vec![key.clone()],
                 vec![binding],
@@ -336,8 +334,7 @@ pub(super) async fn signing_key_provider_avoids_hot_path_repository_queries() {
         session_repo: sessions_of(identity_domain::user::UserOid::generate()),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
-        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
-        client_authorization_repo: Arc::new(MockClientAuthorizationRepository::new()),
+        grant_artifact_repo: Arc::new(MockGrantArtifactRepository::new()),
         key_repo: Arc::new(MockKeyRepository::new()),
         user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(Uuid::new_v4()),
@@ -363,7 +360,7 @@ pub(super) async fn id_token_key_selection_uses_client_algorithm_and_published_b
     let ec_binding = key_jwk_binding(&ec, "ES256", Uuid::new_v4());
     let user_oid = Uuid::new_v4();
     let mut service =
-        fixtures::build_token_service(Arc::new(MockClientAuthorizationRepository::new()), user_oid);
+        fixtures::build_token_service(Arc::new(MockGrantArtifactRepository::new()), user_oid);
     service.crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(
         vec![rsa, ec],
         vec![rsa_binding, ec_binding.clone()],
@@ -404,7 +401,7 @@ pub(super) async fn require_auth_time_never_invents_an_authentication_timestamp(
     let user_oid = Uuid::new_v4();
     let user = test_user(user_oid);
     let service =
-        fixtures::build_token_service(Arc::new(MockClientAuthorizationRepository::new()), user_oid);
+        fixtures::build_token_service(Arc::new(MockGrantArtifactRepository::new()), user_oid);
     let mut metadata = test_metadata(None, None);
     metadata.require_auth_time = Some(true);
     let client = OpenIdConnectClient::new(
@@ -452,7 +449,7 @@ pub(super) fn key_data_algorithm(key: &KeyWithMaterial) -> String {
 }
 
 pub(super) fn user_info_service_with_provider(
-    repo: Arc<MockClientAuthorizationRepository>,
+    repo: Arc<MockGrantArtifactRepository>,
     key: KeyWithMaterial,
     user_oid: Uuid,
     provider: Arc<OpenIdProviderService>,
@@ -468,14 +465,13 @@ pub(super) fn user_info_service_with_provider(
         }),
         client_repo: Arc::new(InMemoryClientRepository),
         credential_repo: Arc::new(cred_repo_with(vec![])),
-        client_authorization_repo: repo,
+        grant_artifact_repo: repo,
         key_service: Arc::new(AsymmetricKeyService::new(
             Arc::new(key_repo_with_keys_and_bindings(vec![key], vec![binding])),
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
         )),
         provider_service: provider,
-        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
@@ -483,7 +479,7 @@ pub(super) fn user_info_service_with_provider(
 }
 
 pub(super) fn user_info_service_with_key(
-    repo: Arc<MockClientAuthorizationRepository>,
+    repo: Arc<MockGrantArtifactRepository>,
     key: KeyWithMaterial,
     user_oid: Uuid,
 ) -> UserInfoService {
@@ -617,7 +613,7 @@ pub(super) fn key_jwk_binding_uses_okp_shape_for_eddsa_keys() {
 #[tokio::test]
 async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
     let user_oid = Uuid::new_v4();
-    let repo = Arc::new(fixtures::mock_client_auth_repo());
+    let repo = Arc::new(fixtures::mock_grant_artifact_repo());
     let key = key_for_algorithm("RS256");
     let token_service = build_token_service_with_key(repo.clone(), key.clone(), user_oid);
 
@@ -671,21 +667,19 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
 
     let session_oid = identity_domain::authentication::SessionOid::generate();
     let access_token_data = || {
-        ClientAuthorizationData::AccessToken(
-            identity_domain::client_authorization::AccessTokenData {
-                resources: Vec::new(),
-                scope: "openid profile".to_owned(),
-                user_oid: Some(user_oid.to_string()),
-                principal: identity_domain::client_authorization::AccessTokenPrincipal::User,
-                session_oid: Some(session_oid),
-                protected_session_id: None,
-                authorization_code_oid: None,
-                refresh_token_oid: None,
-                device_authorization_oid: None,
-                client_authentication_mode: None,
-                claims: None,
-            },
-        )
+        ClientAuthorizationData::AccessToken(identity_domain::oauth_grant::AccessTokenData {
+            resources: Vec::new(),
+            scope: "openid profile".to_owned(),
+            user_oid: Some(UserOid::from_uuid(user_oid)),
+            principal: identity_domain::oauth_grant::AccessTokenPrincipal::User,
+            session_oid: Some(session_oid),
+            protected_session_id: None,
+            authorization_code_oid: None,
+            refresh_token_oid: None,
+            device_authorization_oid: None,
+            client_authentication_mode: None,
+            claims: None,
+        })
     };
     let expired_at = Timestamp::now() + SignedDuration::from_mins(30);
     let expired_record = repo
@@ -706,7 +700,8 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
         .unwrap();
 
     let amr = vec!["pwd".to_owned(), "otp".to_owned()];
-    let sign_for = |record_oid: Uuid, minutes_ago: i64| {
+    let sign_for = |record_oid: identity_domain::oauth_grant::ClientAuthorizationOid,
+                    minutes_ago: i64| {
         let auth_time =
             Some((Timestamp::now() - SignedDuration::from_mins(minutes_ago)).as_second());
         let (token_service, issuer, client_id, subject) =
@@ -717,7 +712,9 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
             token_service
                 .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
                     resources: &[],
-                    token_oid: record_oid,
+                    token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
+                        record_oid.as_uuid(),
+                    ),
                     key_id,
                     private_key_pem,
                     alg: JwaSigningAlgorithm::Rs256,
@@ -725,7 +722,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
                     audience: client_id,
                     client_id,
                     subject,
-                    principal: identity_domain::client_authorization::AccessTokenPrincipal::User,
+                    principal: identity_domain::oauth_grant::AccessTokenPrincipal::User,
                     client,
                     user: Some(user),
                     protected_session_id: None,
@@ -766,7 +763,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
 async fn validate_principal_access_token_rejects_revoked_management_role() {
     use identity_domain::authorization::ManagementScope;
 
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let key = key_for_algorithm("RS256");
     let user_oid = Uuid::new_v4();
     let management = TestManagementAuthorityRepository::shared(&[ManagementScope::UsersRead]);
@@ -787,7 +784,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
             scopes: vec!["management.user.read".to_owned()],
         }),
         credential_repo: Arc::new(cred_repo_with(vec![])),
-        client_authorization_repo: repo.clone(),
+        grant_artifact_repo: repo.clone(),
         key_service: Arc::new(AsymmetricKeyService::new(
             Arc::new(key_repo_with_keys_and_bindings(
                 vec![key.clone()],
@@ -797,7 +794,6 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
             test_key_jwk_generator(),
         )),
         provider_service: provider_service(),
-        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: management.clone(),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
@@ -821,21 +817,19 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
     let record = repo
         .create(
             ClientOid::from_uuid(Uuid::nil()),
-            ClientAuthorizationData::AccessToken(
-                identity_domain::client_authorization::AccessTokenData {
-                    resources: vec![identity_domain::openid_connect::API_RESOURCE.to_owned()],
-                    scope: "management.user.read".to_owned(),
-                    user_oid: Some(user_oid.to_string()),
-                    principal: identity_domain::client_authorization::AccessTokenPrincipal::User,
-                    session_oid: Some(identity_domain::authentication::SessionOid::generate()),
-                    protected_session_id: None,
-                    authorization_code_oid: None,
-                    refresh_token_oid: None,
-                    device_authorization_oid: None,
-                    client_authentication_mode: None,
-                    claims: None,
-                },
-            ),
+            ClientAuthorizationData::AccessToken(identity_domain::oauth_grant::AccessTokenData {
+                resources: vec![identity_domain::openid_connect::API_RESOURCE.to_owned()],
+                scope: "management.user.read".to_owned(),
+                user_oid: Some(UserOid::from_uuid(user_oid)),
+                principal: identity_domain::oauth_grant::AccessTokenPrincipal::User,
+                session_oid: Some(identity_domain::authentication::SessionOid::generate()),
+                protected_session_id: None,
+                authorization_code_oid: None,
+                refresh_token_oid: None,
+                device_authorization_oid: None,
+                client_authentication_mode: None,
+                claims: None,
+            }),
             Timestamp::now() + SignedDuration::from_mins(30),
         )
         .await
@@ -843,7 +837,9 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
     let token = token_service
         .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
             resources: &[identity_domain::openid_connect::API_RESOURCE.to_owned()],
-            token_oid: record.oid,
+            token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
+                record.oid.as_uuid(),
+            ),
             key_id: &Uuid::from(key.descriptor.oid).to_string(),
             private_key_pem: &private_key_pem,
             alg: JwaSigningAlgorithm::Rs256,
@@ -851,7 +847,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
             audience: identity_domain::openid_connect::API_RESOURCE,
             client_id: &client_id,
             subject: &subject,
-            principal: identity_domain::client_authorization::AccessTokenPrincipal::User,
+            principal: identity_domain::oauth_grant::AccessTokenPrincipal::User,
             client: &client,
             user: Some(&user),
             protected_session_id: None,

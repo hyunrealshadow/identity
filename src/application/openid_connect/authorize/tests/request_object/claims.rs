@@ -1,6 +1,6 @@
 use identity_domain::openid_connect::ClaimsRequestSection;
 use jiff::Timestamp;
-use serde_json::{json, to_string};
+use serde_json::json;
 
 use crate::openid_connect::authorize::tests::fixtures::*;
 use crate::openid_connect::authorize::tests::*;
@@ -279,7 +279,7 @@ fn parse_claims_request_accepts_round_trip_serialization() {
     );
 
     // The serialized form (the value persisted to storage) must round-trip.
-    let serialized = to_string(&parsed).unwrap();
+    let serialized = crate::openid_connect::claims_wire::serialize_claims_request(&parsed).unwrap();
     let reparsed = AuthorizeService::parse_claims_request(&serialized).unwrap();
     assert_eq!(parsed, reparsed);
 

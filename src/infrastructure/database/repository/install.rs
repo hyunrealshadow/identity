@@ -241,7 +241,7 @@ impl InstallRepository for InstallRepositoryImpl {
         client_openid_connect::ActiveModel {
             client_id: Set(created_client.id),
             post_logout_redirect_uris: Set(Some(json!([logout_url.as_str()]))),
-            response_types: Set(Some(json!([ResponseType::Code]))),
+            response_types: Set(Some(json!([ResponseType::Code.to_string()]))),
             grant_types: Set(Some(json!([
                 GrantType::AuthorizationCode.as_str(),
                 GrantType::RefreshToken.as_str()

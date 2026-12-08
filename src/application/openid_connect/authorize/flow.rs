@@ -8,6 +8,7 @@ use crate::{
 };
 use identity_domain::{
     authentication::{AuthenticationContextClass, SessionOid, SessionStatus, reported_acr},
+    oauth_grant::ClientAuthorizationOid,
     openid_connect::AuthorizationRequestData,
     user::UserOid,
 };
@@ -33,10 +34,10 @@ impl AuthorizeService {
 
     pub async fn mark_authorization_request_completed(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
     ) -> Result<(), AppError> {
         let updated = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .mark_authorization_request_completed(authorization_request_id, Timestamp::now())
             .await
             .map_err(authorize::error::StoreRequestFailed::map_source())?;
@@ -51,7 +52,7 @@ impl AuthorizeService {
     #[tracing::instrument(skip_all, name = "authorization.approve")]
     pub async fn approve_authorization_request(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
         approval: AuthorizationApproval,
     ) -> Result<Url, AppError> {
         let user_oid = approval.user_oid;
@@ -65,7 +66,7 @@ impl AuthorizeService {
                     .outcome("granted")
                     .attribute(
                         "authorization_request_id",
-                        EventValue::Text(authorization_request_id.to_string()),
+                        EventValue::Text(authorization_request_id.as_uuid().to_string()),
                     )
                     .attribute(
                         "user_oid",
@@ -90,7 +91,7 @@ impl AuthorizeService {
                         .reason(reason)
                         .attribute(
                             "authorization_request_id",
-                            EventValue::Text(authorization_request_id.to_string()),
+                            EventValue::Text(authorization_request_id.as_uuid().to_string()),
                         )
                         .attribute(
                             "session_oid",
@@ -145,7 +146,7 @@ impl AuthorizeService {
 
     async fn approve_authorization_request_inner(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
         approval: AuthorizationApproval,
     ) -> Result<Url, AppError> {
         let AuthorizationApproval {
@@ -159,8 +160,7 @@ impl AuthorizeService {
             .load_stored_authorization_request(authorization_request_id)
             .await?;
         let request = stored.request;
-        let client_oid = Uuid::parse_str(&request.client_id)
-            .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
+        let client_oid = request.client_id;
 
         let (acr, amr) = self
             .validated_approval_authentication(session_oid, user_oid)
@@ -233,12 +233,12 @@ impl AuthorizeService {
 
         if existing_session {
             let completed = self
-                .client_authorization_repo
+                .grant_artifact_repo
                 .complete_authorization_request_with_existing_session(
                     authorization_request_id,
                     Timestamp::now(),
-                    user_oid,
-                    identity_domain::client::ClientOid::from_uuid(client_oid),
+                    UserOid::from_uuid(user_oid),
+                    client_oid,
                 )
                 .await
                 .map_err(authorize::error::StoreRequestFailed::map_source())?;
@@ -256,7 +256,7 @@ impl AuthorizeService {
     #[tracing::instrument(skip_all, name = "authorization.deny")]
     pub async fn deny_authorization_request(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
     ) -> Result<AuthorizationRequestData, AppError> {
         let request = self
             .load_authorization_request(authorization_request_id)
@@ -274,7 +274,7 @@ impl AuthorizeService {
                 .reason("access_denied")
                 .attribute(
                     "authorization_request_id",
-                    EventValue::Text(authorization_request_id.to_string()),
+                    EventValue::Text(authorization_request_id.as_uuid().to_string()),
                 ),
         );
 

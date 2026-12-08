@@ -3,13 +3,9 @@ use std::{collections::BTreeMap, sync::Arc};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
-    authentication::{LoginStatus, SessionOid, SessionStatus},
-    client_authorization::{
-        AuthorizationInteractionState, ClientAuthorizationType, ConsentState, SelectionSource,
-        StoredAuthorizationRequest,
-    },
+    authentication::{LoginStatus, SessionStatus},
     key::KeyType,
-    openid_connect::AuthorizationRequestData,
+    oauth_grant::{ClientAuthorizationType, ConsentState, SelectionSource},
 };
 use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
@@ -166,52 +162,64 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
         created_at: now.into(),
         updated_at: None,
     };
-    let authorization_request = StoredAuthorizationRequest {
-        request: AuthorizationRequestData {
-            resources: Vec::new(),
-            response_type: "code".parse().unwrap(),
-            response_mode: None,
-            client_id: client_oid.to_string(),
-            redirect_uri: "https://client.example.com/callback".to_owned(),
-            redirect_uri_was_supplied: true,
-            scope: "openid".to_owned(),
-            state: "state-123".to_owned(),
-            nonce: None,
-            prompt: fixture.prompt.map(|value| {
-                value
-                    .split_whitespace()
-                    .map(|item| item.parse().unwrap())
-                    .collect()
-            }),
-            max_age: fixture.max_age,
-            login_hint: fixture.login_hint,
-            code_challenge: None,
-            code_challenge_method: None,
-            acr_values: None,
-            claims: None,
-            ui_locales: fixture.ui_locales.clone(),
-        },
-        interaction: match (selected_session_oid, selected_user_oid) {
-            (Some(session_oid), Some(user_oid)) => AuthorizationInteractionState {
-                selected_session_oid: Some(SessionOid::from_uuid(session_oid)),
-                selected_protected_session_id: Some(session_oid.to_string()),
-                selected_user_oid: Some(user_oid.to_string()),
-                selection_source: fixture.selection_source.or(Some(SelectionSource::Auto)),
-                consent_state: fixture.consent_state,
-                consent_decided_at: None,
-            },
-            _ => AuthorizationInteractionState {
-                consent_state: fixture.consent_state,
-                ..AuthorizationInteractionState::default()
-            },
-        },
+    let consent_state_wire = match fixture.consent_state {
+        ConsentState::Pending => "pending",
+        ConsentState::Approved => "approved",
+        ConsentState::Denied => "denied",
     };
+    let selection_source_wire = fixture
+        .selection_source
+        .map(|source| match source {
+            SelectionSource::Auto => "auto",
+            SelectionSource::AccountPicker => "account_picker",
+            SelectionSource::FreshLogin => "fresh_login",
+            SelectionSource::Reauthentication => "reauthentication",
+        })
+        .unwrap_or("auto");
     let authorization_model = client_authorization::Model {
         id: 23,
         oid: authorization_oid,
         client_id: client_model.id,
         r#type: ClientAuthorizationType::AuthorizationRequest.to_string(),
-        data: to_value(&authorization_request).unwrap(),
+        data: serde_json::json!({
+            "request": {
+                "resources": [],
+                "response_type": "code",
+                "response_mode": null,
+                "client_id": client_oid.to_string(),
+                "redirect_uri": "https://client.example.com/callback",
+                "redirect_uri_was_supplied": true,
+                "scope": "openid",
+                "state": "state-123",
+                "nonce": null,
+                "prompt": fixture.prompt,
+                "max_age": fixture.max_age,
+                "login_hint": fixture.login_hint,
+                "code_challenge": null,
+                "code_challenge_method": null,
+                "acr_values": null,
+                "claims": null,
+                "ui_locales": fixture.ui_locales.clone(),
+            },
+            "interaction": match (selected_session_oid, selected_user_oid) {
+                (Some(session_oid), Some(user_oid)) => serde_json::json!({
+                    "selected_session_oid": session_oid.to_string(),
+                    "selected_protected_session_id": session_oid.to_string(),
+                    "selected_user_oid": user_oid.to_string(),
+                    "selection_source": selection_source_wire,
+                    "consent_state": consent_state_wire,
+                    "consent_decided_at": null,
+                }),
+                _ => serde_json::json!({
+                    "selected_session_oid": null,
+                    "selected_protected_session_id": null,
+                    "selected_user_oid": null,
+                    "selection_source": null,
+                    "consent_state": consent_state_wire,
+                    "consent_decided_at": null,
+                }),
+            },
+        }),
         expires_at: authorization_expires_at.into(),
         completed_at: fixture.authorization_completed_at.map(Into::into),
         revoked_at: None,

@@ -1,4 +1,4 @@
-use super::{query_error, query_failed};
+use super::{query, query_error, query_failed};
 use crate::database::timestamp::ToDb;
 use crate::database::{
     audit,
@@ -12,12 +12,11 @@ use crate::database::{
         },
     },
     query::{advisory_transaction_lock, json_text},
-    repository::client_authorization_query as query,
 };
 use identity_domain::audit::{AuditAction, AuditActor, AuditFailureReason, AuditRecord};
 use identity_domain::{
-    client::model::ClientOid,
-    client_authorization::{ClientAuthorizationRepositoryError, ClientAuthorizationType},
+    client::ClientOid,
+    oauth_grant::{ClientAuthorizationOid, ClientAuthorizationType, GrantArtifactRepositoryError},
 };
 use jiff::Timestamp;
 use sea_orm::{
@@ -28,14 +27,12 @@ use sea_orm::{
 use serde_json::Value;
 use uuid::Uuid;
 
-/// The user a grant was issued to, from its stored data.
 fn grant_user(data: &Value) -> Option<Uuid> {
     data["user_oid"]
         .as_str()
         .and_then(|oid| Uuid::parse_str(oid).ok())
 }
 
-/// The user and client of one stored grant, read in a single query.
 async fn grant_parties(
     transaction: &DatabaseTransaction,
     oid: Uuid,
@@ -50,8 +47,6 @@ async fn grant_parties(
     }))
 }
 
-/// A replayed or revoked token: the client presented it, and it belongs to
-/// the user it was issued to.
 fn token_record(
     record: AuditRecord,
     user_oid: Option<Uuid>,
@@ -72,31 +67,27 @@ fn token_record(
 async fn lock_family_root(
     transaction: &DatabaseTransaction,
     root_oid: Uuid,
-) -> Result<(), ClientAuthorizationRepositoryError> {
+) -> Result<(), GrantArtifactRepositoryError> {
     transaction
         .query_one(&advisory_transaction_lock(
             Func::cust("hashtextextended")
                 .args([Expr::value(root_oid.to_string()), Expr::value(0_i64)]),
         ))
         .await
-        .map_err(query_error("client_authorization.lock_refresh_family"))?;
+        .map_err(query_error("oauth_grant.lock_refresh_family"))?;
     Ok(())
 }
 
-/// Whether the grant behind a root refresh token was already terminated.
 pub(super) fn grant_ended(root: &Value) -> bool {
     root["_authority_withdrawn"] == true
         || root["replay_detected"] == true
         || root["grant_revoked"] == true
 }
 
-/// Locks the refresh families issued from a code whose row is locked, so no
-/// rotation can store a successor the caller does not see. Returns whether one
-/// of those grants was already terminated.
 async fn lock_code_families(
     transaction: &DatabaseTransaction,
     authorization_code_oid: Uuid,
-) -> Result<bool, ClientAuthorizationRepositoryError> {
+) -> Result<bool, GrantArtifactRepositoryError> {
     let data = (
         client_authorization::Entity,
         ClientAuthorizationColumn::Data,
@@ -108,7 +99,7 @@ async fn lock_code_families(
         .filter(json_text(data, "authorization_code_oid").eq(authorization_code_oid.to_string()))
         .filter(json_text(data, "rotated_from").is_null())
         .order_by_asc(ClientAuthorizationColumn::Oid);
-    let error = "client_authorization.lock_code_families";
+    let error = "oauth_grant.lock_code_families";
     for root in roots
         .clone()
         .all(transaction)
@@ -117,7 +108,6 @@ async fn lock_code_families(
     {
         lock_family_root(transaction, root.oid).await?;
     }
-    // Read again: a grant may have ended while its lock was awaited.
     Ok(roots
         .all(transaction)
         .await
@@ -131,38 +121,38 @@ pub(super) async fn lock_refresh_family(
     refresh_oid: Uuid,
     client_oid: ClientOid,
     reject_compromised: bool,
-) -> Result<Uuid, ClientAuthorizationRepositoryError> {
+) -> Result<Uuid, GrantArtifactRepositoryError> {
     let root = transaction
         .query_one(&query::refresh_root(refresh_oid, client_oid.as_uuid()))
         .await
-        .map_err(query_error("client_authorization.lock_refresh_family"))?
+        .map_err(query_error("oauth_grant.lock_refresh_family"))?
         .ok_or_else(|| {
             query_failed(
-                "client_authorization.lock_refresh_family",
+                "oauth_grant.lock_refresh_family",
                 DbErr::RecordNotFound("refresh token family not found".into()),
             )
         })?;
     let root_oid: Uuid = root
         .try_get("", "root_oid")
-        .map_err(query_error("client_authorization.lock_refresh_family"))?;
+        .map_err(query_error("oauth_grant.lock_refresh_family"))?;
     lock_family_root(transaction, root_oid).await?;
     if reject_compromised {
         let row = transaction
             .query_one(&query::refresh_compromised(root_oid))
             .await
-            .map_err(query_error("client_authorization.lock_refresh_family"))?
+            .map_err(query_error("oauth_grant.lock_refresh_family"))?
             .ok_or_else(|| {
                 query_failed(
-                    "client_authorization.lock_refresh_family",
+                    "oauth_grant.lock_refresh_family",
                     DbErr::RecordNotFound("refresh token family root not found".into()),
                 )
             })?;
         let compromised: bool = row
             .try_get("", "compromised")
-            .map_err(query_error("client_authorization.lock_refresh_family"))?;
+            .map_err(query_error("oauth_grant.lock_refresh_family"))?;
         if compromised {
             return Err(query_failed(
-                "client_authorization.lock_refresh_family",
+                "oauth_grant.lock_refresh_family",
                 DbErr::RecordNotFound("refresh token family was revoked".into()),
             ));
         }
@@ -173,14 +163,13 @@ pub(super) async fn lock_refresh_family(
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "revoke_access_tokens_for_authorization_code"))]
 pub(super) async fn revoke_access_tokens_for_authorization_code(
     db: &DatabaseConnection,
-    authorization_code_oid: Uuid,
-) -> Result<(), ClientAuthorizationRepositoryError> {
+    authorization_code_oid: ClientAuthorizationOid,
+) -> Result<(), GrantArtifactRepositoryError> {
+    let code_uuid = authorization_code_oid.as_uuid();
     let now = Timestamp::now();
     let transaction = db.begin().await.map_err(query_error(
-        "client_authorization.revoke_access_tokens_for_authorization_code",
+        "oauth_grant.revoke_access_tokens_for_authorization_code",
     ))?;
-    // Client, code, then families: registration writers lock the client before
-    // its authorizations, and a rotation holding a family waits for the client.
     ClientEntity::find()
         .select_only()
         .column(client::Column::Id)
@@ -189,7 +178,7 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
                 ClientAuthorizationEntity::find()
                     .select_only()
                     .column(ClientAuthorizationColumn::ClientId)
-                    .filter(ClientAuthorizationColumn::Oid.eq(authorization_code_oid))
+                    .filter(ClientAuthorizationColumn::Oid.eq(code_uuid))
                     .into_query(),
             ),
         )
@@ -198,22 +187,20 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
         .one(&transaction)
         .await
         .map_err(query_error(
-            "client_authorization.revoke_access_tokens_for_authorization_code",
+            "oauth_grant.revoke_access_tokens_for_authorization_code",
         ))?;
     let code = ClientAuthorizationEntity::find()
-        .filter(ClientAuthorizationColumn::Oid.eq(authorization_code_oid))
+        .filter(ClientAuthorizationColumn::Oid.eq(code_uuid))
         .lock_exclusive()
         .one(&transaction)
         .await
         .map_err(query_error(
-            "client_authorization.revoke_access_tokens_for_authorization_code",
+            "oauth_grant.revoke_access_tokens_for_authorization_code",
         ))?;
     let Some(code) = code else {
         return Ok(());
     };
-    let grant_ended = lock_code_families(&transaction, authorization_code_oid).await?;
-    // Withdrawing again is harmless; only the first replay of a live grant is
-    // audited.
+    let grant_ended = lock_code_families(&transaction, code_uuid).await?;
     let audited = !grant_ended && code.data["_authority_withdrawn"] != true;
     let changed = ClientAuthorizationEntity::update_many()
         .col_expr(
@@ -231,8 +218,6 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
             ClientAuthorizationColumn::UpdatedAt,
             SimpleExpr::Value(now.to_db().into()),
         )
-        // A replay withdraws the code and all descendants, including consumed
-        // refresh parents that another exchange may already be processing.
         .col_expr(ClientAuthorizationColumn::Data, authority_withdrawn())
         .filter(
             Condition::all()
@@ -243,7 +228,7 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
                 ]))
                 .add(
                     Condition::any()
-                        .add(ClientAuthorizationColumn::Oid.eq(authorization_code_oid))
+                        .add(ClientAuthorizationColumn::Oid.eq(code_uuid))
                         .add(
                             json_text(
                                 (
@@ -252,22 +237,23 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
                                 ),
                                 "authorization_code_oid",
                             )
-                            .eq(authorization_code_oid.to_string()),
+                            .eq(code_uuid.to_string()),
                         ),
                 ),
         )
         .exec(&transaction)
         .await
         .map_err(query_error(
-            "client_authorization.revoke_access_tokens_for_authorization_code",
+            "oauth_grant.revoke_access_tokens_for_authorization_code",
         ))?;
 
     if audited && changed.rows_affected > 0 {
-        let (user_oid, client_oid) = grant_parties(&transaction, authorization_code_oid)
-            .await
-            .map_err(query_error(
-                "client_authorization.revoke_access_tokens_for_authorization_code",
-            ))?;
+        let (user_oid, client_oid) =
+            grant_parties(&transaction, code_uuid)
+                .await
+                .map_err(query_error(
+                    "oauth_grant.revoke_access_tokens_for_authorization_code",
+                ))?;
         audit::record(
             &transaction,
             token_record(
@@ -282,11 +268,11 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
         )
         .await
         .map_err(query_error(
-            "client_authorization.revoke_access_tokens_for_authorization_code",
+            "oauth_grant.revoke_access_tokens_for_authorization_code",
         ))?;
     }
     transaction.commit().await.map_err(query_error(
-        "client_authorization.revoke_access_tokens_for_authorization_code",
+        "oauth_grant.revoke_access_tokens_for_authorization_code",
     ))?;
     Ok(())
 }
@@ -294,14 +280,14 @@ pub(super) async fn revoke_access_tokens_for_authorization_code(
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "revoke_if_active"))]
 pub(super) async fn revoke_if_active(
     db: &DatabaseConnection,
-    oid: Uuid,
+    oid: ClientAuthorizationOid,
     type_: ClientAuthorizationType,
     now: Timestamp,
-) -> Result<bool, ClientAuthorizationRepositoryError> {
+) -> Result<bool, GrantArtifactRepositoryError> {
     let transaction = db
         .begin()
         .await
-        .map_err(query_error("client_authorization.revoke_if_active"))?;
+        .map_err(query_error("oauth_grant.revoke_if_active"))?;
     let result = ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::RevokedAt,
@@ -313,39 +299,37 @@ pub(super) async fn revoke_if_active(
         )
         .filter(
             Condition::all()
-                .add(ClientAuthorizationColumn::Oid.eq(oid))
+                .add(ClientAuthorizationColumn::Oid.eq(oid.as_uuid()))
                 .add(ClientAuthorizationColumn::Type.eq(type_.to_string()))
                 .add(ClientAuthorizationColumn::RevokedAt.is_null())
                 .add(ClientAuthorizationColumn::ExpiresAt.gt(now.to_db())),
         )
         .exec(&transaction)
         .await
-        .map_err(query_error("client_authorization.revoke_if_active"))?;
+        .map_err(query_error("oauth_grant.revoke_if_active"))?;
 
     let changed = result.rows_affected == 1;
     transaction
         .commit()
         .await
-        .map_err(query_error("client_authorization.revoke_if_active"))?;
+        .map_err(query_error("oauth_grant.revoke_if_active"))?;
     Ok(changed)
 }
 
-/// Terminates a grant whose rotated refresh token was presented again, with
-/// its family lock held, and audits the replay.
 pub(super) async fn terminate_replayed_grant(
     transaction: &DatabaseTransaction,
     root_oid: Uuid,
     data: &Value,
     client_oid: ClientOid,
     now: Timestamp,
-) -> Result<(), ClientAuthorizationRepositoryError> {
+) -> Result<(), GrantArtifactRepositoryError> {
     let authorization_code_oid = data["authorization_code_oid"].as_str().unwrap_or("");
     let device_authorization_oid = data["device_authorization_oid"].as_str().unwrap_or("");
 
     transaction
         .execute(&query::mark_refresh_flag(root_oid, "replay_detected", now))
         .await
-        .map_err(query_error("client_authorization.terminate_replayed_grant"))?;
+        .map_err(query_error("oauth_grant.terminate_replayed_grant"))?;
     transaction
         .execute(&query::revoke_refresh_family(
             root_oid,
@@ -355,7 +339,7 @@ pub(super) async fn terminate_replayed_grant(
             now,
         ))
         .await
-        .map_err(query_error("client_authorization.terminate_replayed_grant"))?;
+        .map_err(query_error("oauth_grant.terminate_replayed_grant"))?;
     if !device_authorization_oid.is_empty() {
         transaction
             .execute(&query::revoke_token_for_client(
@@ -367,7 +351,7 @@ pub(super) async fn terminate_replayed_grant(
                 now,
             ))
             .await
-            .map_err(query_error("client_authorization.terminate_replayed_grant"))?;
+            .map_err(query_error("oauth_grant.terminate_replayed_grant"))?;
     }
     audit::record(
         transaction,
@@ -382,91 +366,86 @@ pub(super) async fn terminate_replayed_grant(
         ),
     )
     .await
-    .map_err(query_error("client_authorization.terminate_replayed_grant"))?;
+    .map_err(query_error("oauth_grant.terminate_replayed_grant"))?;
     Ok(())
 }
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "revoke_access_token_for_client"))]
 pub(super) async fn revoke_access_token_for_client(
     db: &DatabaseConnection,
-    access_oid: Uuid,
+    access_oid: ClientAuthorizationOid,
     client_oid: ClientOid,
     now: Timestamp,
-) -> Result<(), ClientAuthorizationRepositoryError> {
-    let transaction = db.begin().await.map_err(query_error(
-        "client_authorization.revoke_access_token_for_client",
-    ))?;
+) -> Result<(), GrantArtifactRepositoryError> {
+    let access_uuid = access_oid.as_uuid();
+    let transaction = db
+        .begin()
+        .await
+        .map_err(query_error("oauth_grant.revoke_access_token_for_client"))?;
     let result = transaction
         .execute(&query::revoke_token_for_client(
-            Expr::col(ClientAuthorizationColumn::Oid).eq(access_oid),
+            Expr::col(ClientAuthorizationColumn::Oid).eq(access_uuid),
             client_oid.as_uuid(),
             "access_token",
             now,
         ))
         .await
-        .map_err(query_error(
-            "client_authorization.revoke_access_token_for_client",
-        ))?;
+        .map_err(query_error("oauth_grant.revoke_access_token_for_client"))?;
     if result.rows_affected() > 0 {
         audit::record(
             &transaction,
             token_record(
                 AuditRecord::success(AuditAction::AccessTokenRevoke, None),
-                grant_parties(&transaction, access_oid)
+                grant_parties(&transaction, access_uuid)
                     .await
-                    .map_err(query_error(
-                        "client_authorization.revoke_access_token_for_client",
-                    ))?
+                    .map_err(query_error("oauth_grant.revoke_access_token_for_client"))?
                     .0,
                 Some(client_oid.as_uuid()),
             ),
         )
         .await
-        .map_err(query_error(
-            "client_authorization.revoke_access_token_for_client",
-        ))?;
+        .map_err(query_error("oauth_grant.revoke_access_token_for_client"))?;
     }
-    transaction.commit().await.map_err(query_error(
-        "client_authorization.revoke_access_token_for_client",
-    ))?;
+    transaction
+        .commit()
+        .await
+        .map_err(query_error("oauth_grant.revoke_access_token_for_client"))?;
     Ok(())
 }
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "revoke_refresh_grant_for_client"))]
 pub(super) async fn revoke_refresh_grant_for_client(
     db: &DatabaseConnection,
-    refresh_oid: Uuid,
+    refresh_oid: ClientAuthorizationOid,
     client_oid: ClientOid,
     now: Timestamp,
-) -> Result<(), ClientAuthorizationRepositoryError> {
-    let transaction = db.begin().await.map_err(query_error(
-        "client_authorization.revoke_refresh_grant_for_client",
-    ))?;
-    let root_oid = lock_refresh_family(&transaction, refresh_oid, client_oid, false).await?;
+) -> Result<(), GrantArtifactRepositoryError> {
+    let transaction = db
+        .begin()
+        .await
+        .map_err(query_error("oauth_grant.revoke_refresh_grant_for_client"))?;
+    let root_oid =
+        lock_refresh_family(&transaction, refresh_oid.as_uuid(), client_oid, false).await?;
     let root = transaction
         .query_one(&query::authorization_data(root_oid))
         .await
-        .map_err(query_error(
-            "client_authorization.revoke_refresh_grant_for_client",
-        ))?
+        .map_err(query_error("oauth_grant.revoke_refresh_grant_for_client"))?
         .ok_or_else(|| {
             query_failed(
-                "client_authorization.revoke_refresh_grant_for_client",
+                "oauth_grant.revoke_refresh_grant_for_client",
                 DbErr::RecordNotFound("refresh grant root not found".into()),
             )
         })?;
-    let data: Value = root.try_get("", "data").map_err(query_error(
-        "client_authorization.revoke_refresh_grant_for_client",
-    ))?;
+    let data: Value = root
+        .try_get("", "data")
+        .map_err(query_error("oauth_grant.revoke_refresh_grant_for_client"))?;
     let authorization_code_oid = data["authorization_code_oid"].as_str().unwrap_or("");
     let device_authorization_oid = data["device_authorization_oid"].as_str().unwrap_or("");
 
     transaction
         .execute(&query::mark_refresh_flag(root_oid, "grant_revoked", now))
         .await
-        .map_err(query_error(
-            "client_authorization.revoke_refresh_grant_for_client",
-        ))?;
+        .map_err(query_error("oauth_grant.revoke_refresh_grant_for_client"))?;
     let mut revoked = transaction
         .execute(&query::revoke_refresh_family(
             root_oid,
@@ -476,9 +455,7 @@ pub(super) async fn revoke_refresh_grant_for_client(
             now,
         ))
         .await
-        .map_err(query_error(
-            "client_authorization.revoke_refresh_grant_for_client",
-        ))?
+        .map_err(query_error("oauth_grant.revoke_refresh_grant_for_client"))?
         .rows_affected();
     if !device_authorization_oid.is_empty() {
         revoked += transaction
@@ -491,13 +468,9 @@ pub(super) async fn revoke_refresh_grant_for_client(
                 now,
             ))
             .await
-            .map_err(query_error(
-                "client_authorization.revoke_refresh_grant_for_client",
-            ))?
+            .map_err(query_error("oauth_grant.revoke_refresh_grant_for_client"))?
             .rows_affected();
     }
-    // Revocation is idempotent; presenting an already revoked refresh token
-    // again changes nothing and is not a new event.
     if revoked > 0 {
         audit::record(
             &transaction,
@@ -508,12 +481,11 @@ pub(super) async fn revoke_refresh_grant_for_client(
             ),
         )
         .await
-        .map_err(query_error(
-            "client_authorization.revoke_refresh_grant_for_client",
-        ))?;
+        .map_err(query_error("oauth_grant.revoke_refresh_grant_for_client"))?;
     }
-    transaction.commit().await.map_err(query_error(
-        "client_authorization.revoke_refresh_grant_for_client",
-    ))?;
+    transaction
+        .commit()
+        .await
+        .map_err(query_error("oauth_grant.revoke_refresh_grant_for_client"))?;
     Ok(())
 }

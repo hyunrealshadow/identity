@@ -13,7 +13,7 @@ use crate::{
             AuthenticationContextClass, LoginStatus, acr_satisfies_any, authentication_is_fresh,
             model::{ActiveSession, Login, SessionOid},
         },
-        client_authorization::{ConsentState, SelectionSource, StoredAuthorizationRequest},
+        oauth_grant::{ConsentState, SelectionSource, StoredAuthorizationRequest},
         openid_connect::{
             AuthorizationRequest, AuthorizationRequestData, OAuthErrorCode, PromptValue,
         },

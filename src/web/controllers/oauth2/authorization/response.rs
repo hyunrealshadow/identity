@@ -383,7 +383,7 @@ mod tests {
             resources: Vec::new(),
             response_type: ResponseType::Code,
             response_mode: Some(ResponseMode::FormPost),
-            client_id: Uuid::nil(),
+            client_id: identity_domain::client::ClientOid::from_uuid(Uuid::nil()),
             redirect_uri: Url::parse("https://client.example.com/callback").unwrap(),
             redirect_uri_raw: "https://client.example.com/callback".to_owned(),
             redirect_uri_was_supplied: true,

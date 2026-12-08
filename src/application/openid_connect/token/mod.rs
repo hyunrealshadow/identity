@@ -15,12 +15,13 @@ use crate::{
     domain::{
         authentication::repository::SessionRepository,
         client::{ClientCredentialRepository, ClientOid, ClientRepository},
-        client_authorization::{
-            AccessTokenData, ClientAuthorizationData, ClientAuthorizationRepository,
-            ClientAuthorizationType, DeviceAuthorizationRepository, DevicePollOutcome,
-            DeviceRequestStatus, PreparedAuthorizationRecord, RefreshTokenData, device_code_digest,
-        },
         key::{JwsAlgorithm, repository::KeyRepository},
+        oauth_grant::{
+            AccessTokenData, AccessTokenOid, ClientAuthorizationData, ClientAuthorizationOid,
+            ClientAuthorizationType, DevicePollOutcome, DeviceRequestStatus,
+            GrantArtifactRepository, PreparedAuthorizationRecord, RefreshTokenData,
+            device_code_digest,
+        },
         openid_connect::{GrantType, OpenIdConnectClient, ScopeSet},
         rbac::RbacAuthorizationRepository,
         user::{User, UserOid, repository::UserRepository},

@@ -39,7 +39,7 @@ use crate::{
         },
         openid_connect::authorize::stored_request_has_prompt,
     },
-    domain::{client_authorization::SelectionSource, openid_connect::PromptValue},
+    domain::oauth_grant::{PromptValue, SelectionSource},
     middleware::resolved_client_ip,
     views::auth::{
         AccountItem, ActiveAccountsResponse, ChallengeRequest, ChallengeResponse,

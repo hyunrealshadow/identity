@@ -3,7 +3,7 @@
 
 use identity_domain::{
     authentication::AuthenticationContextClass,
-    client_authorization::ClientAuthenticationMode,
+    oauth_grant::ClientAuthenticationMode,
     openid_connect::{ClientAssertionType, TokenEndpointAuthMethod},
 };
 use jiff::Timestamp;

@@ -76,13 +76,12 @@ impl AuthorizeService {
             .into_error());
         }
 
-        let client_oid = Uuid::parse_str(&request.client_id)
-            .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
+        let client_oid = request.client_id;
         // Live client lookup: a client deleted after the request was stored
         // cannot receive management authority.
         let client = self
             .client_repo
-            .find_by_oid(identity_domain::client::ClientOid::from_uuid(client_oid))
+            .find_by_oid(client_oid)
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;
@@ -91,7 +90,7 @@ impl AuthorizeService {
                 &client,
                 &request.resources,
                 &requested_scope,
-                identity_domain::client_authorization::AccessTokenPrincipal::User,
+                identity_domain::oauth_grant::AccessTokenPrincipal::User,
             )
             .await
             .map_err(|_| authorize::error::ClientGrantNotAllowed.into_error())?;

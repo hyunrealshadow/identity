@@ -234,7 +234,7 @@ pub trait LoginRepository: Send + Sync {
     async fn create_pending(
         &self,
         client_oid: Uuid,
-        client_authorization_oid: Uuid,
+        client_authorization_oid: crate::oauth_grant::ClientAuthorizationOid,
         requested_acr_values: &[AuthenticationContextClass],
         expires_at: Timestamp,
     ) -> Result<Login, LoginRepositoryError>;

@@ -90,7 +90,7 @@ pub fn effective_acr(
 pub struct Login {
     pub oid: LoginOid,
     pub client_oid: Uuid,
-    pub client_authorization_oid: Uuid,
+    pub client_authorization_oid: crate::oauth_grant::ClientAuthorizationOid,
     pub session_oid: Option<SessionOid>,
     /// The user this login attempt belongs to.  Set at creation (identifier
     /// step) so that subsequent challenge steps do not need to re-resolve the

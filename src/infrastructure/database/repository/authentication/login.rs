@@ -142,7 +142,9 @@ impl PgLoginRepository {
         decode_login(
             model,
             client_model.oid,
-            client_authorization_model.oid,
+            identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(
+                client_authorization_model.oid,
+            ),
             None,
             user_oid,
         )
@@ -196,7 +198,9 @@ impl LoginRepository for PgLoginRepository {
         Ok(Some(decode_login(
             model,
             client_model.oid,
-            client_authorization_model.oid,
+            identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(
+                client_authorization_model.oid,
+            ),
             session_oid,
             user_oid,
         )?))
@@ -206,7 +210,7 @@ impl LoginRepository for PgLoginRepository {
     async fn create_pending(
         &self,
         client_oid: Uuid,
-        client_authorization_oid: Uuid,
+        client_authorization_oid: identity_domain::oauth_grant::ClientAuthorizationOid,
         requested_acr_values: &[AuthenticationContextClass],
         expires_at: Timestamp,
     ) -> Result<Login, LoginRepositoryError> {
@@ -218,7 +222,7 @@ impl LoginRepository for PgLoginRepository {
             .ok_or(LoginRepositoryError::UserNotFound)?;
 
         let client_authorization_model = ClientAuthorizationEntity::find()
-            .filter(ClientAuthorizationColumn::Oid.eq(client_authorization_oid))
+            .filter(ClientAuthorizationColumn::Oid.eq(client_authorization_oid.as_uuid()))
             .one(&self.db)
             .await
             .map_err(|e| LoginRepositoryError::QueryFailed(Box::new(e)))?

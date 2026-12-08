@@ -2,8 +2,8 @@ use std::iter;
 
 use identity_domain::{
     authentication::{AuthenticationContextClass, SessionOid},
-    client_authorization::{AccessTokenData, AccessTokenPrincipal, ClientAuthenticationMode},
     key::{KeyJwk, KeyJwkOid, PublicJwk},
+    oauth_grant::{AccessTokenData, AccessTokenPrincipal, ClientAuthenticationMode},
     openid_connect::{OAuthProtocolVersion, OpenIdConnectClientSettings, TokenEndpointAuthMethod},
 };
 use jiff::{SignedDuration, Timestamp};
@@ -16,9 +16,7 @@ use crate::{
     observability::EventValue,
     openid_connect::{
         signing::{AccessTokenJwtInput, IdTokenJwtInput},
-        tests::fixtures::{
-            client::ConfiguredClientRepository, mocks::MockDeviceAuthorizationRepository,
-        },
+        tests::fixtures::client::ConfiguredClientRepository,
         token::TokenType,
         user_info::{UserInfoService, UserInfoServiceDependencies},
     },
@@ -33,7 +31,7 @@ fn s256_challenge(verifier: &str) -> String {
 
 #[tokio::test]
 async fn expired_authorization_code_has_a_distinct_error() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let (service, _) = rs256_token_service_with_public_key(repo.clone(), user_oid);
     let record = repo
@@ -45,7 +43,7 @@ async fn expired_authorization_code_has_a_distinct_error() {
                 nonce: None,
                 code_challenge: None,
                 code_challenge_method: None,
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -63,7 +61,7 @@ async fn expired_authorization_code_has_a_distinct_error() {
     let error = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_owned()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -88,7 +86,7 @@ async fn expired_authorization_code_has_a_distinct_error() {
 }
 
 fn rs256_token_service_with_public_key(
-    repo: Arc<MockClientAuthorizationRepository>,
+    repo: Arc<MockGrantArtifactRepository>,
     user_oid: Uuid,
 ) -> (TokenService, Vec<u8>) {
     let key = key_for_algorithm("RS256");
@@ -103,7 +101,7 @@ fn rs256_token_service_with_public_key(
 
 #[tokio::test]
 async fn oauth20_client_may_omit_token_redirect_when_authorization_omitted_it() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let record = repo
         .create(
@@ -114,7 +112,7 @@ async fn oauth20_client_may_omit_token_redirect_when_authorization_omitted_it() 
                 nonce: None,
                 code_challenge: None,
                 code_challenge_method: None,
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -136,7 +134,7 @@ async fn oauth20_client_may_omit_token_redirect_when_authorization_omitted_it() 
         service
             .exchange_authorization_code(AuthorizationCodeGrantParams {
                 resources: Vec::new(),
-                code: STANDARD.encode(record.oid.as_bytes()),
+                code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: None,
                 client_id: Some(identity_domain::openid_connect::identifier::client_id(
                     Uuid::nil()
@@ -154,7 +152,7 @@ async fn oauth20_client_may_omit_token_redirect_when_authorization_omitted_it() 
 
 #[tokio::test]
 async fn oidc10_single_redirect_client_may_omit_token_redirect() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let record = repo
         .create(
@@ -165,7 +163,7 @@ async fn oidc10_single_redirect_client_may_omit_token_redirect() {
                 nonce: None,
                 code_challenge: None,
                 code_challenge_method: None,
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -187,7 +185,7 @@ async fn oidc10_single_redirect_client_may_omit_token_redirect() {
         service
             .exchange_authorization_code(AuthorizationCodeGrantParams {
                 resources: Vec::new(),
-                code: STANDARD.encode(record.oid.as_bytes()),
+                code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: None,
                 client_id: Some(identity_domain::openid_connect::identifier::client_id(
                     Uuid::nil()
@@ -205,7 +203,7 @@ async fn oidc10_single_redirect_client_may_omit_token_redirect() {
 
 #[tokio::test]
 async fn exchange_authorization_code_revokes_code_after_success() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let (service, public_key) = rs256_token_service_with_public_key(repo.clone(), user_oid);
     let service = service.with_session_repo(sessions_with(
@@ -224,7 +222,7 @@ async fn exchange_authorization_code_revokes_code_after_success() {
                 nonce: Some("nonce-123".to_string()),
                 code_challenge: Some(s256_challenge("verifier-123")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::from_uuid(session_oid),
                 protected_session_id: None,
                 acr: None,
@@ -240,7 +238,7 @@ async fn exchange_authorization_code_revokes_code_after_success() {
         .await
         .unwrap();
 
-    let code = STANDARD.encode(record.oid.as_bytes());
+    let code = STANDARD.encode(record.oid.as_uuid().as_bytes());
     let result = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
@@ -310,7 +308,7 @@ async fn exchange_authorization_code_revokes_code_after_success() {
 
 #[tokio::test]
 async fn exchange_authorization_code_without_openid_issues_no_id_token() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let (service, _) = rs256_token_service_with_public_key(repo.clone(), user_oid);
 
@@ -323,7 +321,7 @@ async fn exchange_authorization_code_without_openid_issues_no_id_token() {
                 nonce: None,
                 code_challenge: None,
                 code_challenge_method: None,
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -342,7 +340,7 @@ async fn exchange_authorization_code_without_openid_issues_no_id_token() {
     let result = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -365,7 +363,7 @@ async fn exchange_authorization_code_without_openid_issues_no_id_token() {
 
 #[tokio::test]
 async fn exchange_authorization_code_keeps_email_scope_claims_out_of_id_token() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let (service, public_key) = rs256_token_service_with_public_key(repo.clone(), user_oid);
 
@@ -378,7 +376,7 @@ async fn exchange_authorization_code_keeps_email_scope_claims_out_of_id_token() 
                 nonce: Some("nonce-123".to_string()),
                 code_challenge: Some(s256_challenge("verifier-123")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: Some(AuthenticationContextClass::SingleFactor),
@@ -397,7 +395,7 @@ async fn exchange_authorization_code_keeps_email_scope_claims_out_of_id_token() 
     let result = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -421,7 +419,7 @@ async fn exchange_authorization_code_keeps_email_scope_claims_out_of_id_token() 
 
 #[tokio::test]
 async fn scoped_claims_client_includes_profile_email_claims_in_code_flow_id_token() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let (service, public_key) = build_token_service_with_scoped_claims(repo.clone(), user_oid);
 
@@ -434,7 +432,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_code_flow_id_toke
                 nonce: Some("nonce-123".to_string()),
                 code_challenge: Some(s256_challenge("verifier-123")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -453,7 +451,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_code_flow_id_toke
     let result = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -500,7 +498,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_code_flow_id_toke
 
 #[tokio::test]
 async fn scoped_claims_client_omits_claims_outside_granted_scope_in_code_flow_id_token() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let (service, public_key) = build_token_service_with_scoped_claims(repo.clone(), user_oid);
 
@@ -513,7 +511,7 @@ async fn scoped_claims_client_omits_claims_outside_granted_scope_in_code_flow_id
                 nonce: Some("nonce-123".to_string()),
                 code_challenge: Some(s256_challenge("verifier-123")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -532,7 +530,7 @@ async fn scoped_claims_client_omits_claims_outside_granted_scope_in_code_flow_id
     let result = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -557,7 +555,7 @@ async fn scoped_claims_client_omits_claims_outside_granted_scope_in_code_flow_id
 
 #[tokio::test]
 async fn exchange_authorization_code_rejects_invalid_pkce_verifier() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let service = build_token_service(repo.clone(), user_oid);
 
@@ -570,7 +568,7 @@ async fn exchange_authorization_code_rejects_invalid_pkce_verifier() {
                 nonce: None,
                 code_challenge: Some(s256_challenge("expected-verifier")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -586,7 +584,7 @@ async fn exchange_authorization_code_rejects_invalid_pkce_verifier() {
         .await
         .unwrap();
 
-    let code = STANDARD.encode(record.oid.as_bytes());
+    let code = STANDARD.encode(record.oid.as_uuid().as_bytes());
     let result = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
@@ -608,7 +606,7 @@ async fn exchange_authorization_code_rejects_invalid_pkce_verifier() {
 
 #[tokio::test]
 async fn exchange_authorization_code_rejects_reused_code() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let key = key_for_algorithm("RS256");
     let public_key = match &key.data {
@@ -625,8 +623,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
-        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
-        client_authorization_repo: repo.clone(),
+        grant_artifact_repo: repo.clone(),
         key_repo: key_repo.clone(),
         user_repo: Arc::new(InMemoryUserRepository { user: user.clone() }),
         client_repo: Arc::new(InMemoryClientRepository),
@@ -659,7 +656,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
                 nonce: None,
                 code_challenge: Some(s256_challenge("verifier-789")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -675,7 +672,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
         .await
         .unwrap();
 
-    let code = STANDARD.encode(record.oid.as_bytes());
+    let code = STANDARD.encode(record.oid.as_uuid().as_bytes());
     let first_response = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
@@ -716,8 +713,13 @@ async fn exchange_authorization_code_rejects_reused_code() {
     assert_eq!(result.unwrap_err().code(), 24052);
     assert!(
         repo.find_by_oid(
-            identity_domain::openid_connect::identifier::parse_access_token_id(&access_token_jti)
+            identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(
+                identity_domain::openid_connect::identifier::parse_access_token_id(
+                    &access_token_jti,
+                )
                 .unwrap()
+                .as_uuid(),
+            ),
         )
         .await
         .unwrap()
@@ -729,14 +731,13 @@ async fn exchange_authorization_code_rejects_reused_code() {
         user_repo: Arc::new(InMemoryUserRepository { user }),
         client_repo: Arc::new(InMemoryClientRepository),
         credential_repo: Arc::new(cred_repo_with(vec![])),
-        client_authorization_repo: repo.clone(),
+        grant_artifact_repo: repo.clone(),
         key_service: Arc::new(AsymmetricKeyService::new(
             key_repo,
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
         )),
         provider_service: provider_service(),
-        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
@@ -751,7 +752,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
 
 #[tokio::test]
 async fn exchange_authorization_code_returns_refresh_token_for_offline_access() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let service = build_token_service(repo.clone(), user_oid);
 
@@ -764,7 +765,7 @@ async fn exchange_authorization_code_returns_refresh_token_for_offline_access() 
                 nonce: Some("nonce-offline".to_string()),
                 code_challenge: Some(s256_challenge("verifier-offline")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -783,7 +784,7 @@ async fn exchange_authorization_code_returns_refresh_token_for_offline_access() 
     let result = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -804,7 +805,12 @@ async fn exchange_authorization_code_returns_refresh_token_for_offline_access() 
             .unwrap(),
     )
     .unwrap();
-    let stored = repo.find_by_oid(refresh_token_oid).await.unwrap();
+    let stored = repo
+        .find_by_oid(
+            identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(refresh_token_oid),
+        )
+        .await
+        .unwrap();
     assert_eq!(
         stored.as_ref().map(|record| &record.type_),
         Some(&ClientAuthorizationType::RefreshToken)
@@ -817,7 +823,7 @@ async fn exchange_authorization_code_signs_and_validates_supported_default_algs(
         "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "ES256K",
         "EdDSA",
     ] {
-        let repo = Arc::new(mock_client_auth_repo());
+        let repo = Arc::new(mock_grant_artifact_repo());
         let user_oid = Uuid::new_v4();
         let key = key_for_algorithm(alg);
         let public_key = match &key.data {
@@ -835,7 +841,7 @@ async fn exchange_authorization_code_signs_and_validates_supported_default_algs(
                     nonce: Some(format!("nonce-{alg}")),
                     code_challenge: Some(s256_challenge(&format!("verifier-{alg}"))),
                     code_challenge_method: Some("S256".parse().unwrap()),
-                    user_oid: user_oid.to_string(),
+                    user_oid: UserOid::from_uuid(user_oid),
                     session_oid: SessionOid::generate(),
                     protected_session_id: None,
                     acr: None,
@@ -854,7 +860,7 @@ async fn exchange_authorization_code_signs_and_validates_supported_default_algs(
         let result = service
             .exchange_authorization_code(AuthorizationCodeGrantParams {
                 resources: Vec::new(),
-                code: STANDARD.encode(record.oid.as_bytes()),
+                code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: Some("https://client.example.com/callback".to_string()),
                 client_id: Some(identity_domain::openid_connect::identifier::client_id(
                     Uuid::nil(),
@@ -892,7 +898,7 @@ async fn exchange_authorization_code_signs_and_validates_supported_default_algs(
 
 #[tokio::test]
 async fn claims_request_reaches_userinfo_from_the_record_and_not_the_jwt() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let key = key_for_algorithm("RS256");
     let KeyData::Asymmetric(key_data) = &key.data else {
@@ -900,8 +906,10 @@ async fn claims_request_reaches_userinfo_from_the_record_and_not_the_jwt() {
     };
     let public_key = key_data.public_key.clone();
     let service = build_token_service_with_key(repo.clone(), key.clone(), user_oid);
-    let claims_request: identity_domain::openid_connect::ClaimsRequest =
-        serde_json::from_value(json!({"userinfo": {"email": {"essential": true}}})).unwrap();
+    let claims_request = crate::openid_connect::claims_wire::claims_request_from_json_value(
+        json!({"userinfo": {"email": {"essential": true}}}),
+    )
+    .unwrap();
 
     let record = repo
         .create(
@@ -912,7 +920,7 @@ async fn claims_request_reaches_userinfo_from_the_record_and_not_the_jwt() {
                 nonce: None,
                 code_challenge: Some(s256_challenge("verifier-claims")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -931,7 +939,7 @@ async fn claims_request_reaches_userinfo_from_the_record_and_not_the_jwt() {
     let result = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_owned()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -957,7 +965,7 @@ async fn claims_request_reaches_userinfo_from_the_record_and_not_the_jwt() {
 
 #[tokio::test]
 async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let key = key_for_algorithm("RS256");
     let binding_oid = Uuid::new_v4();
@@ -986,8 +994,7 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
-        device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
-        client_authorization_repo: repo.clone(),
+        grant_artifact_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
             vec![key.clone()],
             vec![binding],
@@ -1025,7 +1032,7 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
                 nonce: Some("nonce-rs256".to_string()),
                 code_challenge: Some(s256_challenge("verifier-rs256")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -1044,7 +1051,7 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
     let result = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -1080,7 +1087,7 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
 
 #[tokio::test]
 async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let default_ec_key = key_for_algorithm("ES256");
     let requested_rsa_key = key_for_algorithm("RS256");
@@ -1114,7 +1121,7 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
                     nonce: has_openid.then_some("nonce-rsa".to_owned()),
                     code_challenge: Some(s256_challenge("verifier-rsa")),
                     code_challenge_method: Some("S256".parse().unwrap()),
-                    user_oid: user_oid.to_string(),
+                    user_oid: UserOid::from_uuid(user_oid),
                     session_oid: SessionOid::generate(),
                     protected_session_id: None,
                     acr: None,
@@ -1133,7 +1140,7 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
         let issued = service
             .exchange_authorization_code(AuthorizationCodeGrantParams {
                 resources: Vec::new(),
-                code: STANDARD.encode(record.oid.as_bytes()),
+                code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: Some("https://client.example.com/callback".to_owned()),
                 client_id: Some(identity_domain::openid_connect::identifier::client_id(
                     Uuid::nil(),
@@ -1182,7 +1189,7 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
 
 #[tokio::test]
 async fn scoped_user_claims_in_access_token_are_opt_in_for_code_and_refresh() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let service = build_token_service_with_client_repo(
         repo.clone(),
@@ -1206,7 +1213,7 @@ async fn scoped_user_claims_in_access_token_are_opt_in_for_code_and_refresh() {
                     nonce: has_openid.then_some("nonce-claims".to_owned()),
                     code_challenge: Some(s256_challenge("verifier-claims")),
                     code_challenge_method: Some("S256".parse().unwrap()),
-                    user_oid: user_oid.to_string(),
+                    user_oid: UserOid::from_uuid(user_oid),
                     session_oid: SessionOid::generate(),
                     protected_session_id: None,
                     acr: None,
@@ -1224,7 +1231,7 @@ async fn scoped_user_claims_in_access_token_are_opt_in_for_code_and_refresh() {
         let issued = service
             .exchange_authorization_code(AuthorizationCodeGrantParams {
                 resources: Vec::new(),
-                code: STANDARD.encode(record.oid.as_bytes()),
+                code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: Some("https://client.example.com/callback".to_owned()),
                 client_id: Some(identity_domain::openid_connect::identifier::client_id(
                     Uuid::nil(),
@@ -1290,7 +1297,7 @@ async fn scoped_user_claims_in_access_token_are_opt_in_for_code_and_refresh() {
 #[tokio::test]
 async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
     for alg in ["PS256", "PS384", "PS512"] {
-        let repo = Arc::new(mock_client_auth_repo());
+        let repo = Arc::new(mock_grant_artifact_repo());
         let user_oid = Uuid::new_v4();
         let key = key_for_algorithm(alg);
         let (key_id, private_key, public_key) = match &key.data {
@@ -1304,13 +1311,13 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
         let service = build_token_service_with_key(repo.clone(), key.clone(), user_oid);
         let issuer = provider_service().issuer().unwrap();
         let access_record = service
-            .client_authorization_repo
+            .grant_artifact_repo
             .create(
                 ClientOid::from_uuid(Uuid::nil()),
                 ClientAuthorizationData::AccessToken(AccessTokenData {
                     scope: "openid profile".to_owned(),
                     resources: Vec::new(),
-                    user_oid: Some(user_oid.to_string()),
+                    user_oid: Some(UserOid::from_uuid(user_oid)),
                     principal: AccessTokenPrincipal::User,
                     session_oid: Some(SessionOid::generate()),
                     protected_session_id: None,
@@ -1337,7 +1344,9 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
         let access_token = service
             .sign_access_token(AccessTokenJwtInput {
                 resources: &[],
-                token_oid: access_record.oid,
+                token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
+                    access_record.oid.as_uuid(),
+                ),
                 key_id: &key_id,
                 private_key_pem: &private_key,
                 alg: alg.parse().unwrap(),
@@ -1412,7 +1421,7 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
 
 #[tokio::test]
 async fn successful_exchange_emits_consumption_and_issuance_events() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let (service, _) = rs256_token_service_with_public_key(repo.clone(), user_oid);
     let sink = Arc::new(RecordingSink::default());
@@ -1427,7 +1436,7 @@ async fn successful_exchange_emits_consumption_and_issuance_events() {
                 nonce: None,
                 code_challenge: Some(s256_challenge("verifier-123")),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -1446,7 +1455,7 @@ async fn successful_exchange_emits_consumption_and_issuance_events() {
     service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_owned()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -1486,7 +1495,8 @@ async fn successful_exchange_emits_consumption_and_issuance_events() {
         .find(|event| event.name == "token.issuance.result")
         .unwrap();
     assert!(issuance.attributes.iter().any(|(key, value)| {
-        *key == "authorization_code_id" && *value == EventValue::Text(record.oid.to_string())
+        *key == "authorization_code_id"
+            && *value == EventValue::Text(record.oid.as_uuid().to_string())
     }));
     // The user identifier is pseudonymized, never raw.
     assert!(issuance.attributes.iter().any(|(key, value)| {
@@ -1500,7 +1510,7 @@ async fn successful_exchange_emits_consumption_and_issuance_events() {
 
 #[tokio::test]
 async fn failed_exchange_emits_a_single_rejected_issuance_event() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let (service, _) = rs256_token_service_with_public_key(repo.clone(), user_oid);
     let sink = Arc::new(RecordingSink::default());
@@ -1560,7 +1570,7 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
             true,
         ),
     ] {
-        let repo = Arc::new(mock_client_auth_repo());
+        let repo = Arc::new(mock_grant_artifact_repo());
         let user_oid = Uuid::new_v4();
         let record = repo
             .create(
@@ -1571,7 +1581,7 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
                     nonce: None,
                     code_challenge: Some(s256_challenge("verifier-123")),
                     code_challenge_method: Some("S256".parse().unwrap()),
-                    user_oid: user_oid.to_string(),
+                    user_oid: UserOid::from_uuid(user_oid),
                     session_oid: SessionOid::generate(),
                     protected_session_id: None,
                     acr: None,
@@ -1621,7 +1631,7 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
         let result = service
             .exchange_authorization_code(AuthorizationCodeGrantParams {
                 resources: Vec::new(),
-                code: STANDARD.encode(record.oid.as_bytes()),
+                code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: None,
                 client_id: Some(identity_domain::openid_connect::identifier::client_id(
                     Uuid::nil(),
@@ -1643,7 +1653,7 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
 
 #[tokio::test]
 async fn unreadable_key_material_is_not_an_invalid_code() {
-    let mut service = build_token_service(Arc::new(mock_client_auth_repo()), Uuid::new_v4());
+    let mut service = build_token_service(Arc::new(mock_grant_artifact_repo()), Uuid::new_v4());
     service.data_protector = Arc::new(UnreadableKeyProtector);
 
     let error = service

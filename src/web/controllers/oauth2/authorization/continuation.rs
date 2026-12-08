@@ -27,8 +27,8 @@ use crate::{
     },
     domain::{
         authentication::LoginStatus,
-        client_authorization::ConsentState,
-        openid_connect::{OAuthErrorCode, PromptValue},
+        oauth_grant::{ConsentState, PromptValue},
+        openid_connect::OAuthErrorCode,
     },
 };
 
@@ -88,7 +88,7 @@ pub(super) async fn handle_continue(
             ctx.services()
                 .oidc_authorize()
                 .has_user_consent(
-                    session.user_oid.as_uuid(),
+                    session.user_oid,
                     client.client().oid,
                     &stored.request.scope,
                     &stored.request.resources,

@@ -3,8 +3,9 @@ use crate::error::codes::auth;
 use crate::error::{AppError, codes::authorize};
 use identity_domain::{
     authentication::{AuthenticationContextClass, LoginStatus, SessionOid, model::Login},
-    client_authorization::{SelectionSource, StoredAuthorizationRequest},
+    oauth_grant::{ClientAuthorizationOid, SelectionSource, StoredAuthorizationRequest},
     openid_connect::OpenIdConnectClient,
+    user::UserOid,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -29,7 +30,7 @@ impl AuthorizeService {
     pub async fn create_login_flow(
         &self,
         client_oid: Uuid,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
         requested_acr_values: &[AuthenticationContextClass],
     ) -> Result<String, AppError> {
         let expires_at = self.pending_login_expires_at();
@@ -101,8 +102,7 @@ impl AuthorizeService {
                 .stored
                 .interaction
                 .selected_user_oid
-                .as_deref()
-                .and_then(|value| Uuid::parse_str(value).ok())
+                .map(|id| id.as_uuid())
                 .ok_or_else(Self::interaction_conflict)?;
             let session_oid = context
                 .stored
@@ -182,11 +182,9 @@ impl AuthorizeService {
         let expires_at = record.expires_at;
         let completed_at = record.completed_at;
         let stored = Self::stored_authorization_request(record.data)?;
-        let client_id = Uuid::parse_str(&stored.request.client_id)
-            .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
         let client = self
             .client_repo
-            .find_by_oid(identity_domain::client::ClientOid::from_uuid(client_id))
+            .find_by_oid(stored.request.client_id)
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;
@@ -212,13 +210,12 @@ impl AuthorizeService {
         let stored = self
             .load_stored_authorization_request(login.client_authorization_oid)
             .await?;
-        let selected_user_oid = user_oid.to_string();
+        let selected_user_oid = UserOid::from_uuid(user_oid);
         let is_reauthentication =
             stored.interaction.selection_source == Some(SelectionSource::Reauthentication);
         if is_reauthentication
             && (stored.interaction.selected_session_oid != Some(session_oid)
-                || stored.interaction.selected_user_oid.as_deref()
-                    != Some(selected_user_oid.as_str()))
+                || stored.interaction.selected_user_oid != Some(selected_user_oid))
         {
             return Err(Self::interaction_conflict());
         }
@@ -230,7 +227,7 @@ impl AuthorizeService {
         self.record_authorization_selection(
             login.client_authorization_oid,
             session_oid,
-            user_oid,
+            selected_user_oid,
             protected_session_id,
             source,
         )
@@ -257,14 +254,14 @@ impl AuthorizeService {
 
     pub async fn record_authorization_selection(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
         session_oid: SessionOid,
-        user_oid: Uuid,
+        user_oid: UserOid,
         protected_session_id: Option<String>,
         source: SelectionSource,
     ) -> Result<(), AppError> {
         let updated = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .update_authorization_request_selection(
                 authorization_request_id,
                 session_oid,

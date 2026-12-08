@@ -17,13 +17,15 @@ use identity_domain::{
         repository::{SessionPageDirection, SessionRepository},
     },
     client::{ClientCredentialRepository, ClientCredentialType, ClientOid},
-    client_authorization::{
-        ClientAuthorizationData, ClientAuthorizationRepository, DeviceAuthorizationRepository,
-        DeviceConsumeOutcome, DeviceRequestStatus, PreparedAuthorizationRecord,
+    oauth_grant::{
+        AccessTokenData, AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationOid,
+        DeviceAuthorizationApproval, DeviceAuthorizationRequestData, DeviceConsumeOutcome,
+        DeviceRequestStatus, GrantArtifactRepository, PreparedAuthorizationRecord,
+        RefreshTokenData, UserConsentRepository,
     },
     pagination::{PageDirection, PageWindow},
     user::{
-        MfaMethod,
+        MfaMethod, UserOid,
         repository::{UserIdentifierUpdate, UserProfilePatch},
     },
 };
@@ -36,8 +38,7 @@ use identity_infrastructure::database::{
     repository::{
         authentication::PgSessionRepository,
         client::PgClientCredentialRepository,
-        client_authorization::ClientAuthorizationRepositoryImpl,
-        device_authorization::DeviceAuthorizationRepositoryImpl,
+        oauth_grant::{PgGrantArtifactRepository, PgUserConsentRepository},
         rbac_management::RbacManagementRepositoryImpl,
         setting::{read_section, write_settings},
         user::PgUserRepository,
@@ -61,20 +62,79 @@ async fn postgres_device_token_set_is_committed_once_under_concurrent_redemption
     isolated(|db| async move {
         let (_, owner) = user(&db, "device-owner").await;
         let (_, app) = client(&db, "device-app").await;
-        let relation = Uuid::new_v4();
-        let repo = DeviceAuthorizationRepositoryImpl::new(db.clone());
-        let request = repo.create_device_request(ClientOid::from_uuid(app), serde_json::from_value(serde_json::json!({
-            "scope": "openid offline_access", "device_code_digest": "device-digest", "user_code": "ABCDEFGH",
-            "user_code_display": "ABCD-EFGH", "interval_seconds": 5, "status": "pending",
-        })).unwrap(), Timestamp::now()+SignedDuration::from_mins(5)).await.unwrap();
-        let approval = serde_json::from_value(serde_json::json!({
-            "user_oid": owner.to_string(), "approved_scope": "openid offline_access", "device_authorization_oid": relation,
-        })).unwrap();
+        let relation = ClientAuthorizationOid::generate();
+        let owner_oid = UserOid::from_uuid(owner);
+        let repo = PgGrantArtifactRepository::new(db.clone());
+        let request = repo
+            .create_device_request(
+                ClientOid::from_uuid(app),
+                DeviceAuthorizationRequestData {
+                    resources: Vec::new(),
+                    scope: "openid offline_access".to_owned(),
+                    device_code_digest: "device-digest".to_owned(),
+                    claimed_login_oid: None,
+                    user_code: "ABCDEFGH".to_owned(),
+                    user_code_display: "ABCD-EFGH".to_owned(),
+                    interval_seconds: 5,
+                    slow_down_seconds: 0,
+                    last_polled_at: None,
+                    status: DeviceRequestStatus::Pending,
+                    approval: None,
+                    denied_by_user_oid: None,
+                    decided_at: None,
+                    device_authorization_oid: None,
+                    client_authentication_mode: None,
+                },
+                Timestamp::now() + SignedDuration::from_mins(5),
+            )
+            .await
+            .unwrap();
+        let approval = DeviceAuthorizationApproval {
+            user_oid: owner_oid,
+            approved_scope: "openid offline_access".to_owned(),
+            auth_time: None,
+            acr: None,
+            amr: Vec::new(),
+            device_authorization_oid: relation,
+        };
         assert_eq!(repo.approve_device_request(request.oid, approval, Timestamp::now()).await.unwrap(), Some(relation));
-        let payload = serde_json::json!({"scope": "openid offline_access", "user_oid":owner.to_string(),"device_authorization_oid":relation.to_string()});
         let records = vec![
-            PreparedAuthorizationRecord { oid:Uuid::new_v4(), data:ClientAuthorizationData::AccessToken(serde_json::from_value(payload.clone()).unwrap()), expires_at:Timestamp::now()+SignedDuration::from_mins(5) },
-            PreparedAuthorizationRecord { oid:Uuid::new_v4(), data:ClientAuthorizationData::RefreshToken(serde_json::from_value(payload).unwrap()), expires_at:Timestamp::now()+SignedDuration::from_hours(24) },
+            PreparedAuthorizationRecord {
+                oid: ClientAuthorizationOid::generate(),
+                data: ClientAuthorizationData::AccessToken(AccessTokenData {
+                    resources: Vec::new(),
+                    scope: "openid offline_access".to_owned(),
+                    user_oid: Some(owner_oid),
+                    principal: AccessTokenPrincipal::User,
+                    session_oid: None,
+                    protected_session_id: None,
+                    authorization_code_oid: None,
+                    refresh_token_oid: None,
+                    device_authorization_oid: Some(relation),
+                    client_authentication_mode: None,
+                    claims: None,
+                }),
+                expires_at: Timestamp::now() + SignedDuration::from_mins(5),
+            },
+            PreparedAuthorizationRecord {
+                oid: ClientAuthorizationOid::generate(),
+                data: ClientAuthorizationData::RefreshToken(RefreshTokenData {
+                    resources: Vec::new(),
+                    scope: "openid offline_access".to_owned(),
+                    user_oid: owner_oid,
+                    session_oid: None,
+                    protected_session_id: None,
+                    auth_time: None,
+                    acr: None,
+                    amr: Vec::new(),
+                    acr_values: Vec::new(),
+                    rotated_from: None,
+                    authorization_code_oid: None,
+                    device_authorization_oid: Some(relation),
+                    client_authentication_mode: None,
+                }),
+                expires_at: Timestamp::now() + SignedDuration::from_hours(24),
+            },
         ];
         let (first, second) = tokio::join!(
             repo.consume_device_request_with_tokens(request.oid, records.clone(), Timestamp::now()),
@@ -131,7 +191,7 @@ async fn postgres_par_consumption_checks_lifecycle_owner_and_replay() {
                 VALUES({id},'{kind}','{{\"request_uri_digest\":\"{digest}\",\"parameters\":{{\"response_type\":\"code\",\"client_id\":\"{owner}\",\"scope\":\"openid\",\"redirect_uri\":\"https://app.example/callback\",\"state\":\"test-state\"}}}}',
                 now()+interval '{expiry}',{completed},{revoked},{expired})")).await;
         }
-        let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
+        let repo = PgGrantArtifactRepository::new(db.clone());
         assert!(repo.consume_pushed_authorization_request("valid", ClientOid::from_uuid(other), Timestamp::now()).await.unwrap().is_none());
         for digest in ["expired", "completed", "revoked", "marked", "wrong-type"] {
             assert!(repo.consume_pushed_authorization_request(digest, ClientOid::from_uuid(owner), Timestamp::now()).await.unwrap().is_none(), "{digest}");
@@ -166,16 +226,20 @@ async fn postgres_consent_isolated_by_user_client_and_resource() {
             ),
         )
         .await;
-        let repo = ClientAuthorizationRepositoryImpl::new(db);
+        let repo = PgUserConsentRepository::new(db);
         let mut actual = repo
-            .user_consented_scope_names(alice, ClientOid::from_uuid(app), &["urn:test:api".into()])
+            .user_consented_scope_names(
+                UserOid::from_uuid(alice),
+                ClientOid::from_uuid(app),
+                &["urn:test:api".into()],
+            )
             .await
             .unwrap();
         actual.sort();
         assert_eq!(actual, ["openid", "read"]);
         assert_eq!(
             repo.user_consented_scope_names(
-                alice,
+                UserOid::from_uuid(alice),
                 ClientOid::from_uuid(app),
                 &["urn:other".into()]
             )
@@ -184,15 +248,23 @@ async fn postgres_consent_isolated_by_user_client_and_resource() {
             ["openid"]
         );
         assert_eq!(
-            repo.user_consented_scope_names(bob, ClientOid::from_uuid(app), &[])
-                .await
-                .unwrap(),
+            repo.user_consented_scope_names(
+                UserOid::from_uuid(bob),
+                ClientOid::from_uuid(app),
+                &[]
+            )
+            .await
+            .unwrap(),
             ["email"]
         );
         assert_eq!(
-            repo.user_consented_scope_names(alice, ClientOid::from_uuid(other_app), &[])
-                .await
-                .unwrap(),
+            repo.user_consented_scope_names(
+                UserOid::from_uuid(alice),
+                ClientOid::from_uuid(other_app),
+                &[]
+            )
+            .await
+            .unwrap(),
             ["email"]
         );
     })
@@ -530,7 +602,7 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
 async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
     use identity_domain::{
         authorization::{ManagementAuthorityRepository, ManagementScope},
-        client_authorization::AccessTokenPrincipal,
+        oauth_grant::AccessTokenPrincipal,
         openid_connect::resource::OAuthResourceRepository,
     };
     use identity_infrastructure::database::{

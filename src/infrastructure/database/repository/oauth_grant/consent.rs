@@ -1,5 +1,7 @@
+use std::error::Error;
+
 use super::{
-    mapping::parse_stored_authorization_request, query_error, query_failed,
+    codec::{parse_stored_authorization_request, serialize_stored_authorization_request},
     request_interaction::selection_update_condition,
 };
 use crate::database::timestamp::ToDb;
@@ -19,13 +21,16 @@ use crate::database::{
         },
     },
 };
+use identity_application::error::ErrorContext;
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use identity_domain::{
-    client::model::ClientOid,
-    client_authorization::{
-        ClientAuthorizationRepositoryError, ClientAuthorizationType, ConsentState,
+    client::ClientOid,
+    oauth_grant::{
+        ClientAuthorizationOid, ClientAuthorizationType, ConsentState,
+        GrantArtifactRepositoryError, UserConsentRepositoryError,
     },
     openid_connect::{API_RESOURCE, ScopeSet},
+    user::UserOid,
 };
 use jiff::Timestamp;
 use sea_orm::{
@@ -33,8 +38,32 @@ use sea_orm::{
     QueryTrait, Set, TransactionTrait,
     sea_query::{OnConflict, SimpleExpr},
 };
-use serde_json::to_value;
 use uuid::Uuid;
+
+fn consent_query_failed(
+    operation: &'static str,
+    error: impl Error + Send + Sync + 'static,
+) -> UserConsentRepositoryError {
+    UserConsentRepositoryError::QueryFailed(Box::new(ErrorContext::new(operation, error)))
+}
+
+fn consent_query_error<E: Error + Send + Sync + 'static>(
+    operation: &'static str,
+) -> impl FnOnce(E) -> UserConsentRepositoryError {
+    move |error| consent_query_failed(operation, error)
+}
+
+fn map_artifact_error(error: GrantArtifactRepositoryError) -> UserConsentRepositoryError {
+    match error {
+        GrantArtifactRepositoryError::QueryFailed(source) => {
+            UserConsentRepositoryError::QueryFailed(source)
+        }
+        GrantArtifactRepositoryError::CorruptedData(source) => {
+            UserConsentRepositoryError::CorruptedData(source)
+        }
+        other => UserConsentRepositoryError::QueryFailed(Box::new(other)),
+    }
+}
 
 fn scope_ids_cover(mut granted: Vec<i64>, mut requested: Vec<i64>) -> bool {
     granted.sort_unstable();
@@ -47,7 +76,6 @@ fn scope_ids_cover(mut granted: Vec<i64>, mut requested: Vec<i64>) -> bool {
         .all(|scope_id| granted.binary_search(scope_id).is_ok())
 }
 
-/// Match protocol scopes and only the requested API resource ownership.
 fn scope_ownership(resources: &[String]) -> Condition {
     let targets = if resources.is_empty() {
         vec![API_RESOURCE.to_owned()]
@@ -69,17 +97,16 @@ fn scope_ownership(resources: &[String]) -> Condition {
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "record_authorization_request_consent"))]
 pub(super) async fn record_authorization_request_consent(
     db: &DatabaseConnection,
-    oid: Uuid,
+    oid: ClientAuthorizationOid,
     consent_state: ConsentState,
     decided_at: Timestamp,
-) -> Result<bool, ClientAuthorizationRepositoryError> {
+) -> Result<bool, UserConsentRepositoryError> {
+    const OPERATION: &str = "oauth_grant.record_authorization_request_consent";
     let Some(model) = ClientAuthorizationEntity::find()
-        .filter(ClientAuthorizationColumn::Oid.eq(oid))
+        .filter(ClientAuthorizationColumn::Oid.eq(oid.as_uuid()))
         .one(db)
         .await
-        .map_err(query_error(
-            "client_authorization.record_authorization_request_consent",
-        ))?
+        .map_err(consent_query_error(OPERATION))?
     else {
         return Ok(false);
     };
@@ -92,34 +119,29 @@ pub(super) async fn record_authorization_request_consent(
         return Ok(false);
     }
 
-    let mut stored = parse_stored_authorization_request(model.data.clone())?;
+    let mut stored =
+        parse_stored_authorization_request(model.data.clone()).map_err(map_artifact_error)?;
     if stored.interaction.consent_state != ConsentState::Pending {
         return Ok(false);
     }
     let decided_by = stored
         .interaction
         .selected_user_oid
-        .as_deref()
-        .and_then(|oid| oid.parse::<Uuid>().ok());
+        .map(|oid| oid.as_uuid());
 
     let grant = if consent_state == ConsentState::Approved {
         let user_oid = stored
             .interaction
             .selected_user_oid
-            .as_deref()
             .ok_or_else(|| {
-                query_failed(
-                    "client_authorization.record_authorization_request_consent",
+                consent_query_failed(
+                    OPERATION,
                     DbErr::Type("approved consent has no selected user".into()),
                 )
             })?
-            .parse::<Uuid>()
-            .map_err(query_error(
-                "client_authorization.record_authorization_request_consent",
-            ))?;
-        let scope = ScopeSet::parse(&stored.request.scope).map_err(query_error(
-            "client_authorization.record_authorization_request_consent",
-        ))?;
+            .as_uuid();
+        let scope =
+            ScopeSet::parse(&stored.request.scope).map_err(consent_query_error(OPERATION))?;
         Some((user_oid, scope, stored.request.resources.clone()))
     } else {
         None
@@ -129,12 +151,9 @@ pub(super) async fn record_authorization_request_consent(
     stored.interaction.consent_decided_at = Some(decided_at.to_string());
 
     let now = Timestamp::now();
-    let stored_data = to_value(stored).map_err(query_error(
-        "client_authorization.record_authorization_request_consent",
-    ))?;
-    let transaction = db.begin().await.map_err(query_error(
-        "client_authorization.record_authorization_request_consent",
-    ))?;
+    let stored_data =
+        serialize_stored_authorization_request(&stored).map_err(map_artifact_error)?;
+    let transaction = db.begin().await.map_err(consent_query_error(OPERATION))?;
     let result = ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::Data,
@@ -147,9 +166,7 @@ pub(super) async fn record_authorization_request_consent(
         .filter(selection_update_condition(&model, now))
         .exec(&transaction)
         .await
-        .map_err(query_error(
-            "client_authorization.record_authorization_request_consent",
-        ))?;
+        .map_err(consent_query_error(OPERATION))?;
 
     if result.rows_affected != 1 {
         return Ok(false);
@@ -163,12 +180,10 @@ pub(super) async fn record_authorization_request_consent(
             .into_tuple::<i64>()
             .one(&transaction)
             .await
-            .map_err(query_error(
-                "client_authorization.record_authorization_request_consent",
-            ))?
+            .map_err(consent_query_error(OPERATION))?
             .ok_or_else(|| {
-                query_failed(
-                    "client_authorization.record_authorization_request_consent",
+                consent_query_failed(
+                    OPERATION,
                     DbErr::RecordNotFound(format!("user {user_oid} not found")),
                 )
             })?;
@@ -182,14 +197,12 @@ pub(super) async fn record_authorization_request_consent(
             .into_tuple::<i64>()
             .all(&transaction)
             .await
-            .map_err(query_error(
-                "client_authorization.record_authorization_request_consent",
-            ))?;
+            .map_err(consent_query_error(OPERATION))?;
         scope_ids.sort_unstable();
         scope_ids.dedup();
         if scope_ids.len() != requested_scope_names.len() {
-            return Err(query_failed(
-                "client_authorization.record_authorization_request_consent",
+            return Err(consent_query_failed(
+                OPERATION,
                 DbErr::RecordNotFound("one or more consent scopes were not found".to_owned()),
             ));
         }
@@ -214,9 +227,7 @@ pub(super) async fn record_authorization_request_consent(
             )
             .exec(&transaction)
             .await
-            .map_err(query_error(
-                "client_authorization.record_authorization_request_consent",
-            ))?;
+            .map_err(consent_query_error(OPERATION))?;
     }
 
     let client_oid = ClientEntity::find_by_id(model.client_id)
@@ -225,9 +236,7 @@ pub(super) async fn record_authorization_request_consent(
         .into_tuple::<Uuid>()
         .one(&transaction)
         .await
-        .map_err(query_error(
-            "client_authorization.record_authorization_request_consent",
-        ))?;
+        .map_err(consent_query_error(OPERATION))?;
     let action = if consent_state == ConsentState::Approved {
         AuditAction::ConsentGrant
     } else {
@@ -242,28 +251,28 @@ pub(super) async fn record_authorization_request_consent(
     }
     audit::record(&transaction, record)
         .await
-        .map_err(query_error(
-            "client_authorization.record_authorization_request_consent",
-        ))?;
-    transaction.commit().await.map_err(query_error(
-        "client_authorization.record_authorization_request_consent",
-    ))?;
+        .map_err(consent_query_error(OPERATION))?;
+    transaction
+        .commit()
+        .await
+        .map_err(consent_query_error(OPERATION))?;
     Ok(true)
 }
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "has_user_consent"))]
 pub(super) async fn has_user_consent(
     db: &DatabaseConnection,
-    user_oid: Uuid,
+    user_oid: UserOid,
     client_oid: ClientOid,
     requested_scope: &ScopeSet,
     resources: &[String],
-) -> Result<bool, ClientAuthorizationRepositoryError> {
+) -> Result<bool, UserConsentRepositoryError> {
+    const OPERATION: &str = "oauth_grant.has_user_consent";
     let Some(user) = UserEntity::find()
-        .filter(UserColumn::Oid.eq(user_oid))
+        .filter(UserColumn::Oid.eq(user_oid.as_uuid()))
         .one(db)
         .await
-        .map_err(query_error("client_authorization.has_user_consent"))?
+        .map_err(consent_query_error(OPERATION))?
     else {
         return Ok(false);
     };
@@ -271,7 +280,7 @@ pub(super) async fn has_user_consent(
         .filter(ClientColumn::Oid.eq(client_oid.as_uuid()))
         .one(db)
         .await
-        .map_err(query_error("client_authorization.has_user_consent"))?
+        .map_err(consent_query_error(OPERATION))?
     else {
         return Ok(false);
     };
@@ -285,7 +294,7 @@ pub(super) async fn has_user_consent(
         .into_tuple::<i64>()
         .all(db)
         .await
-        .map_err(query_error("client_authorization.has_user_consent"))?;
+        .map_err(consent_query_error(OPERATION))?;
     requested_scope_ids.sort_unstable();
     requested_scope_ids.dedup();
     if requested_scope_ids.len() != requested_scope_names.len() {
@@ -300,32 +309,32 @@ pub(super) async fn has_user_consent(
         .into_tuple::<i64>()
         .all(db)
         .await
-        .map_err(query_error("client_authorization.has_user_consent"))?;
+        .map_err(consent_query_error(OPERATION))?;
     Ok(scope_ids_cover(granted_scope_ids, requested_scope_ids))
 }
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "user_consented_scope_names"))]
 pub(super) async fn user_consented_scope_names(
     db: &DatabaseConnection,
-    user_oid: Uuid,
+    user_oid: UserOid,
     client_oid: ClientOid,
     resources: &[String],
-) -> Result<Vec<String>, ClientAuthorizationRepositoryError> {
+) -> Result<Vec<String>, UserConsentRepositoryError> {
     UserClientConsentEntity::find()
         .select_only()
         .column(ScopeColumn::Code)
         .inner_join(UserEntity)
         .inner_join(ClientEntity)
         .inner_join(ScopeEntity)
-        .filter(UserColumn::Oid.eq(user_oid))
+        .filter(UserColumn::Oid.eq(user_oid.as_uuid()))
         .filter(ClientColumn::Oid.eq(client_oid.as_uuid()))
         .filter(ScopeColumn::Enabled.eq(true))
         .filter(scope_ownership(resources))
         .into_tuple::<String>()
         .all(db)
         .await
-        .map_err(query_error(
-            "client_authorization.user_consented_scope_names",
+        .map_err(consent_query_error(
+            "oauth_grant.user_consented_scope_names",
         ))
 }
 

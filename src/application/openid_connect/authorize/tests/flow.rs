@@ -9,23 +9,22 @@ use std::{collections::HashMap, str};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     authentication::{AuthenticationContextClass, LoginStatus, model::Login},
-    client_authorization::{ConsentState, SelectionSource},
     key::material::AsymmetricKeyData,
+    oauth_grant::{ConsentState, SelectionSource},
     openid_connect::{
-        API_RESOURCE, ClaimsRequest, PromptValue, ScopeSet, SubjectType,
-        model::claim::JwtClaimNames,
+        API_RESOURCE, PromptValue, ScopeSet, SubjectType, model::claim::JwtClaimNames,
     },
 };
 use jiff::SignedDuration;
-use serde_json::{from_value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use url::form_urlencoded::parse;
 
 use crate::openid_connect::{
     authorize::tests::fixtures::repositories::{
         ClientAuthorizationState, completed_at_for_test,
-        insert_legacy_authorization_request_for_test, mock_client_auth_repo_with_state,
-        set_stored_request_redirect_uri_for_test,
+        insert_legacy_authorization_request_for_test, mock_grant_artifact_repo_with_state,
+        mock_user_consent_repo_with_state, set_stored_request_redirect_uri_for_test,
     },
     remote::test_remote_fetcher,
     tests::fixtures::{
@@ -168,7 +167,8 @@ fn hybrid_binding(key_oid: KeyOid, binding_oid: Uuid) -> KeyJwk {
 
 fn default_authorize_service_with_request_repo() -> AuthorizeServiceWithRequestRepo {
     let state = Arc::new(ClientAuthorizationState::default());
-    let mock_repo = Arc::new(mock_client_auth_repo_with_state(state.clone()));
+    let grant_artifact_repo = Arc::new(mock_grant_artifact_repo_with_state(state.clone()));
+    let user_consent_repo = Arc::new(mock_user_consent_repo_with_state(state.clone()));
     let service = AuthorizeService::new(AuthorizeServiceDependencies {
         scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
         session_repo: own_sessions(),
@@ -176,7 +176,8 @@ fn default_authorize_service_with_request_repo() -> AuthorizeServiceWithRequestR
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(empty_cred_repo()),
-        client_authorization_repo: mock_repo,
+        grant_artifact_repo,
+        user_consent_repo,
         login_repo: Arc::new(mock_login_repo()),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
@@ -264,7 +265,7 @@ async fn create_authorization_request_returns_oid() {
         .await
         .unwrap();
 
-    assert_ne!(oid, Uuid::nil());
+    assert_ne!(oid.as_uuid(), Uuid::nil());
 }
 
 #[tokio::test]
@@ -280,7 +281,7 @@ async fn create_login_flow_returns_protected_id() {
         .await
         .unwrap();
     let login_id = service
-        .create_login_flow(request.client_id, authorization_request_id, &[])
+        .create_login_flow(request.client_id.as_uuid(), authorization_request_id, &[])
         .await
         .unwrap();
 
@@ -313,7 +314,7 @@ async fn restart_login_flow_creates_fresh_login_for_same_authorization() {
     let old_login_oid = identity_domain::authentication::LoginOid::generate();
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: old_login_oid,
-        client_oid: request.client_id,
+        client_oid: request.client_id.as_uuid(),
         client_authorization_oid: authorization_oid,
         session_oid: None,
         user_oid: Some(identity_domain::user::UserOid::generate()),
@@ -357,7 +358,7 @@ async fn switch_login_account_resets_the_same_login_for_same_authorization() {
     let original_expires_at = Timestamp::now() + SignedDuration::from_mins(5);
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: old_login_oid,
-        client_oid: request.client_id,
+        client_oid: request.client_id.as_uuid(),
         client_authorization_oid: authorization_oid,
         session_oid: Some(SessionOid::generate()),
         user_oid: Some(identity_domain::user::UserOid::generate()),
@@ -425,7 +426,7 @@ async fn switch_login_account_rejects_forced_reauthentication() {
         .record_authorization_selection(
             authorization_oid,
             selected_session_oid,
-            selected_user_oid,
+            identity_domain::user::UserOid::from_uuid(selected_user_oid),
             Some("protected-session".to_owned()),
             SelectionSource::Reauthentication,
         )
@@ -434,7 +435,7 @@ async fn switch_login_account_rejects_forced_reauthentication() {
     let login_oid = identity_domain::authentication::LoginOid::generate();
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: login_oid,
-        client_oid: request.client_id,
+        client_oid: request.client_id.as_uuid(),
         client_authorization_oid: authorization_oid,
         session_oid: Some(selected_session_oid),
         user_oid: Some(identity_domain::user::UserOid::from_uuid(selected_user_oid)),
@@ -484,7 +485,7 @@ async fn restart_login_flow_preserves_reauthentication_subject_and_session() {
         .record_authorization_selection(
             authorization_oid,
             selected_session_oid,
-            selected_user_oid,
+            identity_domain::user::UserOid::from_uuid(selected_user_oid),
             Some("protected-session".to_owned()),
             SelectionSource::Reauthentication,
         )
@@ -493,7 +494,7 @@ async fn restart_login_flow_preserves_reauthentication_subject_and_session() {
     let old_login_oid = identity_domain::authentication::LoginOid::generate();
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: old_login_oid,
-        client_oid: request.client_id,
+        client_oid: request.client_id.as_uuid(),
         client_authorization_oid: authorization_oid,
         session_oid: Some(selected_session_oid),
         user_oid: Some(identity_domain::user::UserOid::from_uuid(selected_user_oid)),
@@ -539,7 +540,7 @@ async fn restart_login_flow_rejects_a_login_that_is_still_in_progress() {
     let old_login_oid = identity_domain::authentication::LoginOid::generate();
     *login_repo.find_by_oid_result.lock().unwrap() = Some(Some(Login {
         oid: old_login_oid,
-        client_oid: request.client_id,
+        client_oid: request.client_id.as_uuid(),
         client_authorization_oid: authorization_oid,
         session_oid: None,
         user_oid: Some(identity_domain::user::UserOid::generate()),
@@ -692,7 +693,7 @@ async fn record_selected_session_upgrades_auto_to_fresh_login() {
         .record_authorization_selection(
             authorization_oid,
             SessionOid::generate(),
-            Uuid::new_v4(),
+            identity_domain::user::UserOid::generate(),
             None,
             SelectionSource::Auto,
         )
@@ -700,7 +701,7 @@ async fn record_selected_session_upgrades_auto_to_fresh_login() {
         .unwrap();
 
     let fresh_session = SessionOid::generate();
-    let fresh_user = Uuid::new_v4();
+    let fresh_user = identity_domain::user::UserOid::generate();
     service
         .record_authorization_selection(
             authorization_oid,
@@ -718,10 +719,7 @@ async fn record_selected_session_upgrades_auto_to_fresh_login() {
         .unwrap();
 
     assert_eq!(stored.interaction.selected_session_oid, Some(fresh_session));
-    assert_eq!(
-        stored.interaction.selected_user_oid.as_deref(),
-        Some(fresh_user.to_string().as_str())
-    );
+    assert_eq!(stored.interaction.selected_user_oid, Some(fresh_user));
     assert_eq!(
         stored.interaction.selection_source,
         Some(SelectionSource::FreshLogin)
@@ -922,9 +920,9 @@ async fn approve_authorization_request_failure_does_not_burn_interaction() {
 
 #[tokio::test]
 async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_hash() {
-    let request_repo = Arc::new(mock_client_auth_repo_with_state(Arc::new(
-        ClientAuthorizationState::default(),
-    )));
+    let state = Arc::new(ClientAuthorizationState::default());
+    let request_repo = Arc::new(mock_grant_artifact_repo_with_state(state.clone()));
+    let consent_repo = Arc::new(mock_user_consent_repo_with_state(state));
     let (private_key, public_key) = signing_keypair();
     let user_oid = Uuid::new_v4();
     let key_oid = KeyOid::from_uuid(Uuid::new_v4());
@@ -938,7 +936,8 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
             rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(FoundClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
-            client_authorization_repo: request_repo,
+            grant_artifact_repo: request_repo.clone(),
+            user_consent_repo: consent_repo,
             login_repo: Arc::new(mock_login_repo()),
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
@@ -994,9 +993,9 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
 
 #[tokio::test]
 async fn approve_implicit_flow_returns_session_state() {
-    let request_repo = Arc::new(mock_client_auth_repo_with_state(Arc::new(
-        ClientAuthorizationState::default(),
-    )));
+    let state = Arc::new(ClientAuthorizationState::default());
+    let request_repo = Arc::new(mock_grant_artifact_repo_with_state(state.clone()));
+    let consent_repo = Arc::new(mock_user_consent_repo_with_state(state));
     let (private_key, _public_key) = signing_keypair();
     let user_oid = Uuid::new_v4();
     let key_oid = KeyOid::from_uuid(Uuid::new_v4());
@@ -1010,7 +1009,8 @@ async fn approve_implicit_flow_returns_session_state() {
             rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(FoundClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
-            client_authorization_repo: request_repo,
+            grant_artifact_repo: request_repo,
+            user_consent_repo: consent_repo,
             login_repo: Arc::new(mock_login_repo()),
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
@@ -1046,9 +1046,9 @@ async fn approve_implicit_flow_returns_session_state() {
 
 #[tokio::test]
 async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
-    let request_repo = Arc::new(mock_client_auth_repo_with_state(Arc::new(
-        ClientAuthorizationState::default(),
-    )));
+    let state = Arc::new(ClientAuthorizationState::default());
+    let request_repo = Arc::new(mock_grant_artifact_repo_with_state(state.clone()));
+    let consent_repo = Arc::new(mock_user_consent_repo_with_state(state));
     let (private_key, public_key) = signing_keypair();
     let user_oid = Uuid::new_v4();
     let key_oid = KeyOid::from_uuid(Uuid::new_v4());
@@ -1062,7 +1062,8 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
             rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(LegacyClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
-            client_authorization_repo: request_repo,
+            grant_artifact_repo: request_repo,
+            user_consent_repo: consent_repo,
             login_repo: Arc::new(mock_login_repo()),
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
@@ -1121,9 +1122,9 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
 
 #[tokio::test]
 async fn approve_code_token_hybrid_returns_code_and_access_token_without_nonce() {
-    let request_repo = Arc::new(mock_client_auth_repo_with_state(Arc::new(
-        ClientAuthorizationState::default(),
-    )));
+    let state = Arc::new(ClientAuthorizationState::default());
+    let request_repo = Arc::new(mock_grant_artifact_repo_with_state(state.clone()));
+    let consent_repo = Arc::new(mock_user_consent_repo_with_state(state));
     let (private_key, _public_key) = signing_keypair();
     let user_oid = Uuid::new_v4();
     let key_oid = KeyOid::from_uuid(Uuid::new_v4());
@@ -1137,7 +1138,8 @@ async fn approve_code_token_hybrid_returns_code_and_access_token_without_nonce()
             rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             client_repo: Arc::new(LegacyClientRepository),
             credential_repo: Arc::new(empty_cred_repo()),
-            client_authorization_repo: request_repo,
+            grant_artifact_repo: request_repo,
+            user_consent_repo: consent_repo,
             login_repo: Arc::new(mock_login_repo()),
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
@@ -1405,12 +1407,13 @@ async fn sign_implicit_id_token_includes_id_token_essential_claims() {
     let user = id_token_user(user_oid);
     let issuer = Url::parse("https://identity.example.com").unwrap();
     let scope = ScopeSet::parse("openid").unwrap();
-    let claims_request: ClaimsRequest = from_value(json!({
-        "id_token": {
-            "name": {"essential": true}
-        }
-    }))
-    .unwrap();
+    let claims_request =
+        crate::openid_connect::claims_wire::claims_request_from_json_value(json!({
+            "id_token": {
+                "name": {"essential": true}
+            }
+        }))
+        .unwrap();
 
     let token = service
         .sign_id_token(crate::openid_connect::signing::IdTokenJwtInput {

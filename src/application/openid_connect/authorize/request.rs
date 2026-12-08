@@ -2,22 +2,21 @@ use super::AuthorizeService;
 use crate::error::{AppError, codes::authorize};
 use crate::observability::{BusinessEvent, EventValue};
 use identity_domain::{
-    client_authorization::{
-        ClientAuthorization, ClientAuthorizationData, ClientAuthorizationType,
-        StoredAuthorizationRequest,
+    oauth_grant::{
+        ClientAuthorization, ClientAuthorizationData, ClientAuthorizationOid,
+        ClientAuthorizationType, StoredAuthorizationRequest,
     },
     openid_connect::{AuthorizationRequest, AuthorizationRequestData},
 };
 use jiff::{SignedDuration, Timestamp};
-use uuid::Uuid;
 
 impl AuthorizeService {
     pub(super) async fn load_authorization_request_record(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
     ) -> Result<ClientAuthorization, AppError> {
         let record = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .find_by_oid(authorization_request_id)
             .await
             .map_err(authorize::error::LoadRequestFailed::map_source())?
@@ -43,16 +42,16 @@ impl AuthorizeService {
     pub async fn create_authorization_request(
         &self,
         request: &AuthorizationRequest,
-    ) -> Result<Uuid, AppError> {
+    ) -> Result<ClientAuthorizationOid, AppError> {
         let data = ClientAuthorizationData::AuthorizationRequest(StoredAuthorizationRequest {
             request: AuthorizationRequestData::from(request),
             interaction: Default::default(),
         });
 
         let record = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .create(
-                identity_domain::client::ClientOid::from_uuid(request.client_id),
+                request.client_id,
                 data,
                 Timestamp::now() + SignedDuration::from_mins(10),
             )
@@ -63,11 +62,11 @@ impl AuthorizeService {
                 .outcome("success")
                 .attribute(
                     "authorization_request_id",
-                    EventValue::Text(record.oid.to_string()),
+                    EventValue::Text(record.oid.as_uuid().to_string()),
                 )
                 .attribute(
                     "client_oid",
-                    EventValue::Text(request.client_id.to_string()),
+                    EventValue::Text(request.client_id.as_uuid().to_string()),
                 ),
         );
 
@@ -76,7 +75,7 @@ impl AuthorizeService {
 
     pub async fn load_authorization_request(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
     ) -> Result<AuthorizationRequestData, AppError> {
         Ok(self
             .load_stored_authorization_request(authorization_request_id)
@@ -86,7 +85,7 @@ impl AuthorizeService {
 
     pub async fn load_stored_authorization_request(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
     ) -> Result<StoredAuthorizationRequest, AppError> {
         let record = self
             .load_authorization_request_record(authorization_request_id)

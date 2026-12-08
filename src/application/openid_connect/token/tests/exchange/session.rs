@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use identity_domain::{
     authentication::{SessionOid, SessionStatus, model::Session},
-    client_authorization::{AuthorizationCodeData, ClientAuthorizationData, RefreshTokenData},
+    oauth_grant::{
+        AuthorizationCodeData, ClientAuthorizationData, ClientAuthorizationOid, RefreshTokenData,
+    },
+    user::UserOid,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -33,7 +36,7 @@ fn session(
 }
 
 async fn authorization_code_for(
-    repo: &Arc<MockClientAuthorizationRepository>,
+    repo: &Arc<MockGrantArtifactRepository>,
     user_oid: Uuid,
     session_oid: SessionOid,
 ) -> Uuid {
@@ -45,7 +48,7 @@ async fn authorization_code_for(
             nonce: None,
             code_challenge: None,
             code_challenge_method: None,
-            user_oid: user_oid.to_string(),
+            user_oid: UserOid::from_uuid(user_oid),
             session_oid,
             protected_session_id: None,
             acr: None,
@@ -61,6 +64,7 @@ async fn authorization_code_for(
     .await
     .unwrap()
     .oid
+    .as_uuid()
 }
 
 fn code_params(oid: Uuid) -> AuthorizationCodeGrantParams {
@@ -80,7 +84,7 @@ fn code_params(oid: Uuid) -> AuthorizationCodeGrantParams {
 }
 
 async fn assert_code_session_rejected(session_result: Option<Session>, expected_code: u32) {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let session_oid = SessionOid::generate();
     let code_oid = authorization_code_for(&repo, user_oid, session_oid).await;
@@ -97,7 +101,7 @@ async fn assert_code_session_rejected(session_result: Option<Session>, expected_
         .unwrap_err();
     assert_eq!(error.code(), expected_code);
     assert!(
-        repo.find_by_oid(code_oid)
+        repo.find_by_oid(ClientAuthorizationOid::from_uuid(code_oid))
             .await
             .unwrap()
             .unwrap()
@@ -148,7 +152,7 @@ async fn authorization_code_requires_a_matching_live_session() {
 #[tokio::test]
 async fn authorization_code_rejects_disabled_and_locked_users() {
     for (enabled, locked) in [(false, false), (true, true)] {
-        let repo = Arc::new(mock_client_auth_repo());
+        let repo = Arc::new(mock_grant_artifact_repo());
         let user_oid = Uuid::new_v4();
         let session_oid = SessionOid::generate();
         let code_oid = authorization_code_for(&repo, user_oid, session_oid).await;
@@ -183,7 +187,7 @@ fn refresh_params(oid: Uuid) -> RefreshTokenGrantParams {
 }
 
 async fn refresh_record_for(
-    repo: &Arc<MockClientAuthorizationRepository>,
+    repo: &Arc<MockGrantArtifactRepository>,
     user_oid: Uuid,
     session_oid: Option<SessionOid>,
     device_authorization_oid: Option<String>,
@@ -193,7 +197,7 @@ async fn refresh_record_for(
         ClientAuthorizationData::RefreshToken(RefreshTokenData {
             resources: Vec::new(),
             scope: "openid offline_access".to_owned(),
-            user_oid: user_oid.to_string(),
+            user_oid: UserOid::from_uuid(user_oid),
             session_oid,
             protected_session_id: None,
             auth_time: None,
@@ -202,7 +206,8 @@ async fn refresh_record_for(
             acr_values: Vec::new(),
             rotated_from: None,
             authorization_code_oid: None,
-            device_authorization_oid,
+            device_authorization_oid: device_authorization_oid
+                .map(|id| ClientAuthorizationOid::from_uuid(Uuid::parse_str(&id).unwrap())),
             client_authentication_mode: None,
         }),
         Timestamp::now() + SignedDuration::from_hours(24 * 30),
@@ -210,10 +215,11 @@ async fn refresh_record_for(
     .await
     .unwrap()
     .oid
+    .as_uuid()
 }
 
 async fn assert_refresh_session_rejected(session_result: Option<Session>) {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let session_oid = SessionOid::generate();
     let refresh_oid = refresh_record_for(&repo, user_oid, Some(session_oid), None).await;
@@ -230,7 +236,7 @@ async fn assert_refresh_session_rejected(session_result: Option<Session>) {
         .unwrap_err();
     assert_eq!(error.code(), 24015);
     assert!(
-        repo.find_by_oid(refresh_oid)
+        repo.find_by_oid(ClientAuthorizationOid::from_uuid(refresh_oid))
             .await
             .unwrap()
             .unwrap()
@@ -271,7 +277,7 @@ async fn refresh_requires_a_matching_live_session_for_human_tokens() {
 
 #[tokio::test]
 async fn refresh_without_a_session_is_rejected_unless_it_is_device_linked() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let refresh_oid = refresh_record_for(&repo, user_oid, None, None).await;
     let mut session_repo = MockSessionRepository::new();
@@ -288,7 +294,7 @@ async fn refresh_without_a_session_is_rejected_unless_it_is_device_linked() {
 #[tokio::test]
 async fn refresh_rejects_disabled_or_locked_users_without_consuming_the_token() {
     for (enabled, locked) in [(false, false), (true, true)] {
-        let repo = Arc::new(mock_client_auth_repo());
+        let repo = Arc::new(mock_grant_artifact_repo());
         let user_oid = Uuid::new_v4();
         let refresh_oid =
             refresh_record_for(&repo, user_oid, Some(SessionOid::generate()), None).await;
@@ -305,7 +311,7 @@ async fn refresh_rejects_disabled_or_locked_users_without_consuming_the_token() 
             .unwrap_err();
         assert_eq!(error.code(), 24022);
         assert!(
-            repo.find_by_oid(refresh_oid)
+            repo.find_by_oid(ClientAuthorizationOid::from_uuid(refresh_oid))
                 .await
                 .unwrap()
                 .unwrap()

@@ -1,4 +1,7 @@
-use super::{mapping::parse_stored_authorization_request, query_error};
+use super::{
+    codec::{parse_stored_authorization_request, serialize_stored_authorization_request},
+    query_error,
+};
 use crate::database::audit;
 use crate::database::entity::{
     client_authorization,
@@ -10,18 +13,18 @@ use crate::database::timestamp::ToDb;
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
     authentication::SessionOid,
-    client::model::ClientOid,
-    client_authorization::{
-        ClientAuthorizationRepositoryError, ClientAuthorizationType, SelectionSource,
+    client::ClientOid,
+    oauth_grant::{
+        ClientAuthorizationOid, ClientAuthorizationType, GrantArtifactRepositoryError,
+        SelectionSource,
     },
+    user::UserOid,
 };
 use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter,
     TransactionTrait, sea_query::SimpleExpr,
 };
-use serde_json::to_value;
-use uuid::Uuid;
 
 pub(super) fn selection_update_condition(
     model: &client_authorization::Model,
@@ -49,18 +52,18 @@ pub(super) fn selection_update_condition(
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "update_authorization_request_selection"))]
 pub(super) async fn update_authorization_request_selection(
     db: &DatabaseConnection,
-    oid: Uuid,
+    oid: ClientAuthorizationOid,
     session_oid: SessionOid,
-    user_oid: Uuid,
+    user_oid: UserOid,
     protected_session_id: Option<String>,
     source: SelectionSource,
-) -> Result<bool, ClientAuthorizationRepositoryError> {
+) -> Result<bool, GrantArtifactRepositoryError> {
     let Some(model) = ClientAuthorizationEntity::find()
-        .filter(ClientAuthorizationColumn::Oid.eq(oid))
+        .filter(ClientAuthorizationColumn::Oid.eq(oid.as_uuid()))
         .one(db)
         .await
         .map_err(query_error(
-            "client_authorization.update_authorization_request_selection",
+            "oauth_grant.update_authorization_request_selection",
         ))?
     else {
         return Ok(false);
@@ -81,13 +84,11 @@ pub(super) async fn update_authorization_request_selection(
 
     stored.interaction.selected_session_oid = Some(session_oid);
     stored.interaction.selected_protected_session_id = protected_session_id;
-    stored.interaction.selected_user_oid = Some(user_oid.to_string());
+    stored.interaction.selected_user_oid = Some(user_oid);
     stored.interaction.selection_source = Some(source);
 
     let now = Timestamp::now();
-    let stored_data = to_value(stored).map_err(query_error(
-        "client_authorization.update_authorization_request_selection",
-    ))?;
+    let stored_data = serialize_stored_authorization_request(&stored)?;
     let result = ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::Data,
@@ -101,7 +102,7 @@ pub(super) async fn update_authorization_request_selection(
         .exec(db)
         .await
         .map_err(query_error(
-            "client_authorization.update_authorization_request_selection",
+            "oauth_grant.update_authorization_request_selection",
         ))?;
 
     Ok(result.rows_affected == 1)
@@ -110,7 +111,7 @@ pub(super) async fn update_authorization_request_selection(
 /// Marks a live, pending authorization request completed.
 async fn complete_request<C: ConnectionTrait>(
     conn: &C,
-    oid: Uuid,
+    oid: ClientAuthorizationOid,
     completed_at: Timestamp,
 ) -> Result<bool, DbErr> {
     let now = Timestamp::now();
@@ -125,7 +126,7 @@ async fn complete_request<C: ConnectionTrait>(
         )
         .filter(
             Condition::all()
-                .add(ClientAuthorizationColumn::Oid.eq(oid))
+                .add(ClientAuthorizationColumn::Oid.eq(oid.as_uuid()))
                 .add(
                     ClientAuthorizationColumn::Type
                         .eq(ClientAuthorizationType::AuthorizationRequest.to_string()),
@@ -142,26 +143,25 @@ async fn complete_request<C: ConnectionTrait>(
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "mark_authorization_request_completed"))]
 pub(super) async fn mark_authorization_request_completed(
     db: &DatabaseConnection,
-    oid: Uuid,
+    oid: ClientAuthorizationOid,
     completed_at: Timestamp,
-) -> Result<bool, ClientAuthorizationRepositoryError> {
+) -> Result<bool, GrantArtifactRepositoryError> {
     complete_request(db, oid, completed_at)
         .await
         .map_err(query_error(
-            "client_authorization.mark_authorization_request_completed",
+            "oauth_grant.mark_authorization_request_completed",
         ))
 }
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "complete_authorization_request_with_existing_session"))]
 pub(super) async fn complete_authorization_request_with_existing_session(
     db: &DatabaseConnection,
-    oid: Uuid,
+    oid: ClientAuthorizationOid,
     completed_at: Timestamp,
-    user_oid: Uuid,
+    user_oid: UserOid,
     client_oid: ClientOid,
-) -> Result<bool, ClientAuthorizationRepositoryError> {
-    const OPERATION: &str =
-        "client_authorization.complete_authorization_request_with_existing_session";
+) -> Result<bool, GrantArtifactRepositoryError> {
+    const OPERATION: &str = "oauth_grant.complete_authorization_request_with_existing_session";
     let transaction = db.begin().await.map_err(query_error(OPERATION))?;
     if !complete_request(&transaction, oid, completed_at)
         .await
@@ -172,7 +172,7 @@ pub(super) async fn complete_authorization_request_with_existing_session(
     audit::record(
         &transaction,
         AuditRecord::success(AuditAction::SessionReuse, client_oid.as_uuid())
-            .default_actor(AuditActor::user(user_oid))
+            .default_actor(AuditActor::user(user_oid.as_uuid()))
             .client(client_oid.as_uuid()),
     )
     .await
@@ -183,7 +183,7 @@ pub(super) async fn complete_authorization_request_with_existing_session(
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::client_authorization::SelectionSource;
+    use identity_domain::oauth_grant::SelectionSource;
 
     #[test]
     fn reauthentication_cannot_be_replaced_by_another_selection_flow() {

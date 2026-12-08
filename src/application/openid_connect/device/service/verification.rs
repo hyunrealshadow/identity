@@ -7,11 +7,13 @@ use crate::{
 };
 use identity_domain::{
     authentication::AuthenticationContextClass,
-    client_authorization::{
-        ClientAuthorization, ClientAuthorizationData, DeviceAuthorizationApproval,
-        DeviceAuthorizationRequestData, DeviceRequestStatus, USER_CODE_LENGTH, normalize_user_code,
+    oauth_grant::{
+        ClientAuthorization, ClientAuthorizationData, ClientAuthorizationOid,
+        DeviceAuthorizationApproval, DeviceAuthorizationRequestData, DeviceRequestStatus,
+        USER_CODE_LENGTH, normalize_user_code,
     },
     openid_connect::{OpenIdConnectClient, ScopeSet},
+    user::UserOid,
 };
 use jiff::Timestamp;
 use url::Url;
@@ -94,7 +96,7 @@ impl DeviceAuthorizationService {
         }
 
         let record = self
-            .device_repo
+            .grant_artifact_repo
             .find_active_device_request_by_user_code(&normalized)
             .await
             .map_err(device::error::LoadRequestFailed::map_source())?
@@ -133,14 +135,15 @@ impl DeviceAuthorizationService {
         }
 
         let now = Timestamp::now();
-        let device_authorization_oid = Uuid::new_v4();
+        let device_authorization_oid = ClientAuthorizationOid::generate();
+        let user_oid = UserOid::from_uuid(user.user_oid);
         let applied = match decision {
             DeviceVerificationDecision::Approve => self
-                .device_repo
+                .grant_artifact_repo
                 .approve_device_request(
                     record.oid,
                     DeviceAuthorizationApproval {
-                        user_oid: user.user_oid.to_string(),
+                        user_oid,
                         approved_scope: data.scope.clone(),
                         auth_time: user.auth_time,
                         acr: user.acr,
@@ -153,8 +156,8 @@ impl DeviceAuthorizationService {
                 .map_err(device::error::StoreDecisionFailed::map_source())?
                 .is_some(),
             DeviceVerificationDecision::Deny => self
-                .device_repo
-                .deny_device_request(record.oid, user.user_oid, now)
+                .grant_artifact_repo
+                .deny_device_request(record.oid, user_oid, now)
                 .await
                 .map_err(device::error::StoreDecisionFailed::map_source())?,
         };
@@ -172,13 +175,16 @@ impl DeviceAuthorizationService {
         .outcome("success")
         .attribute(
             "client_oid",
-            EventValue::Text(record.client_oid.to_string()),
+            EventValue::Text(record.client_oid.as_uuid().to_string()),
         )
-        .attribute("request_oid", EventValue::Text(record.oid.to_string()));
+        .attribute(
+            "request_oid",
+            EventValue::Text(record.oid.as_uuid().to_string()),
+        );
         if decision == DeviceVerificationDecision::Approve {
             event = event.attribute(
                 "device_authorization_oid",
-                EventValue::Text(device_authorization_oid.to_string()),
+                EventValue::Text(device_authorization_oid.as_uuid().to_string()),
             );
         }
         self.events.emit(event);

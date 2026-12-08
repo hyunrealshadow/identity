@@ -1,8 +1,8 @@
 //! Atomic request transitions: login claim, polling schedule, and approval or denial.
 
 use super::{
-    DeviceAuthorizationRepositoryImpl, device_authorization_type, device_request_type,
-    parse_device_request, query_failed, transition_failed,
+    device_authorization_type, device_query_failed, device_request_type, lock_live_user, lock_row,
+    transition_failed,
 };
 use crate::database::timestamp::{DbTimestamp, ToDb};
 use crate::database::{
@@ -15,16 +15,23 @@ use crate::database::{
         login::{Column as LoginColumn, Entity as LoginEntity},
         session::{Column as SessionColumn, Entity as SessionEntity},
     },
-    repository::{authorization_lifecycle, shared::lock_resource_rows},
+    repository::{
+        authorization_lifecycle,
+        oauth_grant::codec::{
+            parse_device_request, request_data_with_markers, serialize_device_authorization,
+        },
+        shared::lock_resource_rows,
+    },
 };
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use identity_domain::{
-    authentication::SessionOid,
-    client_authorization::{
-        DeviceAuthorizationApproval, DeviceAuthorizationData, DeviceAuthorizationRepositoryError,
-        DevicePollOutcome, SLOW_DOWN_INCREMENT_SECONDS,
+    authentication::{LoginOid, SessionOid},
+    oauth_grant::{
+        ClientAuthorizationOid, DeviceAuthorizationApproval, DeviceAuthorizationData,
+        DevicePollOutcome, GrantArtifactRepositoryError, SLOW_DOWN_INCREMENT_SECONDS,
     },
     openid_connect::ScopeSet,
+    user::UserOid,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
@@ -32,21 +39,17 @@ use sea_orm::{
     TransactionTrait,
     sea_query::{Expr, SimpleExpr},
 };
-use serde_json::to_value;
-use uuid::Uuid;
 
-pub(super) async fn claim_device_request(
+pub(in crate::database::repository::oauth_grant) async fn claim_device_request(
     db: &DatabaseConnection,
-    request_oid: Uuid,
-    login_oid: Uuid,
+    request_oid: ClientAuthorizationOid,
+    login_oid: LoginOid,
     session_oid: SessionOid,
     now: Timestamp,
-) -> Result<bool, DeviceAuthorizationRepositoryError> {
-    let transaction = db.begin().await.map_err(query_failed)?;
-    let Some(request) =
-        DeviceAuthorizationRepositoryImpl::lock_row(&transaction, request_oid).await?
-    else {
-        transaction.rollback().await.map_err(query_failed)?;
+) -> Result<bool, GrantArtifactRepositoryError> {
+    let transaction = db.begin().await.map_err(device_query_failed)?;
+    let Some(request) = lock_row(&transaction, request_oid).await? else {
+        transaction.rollback().await.map_err(device_query_failed)?;
         return Ok(false);
     };
     if request.r#type != device_request_type()
@@ -54,22 +57,22 @@ pub(super) async fn claim_device_request(
         || request.expires_at <= now.to_db()
         || request.completed_at.is_some()
     {
-        transaction.rollback().await.map_err(query_failed)?;
+        transaction.rollback().await.map_err(device_query_failed)?;
         return Ok(false);
     }
     let mut data = parse_device_request(request.data.clone())?;
     if !data.is_pending() || data.claimed_login_oid.is_some_and(|oid| oid != login_oid) {
-        transaction.rollback().await.map_err(query_failed)?;
+        transaction.rollback().await.map_err(device_query_failed)?;
         return Ok(false);
     }
     let Some(login) = LoginEntity::find()
-        .filter(LoginColumn::Oid.eq(login_oid))
+        .filter(LoginColumn::Oid.eq(login_oid.as_uuid()))
         .lock_exclusive()
         .one(&transaction)
         .await
-        .map_err(query_failed)?
+        .map_err(device_query_failed)?
     else {
-        transaction.rollback().await.map_err(query_failed)?;
+        transaction.rollback().await.map_err(device_query_failed)?;
         return Ok(false);
     };
     if login.client_authorization_id != request.id
@@ -80,7 +83,7 @@ pub(super) async fn claim_device_request(
             "created" | "identifier_verified" | "authenticated"
         )
     {
-        transaction.rollback().await.map_err(query_failed)?;
+        transaction.rollback().await.map_err(device_query_failed)?;
         return Ok(false);
     }
     let Some(session) = SessionEntity::find()
@@ -90,20 +93,20 @@ pub(super) async fn claim_device_request(
         .filter(SessionColumn::ExpiresAt.gt(now.to_db()))
         .one(&transaction)
         .await
-        .map_err(query_failed)?
+        .map_err(device_query_failed)?
     else {
-        transaction.rollback().await.map_err(query_failed)?;
+        transaction.rollback().await.map_err(device_query_failed)?;
         return Ok(false);
     };
     if data.claimed_login_oid.is_some() {
         let same = login.session_id == Some(session.id) && login.user_id == Some(session.user_id);
-        transaction.rollback().await.map_err(query_failed)?;
+        transaction.rollback().await.map_err(device_query_failed)?;
         return Ok(same);
     }
     if login.status == "authenticated"
         && (login.session_id != Some(session.id) || login.user_id != Some(session.user_id))
     {
-        transaction.rollback().await.map_err(query_failed)?;
+        transaction.rollback().await.map_err(device_query_failed)?;
         return Ok(false);
     }
     LoginEntity::update_many()
@@ -115,9 +118,9 @@ pub(super) async fn claim_device_request(
         .filter(LoginColumn::Id.eq(login.id))
         .exec(&transaction)
         .await
-        .map_err(query_failed)?;
+        .map_err(device_query_failed)?;
     data.claimed_login_oid = Some(login_oid);
-    let data = super::request_data_with_markers(&request.data, &data)?;
+    let data = request_data_with_markers(&request.data, &data)?;
     ClientAuthorizationEntity::update_many()
         .col_expr(ClientAuthorizationColumn::Data, Expr::value(data))
         .col_expr(
@@ -127,21 +130,19 @@ pub(super) async fn claim_device_request(
         .filter(ClientAuthorizationColumn::Id.eq(request.id))
         .exec(&transaction)
         .await
-        .map_err(query_failed)?;
-    transaction.commit().await.map_err(query_failed)?;
+        .map_err(device_query_failed)?;
+    transaction.commit().await.map_err(device_query_failed)?;
     Ok(true)
 }
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "record_device_poll"))]
-pub(super) async fn record_device_poll(
+pub(in crate::database::repository::oauth_grant) async fn record_device_poll(
     db: &DatabaseConnection,
-    request_oid: Uuid,
+    request_oid: ClientAuthorizationOid,
     polled_at: Timestamp,
-) -> Result<DevicePollOutcome, DeviceAuthorizationRepositoryError> {
-    let transaction = db.begin().await.map_err(query_failed)?;
-    let Some(model) =
-        DeviceAuthorizationRepositoryImpl::lock_row(&transaction, request_oid).await?
-    else {
+) -> Result<DevicePollOutcome, GrantArtifactRepositoryError> {
+    let transaction = db.begin().await.map_err(device_query_failed)?;
+    let Some(model) = lock_row(&transaction, request_oid).await? else {
         return Ok(DevicePollOutcome::NotPollable);
     };
     if model.r#type != device_request_type()
@@ -172,7 +173,7 @@ pub(super) async fn record_device_poll(
         DevicePollOutcome::Accepted
     };
 
-    let data = super::request_data_with_markers(&model.data, &request)?;
+    let data = request_data_with_markers(&model.data, &request)?;
     ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::Data,
@@ -182,47 +183,42 @@ pub(super) async fn record_device_poll(
             ClientAuthorizationColumn::UpdatedAt,
             SimpleExpr::Value(Some(polled_at.to_db()).into()),
         )
-        .filter(ClientAuthorizationColumn::Oid.eq(request_oid))
+        .filter(ClientAuthorizationColumn::Oid.eq(request_oid.as_uuid()))
         .exec(&transaction)
         .await
-        .map_err(query_failed)?;
-    transaction.commit().await.map_err(query_failed)?;
+        .map_err(device_query_failed)?;
+    transaction.commit().await.map_err(device_query_failed)?;
 
     Ok(outcome)
 }
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "approve_device_request"))]
-pub(super) async fn approve_device_request(
+pub(in crate::database::repository::oauth_grant) async fn approve_device_request(
     db: &DatabaseConnection,
-    request_oid: Uuid,
+    request_oid: ClientAuthorizationOid,
     approval: DeviceAuthorizationApproval,
     decided_at: Timestamp,
-) -> Result<Option<Uuid>, DeviceAuthorizationRepositoryError> {
-    let approved_scope = ScopeSet::parse(&approval.approved_scope).map_err(query_failed)?;
-    let transaction = db.begin().await.map_err(query_failed)?;
-    let user_oid = Uuid::parse_str(&approval.user_oid).map_err(query_failed)?;
+) -> Result<Option<ClientAuthorizationOid>, GrantArtifactRepositoryError> {
+    let approved_scope = ScopeSet::parse(&approval.approved_scope).map_err(device_query_failed)?;
+    let transaction = db.begin().await.map_err(device_query_failed)?;
+    let user_oid = approval.user_oid;
     authorization_lifecycle::lock_authorization_issuance(&transaction)
         .await
-        .map_err(query_failed)?;
-    // The request row is the source of the relation's target resources. Read
-    // it only to discover those URIs, lock the resource rows first, then take
-    // the user lock and re-read the request authoritatively below.
+        .map_err(device_query_failed)?;
     if let Some(initial) = ClientAuthorizationEntity::find()
-        .filter(ClientAuthorizationColumn::Oid.eq(request_oid))
+        .filter(ClientAuthorizationColumn::Oid.eq(request_oid.as_uuid()))
         .filter(ClientAuthorizationColumn::Type.eq(device_request_type()))
         .one(&transaction)
         .await
-        .map_err(query_failed)?
+        .map_err(device_query_failed)?
     {
         let initial_request = parse_device_request(initial.data)?;
         lock_resource_rows(&transaction, &initial_request.resources)
             .await
-            .map_err(query_failed)?;
+            .map_err(device_query_failed)?;
     }
-    DeviceAuthorizationRepositoryImpl::lock_live_user(&transaction, user_oid).await?;
-    let Some(model) =
-        DeviceAuthorizationRepositoryImpl::lock_row(&transaction, request_oid).await?
-    else {
+    lock_live_user(&transaction, user_oid).await?;
+    let Some(model) = lock_row(&transaction, request_oid).await? else {
         return Ok(None);
     };
     if model.r#type != device_request_type()
@@ -237,26 +233,26 @@ pub(super) async fn approve_device_request(
     if !request.is_pending() {
         return Ok(None);
     }
-    let requested_scope = ScopeSet::parse(&request.scope).map_err(query_failed)?;
+    let requested_scope = ScopeSet::parse(&request.scope).map_err(device_query_failed)?;
     if !requested_scope.covers(&approved_scope) {
-        return Err(DeviceAuthorizationRepositoryError::ScopeNotGrantable);
+        return Err(GrantArtifactRepositoryError::ScopeNotGrantable);
     }
 
     let relation_oid = approval.device_authorization_oid;
     let relation = DeviceAuthorizationData {
         resources: request.resources.clone(),
         scope: approval.approved_scope.clone(),
-        user_oid: approval.user_oid.clone(),
+        user_oid: approval.user_oid,
         auth_time: approval.auth_time,
         acr: approval.acr,
         amr: approval.amr.clone(),
         request_oid,
         approved_at: decided_at,
     };
-    let relation_data = to_value(&relation).map_err(query_failed)?;
+    let relation_data = serialize_device_authorization(&relation)?;
     client_authorization::ActiveModel {
         id: Default::default(),
-        oid: Set(relation_oid),
+        oid: Set(relation_oid.as_uuid()),
         client_id: Set(model.client_id),
         r#type: Set(device_authorization_type()),
         data: Set(relation_data),
@@ -269,12 +265,12 @@ pub(super) async fn approve_device_request(
     }
     .insert(&transaction)
     .await
-    .map_err(query_failed)?;
+    .map_err(device_query_failed)?;
 
     request
         .approve(approval, decided_at)
         .map_err(transition_failed)?;
-    let data = super::request_data_with_markers(&model.data, &request)?;
+    let data = request_data_with_markers(&model.data, &request)?;
     ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::Data,
@@ -284,33 +280,31 @@ pub(super) async fn approve_device_request(
             ClientAuthorizationColumn::UpdatedAt,
             SimpleExpr::Value(Some(decided_at.to_db()).into()),
         )
-        .filter(ClientAuthorizationColumn::Oid.eq(request_oid))
+        .filter(ClientAuthorizationColumn::Oid.eq(request_oid.as_uuid()))
         .exec(&transaction)
         .await
-        .map_err(query_failed)?;
+        .map_err(device_query_failed)?;
     audit::record(
         &transaction,
-        AuditRecord::success(AuditAction::DeviceApprove, relation_oid)
-            .default_actor(AuditActor::user(user_oid)),
+        AuditRecord::success(AuditAction::DeviceApprove, relation_oid.as_uuid())
+            .default_actor(AuditActor::user(user_oid.as_uuid())),
     )
     .await
-    .map_err(query_failed)?;
-    transaction.commit().await.map_err(query_failed)?;
+    .map_err(device_query_failed)?;
+    transaction.commit().await.map_err(device_query_failed)?;
 
     Ok(Some(relation_oid))
 }
 
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "deny_device_request"))]
-pub(super) async fn deny_device_request(
+pub(in crate::database::repository::oauth_grant) async fn deny_device_request(
     db: &DatabaseConnection,
-    request_oid: Uuid,
-    user_oid: Uuid,
+    request_oid: ClientAuthorizationOid,
+    user_oid: UserOid,
     decided_at: Timestamp,
-) -> Result<bool, DeviceAuthorizationRepositoryError> {
-    let transaction = db.begin().await.map_err(query_failed)?;
-    let Some(model) =
-        DeviceAuthorizationRepositoryImpl::lock_row(&transaction, request_oid).await?
-    else {
+) -> Result<bool, GrantArtifactRepositoryError> {
+    let transaction = db.begin().await.map_err(device_query_failed)?;
+    let Some(model) = lock_row(&transaction, request_oid).await? else {
         return Ok(false);
     };
     if model.r#type != device_request_type()
@@ -326,7 +320,7 @@ pub(super) async fn deny_device_request(
         return Ok(false);
     }
 
-    let data = super::request_data_with_markers(&model.data, &request)?;
+    let data = request_data_with_markers(&model.data, &request)?;
     ClientAuthorizationEntity::update_many()
         .col_expr(
             ClientAuthorizationColumn::Data,
@@ -336,18 +330,18 @@ pub(super) async fn deny_device_request(
             ClientAuthorizationColumn::UpdatedAt,
             SimpleExpr::Value(Some(decided_at.to_db()).into()),
         )
-        .filter(ClientAuthorizationColumn::Oid.eq(request_oid))
+        .filter(ClientAuthorizationColumn::Oid.eq(request_oid.as_uuid()))
         .exec(&transaction)
         .await
-        .map_err(query_failed)?;
+        .map_err(device_query_failed)?;
     audit::record(
         &transaction,
-        AuditRecord::success(AuditAction::DeviceDeny, request_oid)
-            .default_actor(AuditActor::user(user_oid)),
+        AuditRecord::success(AuditAction::DeviceDeny, request_oid.as_uuid())
+            .default_actor(AuditActor::user(user_oid.as_uuid())),
     )
     .await
-    .map_err(query_failed)?;
-    transaction.commit().await.map_err(query_failed)?;
+    .map_err(device_query_failed)?;
+    transaction.commit().await.map_err(device_query_failed)?;
 
     Ok(true)
 }

@@ -178,7 +178,7 @@ fn test_login(user_oid: UserOid, failed_attempts: i32) -> Login {
     Login {
         oid: LoginOid::generate(),
         client_oid: Uuid::new_v4(),
-        client_authorization_oid: Uuid::new_v4(),
+        client_authorization_oid: identity_domain::oauth_grant::ClientAuthorizationOid::generate(),
         session_oid: None,
         user_oid: Some(user_oid),
         status: LoginStatus::MFA_REQUIRED,

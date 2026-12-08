@@ -160,7 +160,7 @@ async fn resource_validation_rejects_invalid_targets_and_deduplicates_exact_uris
 #[tokio::test]
 async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansion_before_consumption()
  {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let key = key_for_algorithm("RS256");
     let public = match &key.data {
@@ -214,7 +214,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
                 nonce: None,
                 code_challenge: Some(challenge),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 auth_time: None,
@@ -231,7 +231,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
         .unwrap();
     let mut params = AuthorizationCodeGrantParams {
         resources: vec![BILLING.to_owned()],
-        code: STANDARD.encode(record.oid.as_bytes()),
+        code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
         redirect_uri: Some("https://client.example.com/callback".to_owned()),
         client_id: Some(identity_domain::openid_connect::identifier::client_id(
             Uuid::nil(),
@@ -275,7 +275,11 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
     );
     let refresh_token = initial.refresh_token.unwrap();
     let refresh_oid = Uuid::from_slice(&STANDARD.decode(&refresh_token).unwrap()).unwrap();
-    let stored = repo.find_by_oid(refresh_oid).await.unwrap().unwrap();
+    let stored = repo
+        .find_by_oid(identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(refresh_oid))
+        .await
+        .unwrap()
+        .unwrap();
     let ClientAuthorizationData::RefreshToken(data) = stored.data else {
         panic!("refresh data")
     };
@@ -303,12 +307,14 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
         10006
     );
     assert!(
-        repo.find_by_oid(refresh_oid)
-            .await
-            .unwrap()
-            .unwrap()
-            .revoked_at
-            .is_none()
+        repo.find_by_oid(
+            identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(refresh_oid)
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .revoked_at
+        .is_none()
     );
 
     // The refreshed access token keeps the full stored grant for the single
@@ -323,7 +329,11 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
     assert_eq!(access.audience().unwrap(), [ORDERS]);
     let next_oid =
         Uuid::from_slice(&STANDARD.decode(refreshed.refresh_token.unwrap()).unwrap()).unwrap();
-    let next = repo.find_by_oid(next_oid).await.unwrap().unwrap();
+    let next = repo
+        .find_by_oid(identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(next_oid))
+        .await
+        .unwrap()
+        .unwrap();
     let ClientAuthorizationData::RefreshToken(next) = next.data else {
         panic!("refresh data")
     };

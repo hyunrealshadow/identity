@@ -12,7 +12,8 @@ use crate::{
     key::runtime::{RuntimeKeyRing, RuntimeKeyRingProvider},
     openid_connect::{
         authorize::tests::fixtures::repositories::{
-            ClientAuthorizationState, mock_client_auth_repo_with_state,
+            ClientAuthorizationState, mock_grant_artifact_repo_with_state,
+            mock_user_consent_repo_with_state,
         },
         remote::test_remote_fetcher,
         tests::fixtures::mocks::{
@@ -140,7 +141,8 @@ pub(in crate::openid_connect) fn build_test_service(
     login_repo: Arc<dyn LoginRepository>,
 ) -> AuthorizeService {
     let state = Arc::new(ClientAuthorizationState::default());
-    let auth_repo = Arc::new(mock_client_auth_repo_with_state(state));
+    let grant_artifact_repo = Arc::new(mock_grant_artifact_repo_with_state(Arc::clone(&state)));
+    let user_consent_repo = Arc::new(mock_user_consent_repo_with_state(state));
     AuthorizeService::new(AuthorizeServiceDependencies {
         scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
         session_repo: own_sessions(),
@@ -148,7 +150,8 @@ pub(in crate::openid_connect) fn build_test_service(
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo,
         credential_repo,
-        client_authorization_repo: auth_repo,
+        grant_artifact_repo,
+        user_consent_repo,
         login_repo,
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),

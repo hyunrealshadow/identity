@@ -16,10 +16,10 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     client::ClientRepository,
-    client_authorization::{
-        ClientAuthenticationMode, DeviceAuthorizationRepository,
-        DeviceAuthorizationRepositoryError, DeviceAuthorizationRequestData, DeviceRequestStatus,
-        USER_CODE_ALPHABET, USER_CODE_LENGTH, device_code_digest, format_user_code,
+    oauth_grant::{
+        ClientAuthenticationMode, DeviceAuthorizationRequestData, DeviceRequestStatus,
+        GrantArtifactRepository, GrantArtifactRepositoryError, USER_CODE_ALPHABET,
+        USER_CODE_LENGTH, device_code_digest, format_user_code,
     },
     openid_connect::{ClientAssertionType, GrantType, OpenIdConnectClient, ScopeSet},
 };
@@ -27,7 +27,6 @@ use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng as random_rng};
 use std::sync::Arc;
 use url::Url;
-use uuid::Uuid;
 
 mod login;
 mod verification;
@@ -83,7 +82,7 @@ pub struct DeviceAuthorizationResponse {
 pub struct DeviceAuthorizationService {
     client_authentication: Arc<ClientAuthenticator>,
     client_repo: Arc<dyn ClientRepository>,
-    device_repo: Arc<dyn DeviceAuthorizationRepository>,
+    grant_artifact_repo: Arc<dyn GrantArtifactRepository>,
     provider_service: Arc<OpenIdProviderService>,
     app: Setting<AppSettings>,
     oidc: Setting<OpenIdConnectSettings>,
@@ -93,7 +92,7 @@ pub struct DeviceAuthorizationService {
 pub struct DeviceAuthorizationServiceDependencies {
     pub client_authentication: Arc<ClientAuthenticator>,
     pub client_repo: Arc<dyn ClientRepository>,
-    pub device_repo: Arc<dyn DeviceAuthorizationRepository>,
+    pub grant_artifact_repo: Arc<dyn GrantArtifactRepository>,
     pub provider_service: Arc<OpenIdProviderService>,
     pub app: Setting<AppSettings>,
     pub oidc: Setting<OpenIdConnectSettings>,
@@ -105,7 +104,7 @@ impl DeviceAuthorizationService {
         Self {
             client_authentication: deps.client_authentication,
             client_repo: deps.client_repo,
-            device_repo: deps.device_repo,
+            grant_artifact_repo: deps.grant_artifact_repo,
             provider_service: deps.provider_service,
             app: deps.app,
             oidc: deps.oidc,
@@ -188,7 +187,7 @@ impl DeviceAuthorizationService {
                 &client,
                 &resources,
                 &scope,
-                identity_domain::client_authorization::AccessTokenPrincipal::User,
+                identity_domain::oauth_grant::AccessTokenPrincipal::User,
             )
             .await?;
         if self.provider_service.has_rbac_resource(&resources).await? {
@@ -223,7 +222,10 @@ impl DeviceAuthorizationService {
         self.events.emit(
             BusinessEvent::audit("device_authorization.requested")
                 .outcome("success")
-                .attribute("request_oid", EventValue::Text(request_oid.to_string()))
+                .attribute(
+                    "request_oid",
+                    EventValue::Text(request_oid.as_uuid().to_string()),
+                )
                 .attribute(
                     "client_oid",
                     EventValue::Text(client.client().oid.as_uuid().to_string()),
@@ -287,7 +289,13 @@ impl DeviceAuthorizationService {
     async fn create_request(
         &self,
         input: DeviceRequestInput<'_>,
-    ) -> Result<(Uuid, DeviceAuthorizationRequestData), AppError> {
+    ) -> Result<
+        (
+            identity_domain::oauth_grant::ClientAuthorizationOid,
+            DeviceAuthorizationRequestData,
+        ),
+        AppError,
+    > {
         let DeviceRequestInput {
             client,
             scope,
@@ -318,12 +326,12 @@ impl DeviceAuthorizationService {
             };
 
             match self
-                .device_repo
+                .grant_artifact_repo
                 .create_device_request(client.client().oid, data.clone(), expires_at)
                 .await
             {
                 Ok(record) => return Ok((record.oid, data)),
-                Err(DeviceAuthorizationRepositoryError::UserCodeConflict) => continue,
+                Err(GrantArtifactRepositoryError::UserCodeConflict) => continue,
                 Err(error) => {
                     return Err(device::error::StoreRequestFailed.with_source(error));
                 }

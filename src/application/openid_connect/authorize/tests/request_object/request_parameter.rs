@@ -125,7 +125,7 @@ async fn validate_request_supports_request_parameter_without_outer_client_id() {
     };
 
     let (request, _) = service.validate_request(params).await.unwrap();
-    assert_eq!(request.client_id, TEST_CLIENT_ID);
+    assert_eq!(request.client_id.as_uuid(), TEST_CLIENT_ID);
     assert_eq!(request.state, "state-456");
 }
 

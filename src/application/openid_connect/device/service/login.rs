@@ -10,7 +10,7 @@ use super::{
 use crate::error::{AppError, codes::device};
 use identity_domain::{
     authentication::{LoginStatus, SessionOid, model::Login},
-    client_authorization::ClientAuthorization,
+    oauth_grant::{ClientAuthorization, ClientAuthorizationOid},
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -21,13 +21,16 @@ impl DeviceAuthorizationService {
         &self,
         login: &Login,
     ) -> Result<Option<ClientAuthorization>, AppError> {
-        self.device_repo
+        self.grant_artifact_repo
             .find_device_request_by_oid(login.client_authorization_oid)
             .await
             .map_err(device::error::LoadRequestFailed::map_source())
     }
 
-    pub async fn begin_verification(&self, user_code: &str) -> Result<(Uuid, Uuid), AppError> {
+    pub async fn begin_verification(
+        &self,
+        user_code: &str,
+    ) -> Result<(Uuid, ClientAuthorizationOid), AppError> {
         let record = self.resolve_verification(user_code).await?;
         let data = request_data(&record)?;
         if record.expires_at <= Timestamp::now() {
@@ -45,10 +48,10 @@ impl DeviceAuthorizationService {
         session_oid: SessionOid,
     ) -> Result<(), AppError> {
         if !self
-            .device_repo
+            .grant_artifact_repo
             .claim_device_request(
                 login.client_authorization_oid,
-                login.oid.as_uuid(),
+                login.oid,
                 session_oid,
                 Timestamp::now(),
             )
@@ -66,7 +69,7 @@ impl DeviceAuthorizationService {
             .await?
             .ok_or_else(|| device::error::UserCodeNotFound.into_error())?;
         let data = request_data(&record)?;
-        if data.claimed_login_oid != Some(login.oid.as_uuid())
+        if data.claimed_login_oid != Some(login.oid)
             || login.session_oid.is_none()
             || login.status != LoginStatus::AUTHENTICATED
         {

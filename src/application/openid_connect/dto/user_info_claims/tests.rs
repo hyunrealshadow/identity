@@ -1,15 +1,16 @@
 use identity_domain::{
-    openid_connect::{ClaimsRequest, ScopeSet},
+    oauth_grant::ClaimsRequest,
+    openid_connect::ScopeSet,
     user::{User, UserOid},
 };
 use jiff::Timestamp;
-use serde_json::{Value, from_value, json};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::*;
 
 fn claims_request(value: Value) -> ClaimsRequest {
-    from_value(value).unwrap()
+    crate::openid_connect::claims_wire::claims_request_from_json_value(value).unwrap()
 }
 
 #[test]

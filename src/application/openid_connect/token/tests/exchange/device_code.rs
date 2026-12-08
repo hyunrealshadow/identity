@@ -3,13 +3,13 @@ use std::iter;
 use identity_domain::{
     authentication::AuthenticationContextClass,
     client::ClientOid,
-    client_authorization::{
-        ClientAuthorization, ClientAuthorizationData, ClientAuthorizationType,
-        DeviceAuthorizationApproval, DeviceAuthorizationData, DeviceAuthorizationRequestData,
-        DeviceConsumeOutcome, DevicePollOutcome, DeviceRequestStatus, PreparedAuthorizationRecord,
-        device_code_digest,
-    },
     key::JwsAlgorithm,
+    oauth_grant::{
+        ClientAuthorization, ClientAuthorizationData, ClientAuthorizationOid,
+        ClientAuthorizationType, DeviceAuthorizationApproval, DeviceAuthorizationData,
+        DeviceAuthorizationRequestData, DeviceConsumeOutcome, DevicePollOutcome,
+        DeviceRequestStatus, PreparedAuthorizationRecord, device_code_digest,
+    },
     openid_connect::{API_RESOURCE, GrantType},
 };
 use jiff::{SignedDuration, Timestamp};
@@ -20,7 +20,7 @@ use crate::{
     observability::EventValue,
     openid_connect::tests::fixtures::{
         client::{test_client, test_metadata, test_platforms, test_scopes},
-        mocks::MockDeviceAuthorizationRepository,
+        mocks::MockGrantArtifactRepository,
     },
 };
 
@@ -40,17 +40,20 @@ fn request_record_with_scope(
 ) -> ClientAuthorization {
     let approval =
         matches!(status, DeviceRequestStatus::Approved).then(|| DeviceAuthorizationApproval {
-            user_oid: Uuid::nil().to_string(),
+            user_oid: UserOid::from_uuid(Uuid::nil()),
             approved_scope: scope.to_owned(),
             auth_time: Some(1_700_000_000),
             acr: Some(AuthenticationContextClass::SingleFactor),
             amr: vec!["pwd".to_owned()],
-            device_authorization_oid: Uuid::parse_str("33333333-3333-3333-3333-333333333333")
-                .unwrap(),
+            device_authorization_oid: ClientAuthorizationOid::from_uuid(
+                Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap(),
+            ),
         });
 
     ClientAuthorization {
-        oid: Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
+        oid: ClientAuthorizationOid::from_uuid(
+            Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
+        ),
         client_oid: ClientOid::from_uuid(Uuid::nil()),
         type_: ClientAuthorizationType::DeviceAuthorizationRequest,
         data: ClientAuthorizationData::DeviceAuthorizationRequest(DeviceAuthorizationRequestData {
@@ -86,17 +89,21 @@ fn relation_record(revoked: bool) -> ClientAuthorization {
 
 fn relation_record_with_scope(revoked: bool, scope: &str) -> ClientAuthorization {
     ClientAuthorization {
-        oid: Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap(),
+        oid: ClientAuthorizationOid::from_uuid(
+            Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap(),
+        ),
         client_oid: ClientOid::from_uuid(Uuid::nil()),
         type_: ClientAuthorizationType::DeviceAuthorization,
         data: ClientAuthorizationData::DeviceAuthorization(DeviceAuthorizationData {
             resources: Vec::new(),
             scope: scope.to_owned(),
-            user_oid: Uuid::nil().to_string(),
+            user_oid: UserOid::from_uuid(Uuid::nil()),
             auth_time: Some(1_700_000_000),
             acr: Some(AuthenticationContextClass::SingleFactor),
             amr: vec!["pwd".to_owned()],
-            request_oid: Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
+            request_oid: ClientAuthorizationOid::from_uuid(
+                Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
+            ),
             approved_at: Timestamp::now(),
         }),
         expires_at: Timestamp::now() + SignedDuration::from_hours(24 * 365),
@@ -232,10 +239,10 @@ fn device_repo(
     relation: Option<ClientAuthorization>,
     options: DeviceRepoOptions,
 ) -> (
-    Arc<MockDeviceAuthorizationRepository>,
+    Arc<MockGrantArtifactRepository>,
     UnboundedReceiver<Vec<PreparedAuthorizationRecord>>,
 ) {
-    let mut repo = MockDeviceAuthorizationRepository::new();
+    let mut repo = MockGrantArtifactRepository::new();
     let client_oid = options
         .client_oid
         .map(ClientOid::from_uuid)
@@ -292,13 +299,12 @@ fn params() -> DeviceCodeGrantParams {
 
 fn build_service(
     client: OpenIdConnectClient,
-    repo: Arc<MockDeviceAuthorizationRepository>,
+    repo: Arc<MockGrantArtifactRepository>,
 ) -> TokenService {
-    build_token_service_with_device_repo(
-        Arc::new(mock_client_auth_repo()),
+    build_token_service_with_client_repo(
+        repo,
         Uuid::nil(),
         Arc::new(DeviceClientRepository { client }),
-        repo,
     )
 }
 
@@ -313,7 +319,7 @@ crate::openid_connect::tests::fixtures::client::impl_lookup_client_repository!(
 
 #[tokio::test]
 async fn unknown_device_code_is_invalid_grant() {
-    let mut repo = MockDeviceAuthorizationRepository::new();
+    let mut repo = MockGrantArtifactRepository::new();
     repo.expect_find_device_request_by_device_code_digest()
         .returning(|_| Ok(None));
     let service = build_service(device_client(vec![GrantType::DeviceCode]), Arc::new(repo));
@@ -496,7 +502,7 @@ async fn an_approved_request_issues_bound_tokens_and_rejects_replay() {
             "token.device_code.issued",
             "success",
             field,
-            EventValue::Text(record.oid.to_string()),
+            EventValue::Text(record.oid.as_uuid().to_string()),
         );
     }
     sink.assert_attribute(
@@ -518,7 +524,9 @@ async fn an_approved_request_issues_bound_tokens_and_rejects_replay() {
                 found_access = true;
                 assert!(data.session_oid.is_none());
                 assert_eq!(
-                    data.device_authorization_oid.as_deref(),
+                    data.device_authorization_oid
+                        .map(|oid| oid.as_uuid().to_string())
+                        .as_deref(),
                     Some("33333333-3333-3333-3333-333333333333")
                 );
             }
@@ -527,7 +535,9 @@ async fn an_approved_request_issues_bound_tokens_and_rejects_replay() {
                 assert_eq!(data.resources, [API_RESOURCE]);
                 assert!(data.session_oid.is_none());
                 assert_eq!(
-                    data.device_authorization_oid.as_deref(),
+                    data.device_authorization_oid
+                        .map(|oid| oid.as_uuid().to_string())
+                        .as_deref(),
                     Some("33333333-3333-3333-3333-333333333333")
                 );
             }
@@ -652,7 +662,7 @@ async fn a_revocation_racing_the_redemption_reports_access_denied() {
 
 #[tokio::test]
 async fn clients_without_the_device_grant_cannot_redeem() {
-    let mut repo = MockDeviceAuthorizationRepository::new();
+    let mut repo = MockGrantArtifactRepository::new();
     repo.expect_find_device_request_by_device_code_digest()
         .returning(|_| Ok(None));
     let service = build_service(
@@ -667,7 +677,7 @@ async fn clients_without_the_device_grant_cannot_redeem() {
 
 #[tokio::test]
 async fn redemption_requires_client_authentication() {
-    let mut repo = MockDeviceAuthorizationRepository::new();
+    let mut repo = MockGrantArtifactRepository::new();
     repo.expect_find_device_request_by_device_code_digest()
         .returning(|_| Ok(None));
     let service = build_service(device_client(vec![GrantType::DeviceCode]), Arc::new(repo));
@@ -687,7 +697,7 @@ async fn redemption_requires_client_authentication() {
 
 #[tokio::test]
 async fn registered_public_client_redeems_device_code_without_secret() {
-    let mut repo = MockDeviceAuthorizationRepository::new();
+    let mut repo = MockGrantArtifactRepository::new();
     repo.expect_find_device_request_by_device_code_digest()
         .returning(|_| Ok(None));
     let service = build_service(public_device_client(), Arc::new(repo));
@@ -706,11 +716,11 @@ async fn registered_public_client_redeems_device_code_without_secret() {
 }
 
 /// Builds a device refresh token whose original authorization had `scope`.
-async fn device_refresh_token(repo: &Arc<MockClientAuthorizationRepository>, scope: &str) -> Uuid {
+async fn device_refresh_token(repo: &Arc<MockGrantArtifactRepository>, scope: &str) -> Uuid {
     let refresh_data = RefreshTokenData {
         resources: Vec::new(),
         scope: scope.to_owned(),
-        user_oid: Uuid::nil().to_string(),
+        user_oid: UserOid::from_uuid(Uuid::nil()),
         session_oid: None,
         protected_session_id: None,
         auth_time: Some(1_700_000_000),
@@ -719,7 +729,9 @@ async fn device_refresh_token(repo: &Arc<MockClientAuthorizationRepository>, sco
         acr_values: Vec::new(),
         rotated_from: None,
         authorization_code_oid: None,
-        device_authorization_oid: Some("33333333-3333-3333-3333-333333333333".to_owned()),
+        device_authorization_oid: Some(ClientAuthorizationOid::from_uuid(
+            Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap(),
+        )),
         client_authentication_mode: None,
     };
     let record = repo
@@ -731,25 +743,23 @@ async fn device_refresh_token(repo: &Arc<MockClientAuthorizationRepository>, sco
         .await
         .unwrap();
 
-    record.oid
+    record.oid.as_uuid()
 }
 
 #[tokio::test]
 async fn a_device_grant_without_openid_stays_plain_oauth_through_refresh() {
-    let repo = Arc::new(mock_client_auth_repo());
-    let oid = device_refresh_token(&repo, "offline_access").await;
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut repo = mock_grant_artifact_repo();
     let live = relation_record(false);
-    device_repo
-        .expect_find_device_authorization_by_oid()
+    repo.expect_find_device_authorization_by_oid()
         .returning(move |_| Ok(Some(live.clone())));
-    let service = build_token_service_with_device_repo(
+    let repo = Arc::new(repo);
+    let oid = device_refresh_token(&repo, "offline_access").await;
+    let service = build_token_service_with_client_repo(
         repo,
         Uuid::nil(),
         Arc::new(DeviceClientRepository {
             client: device_client(vec![GrantType::DeviceCode, GrantType::RefreshToken]),
         }),
-        Arc::new(device_repo),
     );
 
     let refreshed = service
@@ -777,20 +787,18 @@ async fn a_device_grant_without_openid_stays_plain_oauth_through_refresh() {
 
 #[tokio::test]
 async fn refresh_cannot_add_openid_the_device_grant_never_requested() {
-    let repo = Arc::new(mock_client_auth_repo());
-    let oid = device_refresh_token(&repo, "offline_access").await;
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut repo = mock_grant_artifact_repo();
     let live = relation_record(false);
-    device_repo
-        .expect_find_device_authorization_by_oid()
+    repo.expect_find_device_authorization_by_oid()
         .returning(move |_| Ok(Some(live.clone())));
-    let service = build_token_service_with_device_repo(
+    let repo = Arc::new(repo);
+    let oid = device_refresh_token(&repo, "offline_access").await;
+    let service = build_token_service_with_client_repo(
         repo,
         Uuid::nil(),
         Arc::new(DeviceClientRepository {
             client: device_client(vec![GrantType::DeviceCode, GrantType::RefreshToken]),
         }),
-        Arc::new(device_repo),
     );
 
     let error = service
@@ -818,20 +826,18 @@ async fn refresh_cannot_add_openid_the_device_grant_never_requested() {
 
 #[tokio::test]
 async fn refresh_may_narrow_the_granted_scope() {
-    let repo = Arc::new(mock_client_auth_repo());
-    let oid = device_refresh_token(&repo, "openid offline_access").await;
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
+    let mut repo = mock_grant_artifact_repo();
     let live = relation_record(false);
-    device_repo
-        .expect_find_device_authorization_by_oid()
+    repo.expect_find_device_authorization_by_oid()
         .returning(move |_| Ok(Some(live.clone())));
-    let service = build_token_service_with_device_repo(
+    let repo = Arc::new(repo);
+    let oid = device_refresh_token(&repo, "openid offline_access").await;
+    let service = build_token_service_with_client_repo(
         repo,
         Uuid::nil(),
         Arc::new(DeviceClientRepository {
             client: device_client(vec![GrantType::DeviceCode, GrantType::RefreshToken]),
         }),
-        Arc::new(device_repo),
     );
 
     let refreshed = service
@@ -862,7 +868,7 @@ async fn refreshing_a_device_token_requires_a_live_relation() {
     let refresh_data = RefreshTokenData {
         resources: Vec::new(),
         scope: "openid offline_access".to_owned(),
-        user_oid: Uuid::nil().to_string(),
+        user_oid: UserOid::from_uuid(Uuid::nil()),
         session_oid: None,
         protected_session_id: None,
         auth_time: Some(1_700_000_000),
@@ -871,10 +877,16 @@ async fn refreshing_a_device_token_requires_a_live_relation() {
         acr_values: Vec::new(),
         rotated_from: None,
         authorization_code_oid: None,
-        device_authorization_oid: Some("33333333-3333-3333-3333-333333333333".to_owned()),
+        device_authorization_oid: Some(ClientAuthorizationOid::from_uuid(
+            Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap(),
+        )),
         client_authentication_mode: None,
     };
-    let repo = Arc::new(mock_client_auth_repo());
+    let mut repo = mock_grant_artifact_repo();
+    let revoked = relation_record(true);
+    repo.expect_find_device_authorization_by_oid()
+        .returning(move |_| Ok(Some(revoked.clone())));
+    let repo = Arc::new(repo);
     let record = repo
         .create(
             ClientOid::from_uuid(Uuid::nil()),
@@ -884,25 +896,19 @@ async fn refreshing_a_device_token_requires_a_live_relation() {
         .await
         .unwrap();
 
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
-    let revoked = relation_record(true);
-    device_repo
-        .expect_find_device_authorization_by_oid()
-        .returning(move |_| Ok(Some(revoked.clone())));
-    let service = build_token_service_with_device_repo(
+    let service = build_token_service_with_client_repo(
         repo.clone(),
         Uuid::nil(),
         Arc::new(DeviceClientRepository {
             client: device_client(vec![GrantType::DeviceCode, GrantType::RefreshToken]),
         }),
-        Arc::new(device_repo),
     );
 
     let error = service
         .exchange_refresh_token(RefreshTokenGrantParams {
             resources: Vec::new(),
             scope: None,
-            refresh_token: STANDARD.encode(record.oid.as_bytes()),
+            refresh_token: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
             )),
@@ -927,7 +933,7 @@ async fn a_live_relation_allows_refreshing_a_device_token() {
     let refresh_data = RefreshTokenData {
         resources: Vec::new(),
         scope: "openid offline_access".to_owned(),
-        user_oid: Uuid::nil().to_string(),
+        user_oid: UserOid::from_uuid(Uuid::nil()),
         session_oid: None,
         protected_session_id: None,
         auth_time: Some(1_700_000_000),
@@ -936,10 +942,16 @@ async fn a_live_relation_allows_refreshing_a_device_token() {
         acr_values: Vec::new(),
         rotated_from: None,
         authorization_code_oid: None,
-        device_authorization_oid: Some("33333333-3333-3333-3333-333333333333".to_owned()),
+        device_authorization_oid: Some(ClientAuthorizationOid::from_uuid(
+            Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap(),
+        )),
         client_authentication_mode: None,
     };
-    let repo = Arc::new(mock_client_auth_repo());
+    let mut repo = mock_grant_artifact_repo();
+    let live = relation_record(false);
+    repo.expect_find_device_authorization_by_oid()
+        .returning(move |_| Ok(Some(live.clone())));
+    let repo = Arc::new(repo);
     let record = repo
         .create(
             ClientOid::from_uuid(Uuid::nil()),
@@ -949,25 +961,19 @@ async fn a_live_relation_allows_refreshing_a_device_token() {
         .await
         .unwrap();
 
-    let mut device_repo = MockDeviceAuthorizationRepository::new();
-    let live = relation_record(false);
-    device_repo
-        .expect_find_device_authorization_by_oid()
-        .returning(move |_| Ok(Some(live.clone())));
-    let service = build_token_service_with_device_repo(
+    let service = build_token_service_with_client_repo(
         repo.clone(),
         Uuid::nil(),
         Arc::new(DeviceClientRepository {
             client: device_client(vec![GrantType::DeviceCode, GrantType::RefreshToken]),
         }),
-        Arc::new(device_repo),
     );
 
     let refreshed = service
         .exchange_refresh_token(RefreshTokenGrantParams {
             resources: Vec::new(),
             scope: None,
-            refresh_token: STANDARD.encode(record.oid.as_bytes()),
+            refresh_token: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
             )),
@@ -986,13 +992,20 @@ async fn a_live_relation_allows_refreshing_a_device_token() {
             .unwrap(),
     )
     .unwrap();
-    let rotated = repo.find_by_oid(rotated_oid).await.unwrap().unwrap();
+    let rotated = repo
+        .find_by_oid(ClientAuthorizationOid::from_uuid(rotated_oid))
+        .await
+        .unwrap()
+        .unwrap();
     let ClientAuthorizationData::RefreshToken(rotated) = rotated.data else {
         panic!("expected a refresh token");
     };
     assert!(rotated.session_oid.is_none());
     assert_eq!(
-        rotated.device_authorization_oid.as_deref(),
+        rotated
+            .device_authorization_oid
+            .map(|oid| oid.as_uuid().to_string())
+            .as_deref(),
         Some("33333333-3333-3333-3333-333333333333"),
         "the rotated token stays bound to the device relation"
     );

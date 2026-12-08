@@ -1,6 +1,5 @@
 pub mod identifier;
 pub mod model;
-pub mod par;
 pub mod resource;
 pub mod scope_catalog;
 pub mod workload;
@@ -14,10 +13,10 @@ pub use crate::client::{
     OpenIdConnectClientRegistration, OpenIdConnectClientSettings, OpenIdConnectCredentialType,
     pairwise_subject_identifier,
 };
-pub use model::authorization_request::{
-    AuthorizationRequest, AuthorizationRequestData, ClaimRequestMap, ClaimRequestSpec,
-    ClaimsRequest, ClaimsRequestSection, CodeChallengeMethod, Display, PromptValue, ResponseMode,
-    ResponseType,
+pub use crate::oauth_grant::{
+    AuthorizationRequest, AuthorizationRequestData, AuthorizationRequestParams, ClaimRequestMap,
+    ClaimRequestSpec, ClaimValue, ClaimsRequest, ClaimsRequestSection, CodeChallengeMethod,
+    Display, PAR_REQUEST_URI_PREFIX, PromptValue, ResponseMode, ResponseType,
 };
 pub use model::oauth_error::{OAuthErrorCode, OAuthErrorResponse};
 pub use model::provider::{

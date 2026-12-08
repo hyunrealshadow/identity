@@ -7,13 +7,12 @@ use std::{
 use http::{StatusCode, header::WWW_AUTHENTICATE};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
-    authentication::SessionOid,
-    client_authorization::{AccessTokenData, ClientAuthorizationType},
     key::{
         KeyType,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
         model::AsymmetricKeyAlgorithm,
     },
+    oauth_grant::ClientAuthorizationType,
     openid_connect::model::claim::{JwtClaimNames, JwtTokenType},
 };
 use identity_infrastructure::{
@@ -43,9 +42,7 @@ use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value as SeaOrmValu
 use serde_json::{Value, json, to_value};
 use uuid::Uuid;
 
-use identity_domain::{
-    client_authorization::AccessTokenPrincipal, openid_connect::API_RESOURCE as RESOURCE_AUDIENCE,
-};
+use identity_domain::openid_connect::API_RESOURCE as RESOURCE_AUDIENCE;
 use identity_web::graphql::router;
 
 use identity_domain::global_id::{
@@ -842,20 +839,19 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         oid: token_oid,
         client_id: client_model.id,
         r#type: ClientAuthorizationType::AccessToken.to_string(),
-        data: to_value(AccessTokenData {
-            principal: AccessTokenPrincipal::User,
-            claims: None,
-            scope: options.scope.to_owned(),
-            resources: Vec::new(),
-            user_oid: Some(user_oid.to_string()),
-            session_oid: Some(SessionOid::from_uuid(session_oid)),
-            protected_session_id: Some("protected-session".to_owned()),
-            authorization_code_oid: None,
-            refresh_token_oid: None,
-            device_authorization_oid: None,
-            client_authentication_mode: None,
-        })
-        .unwrap(),
+        data: serde_json::json!({
+            "principal": "user",
+            "claims": null,
+            "scope": options.scope,
+            "resources": [],
+            "user_oid": user_oid.to_string(),
+            "session_oid": session_oid.to_string(),
+            "protected_session_id": "protected-session",
+            "authorization_code_oid": null,
+            "refresh_token_oid": null,
+            "device_authorization_oid": null,
+            "client_authentication_mode": null,
+        }),
         expires_at: (now + SignedDuration::from_hours(1)).into(),
         completed_at: None,
         revoked_at: options.revoked.then(|| now.into()),
@@ -1005,7 +1001,11 @@ fn access_token(
     payload.set_audience(vec![audience]);
     payload.set_issued_at(&now);
     payload.set_expires_at(&(now + TimeDuration::from_secs(3600)));
-    payload.set_jwt_id(identity_domain::openid_connect::identifier::access_token_id(token_oid));
+    payload.set_jwt_id(
+        identity_domain::openid_connect::identifier::access_token_id(
+            identity_domain::oauth_grant::AccessTokenOid::from_uuid(token_oid),
+        ),
+    );
     payload
         .set_claim(
             JwtClaimNames::CLIENT_ID,

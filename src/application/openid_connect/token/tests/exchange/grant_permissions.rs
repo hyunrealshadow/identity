@@ -8,7 +8,7 @@ fn refresh_token_data(user_oid: Uuid) -> RefreshTokenData {
     RefreshTokenData {
         resources: Vec::new(),
         scope: "openid offline_access".to_string(),
-        user_oid: user_oid.to_string(),
+        user_oid: UserOid::from_uuid(user_oid),
         session_oid: Some(SessionOid::generate()),
         protected_session_id: None,
         auth_time: None,
@@ -24,7 +24,7 @@ fn refresh_token_data(user_oid: Uuid) -> RefreshTokenData {
 
 #[tokio::test]
 async fn code_exchange_rejects_client_without_authorization_code_grant() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let service = build_token_service_with_client_repo(
         repo.clone(),
@@ -43,7 +43,7 @@ async fn code_exchange_rejects_client_without_authorization_code_grant() {
                 nonce: None,
                 code_challenge: None,
                 code_challenge_method: None,
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -62,7 +62,7 @@ async fn code_exchange_rejects_client_without_authorization_code_grant() {
     let error = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -86,7 +86,7 @@ async fn code_exchange_rejects_client_without_authorization_code_grant() {
 
 #[tokio::test]
 async fn code_exchange_does_not_issue_unusable_refresh_token() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let service = build_token_service_with_client_repo(
         repo.clone(),
@@ -104,7 +104,7 @@ async fn code_exchange_does_not_issue_unusable_refresh_token() {
                 nonce: None,
                 code_challenge: None,
                 code_challenge_method: None,
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 acr: None,
@@ -123,7 +123,7 @@ async fn code_exchange_does_not_issue_unusable_refresh_token() {
     let response = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: Vec::new(),
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_owned()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -141,7 +141,7 @@ async fn code_exchange_does_not_issue_unusable_refresh_token() {
 
 #[tokio::test]
 async fn refresh_exchange_rejects_client_without_refresh_token_grant() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let service = build_token_service_with_client_repo(
         repo.clone(),
@@ -164,7 +164,7 @@ async fn refresh_exchange_rejects_client_without_refresh_token_grant() {
         .exchange_refresh_token(RefreshTokenGrantParams {
             resources: Vec::new(),
             scope: None,
-            refresh_token: STANDARD.encode(record.oid.as_bytes()),
+            refresh_token: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
             )),
@@ -189,7 +189,7 @@ async fn grant_permission_is_checked_before_the_refresh_token_lookup() {
     // The device-only client holds no refresh grant; an unknown refresh token
     // must report the grant violation rather than invalid_grant, which keeps
     // the check independent from stored token state.
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let service = build_token_service_with_client_repo(
         repo.clone(),

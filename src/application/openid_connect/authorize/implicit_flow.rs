@@ -1,7 +1,8 @@
 use identity_domain::{
     authentication::{AuthenticationContextClass, SessionOid},
-    client_authorization::{
-        AccessTokenData, AccessTokenPrincipal, ClientAuthenticationMode, ClientAuthorizationData,
+    oauth_grant::{
+        AccessTokenData, AccessTokenOid, AccessTokenPrincipal, ClientAuthenticationMode,
+        ClientAuthorizationData, ClientAuthorizationOid,
     },
     openid_connect::{API_RESOURCE, TokenEndpointAuthMethod},
 };
@@ -61,12 +62,11 @@ impl AuthorizeService {
         let redirect_uri = Url::parse(&request.redirect_uri)
             .map_err(authorize::error::StoredRedirectUriInvalid::map_source())?;
 
-        let client_id = Uuid::parse_str(&request.client_id)
-            .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
+        let client_id = request.client_id;
 
         let client = self
             .client_repo
-            .find_by_oid(ClientOid::from_uuid(client_id))
+            .find_by_oid(client_id)
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;
@@ -99,11 +99,7 @@ impl AuthorizeService {
         } else {
             audience.as_str()
         };
-        let claims = request
-            .claims
-            .as_deref()
-            .map(Self::parse_claims_request)
-            .transpose()?;
+        let claims = request.claims.clone();
 
         let access_token = if response_type.includes_access_token() {
             let (token_oid, resources) = self
@@ -113,7 +109,7 @@ impl AuthorizeService {
                     AccessTokenData {
                         scope: request.scope.clone(),
                         resources: Vec::new(),
-                        user_oid: Some(user_oid.to_string()),
+                        user_oid: Some(user_oid_obj),
                         principal: AccessTokenPrincipal::User,
                         session_oid: Some(session_oid),
                         protected_session_id: Some(protected_session_id.to_owned()),
@@ -213,7 +209,7 @@ impl AuthorizeService {
     pub(super) async fn approve_hybrid_flow(
         &self,
         request: &AuthorizationRequestData,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
         session_oid: SessionOid,
         protected_session_id: &str,
         op_browser_state: &str,
@@ -223,11 +219,10 @@ impl AuthorizeService {
     ) -> Result<Url, AppError> {
         let redirect_uri = Url::parse(&request.redirect_uri)
             .map_err(authorize::error::StoredRedirectUriInvalid::map_source())?;
-        let client_id = Uuid::parse_str(&request.client_id)
-            .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
+        let client_id = request.client_id;
         let client = self
             .client_repo
-            .find_by_oid(ClientOid::from_uuid(client_id))
+            .find_by_oid(client_id)
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;
@@ -262,11 +257,7 @@ impl AuthorizeService {
         } else {
             audience.as_str()
         };
-        let claims = request
-            .claims
-            .as_deref()
-            .map(Self::parse_claims_request)
-            .transpose()?;
+        let claims = request.claims.clone();
 
         let user = self
             .user_repo
@@ -289,11 +280,11 @@ impl AuthorizeService {
                     AccessTokenData {
                         scope: request.scope.clone(),
                         resources: Vec::new(),
-                        user_oid: Some(user_oid.to_string()),
+                        user_oid: Some(UserOid::from_uuid(user_oid)),
                         principal: AccessTokenPrincipal::User,
                         session_oid: Some(session_oid),
                         protected_session_id: Some(protected_session_id.to_owned()),
-                        authorization_code_oid: Some(authorization_code_oid.to_string()),
+                        authorization_code_oid: Some(authorization_code_oid),
                         refresh_token_oid: None,
                         device_authorization_oid: None,
                         client_authentication_mode: Some(front_channel_token_mode(&client)),
@@ -402,10 +393,10 @@ impl AuthorizeService {
 
     async fn create_front_channel_access_token_record(
         &self,
-        client_id: Uuid,
+        client_id: ClientOid,
         resources: &[String],
         mut data: AccessTokenData,
-    ) -> Result<(Uuid, Vec<String>), AppError> {
+    ) -> Result<(AccessTokenOid, Vec<String>), AppError> {
         let selection = self
             .provider_service
             .select_resources(resources, resources, &data.scope)
@@ -418,9 +409,9 @@ impl AuthorizeService {
         // a resource from the client-ID audience.
         data.resources = selection.resources.clone();
         let record = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .create(
-                ClientOid::from_uuid(client_id),
+                client_id,
                 ClientAuthorizationData::AccessToken(data),
                 Timestamp::now()
                     + SignedDuration::from_secs(
@@ -432,6 +423,9 @@ impl AuthorizeService {
             )
             .await
             .map_err(authorize::error::StoreCodeFailed::map_source())?;
-        Ok((record.oid, selection.resources))
+        Ok((
+            AccessTokenOid::from_uuid(record.oid.as_uuid()),
+            selection.resources,
+        ))
     }
 }

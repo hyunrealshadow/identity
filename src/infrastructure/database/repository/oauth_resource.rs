@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use identity_domain::{
     client::model::ClientOid,
-    client_authorization::AccessTokenPrincipal,
+    oauth_grant::AccessTokenPrincipal,
     openid_connect::resource::{
         OAuthResource, OAuthResourceRepository, OAuthResourceRepositoryError,
     },

@@ -3,8 +3,9 @@ use std::collections::HashSet;
 use http::{HeaderMap, StatusCode, header};
 use identity_application::error::codes::common;
 use identity_boot::test_app_state_with_mock_settings;
-use identity_domain::openid_connect::{
-    AuthorizationRequest, OAuthErrorCode, PromptValue, ResponseType, ScopeSet,
+use identity_domain::{
+    oauth_grant::{AuthorizationRequest, PromptValue, ResponseType},
+    openid_connect::{OAuthErrorCode, ScopeSet},
 };
 use salvo::{
     Depot, Response, Writer,
@@ -52,7 +53,7 @@ async fn authorize_redirects_oauth_error_after_redirect_uri_validation() {
         resources: Vec::new(),
         response_type: ResponseType::Code,
         response_mode: None,
-        client_id: Uuid::nil(),
+        client_id: identity_domain::client::ClientOid::from_uuid(Uuid::nil()),
         redirect_uri: Url::parse("https://client.example.com/callback").unwrap(),
         redirect_uri_raw: "https://client.example.com/callback".to_owned(),
         redirect_uri_was_supplied: true,
@@ -91,7 +92,7 @@ async fn authorize_redirects_implicit_oauth_error_in_fragment() {
         resources: Vec::new(),
         response_type: ResponseType::IdToken,
         response_mode: None,
-        client_id: Uuid::nil(),
+        client_id: identity_domain::client::ClientOid::from_uuid(Uuid::nil()),
         redirect_uri: Url::parse("https://client.example.com/callback").unwrap(),
         redirect_uri_raw: "https://client.example.com/callback".to_owned(),
         redirect_uri_was_supplied: true,
@@ -137,7 +138,7 @@ async fn authorize_redirects_hybrid_oauth_error_in_fragment() {
         resources: Vec::new(),
         response_type: ResponseType::CodeIdToken,
         response_mode: None,
-        client_id: Uuid::nil(),
+        client_id: identity_domain::client::ClientOid::from_uuid(Uuid::nil()),
         redirect_uri: Url::parse("https://client.example.com/callback").unwrap(),
         redirect_uri_raw: "https://client.example.com/callback".to_owned(),
         redirect_uri_was_supplied: true,

@@ -5,7 +5,7 @@ use identity_application::{
 };
 use identity_domain::{
     authorization::ActorContext,
-    client_authorization::AccessTokenPrincipal,
+    oauth_grant::AccessTokenPrincipal,
     user::{User, UserOid},
 };
 use identity_infrastructure::{AppState, services::AppServices};

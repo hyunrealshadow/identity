@@ -11,8 +11,8 @@ use crate::{
 };
 use identity_domain::{
     authorization::{catalog, catalog::ManagementScope},
-    client_authorization::AccessTokenPrincipal,
     key::repository::KeyRepository,
+    oauth_grant::AccessTokenPrincipal,
     openid_connect::{
         API_RESOURCE, OAuthProtocolVersion, OpenIdConnectClient, ScopeSet, is_scope_pattern,
         resource::OAuthResourceRepository, scope_catalog::ScopeCatalogRepository,

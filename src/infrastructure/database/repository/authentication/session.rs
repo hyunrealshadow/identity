@@ -6,7 +6,7 @@ use identity_domain::{
         Session, SessionOid, SessionPage, SessionPageDirection, SessionPageItem, SessionRepository,
         SessionRepositoryError, SessionSortKey, SessionStatus, effective_acr,
     },
-    client_authorization::ClientAuthorizationType,
+    oauth_grant::ClientAuthorizationType,
     pagination::PageWindow,
     user::UserOid,
 };

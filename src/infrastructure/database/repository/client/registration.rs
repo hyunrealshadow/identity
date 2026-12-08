@@ -9,7 +9,7 @@ use identity_domain::{
         ClientCredentialData, ClientEntityKind, ClientOid, ClientRepositoryError,
         OpenIdConnectClient, OpenIdConnectClientRegistration,
     },
-    client_authorization::ClientAuthorizationType,
+    oauth_grant::ClientAuthorizationType,
     openid_connect::API_RESOURCE,
 };
 use jiff::{SignedDuration, Timestamp};

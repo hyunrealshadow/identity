@@ -1,5 +1,8 @@
-use identity_domain::client_authorization::{
-    AccessTokenData, AccessTokenPrincipal, ClientAuthenticationMode,
+use identity_domain::{
+    oauth_grant::{
+        AccessTokenData, AccessTokenOid, AccessTokenPrincipal, ClientAuthenticationMode,
+    },
+    user::UserOid,
 };
 use jiff::SignedDuration;
 
@@ -25,8 +28,10 @@ fn request(token: String) -> TokenRevocationParams {
 
 #[tokio::test]
 async fn unknown_token_succeeds_after_client_authentication() {
-    let service =
-        fixtures::build_token_service(Arc::new(fixtures::mock_client_auth_repo()), Uuid::new_v4());
+    let service = fixtures::build_token_service(
+        Arc::new(fixtures::mock_grant_artifact_repo()),
+        Uuid::new_v4(),
+    );
     service
         .revoke_token(request("unknown-token".to_owned()))
         .await
@@ -35,7 +40,7 @@ async fn unknown_token_succeeds_after_client_authentication() {
 
 #[tokio::test]
 async fn refresh_token_revokes_its_grant() {
-    let mut repo = fixtures::mock_client_auth_repo();
+    let mut repo = fixtures::mock_grant_artifact_repo();
     repo.expect_revoke_refresh_grant_for_client()
         .times(1)
         .returning(|_, _, _| Ok(()));
@@ -47,7 +52,7 @@ async fn refresh_token_revokes_its_grant() {
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 resources: Vec::new(),
                 scope: "openid offline_access".to_owned(),
-                user_oid: Uuid::new_v4().to_string(),
+                user_oid: UserOid::generate(),
                 session_oid: None,
                 protected_session_id: None,
                 auth_time: None,
@@ -63,13 +68,13 @@ async fn refresh_token_revokes_its_grant() {
         )
         .await
         .unwrap();
-    let token = STANDARD.encode(record.oid.as_bytes());
+    let token = STANDARD.encode(record.oid.as_uuid().as_bytes());
     service.revoke_token(request(token)).await.unwrap();
 }
 
 #[tokio::test]
 async fn public_flow_disabled_blocks_revocation_of_previously_public_token() {
-    let mut repo = fixtures::mock_client_auth_repo();
+    let mut repo = fixtures::mock_grant_artifact_repo();
     repo.expect_revoke_refresh_grant_for_client().times(0);
     let repo = Arc::new(repo);
     let service = fixtures::build_token_service(repo.clone(), Uuid::new_v4());
@@ -79,7 +84,7 @@ async fn public_flow_disabled_blocks_revocation_of_previously_public_token() {
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 resources: Vec::new(),
                 scope: "offline_access".to_owned(),
-                user_oid: Uuid::new_v4().to_string(),
+                user_oid: UserOid::generate(),
                 session_oid: None,
                 protected_session_id: None,
                 auth_time: None,
@@ -95,7 +100,7 @@ async fn public_flow_disabled_blocks_revocation_of_previously_public_token() {
         )
         .await
         .unwrap();
-    let mut request = request(STANDARD.encode(record.oid.as_bytes()));
+    let mut request = request(STANDARD.encode(record.oid.as_uuid().as_bytes()));
     request.client_secret = None;
     assert_eq!(
         service.revoke_token(request).await.unwrap_err().code(),
@@ -105,7 +110,7 @@ async fn public_flow_disabled_blocks_revocation_of_previously_public_token() {
 
 #[tokio::test]
 async fn disabled_public_method_cannot_revoke_a_confidential_token_without_credentials() {
-    let repo = Arc::new(fixtures::mock_client_auth_repo());
+    let repo = Arc::new(fixtures::mock_grant_artifact_repo());
     let service = fixtures::build_token_service(repo.clone(), Uuid::new_v4());
     let record = repo
         .create(
@@ -113,7 +118,7 @@ async fn disabled_public_method_cannot_revoke_a_confidential_token_without_crede
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 resources: Vec::new(),
                 scope: "offline_access".to_owned(),
-                user_oid: Uuid::new_v4().to_string(),
+                user_oid: UserOid::generate(),
                 session_oid: None,
                 protected_session_id: None,
                 auth_time: None,
@@ -129,7 +134,7 @@ async fn disabled_public_method_cannot_revoke_a_confidential_token_without_crede
         )
         .await
         .unwrap();
-    let mut request = request(STANDARD.encode(record.oid.as_bytes()));
+    let mut request = request(STANDARD.encode(record.oid.as_uuid().as_bytes()));
     request.client_secret = None;
     let error = service.revoke_token(request).await.unwrap_err();
     assert_eq!(error.code(), TokenErrorCode::ClientAuthRequired.code());
@@ -137,7 +142,7 @@ async fn disabled_public_method_cannot_revoke_a_confidential_token_without_crede
 
 #[tokio::test]
 async fn another_clients_refresh_token_is_rejected() {
-    let repo = Arc::new(fixtures::mock_client_auth_repo());
+    let repo = Arc::new(fixtures::mock_grant_artifact_repo());
     let service = fixtures::build_token_service(repo.clone(), Uuid::new_v4());
     let record = repo
         .create(
@@ -145,7 +150,7 @@ async fn another_clients_refresh_token_is_rejected() {
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 resources: Vec::new(),
                 scope: "offline_access".to_owned(),
-                user_oid: Uuid::new_v4().to_string(),
+                user_oid: UserOid::generate(),
                 session_oid: None,
                 protected_session_id: None,
                 auth_time: None,
@@ -162,7 +167,7 @@ async fn another_clients_refresh_token_is_rejected() {
         .await
         .unwrap();
     let error = service
-        .revoke_token(request(STANDARD.encode(record.oid.as_bytes())))
+        .revoke_token(request(STANDARD.encode(record.oid.as_uuid().as_bytes())))
         .await
         .unwrap_err();
     assert_eq!(
@@ -173,7 +178,7 @@ async fn another_clients_refresh_token_is_rejected() {
 
 #[tokio::test]
 async fn signed_access_token_revokes_only_its_record() {
-    let mut repo = fixtures::mock_client_auth_repo();
+    let mut repo = fixtures::mock_grant_artifact_repo();
     repo.expect_revoke_access_token_for_client()
         .times(1)
         .returning(|_, _, _| Ok(()));
@@ -186,7 +191,7 @@ async fn signed_access_token_revokes_only_its_record() {
             ClientAuthorizationData::AccessToken(AccessTokenData {
                 scope: "openid".to_owned(),
                 resources: Vec::new(),
-                user_oid: Some(user_oid.to_string()),
+                user_oid: Some(UserOid::from_uuid(user_oid)),
                 principal: AccessTokenPrincipal::User,
                 session_oid: None,
                 protected_session_id: None,
@@ -213,7 +218,7 @@ async fn signed_access_token_revokes_only_its_record() {
     let token = service
         .sign_access_token(AccessTokenJwtInput {
             resources: &[],
-            token_oid: record.oid,
+            token_oid: AccessTokenOid::from_uuid(record.oid.as_uuid()),
             key_id: &key_id,
             private_key_pem: &private_key_pem,
             alg,
@@ -241,8 +246,10 @@ async fn signed_access_token_revokes_only_its_record() {
 
 #[tokio::test]
 async fn unreadable_key_material_fails_the_revocation() {
-    let mut service =
-        fixtures::build_token_service(Arc::new(fixtures::mock_client_auth_repo()), Uuid::new_v4());
+    let mut service = fixtures::build_token_service(
+        Arc::new(fixtures::mock_grant_artifact_repo()),
+        Uuid::new_v4(),
+    );
     service.data_protector = Arc::new(fixtures::UnreadableKeyProtector);
 
     let error = service

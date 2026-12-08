@@ -1,6 +1,6 @@
 //! Liveness checks and persistence shared by every authorization issuance.
 use super::{
-    LiveAuthorizationState, query_error, query_failed, serialize_data, subject_user_oid,
+    LiveAuthorizationState, codec::serialize_data, query_error, query_failed, subject_user_oid,
     token_revocation::lock_refresh_family,
 };
 use crate::database::{
@@ -21,11 +21,10 @@ use crate::database::{
     },
 };
 use identity_domain::{
-    client::model::ClientOid,
-    client_authorization::{
-        ClientAuthorizationData, ClientAuthorizationRepositoryError, PreparedAuthorizationRecord,
+    client::ClientOid,
+    oauth_grant::{
+        ClientAuthorizationData, GrantArtifactRepositoryError, PreparedAuthorizationRecord,
     },
-    user::UserOid,
 };
 use jiff::Timestamp;
 use sea_orm::{
@@ -42,8 +41,8 @@ pub(super) async fn lock_subject(
     transaction: &DatabaseTransaction,
     data: &ClientAuthorizationData,
     target_resources: &[String],
-) -> Result<Result<(), LiveAuthorizationState>, ClientAuthorizationRepositoryError> {
-    let user_oid = subject_user_oid(data)?;
+) -> Result<Result<(), LiveAuthorizationState>, GrantArtifactRepositoryError> {
+    let user_oid = subject_user_oid(data);
     let session_oid = match data {
         ClientAuthorizationData::AuthorizationCode(data) => Some(data.session_oid),
         ClientAuthorizationData::AccessToken(data) => data.session_oid,
@@ -52,25 +51,19 @@ pub(super) async fn lock_subject(
     };
     authorization_lifecycle::lock_authorization_issuance(transaction)
         .await
-        .map_err(query_error("client_authorization.create"))?;
-    // Resource target rows follow the shared lifecycle lock, in URI order and
-    // before the credential/user/session/client/parent sequence below.
+        .map_err(query_error("oauth_grant.create"))?;
     match lock_resource_rows(transaction, target_resources).await {
         Ok(()) => {}
         Err(DbErr::RecordNotFound(_)) => return Ok(Err(LiveAuthorizationState::ResourceInactive)),
-        Err(error) => return Err(query_failed("client_authorization.create", error)),
+        Err(error) => return Err(query_failed("oauth_grant.create", error)),
     }
-    // Lock order matches password/session transitions: the account
-    // credential lock first, then session locks, then the client row and
-    // its protocol registration before persistence. Machine tokens carry no user
-    // subject and are never mapped to a fake user.
     if let Some(user_oid) = user_oid {
-        lock_user_credentials(transaction, UserOid::from_uuid(user_oid))
+        lock_user_credentials(transaction, user_oid)
             .await
-            .map_err(query_error("client_authorization.create"))?;
-        if !lock_available_user(transaction, UserOid::from_uuid(user_oid))
+            .map_err(query_error("oauth_grant.create"))?;
+        if !lock_available_user(transaction, user_oid)
             .await
-            .map_err(query_error("client_authorization.create"))?
+            .map_err(query_error("oauth_grant.create"))?
         {
             return Ok(Err(LiveAuthorizationState::UserInactive));
         }
@@ -78,7 +71,7 @@ pub(super) async fn lock_subject(
     if let Some(session_oid) = session_oid {
         lock_session(transaction, session_oid)
             .await
-            .map_err(query_error("client_authorization.create"))?;
+            .map_err(query_error("oauth_grant.create"))?;
         let mut session_row = session::Entity::find()
             .select_only()
             .column(session::Column::Id)
@@ -95,7 +88,7 @@ pub(super) async fn lock_subject(
                     user::Entity::find()
                         .select_only()
                         .column(user::Column::Id)
-                        .filter(user::Column::Oid.eq(user_oid))
+                        .filter(user::Column::Oid.eq(user_oid.as_uuid()))
                         .into_query(),
                 ),
             );
@@ -105,7 +98,7 @@ pub(super) async fn lock_subject(
             .into_tuple::<i64>()
             .one(transaction)
             .await
-            .map_err(query_error("client_authorization.create"))?
+            .map_err(query_error("oauth_grant.create"))?
             .is_some();
         if !active {
             return Ok(Err(LiveAuthorizationState::SessionInactive));
@@ -115,13 +108,11 @@ pub(super) async fn lock_subject(
 }
 
 /// Share-locks the client and its protocol registration, and returns its
-/// internal id. Held through INSERT so disablement, registration changes, or
-/// deletion cannot interleave between validation and persistence. Writers lock
-/// the client before its authorizations, so this precedes any lock on those.
+/// internal id.
 pub(super) async fn lock_client(
     transaction: &DatabaseTransaction,
     client_oid: ClientOid,
-) -> Result<Result<i64, LiveAuthorizationState>, ClientAuthorizationRepositoryError> {
+) -> Result<Result<i64, LiveAuthorizationState>, GrantArtifactRepositoryError> {
     let Some(client_id) = ClientEntity::find()
         .select_only()
         .column(client::Column::Id)
@@ -131,14 +122,13 @@ pub(super) async fn lock_client(
         .into_tuple::<i64>()
         .one(transaction)
         .await
-        .map_err(query_error("client_authorization.create"))?
+        .map_err(query_error("oauth_grant.create"))?
     else {
         return Ok(Err(LiveAuthorizationState::ClientInactive));
     };
-    // Both the client and its protocol registration must still exist.
     let configured = client_authority::lock_live_client(transaction, client_id)
         .await
-        .map_err(query_error("client_authorization.create"))?;
+        .map_err(query_error("oauth_grant.create"))?;
     Ok(configured
         .then_some(client_id)
         .ok_or(LiveAuthorizationState::ClientInactive))
@@ -150,62 +140,49 @@ pub(super) async fn insert(
     transaction: &DatabaseTransaction,
     client_oid: ClientOid,
     record: PreparedAuthorizationRecord,
-) -> Result<ClientAuthorizationModel, ClientAuthorizationRepositoryError> {
+) -> Result<ClientAuthorizationModel, GrantArtifactRepositoryError> {
     let family_refresh_oid = match &record.data {
-        ClientAuthorizationData::RefreshToken(refresh) => refresh.rotated_from.as_deref(),
-        ClientAuthorizationData::AccessToken(access) => access.refresh_token_oid.as_deref(),
+        ClientAuthorizationData::RefreshToken(refresh) => refresh.rotated_from,
+        ClientAuthorizationData::AccessToken(access) => access.refresh_token_oid,
         _ => None,
-    }
-    .map(Uuid::parse_str)
-    .transpose()
-    .map_err(query_error("client_authorization.create"))?;
+    };
     if let Some(parent_oid) = family_refresh_oid {
-        lock_refresh_family(transaction, parent_oid, client_oid, true).await?;
+        lock_refresh_family(transaction, parent_oid.as_uuid(), client_oid, true).await?;
     }
     let client_id = lock_client(transaction, client_oid)
         .await?
-        .map_err(query_error("client_authorization.create"))?;
+        .map_err(query_error("oauth_grant.create"))?;
 
-    // Code redemption/refresh may have passed application validation before
-    // a concurrent disable/re-enable cycle. Re-read their original records
-    // while holding the client lock; never revive that withdrawn grant.
     let parent = match &record.data {
         ClientAuthorizationData::AccessToken(value) => value
             .refresh_token_oid
-            .as_deref()
             .map(|id| (id, "refresh_token"))
             .or_else(|| {
                 value
                     .authorization_code_oid
-                    .as_deref()
                     .map(|id| (id, "authorization_code"))
             })
             .or_else(|| {
                 value
                     .device_authorization_oid
-                    .as_deref()
                     .map(|id| (id, "device_authorization"))
             }),
         ClientAuthorizationData::RefreshToken(value) => value
             .rotated_from
-            .as_deref()
             .map(|id| (id, "refresh_token"))
             .or_else(|| {
                 value
                     .authorization_code_oid
-                    .as_deref()
                     .map(|id| (id, "authorization_code"))
             })
             .or_else(|| {
                 value
                     .device_authorization_oid
-                    .as_deref()
                     .map(|id| (id, "device_authorization"))
             }),
         _ => None,
     };
     if let Some((parent, parent_type)) = parent {
-        let parent = Uuid::parse_str(parent).map_err(query_error("client_authorization.create"))?;
         let data_column = (
             client_authorization::Entity,
             ClientAuthorizationColumn::Data,
@@ -213,7 +190,7 @@ pub(super) async fn insert(
         let live = ClientAuthorizationEntity::find()
             .select_only()
             .column(ClientAuthorizationColumn::Id)
-            .filter(ClientAuthorizationColumn::Oid.eq(parent))
+            .filter(ClientAuthorizationColumn::Oid.eq(parent.as_uuid()))
             .filter(ClientAuthorizationColumn::ClientId.eq(client_id))
             .filter(ClientAuthorizationColumn::Type.eq(parent_type))
             .filter(
@@ -243,10 +220,10 @@ pub(super) async fn insert(
             .into_tuple::<i64>()
             .one(transaction)
             .await
-            .map_err(query_error("client_authorization.create"))?;
+            .map_err(query_error("oauth_grant.create"))?;
         if live.is_none() {
             return Err(query_failed(
-                "client_authorization.create",
+                "oauth_grant.create",
                 LiveAuthorizationState::ParentInactive,
             ));
         }
@@ -255,7 +232,7 @@ pub(super) async fn insert(
     let now = Timestamp::now();
     client_authorization::ActiveModel {
         id: Default::default(),
-        oid: Set(record.oid),
+        oid: Set(record.oid.as_uuid()),
         client_id: Set(client_id),
         r#type: Set(record.data.authorization_type().to_string()),
         data: Set(serialize_data(&record.data)?),
@@ -268,5 +245,5 @@ pub(super) async fn insert(
     }
     .insert(transaction)
     .await
-    .map_err(query_error("client_authorization.create"))
+    .map_err(query_error("oauth_grant.create"))
 }

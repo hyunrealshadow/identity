@@ -8,7 +8,10 @@
 
 use uuid::Uuid;
 
-use crate::global_id::{self, InvalidGlobalId, kind};
+use crate::{
+    global_id::{self, InvalidGlobalId, kind},
+    oauth_grant::{AccessTokenOid, LogoutTokenOid},
+};
 
 /// The OAuth `client_id` of a client.
 #[must_use]
@@ -44,18 +47,18 @@ pub fn parse_session_id(value: &str) -> Result<Uuid, InvalidGlobalId> {
 
 /// The `jti` of an issued access token.
 #[must_use]
-pub fn access_token_id(access_token_oid: impl Into<Uuid>) -> String {
-    global_id::encode::<kind::AccessToken>(access_token_oid)
+pub fn access_token_id(access_token_oid: AccessTokenOid) -> String {
+    access_token_oid.encode()
 }
 
-pub fn parse_access_token_id(value: &str) -> Result<Uuid, InvalidGlobalId> {
-    global_id::decode::<kind::AccessToken>(value)
+pub fn parse_access_token_id(value: &str) -> Result<AccessTokenOid, InvalidGlobalId> {
+    AccessTokenOid::decode(value)
 }
 
 /// The `jti` of a logout token, which names no stored object.
 #[must_use]
-pub fn logout_token_id(token_oid: impl Into<Uuid>) -> String {
-    global_id::encode::<kind::LogoutToken>(token_oid)
+pub fn logout_token_id(token_oid: LogoutTokenOid) -> String {
+    token_oid.encode()
 }
 
 /// The JWK `kid` of a published key binding.

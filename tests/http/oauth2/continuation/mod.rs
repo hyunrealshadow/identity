@@ -4,7 +4,7 @@ use fixtures::{
     continue_state, continue_test_state,
 };
 use http::{StatusCode, header};
-use identity_domain::client_authorization::ConsentState;
+use identity_domain::oauth_grant::ConsentState;
 use identity_infrastructure::AppState;
 use jiff::{SignedDuration, Timestamp};
 use salvo::{Response, Service, affix_state::inject, test::TestClient};

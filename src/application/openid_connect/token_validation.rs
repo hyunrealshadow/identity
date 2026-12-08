@@ -6,11 +6,11 @@ use identity_domain::{
     },
     authorization::ManagementAuthorityRepository,
     client::{ClientOid, ClientRepository, ClientRepositoryError},
-    client_authorization::{
-        AccessTokenData, AccessTokenPrincipal, DeviceAuthorizationRepository,
-        DeviceAuthorizationRepositoryError,
-    },
     key::{JwaSigningAlgorithm, KeyData, KeyWithMaterial},
+    oauth_grant::{
+        AccessTokenData, AccessTokenPrincipal, ClientAuthorizationOid, GrantArtifactRepository,
+        GrantArtifactRepositoryError,
+    },
     openid_connect::{
         ScopeSet,
         identifier::{parse_client_id, parse_user_subject},
@@ -81,7 +81,7 @@ pub(super) struct LiveTokenPorts<'a> {
     pub client_repo: &'a dyn ClientRepository,
     pub user_repo: &'a dyn UserRepository,
     pub session_repo: &'a Arc<dyn SessionRepository>,
-    pub device_repo: &'a Arc<dyn DeviceAuthorizationRepository>,
+    pub grant_artifact_repo: &'a Arc<dyn GrantArtifactRepository>,
     /// See [`LiveScopePorts::management`].
     pub management_authority_repo: &'a Arc<dyn ManagementAuthorityRepository>,
     pub rbac_authorization_repo: &'a Arc<dyn RbacAuthorizationRepository>,
@@ -92,10 +92,10 @@ pub(super) struct LiveAccessTokenCheck<'a> {
     pub record_client_oid: Uuid,
     pub subject: &'a str,
     pub principal: AccessTokenPrincipal,
-    pub user_oid: Option<&'a str>,
+    pub user_oid: Option<UserOid>,
     pub session_oid: Option<SessionOid>,
     pub protected_session_id: Option<&'a str>,
-    pub device_authorization_oid: Option<&'a str>,
+    pub device_authorization_oid: Option<ClientAuthorizationOid>,
     pub persisted_scope: &'a str,
     pub presented_scope: Option<&'a str>,
     pub audience: &'a [String],
@@ -115,10 +115,10 @@ impl<'a> LiveAccessTokenCheck<'a> {
             record_client_oid,
             subject,
             principal: data.principal,
-            user_oid: data.user_oid.as_deref(),
+            user_oid: data.user_oid,
             session_oid: data.session_oid,
             protected_session_id: data.protected_session_id.as_deref(),
-            device_authorization_oid: data.device_authorization_oid.as_deref(),
+            device_authorization_oid: data.device_authorization_oid,
             persisted_scope: &data.scope,
             presented_scope,
             audience,
@@ -144,7 +144,7 @@ pub(super) enum LiveTokenError {
     #[error(transparent)]
     ClientLookup(#[from] ClientRepositoryError),
     #[error(transparent)]
-    DeviceLookup(#[from] DeviceAuthorizationRepositoryError),
+    DeviceLookup(#[from] GrantArtifactRepositoryError),
     #[error(transparent)]
     Authority(AppError),
     #[error("session lookup failed")]
@@ -159,7 +159,7 @@ pub(super) async fn verify_live_token_authorization(
         AccessTokenPrincipal::User => {
             let parsed_sub =
                 parse_user_subject(check.subject).map_err(|_| LiveTokenError::Inactive)?;
-            if check.user_oid.and_then(|oid| Uuid::parse_str(oid).ok()) != Some(parsed_sub) {
+            if check.user_oid.map(|id| id.as_uuid()) != Some(parsed_sub) {
                 return Err(LiveTokenError::Inactive);
             }
             Some(UserOid::from_uuid(parsed_sub))
@@ -186,10 +186,7 @@ pub(super) async fn verify_live_token_authorization(
         .map_err(LiveTokenError::ClientLookup)?
         .ok_or(LiveTokenError::Inactive)?;
 
-    let device_oid = match check.device_authorization_oid {
-        Some(raw) => Some(Uuid::parse_str(raw).map_err(|_| LiveTokenError::Inactive)?),
-        None => None,
-    };
+    let device_oid = check.device_authorization_oid;
     let device_linked = device_oid.is_some();
 
     let mut session_is_multi_factor = None;
@@ -234,7 +231,7 @@ pub(super) async fn verify_live_token_authorization(
 
     if let Some(device_oid) = device_oid {
         let active = ports
-            .device_repo
+            .grant_artifact_repo
             .find_device_authorization_by_oid(device_oid)
             .await
             .map_err(LiveTokenError::DeviceLookup)?

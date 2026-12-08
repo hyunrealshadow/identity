@@ -8,7 +8,6 @@ use identity_domain::{
         ClientCredentialRepository, ClientCredentialSummary, ClientCredentialType, ClientOid,
         ClientRepository, OpenIdConnectClient,
     },
-    client_authorization::{ClientAuthorization, ClientAuthorizationType},
     key::{
         JwaSigningAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid, KeyType, KeyUse,
         KeyWithMaterial, PublicJwk,

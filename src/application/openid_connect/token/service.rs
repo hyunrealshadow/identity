@@ -13,8 +13,7 @@ use identity_domain::authorization::ManagementAuthorityRepository;
 
 pub struct TokenService {
     pub(super) client_authentication: Arc<ClientAuthenticator>,
-    pub(super) device_repo: Arc<dyn DeviceAuthorizationRepository>,
-    pub(super) client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
+    pub(super) grant_artifact_repo: Arc<dyn GrantArtifactRepository>,
     pub(super) user_repo: Arc<dyn UserRepository>,
     pub(super) client_repo: Arc<dyn ClientRepository>,
     pub(super) provider_service: Arc<OpenIdProviderService>,
@@ -28,8 +27,7 @@ pub struct TokenService {
 }
 
 pub struct TokenServiceDependencies {
-    pub client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
-    pub device_repo: Arc<dyn DeviceAuthorizationRepository>,
+    pub grant_artifact_repo: Arc<dyn GrantArtifactRepository>,
     pub key_repo: Arc<dyn KeyRepository>,
     pub user_repo: Arc<dyn UserRepository>,
     pub client_repo: Arc<dyn ClientRepository>,
@@ -53,8 +51,7 @@ impl TokenService {
 
         Self {
             client_authentication,
-            device_repo: deps.device_repo,
-            client_authorization_repo: deps.client_authorization_repo,
+            grant_artifact_repo: deps.grant_artifact_repo,
             user_repo: deps.user_repo,
             client_repo: deps.client_repo,
             provider_service: deps.provider_service,

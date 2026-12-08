@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use identity_domain::{
     authorization::{ManagementAuthorityRepository, catalog::is_management_scope_name},
-    client_authorization::AccessTokenPrincipal,
+    oauth_grant::AccessTokenPrincipal,
     openid_connect::{API_RESOURCE, OpenIdConnectClient, ScopeSet},
     rbac::{
         ACCOUNT_SELF_SERVICE_SCOPES, RbacAuthorizationError, RbacAuthorizationRepository,

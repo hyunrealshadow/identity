@@ -11,7 +11,8 @@ use crate::{
     error::{code::AppErrorCode, codes::authorize::AuthorizeErrorCode},
     openid_connect::{
         authorize::tests::fixtures::repositories::{
-            ClientAuthorizationState, mock_client_auth_repo_with_state,
+            ClientAuthorizationState, mock_grant_artifact_repo_with_state,
+            mock_user_consent_repo_with_state,
         },
         remote::test_remote_fetcher,
         tests::fixtures::{
@@ -106,7 +107,10 @@ async fn parse_unsecured_request_object_is_accepted() {
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(empty_cred_repo()),
-        client_authorization_repo: Arc::new(mock_client_auth_repo_with_state(Arc::new(
+        grant_artifact_repo: Arc::new(mock_grant_artifact_repo_with_state(Arc::new(
+            ClientAuthorizationState::default(),
+        ))),
+        user_consent_repo: Arc::new(mock_user_consent_repo_with_state(Arc::new(
             ClientAuthorizationState::default(),
         ))),
         login_repo: Arc::new(mock_login_repo()),
@@ -389,7 +393,10 @@ async fn parse_rs256_request_object_extracts_payload() {
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(credential_repo),
-        client_authorization_repo: Arc::new(mock_client_auth_repo_with_state(Arc::new(
+        grant_artifact_repo: Arc::new(mock_grant_artifact_repo_with_state(Arc::new(
+            ClientAuthorizationState::default(),
+        ))),
+        user_consent_repo: Arc::new(mock_user_consent_repo_with_state(Arc::new(
             ClientAuthorizationState::default(),
         ))),
         login_repo: Arc::new(mock_login_repo()),
@@ -456,7 +463,10 @@ async fn parse_request_object_uses_registered_signing_algorithm() {
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(credential_repo),
-        client_authorization_repo: Arc::new(mock_client_auth_repo_with_state(Arc::new(
+        grant_artifact_repo: Arc::new(mock_grant_artifact_repo_with_state(Arc::new(
+            ClientAuthorizationState::default(),
+        ))),
+        user_consent_repo: Arc::new(mock_user_consent_repo_with_state(Arc::new(
             ClientAuthorizationState::default(),
         ))),
         login_repo: Arc::new(mock_login_repo()),

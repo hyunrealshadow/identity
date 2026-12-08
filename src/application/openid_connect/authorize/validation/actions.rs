@@ -188,7 +188,7 @@ impl AuthorizeService {
                 client,
                 &resources,
                 &scope,
-                identity_domain::client_authorization::AccessTokenPrincipal::User,
+                identity_domain::oauth_grant::AccessTokenPrincipal::User,
             )
             .await?;
         if management && !management::is_single_graphql_resource(&resources) {
@@ -259,7 +259,7 @@ impl AuthorizeService {
         let request = AuthorizationRequest {
             response_type,
             response_mode,
-            client_id,
+            client_id: identity_domain::client::ClientOid::from_uuid(client_id),
             redirect_uri,
             redirect_uri_raw: params.redirect_uri,
             redirect_uri_was_supplied,

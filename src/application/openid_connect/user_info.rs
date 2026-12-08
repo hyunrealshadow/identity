@@ -26,11 +26,11 @@ use crate::{
         authentication::{SessionOid, repository::SessionRepository},
         authorization::ManagementAuthorityRepository,
         client::{ClientCredentialRepository, ClientOid, ClientRepository},
-        client_authorization::{
-            AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationRepository,
-            ClientAuthorizationType, DeviceAuthorizationRepository,
-        },
         key::KeyData,
+        oauth_grant::{
+            AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationType,
+            GrantArtifactRepository,
+        },
         openid_connect::{ClaimsRequest, ScopeSet, model::claim::JwtClaimNames},
         rbac::RbacAuthorizationRepository,
         user::{UserOid, repository::UserRepository},
@@ -41,12 +41,9 @@ pub struct UserInfoService {
     user_repo: Arc<dyn UserRepository>,
     client_repo: Arc<dyn ClientRepository>,
     credential_repo: Arc<dyn ClientCredentialRepository>,
-    client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
+    grant_artifact_repo: Arc<dyn GrantArtifactRepository>,
     key_service: Arc<AsymmetricKeyService>,
     provider_service: Arc<OpenIdProviderService>,
-    /// Device authorizations, so online validation follows the relation a
-    /// device issued token belongs to.
-    device_repo: Arc<dyn DeviceAuthorizationRepository>,
     /// Live browser sessions, so a token cannot outlive a revoked, expired or
     /// mismatched session.
     session_repo: Arc<dyn SessionRepository>,
@@ -60,10 +57,9 @@ pub struct UserInfoServiceDependencies {
     pub user_repo: Arc<dyn UserRepository>,
     pub client_repo: Arc<dyn ClientRepository>,
     pub credential_repo: Arc<dyn ClientCredentialRepository>,
-    pub client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
+    pub grant_artifact_repo: Arc<dyn GrantArtifactRepository>,
     pub key_service: Arc<AsymmetricKeyService>,
     pub provider_service: Arc<OpenIdProviderService>,
-    pub device_repo: Arc<dyn DeviceAuthorizationRepository>,
     pub session_repo: Arc<dyn SessionRepository>,
     pub rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
     pub management_authority_repo: Arc<dyn ManagementAuthorityRepository>,
@@ -106,10 +102,9 @@ impl UserInfoService {
             user_repo: deps.user_repo,
             client_repo: deps.client_repo,
             credential_repo: deps.credential_repo,
-            client_authorization_repo: deps.client_authorization_repo,
+            grant_artifact_repo: deps.grant_artifact_repo,
             key_service: deps.key_service,
             provider_service: deps.provider_service,
-            device_repo: deps.device_repo,
             session_repo: deps.session_repo,
             rbac_authorization_repo: deps.rbac_authorization_repo,
             management_authority_repo: deps.management_authority_repo,
@@ -319,8 +314,12 @@ impl UserInfoService {
             identity_domain::openid_connect::identifier::parse_access_token_id(jti)
                 .map_err(|_| openid_connect::error::InvalidToken.into_error())?;
         let access_token_record = self
-            .client_authorization_repo
-            .find_by_oid(access_token_oid)
+            .grant_artifact_repo
+            .find_by_oid(
+                identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(
+                    access_token_oid.as_uuid(),
+                ),
+            )
             .await
             .map_err(openid_connect::error::InvalidToken::map_source())?
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
@@ -358,7 +357,7 @@ impl UserInfoService {
                 client_repo: &*self.client_repo,
                 user_repo: &*self.user_repo,
                 session_repo: &self.session_repo,
-                device_repo: &self.device_repo,
+                grant_artifact_repo: &self.grant_artifact_repo,
                 management_authority_repo: &self.management_authority_repo,
                 rbac_authorization_repo: &self.rbac_authorization_repo,
                 provider_service: &self.provider_service,

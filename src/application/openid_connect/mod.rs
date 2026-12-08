@@ -1,4 +1,5 @@
 pub mod authorize;
+pub mod claims_wire;
 pub mod client_authentication;
 mod client_encryption;
 pub mod device;

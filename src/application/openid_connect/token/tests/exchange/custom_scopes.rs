@@ -1,7 +1,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use identity_domain::{
     authentication::SessionOid,
-    client_authorization::{AccessTokenData, AccessTokenPrincipal},
+    oauth_grant::{AccessTokenData, AccessTokenPrincipal},
 };
 use jiff::SignedDuration;
 use serde_json::{Value, from_slice};
@@ -14,7 +14,7 @@ use crate::openid_connect::token::tests::{fixtures::*, *};
 
 #[tokio::test]
 async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let mut service =
         build_token_service_with_key(repo.clone(), key_for_algorithm("RS256"), user_oid);
@@ -64,7 +64,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
                 nonce: None,
                 code_challenge: Some(challenge),
                 code_challenge_method: Some("S256".parse().unwrap()),
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: SessionOid::generate(),
                 protected_session_id: None,
                 auth_time: None,
@@ -82,7 +82,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
     let response = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: vec!["urn:orders".into()],
-            code: STANDARD.encode(record.oid.as_bytes()),
+            code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".into()),
             client_id: Some(identity_domain::openid_connect::identifier::client_id(
                 Uuid::nil(),
@@ -172,7 +172,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
 
 #[tokio::test]
 async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings() {
-    let repo = Arc::new(mock_client_auth_repo());
+    let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
     let mut service =
         build_token_service_with_key(repo.clone(), key_for_algorithm("RS256"), user_oid);
@@ -221,7 +221,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
             ClientAuthorizationData::AccessToken(AccessTokenData {
                 scope: "openid profile".into(),
                 resources: Vec::new(),
-                user_oid: Some(user_oid.to_string()),
+                user_oid: Some(UserOid::from_uuid(user_oid)),
                 principal: AccessTokenPrincipal::User,
                 session_oid: Some(SessionOid::generate()),
                 protected_session_id: None,
@@ -252,7 +252,9 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     let identity_jwt = service
         .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
             resources: &[],
-            token_oid: identity_record.oid,
+            token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
+                identity_record.oid.as_uuid(),
+            ),
             key_id: &key_id,
             private_key_pem: &private_key_pem,
             alg,
@@ -322,7 +324,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
                     nonce: None,
                     code_challenge: Some(challenge),
                     code_challenge_method: Some("S256".parse().unwrap()),
-                    user_oid: user_oid.to_string(),
+                    user_oid: UserOid::from_uuid(user_oid),
                     session_oid: SessionOid::generate(),
                     protected_session_id: None,
                     auth_time: None,
@@ -344,7 +346,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     let exchanged = service
         .exchange_authorization_code(AuthorizationCodeGrantParams {
             resources: vec!["urn:orders".into()],
-            code: STANDARD.encode(code_business.oid.as_bytes()),
+            code: STANDARD.encode(code_business.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".into()),
             client_id: Some(client_id.clone()),
             client_secret: Some("secret-123".into()),
@@ -372,7 +374,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
             ClientAuthorizationData::AccessToken(AccessTokenData {
                 scope: "openid orders.read".into(),
                 resources: vec!["urn:orders".into()],
-                user_oid: Some(user_oid.to_string()),
+                user_oid: Some(UserOid::from_uuid(user_oid)),
                 principal: AccessTokenPrincipal::User,
                 session_oid: Some(SessionOid::generate()),
                 protected_session_id: None,
@@ -389,7 +391,9 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     let biz_jwt = service
         .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
             resources: &["urn:orders".into()],
-            token_oid: biz_record.oid,
+            token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
+                biz_record.oid.as_uuid(),
+            ),
             key_id: &key_id,
             private_key_pem: &private_key_pem,
             alg,
@@ -422,7 +426,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
         service
             .exchange_authorization_code(AuthorizationCodeGrantParams {
                 resources: vec!["urn:orders".into()],
-                code: STANDARD.encode(code_empty.oid.as_bytes()),
+                code: STANDARD.encode(code_empty.oid.as_uuid().as_bytes()),
                 redirect_uri: Some("https://client.example.com/callback".into()),
                 client_id: Some(client_id.clone()),
                 client_secret: Some("secret-123".into()),
@@ -443,7 +447,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 scope: "orders.read".into(),
                 resources: vec!["urn:orders".into()],
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: Some(SessionOid::generate()),
                 protected_session_id: None,
                 auth_time: None,
@@ -461,7 +465,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
         .unwrap();
     let refresh_params = RefreshTokenGrantParams {
         resources: vec!["urn:orders".into()],
-        refresh_token: STANDARD.encode(refresh_record.oid.as_bytes()),
+        refresh_token: STANDARD.encode(refresh_record.oid.as_uuid().as_bytes()),
         scope: None,
         client_id: Some(client_id.clone()),
         client_secret: Some("secret-123".into()),
@@ -504,7 +508,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 scope: "openid offline_access orders.read".into(),
                 resources: vec!["urn:orders".into()],
-                user_oid: user_oid.to_string(),
+                user_oid: UserOid::from_uuid(user_oid),
                 session_oid: Some(SessionOid::generate()),
                 protected_session_id: None,
                 auth_time: None,
@@ -523,7 +527,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
     let refreshed = service
         .exchange_refresh_token(RefreshTokenGrantParams {
             resources: vec!["urn:orders".into()],
-            refresh_token: STANDARD.encode(oidc_refresh.oid.as_bytes()),
+            refresh_token: STANDARD.encode(oidc_refresh.oid.as_uuid().as_bytes()),
             scope: None,
             client_id: Some(client_id),
             client_secret: Some("secret-123".into()),

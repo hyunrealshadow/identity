@@ -86,11 +86,10 @@ impl AuthorizeService {
         // Re-read the live client and its current allowed scopes. A client
         // assignment change after request validation must not be bypassed by an
         // already stored request.
-        let client_oid = Uuid::parse_str(&request.client_id)
-            .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
+        let client_oid = request.client_id;
         let client = self
             .client_repo
-            .find_by_oid(identity_domain::client::ClientOid::from_uuid(client_oid))
+            .find_by_oid(client_oid)
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;
@@ -100,7 +99,7 @@ impl AuthorizeService {
             .client_scopes_for_resource(
                 &client,
                 resource_uri,
-                identity_domain::client_authorization::AccessTokenPrincipal::User,
+                identity_domain::oauth_grant::AccessTokenPrincipal::User,
             )
             .await?;
         let unassigned = requested

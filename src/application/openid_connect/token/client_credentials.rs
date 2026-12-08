@@ -1,5 +1,5 @@
 use identity_domain::{
-    client_authorization::{AccessTokenPrincipal, ClientAuthenticationMode},
+    oauth_grant::{AccessTokenPrincipal, ClientAuthenticationMode},
     openid_connect::{API_RESOURCE, ScopeSet},
     rbac::STANDARD_OIDC_SCOPES,
 };
@@ -115,7 +115,7 @@ impl TokenService {
                 &client,
                 &selection.resources,
                 &selected,
-                identity_domain::client_authorization::AccessTokenPrincipal::Client,
+                identity_domain::oauth_grant::AccessTokenPrincipal::Client,
             )
             .await
             .map_err(|_| token::error::ClientCredentialsScopeNotAllowed.into_error())?;
@@ -153,7 +153,7 @@ impl TokenService {
             .load_access_token_signing_key(&configured_signing_key)
             .await?;
         let record = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .create(
                 client.client().oid,
                 ClientAuthorizationData::AccessToken(AccessTokenData {
@@ -176,13 +176,14 @@ impl TokenService {
             )
             .await
             .map_err(token::error::SignAccessTokenFailed::map_source())?;
-        event
-            .attributes
-            .push(("access_token_oid", EventValue::Text(record.oid.to_string())));
+        event.attributes.push((
+            "access_token_oid",
+            EventValue::Text(record.oid.as_uuid().to_string()),
+        ));
         let access_token = self
             .sign_access_token(AccessTokenJwtInput {
                 resources: &resources,
-                token_oid: record.oid,
+                token_oid: AccessTokenOid::from_uuid(record.oid.as_uuid()),
                 key_id: &key_id,
                 private_key_pem: &private_key_pem,
                 alg,

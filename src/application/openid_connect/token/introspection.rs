@@ -1,9 +1,9 @@
-use identity_domain::client_authorization::{
-    AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationType,
+use identity_domain::oauth_grant::{
+    AccessTokenOid, AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationOid,
+    ClientAuthorizationType,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use super::{TokenIntrospectionParams, TokenService, resolve_client_id};
 use crate::{
@@ -62,7 +62,9 @@ impl TokenService {
                 return Ok(json!({"active": false}));
             };
             let Some(oid) = payload.jwt_id().and_then(|id| {
-                identity_domain::openid_connect::identifier::parse_access_token_id(id).ok()
+                identity_domain::openid_connect::identifier::parse_access_token_id(id)
+                    .ok()
+                    .map(|id| ClientAuthorizationOid::from_uuid(id.as_uuid()))
             }) else {
                 return Ok(json!({"active": false}));
             };
@@ -76,7 +78,7 @@ impl TokenService {
             return Ok(json!({"active": false}));
         };
         let record = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .find_by_oid(oid)
             .await
             .map_err(token::error::RefreshTokenLookupFailed::map_source())?;
@@ -100,13 +102,10 @@ impl TokenService {
                 ClientAuthorizationData::AccessToken(data) if access => {
                     let subject = match data.principal {
                         AccessTokenPrincipal::User => {
-                            let Some(user_oid) = &data.user_oid else {
+                            let Some(user_oid) = data.user_oid else {
                                 return Ok(json!({"active": false}));
                             };
-                            let Some(parsed) = Uuid::parse_str(user_oid).ok() else {
-                                return Ok(json!({"active": false}));
-                            };
-                            identity_domain::openid_connect::identifier::user_subject(parsed)
+                            identity_domain::openid_connect::identifier::user_subject(user_oid)
                         }
                         AccessTokenPrincipal::Client => {
                             identity_domain::openid_connect::identifier::client_id(
@@ -117,27 +116,22 @@ impl TokenService {
                     (
                         &data.scope,
                         subject,
-                        data.user_oid.as_deref(),
+                        data.user_oid,
                         data.session_oid,
                         data.protected_session_id.as_deref(),
-                        data.device_authorization_oid.as_deref(),
+                        data.device_authorization_oid,
                         data.principal,
                     )
                 }
-                ClientAuthorizationData::RefreshToken(data) if !access => {
-                    let Some(parsed) = Uuid::parse_str(&data.user_oid).ok() else {
-                        return Ok(json!({"active": false}));
-                    };
-                    (
-                        &data.scope,
-                        identity_domain::openid_connect::identifier::user_subject(parsed),
-                        Some(data.user_oid.as_str()),
-                        data.session_oid,
-                        None,
-                        data.device_authorization_oid.as_deref(),
-                        AccessTokenPrincipal::User,
-                    )
-                }
+                ClientAuthorizationData::RefreshToken(data) if !access => (
+                    &data.scope,
+                    identity_domain::openid_connect::identifier::user_subject(data.user_oid),
+                    Some(data.user_oid),
+                    data.session_oid,
+                    None,
+                    data.device_authorization_oid,
+                    AccessTokenPrincipal::User,
+                ),
                 _ => return Ok(json!({"active": false})),
             };
 
@@ -160,7 +154,7 @@ impl TokenService {
                 client_repo: &*self.client_repo,
                 user_repo: &*self.user_repo,
                 session_repo: &self.session_repo,
-                device_repo: &self.device_repo,
+                grant_artifact_repo: &self.grant_artifact_repo,
                 management_authority_repo: &self.management_authority_repo,
                 rbac_authorization_repo: &self.rbac_authorization_repo,
                 provider_service: &self.provider_service,
@@ -205,7 +199,7 @@ impl TokenService {
             "active": true, "scope": live_scope, "client_id": identity_domain::openid_connect::identifier::client_id(record.client_oid),
             "sub": subject, "iss": self.provider_service.issuer()?.as_str(),
             "exp": record.expires_at.as_second(), "iat": record.created_at.as_second(),
-            "jti": identity_domain::openid_connect::identifier::access_token_id(record.oid)
+            "jti": identity_domain::openid_connect::identifier::access_token_id(AccessTokenOid::from_uuid(record.oid.as_uuid()))
         });
         if access {
             response["token_type"] = json!("Bearer");

@@ -17,8 +17,8 @@ use crate::{
     domain::{
         authentication::repository::LoginRepository,
         client::{ClientCredentialRepository, ClientOid, ClientRepository},
-        client_authorization::ClientAuthorizationRepository,
         key::repository::KeyRepository,
+        oauth_grant::{GrantArtifactRepository, UserConsentRepository},
         openid_connect::{
             AuthorizationRequest, AuthorizationRequestData, OpenIdConnectClient, ResponseType,
             ScopeSet, model::claim::JwtClaimNames,
@@ -29,7 +29,7 @@ use crate::{
     observability::EventSink,
 };
 
-pub use identity_domain::openid_connect::model::authorization_request::AuthorizationRequestParams;
+pub use identity_domain::oauth_grant::AuthorizationRequestParams;
 
 mod service;
 pub use service::{AuthorizeService, AuthorizeServiceDependencies};

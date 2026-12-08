@@ -529,7 +529,9 @@ impl LogoutService {
         ]);
         payload.set_issued_at(&now);
         payload.set_jwt_id(
-            identity_domain::openid_connect::identifier::logout_token_id(Uuid::new_v4()),
+            identity_domain::openid_connect::identifier::logout_token_id(
+                identity_domain::oauth_grant::LogoutTokenOid::generate(),
+            ),
         );
         if let Some(protected_session_id) = protected_session_id {
             payload

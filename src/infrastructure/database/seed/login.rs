@@ -77,7 +77,7 @@ async fn ensure_login_client_in_transaction(db: &DatabaseTransaction) -> Result<
         GrantType::AuthorizationCode.as_str(),
         GrantType::RefreshToken.as_str()
     ]);
-    let response_types = json!([ResponseType::Code]);
+    let response_types = json!([ResponseType::Code.to_string()]);
     if let Some(row) = ClientOpenIdConnectEntity::find()
         .filter(ClientOpenIdConnectColumn::ClientId.eq(client.id))
         .one(db)

@@ -390,7 +390,7 @@ impl LoginRepository for TestLoginRepo {
     async fn create_pending(
         &self,
         _client_oid: Uuid,
-        _client_authorization_oid: Uuid,
+        _client_authorization_oid: identity_domain::oauth_grant::ClientAuthorizationOid,
         _requested_acr_values: &[AuthenticationContextClass],
         _expires_at: Timestamp,
     ) -> Result<Login, LoginRepositoryError> {

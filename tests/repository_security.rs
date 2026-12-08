@@ -299,7 +299,7 @@ async fn postgres_password_revocation_and_audit_are_atomic() {
     let login = logins
         .create_pending(
             client,
-            relation,
+            identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(relation),
             &[],
             Timestamp::now() + SignedDuration::from_mins(5),
         )
@@ -827,11 +827,11 @@ async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn a_withdrawal_between_code_consumption_and_issuance_blocks_the_token() {
-    use identity_domain::client_authorization::{
-        AccessTokenData, AccessTokenPrincipal, ClientAuthorizationData,
-        ClientAuthorizationRepository,
+    use identity_domain::oauth_grant::{
+        AccessTokenData, AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationOid,
+        GrantArtifactRepository,
     };
-    use identity_infrastructure::database::repository::client_authorization::ClientAuthorizationRepositoryImpl;
+    use identity_infrastructure::database::repository::oauth_grant::PgGrantArtifactRepository;
 
     common::isolated(|db| async move {
         let client = Uuid::new_v4();
@@ -843,7 +843,7 @@ async fn a_withdrawal_between_code_consumption_and_issuance_blocks_the_token() {
             INSERT INTO client_authorization (oid,client_id,type,data,expires_at,revoked_at)
               SELECT '{code}',id,'authorization_code','{{}}',now()+interval '5 minutes',now() FROM client WHERE oid='{client}';
         "#)).await;
-        let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
+        let repo = PgGrantArtifactRepository::new(db.clone());
         let issue = || {
             repo.create(
                 identity_domain::client::ClientOid::from_uuid(client),
@@ -854,7 +854,7 @@ async fn a_withdrawal_between_code_consumption_and_issuance_blocks_the_token() {
                     principal: AccessTokenPrincipal::Client,
                     session_oid: None,
                     protected_session_id: None,
-                    authorization_code_oid: Some(code.to_string()),
+                    authorization_code_oid: Some(ClientAuthorizationOid::from_uuid(code)),
                     refresh_token_oid: None,
                     device_authorization_oid: None,
                     client_authentication_mode: None,
@@ -875,8 +875,8 @@ async fn a_withdrawal_between_code_consumption_and_issuance_blocks_the_token() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn token_revocation_audits_each_token_kind_once() {
-    use identity_domain::client_authorization::ClientAuthorizationRepository;
-    use identity_infrastructure::database::repository::client_authorization::ClientAuthorizationRepositoryImpl;
+    use identity_domain::oauth_grant::{ClientAuthorizationOid, GrantArtifactRepository};
+    use identity_infrastructure::database::repository::oauth_grant::PgGrantArtifactRepository;
 
     common::isolated(|db| async move {
         let user = Uuid::new_v4();
@@ -893,12 +893,12 @@ async fn token_revocation_audits_each_token_kind_once() {
               SELECT o,id,'access_token','{{"user_oid":"{user}","refresh_token_oid":"{refresh}"}}',now()+interval '1 hour'
               FROM client,unnest(ARRAY['{access}'::uuid,'{family_access}'::uuid]) o WHERE oid='{client}';
         "#)).await;
-        let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
+        let repo = PgGrantArtifactRepository::new(db.clone());
 
         // A client signing out revokes its access token, then its refresh token.
         let client_oid = identity_domain::client::ClientOid::from_uuid(client);
-        repo.revoke_access_token_for_client(access, client_oid, Timestamp::now()).await.unwrap();
-        repo.revoke_refresh_grant_for_client(refresh, client_oid, Timestamp::now()).await.unwrap();
+        repo.revoke_access_token_for_client(ClientAuthorizationOid::from_uuid(access), client_oid, Timestamp::now()).await.unwrap();
+        repo.revoke_refresh_grant_for_client(ClientAuthorizationOid::from_uuid(refresh), client_oid, Timestamp::now()).await.unwrap();
         assert_eq!(semantic_count_for_target(&db, user, Some(AuditAction::AccessTokenRevoke)).await, 1);
         assert_eq!(semantic_count_for_target(&db, user, Some(AuditAction::TokenRevoke)).await, 1);
         assert_eq!(
@@ -910,8 +910,8 @@ async fn token_revocation_audits_each_token_kind_once() {
         );
 
         // Presenting the same tokens again changes nothing and is not a new event.
-        repo.revoke_access_token_for_client(access, client_oid, Timestamp::now()).await.unwrap();
-        repo.revoke_refresh_grant_for_client(refresh, client_oid, Timestamp::now()).await.unwrap();
+        repo.revoke_access_token_for_client(ClientAuthorizationOid::from_uuid(access), client_oid, Timestamp::now()).await.unwrap();
+        repo.revoke_refresh_grant_for_client(ClientAuthorizationOid::from_uuid(refresh), client_oid, Timestamp::now()).await.unwrap();
         assert_eq!(semantic_count_for_target(&db, user, None).await, 2);
     })
     .await;
@@ -920,8 +920,11 @@ async fn token_revocation_audits_each_token_kind_once() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn existing_session_sign_in_is_audited_with_its_completion() {
-    use identity_domain::client_authorization::ClientAuthorizationRepository;
-    use identity_infrastructure::database::repository::client_authorization::ClientAuthorizationRepositoryImpl;
+    use identity_domain::{
+        oauth_grant::{ClientAuthorizationOid, GrantArtifactRepository},
+        user::UserOid,
+    };
+    use identity_infrastructure::database::repository::oauth_grant::PgGrantArtifactRepository;
 
     common::isolated(|db| async move {
         let user = Uuid::new_v4();
@@ -933,11 +936,16 @@ async fn existing_session_sign_in_is_audited_with_its_completion() {
             INSERT INTO client_authorization (oid,client_id,type,data,expires_at)
               SELECT '{request}',id,'authorization_request','{{}}'::jsonb,now()+interval '10 minutes' FROM client WHERE oid='{client}';
         "#)).await;
-        let repo = ClientAuthorizationRepositoryImpl::new(db.clone());
+        let repo = PgGrantArtifactRepository::new(db.clone());
 
         let client_oid = identity_domain::client::ClientOid::from_uuid(client);
         assert!(repo
-            .complete_authorization_request_with_existing_session(request, Timestamp::now(), user, client_oid)
+            .complete_authorization_request_with_existing_session(
+                ClientAuthorizationOid::from_uuid(request),
+                Timestamp::now(),
+                UserOid::from_uuid(user),
+                client_oid,
+            )
             .await
             .unwrap());
         let audit = latest_semantic_audit(&db, client).await.expect("sign-in to the client is audited");
@@ -954,7 +962,12 @@ async fn existing_session_sign_in_is_audited_with_its_completion() {
 
         // A request completes once; a replayed completion neither succeeds nor audits.
         assert!(!repo
-            .complete_authorization_request_with_existing_session(request, Timestamp::now(), user, client_oid)
+            .complete_authorization_request_with_existing_session(
+                ClientAuthorizationOid::from_uuid(request),
+                Timestamp::now(),
+                UserOid::from_uuid(user),
+                client_oid,
+            )
             .await
             .unwrap());
         assert_eq!(semantic_count_for_target(&db, client, None).await, 1);
@@ -1081,7 +1094,7 @@ async fn concealed_identifier_binding_persists_without_an_account_and_resets() {
         let unknown = logins
             .create_pending(
                 client,
-                relation,
+                identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(relation),
                 &[],
                 Timestamp::now() + SignedDuration::from_mins(5),
             )
@@ -1134,7 +1147,7 @@ async fn concealed_identifier_binding_persists_without_an_account_and_resets() {
         let known = logins
             .create_pending(
                 client,
-                relation,
+                identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(relation),
                 &[],
                 Timestamp::now() + SignedDuration::from_mins(5),
             )
@@ -1204,7 +1217,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
         let login = logins
         .create_pending(
             client,
-            relation,
+            identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(relation),
             &[],
             Timestamp::now() + SignedDuration::from_mins(5),
         )
@@ -1386,7 +1399,7 @@ async fn email_code_admission_is_atomic_and_independent_of_the_account() {
         let switch_login = logins
             .create_pending(
                 client,
-                relation,
+                identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(relation),
                 &[],
                 Timestamp::now() + SignedDuration::from_mins(5),
             )

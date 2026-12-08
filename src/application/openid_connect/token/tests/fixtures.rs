@@ -7,9 +7,7 @@ use openssl::pkey::PKey;
 
 use crate::{
     data_protection::DataProtector,
-    openid_connect::tests::fixtures::mocks::{
-        MockClientCredentialRepository, MockDeviceAuthorizationRepository, MockKeyRepository,
-    },
+    openid_connect::tests::fixtures::mocks::{MockClientCredentialRepository, MockKeyRepository},
     setting::Setting,
 };
 use identity_domain::user::repository::{UserIdentifierUpdate, UserProfilePatch};
@@ -17,7 +15,7 @@ use identity_domain::user::repository::{UserIdentifierUpdate, UserProfilePatch};
 use super::*;
 
 pub(super) use crate::openid_connect::tests::fixtures::mocks::{
-    MockClientAuthorizationRepository, mock_client_auth_repo,
+    MockGrantArtifactRepository, mock_grant_artifact_repo,
 };
 
 mod clients;
@@ -268,7 +266,7 @@ pub(super) fn cred_repo_with(
 }
 
 pub(super) fn build_token_service(
-    repo: Arc<MockClientAuthorizationRepository>,
+    repo: Arc<MockGrantArtifactRepository>,
     user_oid: Uuid,
 ) -> TokenService {
     build_token_service_with_user(repo, locked_test_user(user_oid, false, None))
@@ -319,7 +317,7 @@ pub(super) fn locked_test_user(
 }
 
 pub(super) fn build_token_service_with_user(
-    repo: Arc<MockClientAuthorizationRepository>,
+    repo: Arc<MockGrantArtifactRepository>,
     user: User,
 ) -> TokenService {
     let user_oid = user.oid.as_uuid();
@@ -330,23 +328,9 @@ pub(super) fn build_token_service_with_user(
 }
 
 pub(super) fn build_token_service_with_client_repo(
-    repo: Arc<MockClientAuthorizationRepository>,
+    repo: Arc<MockGrantArtifactRepository>,
     user_oid: Uuid,
     client_repo: Arc<dyn ClientRepository>,
-) -> TokenService {
-    build_token_service_with_device_repo(
-        repo.clone(),
-        user_oid,
-        client_repo,
-        Arc::new(MockDeviceAuthorizationRepository::new()),
-    )
-}
-
-pub(super) fn build_token_service_with_device_repo(
-    repo: Arc<MockClientAuthorizationRepository>,
-    user_oid: Uuid,
-    client_repo: Arc<dyn ClientRepository>,
-    device_repo: Arc<MockDeviceAuthorizationRepository>,
 ) -> TokenService {
     let rsa = Rsa::generate(2048).unwrap();
     let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
@@ -378,8 +362,7 @@ pub(super) fn build_token_service_with_device_repo(
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
-        device_repo,
-        client_authorization_repo: repo,
+        grant_artifact_repo: repo,
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
             vec![key.clone()],
             vec![binding],

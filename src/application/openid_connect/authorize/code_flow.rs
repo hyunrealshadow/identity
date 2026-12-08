@@ -8,8 +8,9 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     authentication::SessionOid,
-    client_authorization::{AuthorizationCodeData, ClientAuthorizationData},
+    oauth_grant::{AuthorizationCodeData, ClientAuthorizationData, ClientAuthorizationOid},
     openid_connect::AuthorizationRequestData,
+    user::UserOid,
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::RngExt;
@@ -18,7 +19,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy)]
 pub(super) struct AuthorizationCodeContext<'a> {
-    pub authorization_request_id: Uuid,
+    pub authorization_request_id: ClientAuthorizationOid,
     pub user_oid: Uuid,
     pub session_oid: SessionOid,
     pub protected_session_id: &'a str,
@@ -55,7 +56,7 @@ impl AuthorizeService {
         &self,
         request: &AuthorizationRequestData,
         context: AuthorizationCodeContext<'_>,
-    ) -> Result<(String, Uuid), AppError> {
+    ) -> Result<(String, ClientAuthorizationOid), AppError> {
         let AuthorizationCodeContext {
             authorization_request_id,
             user_oid,
@@ -65,19 +66,16 @@ impl AuthorizeService {
             authentication,
         } = context;
         let record = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .create(
-                identity_domain::client::ClientOid::from_uuid(
-                    Uuid::parse_str(&request.client_id)
-                        .map_err(authorize::error::StoredClientIdInvalid::map_source())?,
-                ),
+                request.client_id,
                 ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                     scope: request.scope.clone(),
                     resources: request.resources.clone(),
                     nonce: request.nonce.clone(),
                     code_challenge: request.code_challenge.clone(),
                     code_challenge_method: request.code_challenge_method,
-                    user_oid: user_oid.to_string(),
+                    user_oid: UserOid::from_uuid(user_oid),
                     session_oid,
                     protected_session_id: Some(protected_session_id.to_string()),
                     acr: authentication.acr,
@@ -86,11 +84,7 @@ impl AuthorizeService {
                     redirect_uri: request.redirect_uri.clone(),
                     redirect_uri_was_supplied: request.redirect_uri_was_supplied,
                     auth_time: authentication.auth_time,
-                    claims: request
-                        .claims
-                        .as_deref()
-                        .map(Self::parse_claims_request)
-                        .transpose()?,
+                    claims: request.claims.clone(),
                 }),
                 Timestamp::now()
                     + SignedDuration::from_secs(
@@ -105,7 +99,7 @@ impl AuthorizeService {
 
         let protected_code = self
             .data_protector
-            .protect("authorization-code", record.oid.as_bytes())
+            .protect("authorization-code", record.oid.as_uuid().as_bytes())
             .await
             .map_err(authorize::error::StoreCodeFailed::map_source())?;
 
@@ -114,15 +108,15 @@ impl AuthorizeService {
                 .outcome("success")
                 .attribute(
                     "authorization_request_id",
-                    EventValue::Text(authorization_request_id.to_string()),
+                    EventValue::Text(authorization_request_id.as_uuid().to_string()),
                 )
                 .attribute(
                     "authorization_code_id",
-                    EventValue::Text(record.oid.to_string()),
+                    EventValue::Text(record.oid.as_uuid().to_string()),
                 )
                 .attribute(
                     "client_oid",
-                    EventValue::Text(record.client_oid.to_string()),
+                    EventValue::Text(record.client_oid.as_uuid().to_string()),
                 )
                 .attribute(
                     "user_oid",
@@ -152,13 +146,11 @@ pub(super) fn session_state_for_authorize_response(
         .map_err(authorize::error::StoredRedirectUriInvalid::map_source())?;
     let origin = redirect_uri.origin().ascii_serialization();
     // The relying party recomputes this from its protocol `client_id`.
-    let client_oid = Uuid::parse_str(&request.client_id)
-        .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
     let mut salt_bytes = [0u8; 16];
     rand::rng().fill(&mut salt_bytes);
     let salt = URL_SAFE_NO_PAD.encode(salt_bytes);
     Ok(calculate_session_state(
-        &identity_domain::openid_connect::identifier::client_id(client_oid),
+        &identity_domain::openid_connect::identifier::client_id(request.client_id),
         &origin,
         op_browser_state,
         &salt,

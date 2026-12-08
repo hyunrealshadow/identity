@@ -2,26 +2,24 @@ use super::AuthorizeService;
 use crate::error::{AppError, codes::authorize};
 use crate::observability::{BusinessEvent, EventValue};
 use identity_domain::{
-    client::model::ClientOid,
-    client_authorization::ConsentState,
+    client::ClientOid,
+    oauth_grant::{ClientAuthorizationOid, ConsentState},
     openid_connect::{AuthorizationRequestData, OpenIdConnectClient, ScopeSet},
+    user::UserOid,
 };
 use jiff::Timestamp;
-use uuid::Uuid;
 
 impl AuthorizeService {
     pub async fn load_consent_context(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
     ) -> Result<(AuthorizationRequestData, OpenIdConnectClient), AppError> {
         let request = self
             .load_authorization_request(authorization_request_id)
             .await?;
-        let client_id = Uuid::parse_str(&request.client_id)
-            .map_err(authorize::error::StoredClientIdInvalid::map_source())?;
         let client = self
             .client_repo
-            .find_by_oid(ClientOid::from_uuid(client_id))
+            .find_by_oid(request.client_id)
             .await
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;
@@ -41,11 +39,11 @@ impl AuthorizeService {
 
     pub async fn user_consented_scope_names(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
         client_oid: ClientOid,
         resources: &[String],
     ) -> Result<Vec<String>, AppError> {
-        self.client_authorization_repo
+        self.user_consent_repo
             .user_consented_scope_names(user_oid, client_oid, resources)
             .await
             .map_err(authorize::error::LoadRequestFailed::map_source())
@@ -53,14 +51,14 @@ impl AuthorizeService {
 
     pub async fn has_user_consent(
         &self,
-        user_oid: Uuid,
+        user_oid: UserOid,
         client_oid: ClientOid,
         requested_scope: &str,
         resources: &[String],
     ) -> Result<bool, AppError> {
         let requested_scope = ScopeSet::parse(requested_scope)
             .map_err(authorize::error::DeserializeRequestFailed::map_source())?;
-        self.client_authorization_repo
+        self.user_consent_repo
             .has_user_consent(user_oid, client_oid, &requested_scope, resources)
             .await
             .map_err(authorize::error::LoadRequestFailed::map_source())
@@ -69,7 +67,7 @@ impl AuthorizeService {
     #[tracing::instrument(skip_all, name = "consent.record")]
     pub async fn record_consent_decision(
         &self,
-        authorization_request_id: Uuid,
+        authorization_request_id: ClientAuthorizationOid,
         consent_state: ConsentState,
     ) -> Result<(), AppError> {
         let decision = match consent_state {
@@ -78,7 +76,7 @@ impl AuthorizeService {
             _ => "recorded",
         };
         let updated = self
-            .client_authorization_repo
+            .user_consent_repo
             .record_authorization_request_consent(
                 authorization_request_id,
                 consent_state,
@@ -96,7 +94,7 @@ impl AuthorizeService {
                 .outcome(decision)
                 .attribute(
                     "authorization_request_id",
-                    EventValue::Text(authorization_request_id.to_string()),
+                    EventValue::Text(authorization_request_id.as_uuid().to_string()),
                 ),
         );
 

@@ -8,10 +8,12 @@ use identity_domain::{
         AMR_PASSWORD, AuthenticationContextClass, LoginStatus, SessionOid,
         model::{ActiveSession, Login},
     },
-    client_authorization::{
-        AuthorizationInteractionState, ConsentState, StoredAuthorizationRequest,
+    client::ClientOid,
+    oauth_grant::{
+        AuthorizationInteractionState, AuthorizationRequestData, ClientAuthorizationOid,
+        ConsentState, StoredAuthorizationRequest,
     },
-    openid_connect::{AuthorizationRequestData, OAuthErrorCode, PromptValue},
+    openid_connect::{OAuthErrorCode, PromptValue},
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -25,7 +27,7 @@ fn request() -> AuthorizationRequestData {
         resources: Vec::new(),
         response_type: "code".parse().unwrap(),
         response_mode: None,
-        client_id: identity_domain::openid_connect::identifier::client_id(Uuid::nil()),
+        client_id: ClientOid::from_uuid(Uuid::nil()),
         redirect_uri: "https://client.example.com/callback".to_owned(),
         redirect_uri_was_supplied: true,
         scope: "openid".to_owned(),
@@ -56,7 +58,7 @@ fn login(status: LoginStatus) -> Login {
     Login {
         oid: identity_domain::authentication::LoginOid::generate(),
         client_oid: Uuid::new_v4(),
-        client_authorization_oid: Uuid::new_v4(),
+        client_authorization_oid: ClientAuthorizationOid::generate(),
         session_oid: None,
         user_oid: None,
         status,
@@ -226,14 +228,17 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
             tests::fixtures::{
                 FoundClientRepository, TEST_CLIENT_ID, empty_cred_repo, mock_login_repo,
                 provider_service,
-                repositories::{ClientAuthorizationState, mock_client_auth_repo_with_state},
+                repositories::{
+                    ClientAuthorizationState, mock_grant_artifact_repo_with_state,
+                    mock_user_consent_repo_with_state,
+                },
                 stub_key_repo, stub_user_repo, test_data_protector,
                 test_signing_algorithm_detector,
             },
         },
         openid_connect::remote::test_remote_fetcher,
     };
-    use identity_domain::client_authorization::{
+    use identity_domain::oauth_grant::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationType, SelectionSource,
     };
 
@@ -246,7 +251,8 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         client_repo: Arc::new(FoundClientRepository),
         credential_repo: Arc::new(empty_cred_repo()),
-        client_authorization_repo: Arc::new(mock_client_auth_repo_with_state(Arc::clone(&state))),
+        grant_artifact_repo: Arc::new(mock_grant_artifact_repo_with_state(Arc::clone(&state))),
+        user_consent_repo: Arc::new(mock_user_consent_repo_with_state(Arc::clone(&state))),
         login_repo: login_repo.clone(),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
@@ -270,10 +276,10 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
         ),
         (None, None, true),
     ] {
-        let auth_oid = Uuid::new_v4();
+        let auth_oid = ClientAuthorizationOid::generate();
         let login_oid = Uuid::new_v4();
         let mut stored_req = request();
-        stored_req.client_id = TEST_CLIENT_ID.to_string();
+        stored_req.client_id = ClientOid::from_uuid(TEST_CLIENT_ID);
         stored_req.prompt = prompt;
         state.records.lock().unwrap().insert(
             auth_oid,

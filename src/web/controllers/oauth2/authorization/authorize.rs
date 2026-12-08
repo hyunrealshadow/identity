@@ -83,7 +83,7 @@ async fn create_interaction(depot: &mut Depot) -> Result<(), AuthorizationWebErr
     let request_id = service.create_authorization_request(request).await?;
     let login_id = service
         .create_login_flow(
-            request.client_id,
+            request.client_id.as_uuid(),
             request_id,
             // The login keeps the whole ordered list: the weakest class is
             // required, the first one is preferred.

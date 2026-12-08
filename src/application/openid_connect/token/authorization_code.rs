@@ -1,6 +1,6 @@
 use identity_domain::{
     authentication::{AuthenticationContextClass, reported_acr},
-    client_authorization::{AccessTokenPrincipal, AuthorizationCodeData},
+    oauth_grant::{AccessTokenPrincipal, AuthorizationCodeData},
     openid_connect::{API_RESOURCE, CodeChallengeMethod, OAuthProtocolVersion, ScopeSet},
 };
 use jiff::{SignedDuration, Timestamp};
@@ -83,13 +83,13 @@ impl TokenService {
             .ok_or_else(|| token::error::AuthCodeNotFound.into_error())?;
         event.attributes.push((
             "authorization_code_id",
-            EventValue::Text(code_oid.to_string()),
+            EventValue::Text(code_oid.as_uuid().to_string()),
         ));
-        Span::current().record("authorization_code_id", display(code_oid));
+        Span::current().record("authorization_code_id", display(code_oid.as_uuid()));
         Span::current().record("client_oid", display(authenticated_client_oid));
 
         let record = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .find_by_oid(code_oid)
             .await
             .map_err(token::error::CodeLookupFailed::map_source())?
@@ -110,7 +110,7 @@ impl TokenService {
             "authorization code state loaded"
         );
         if record.revoked_at.is_some() {
-            self.client_authorization_repo
+            self.grant_artifact_repo
                 .revoke_access_tokens_for_authorization_code(record.oid)
                 .await
                 .map_err(token::error::RevokeCodeFailed::map_source())?;
@@ -190,7 +190,7 @@ impl TokenService {
         let usable_scope = self
             .current_user_scope(
                 &authenticated_client,
-                &data.user_oid,
+                &data.user_oid.as_uuid().to_string(),
                 code_resources,
                 &code_scope,
             )
@@ -214,7 +214,7 @@ impl TokenService {
                 &authenticated_client,
                 &selection.resources,
                 &selected_scope_set,
-                identity_domain::client_authorization::AccessTokenPrincipal::User,
+                identity_domain::oauth_grant::AccessTokenPrincipal::User,
             )
             .await
             .map_err(scope_denial(token::error::AuthCodeInvalid::map_source()))?;
@@ -236,8 +236,7 @@ impl TokenService {
             .prepare_id_token_key(&authenticated_client, &usable_scope, data.auth_time)
             .await?;
 
-        let user_oid = Uuid::parse_str(&data.user_oid)
-            .map_err(token::error::StoredUserOidInvalid::map_source())?;
+        let user_oid = data.user_oid.as_uuid();
         let user = self
             .grant_user(user_oid, now, || {
                 token::error::AuthCodeUserNotFound.into_error()
@@ -245,12 +244,12 @@ impl TokenService {
             .await?;
 
         let claimed = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .revoke_if_active(record.oid, ClientAuthorizationType::AuthorizationCode, now)
             .await
             .map_err(token::error::RevokeCodeFailed::map_source())?;
         if !claimed {
-            self.client_authorization_repo
+            self.grant_artifact_repo
                 .revoke_access_tokens_for_authorization_code(record.oid)
                 .await
                 .map_err(token::error::RevokeCodeFailed::map_source())?;
@@ -261,11 +260,11 @@ impl TokenService {
                 .outcome("success")
                 .attribute(
                     "authorization_code_id",
-                    EventValue::Text(record.oid.to_string()),
+                    EventValue::Text(record.oid.as_uuid().to_string()),
                 )
                 .attribute(
                     "client_oid",
-                    EventValue::Text(record.client_oid.to_string()),
+                    EventValue::Text(record.client_oid.as_uuid().to_string()),
                 ),
         );
         debug!("authorization code consumed; issuing tokens");
@@ -285,17 +284,17 @@ impl TokenService {
             identity_domain::openid_connect::identifier::client_id(record.client_oid);
         let lifetimes = self.token_lifetimes();
         let access_token_record = self
-            .client_authorization_repo
+            .grant_artifact_repo
             .create(
                 record.client_oid,
                 ClientAuthorizationData::AccessToken(AccessTokenData {
                     scope: selection.scope.clone(),
                     resources: selection.resources.clone(),
-                    user_oid: Some(data.user_oid.clone()),
+                    user_oid: Some(data.user_oid),
                     principal: AccessTokenPrincipal::User,
                     session_oid: Some(data.session_oid),
                     protected_session_id: Some(protected_session_id.clone()),
-                    authorization_code_oid: Some(record.oid.to_string()),
+                    authorization_code_oid: Some(record.oid),
                     refresh_token_oid: None,
                     device_authorization_oid: None,
                     client_authentication_mode: Some(client_authentication_mode),
@@ -308,13 +307,13 @@ impl TokenService {
             .map_err(token::error::SignAccessTokenFailed::map_source())?;
         event.attributes.push((
             "access_token_oid",
-            EventValue::Text(access_token_record.oid.to_string()),
+            EventValue::Text(access_token_record.oid.as_uuid().to_string()),
         ));
         let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
         let access_token = self
             .sign_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,
-                token_oid: access_token_record.oid,
+                token_oid: AccessTokenOid::from_uuid(access_token_record.oid.as_uuid()),
                 key_id: &signing_key_id,
                 private_key_pem: &signing_key_pem,
                 alg: signing_alg,
@@ -360,7 +359,7 @@ impl TokenService {
                         device_authorization_oid: None,
                         scope: refresh_scope_string,
                         resources: refresh_resources.to_vec(),
-                        user_oid: data.user_oid.clone(),
+                        user_oid: data.user_oid,
                         session_oid: Some(data.session_oid),
                         protected_session_id: Some(protected_session_id),
                         auth_time: data.auth_time,
@@ -368,7 +367,7 @@ impl TokenService {
                         amr: session_amr,
                         acr_values: data.acr_values.clone(),
                         rotated_from: None,
-                        authorization_code_oid: Some(record.oid.to_string()),
+                        authorization_code_oid: Some(record.oid),
                         client_authentication_mode: Some(client_authentication_mode),
                     },
                     event,
@@ -383,21 +382,21 @@ impl TokenService {
             .outcome("success")
             .attribute(
                 "access_token_oid",
-                EventValue::Text(access_token_record.oid.to_string()),
+                EventValue::Text(access_token_record.oid.as_uuid().to_string()),
             )
             .attribute(
                 "authorization_code_id",
-                EventValue::Text(record.oid.to_string()),
+                EventValue::Text(record.oid.as_uuid().to_string()),
             )
             .attribute(
                 "client_oid",
-                EventValue::Text(record.client_oid.to_string()),
+                EventValue::Text(record.client_oid.as_uuid().to_string()),
             )
             .attribute(
                 "user_oid",
                 EventValue::Pseudonymized {
                     purpose: "user_oid",
-                    value: data.user_oid.clone(),
+                    value: data.user_oid.as_uuid().to_string(),
                 },
             )
             .attribute(
@@ -447,7 +446,7 @@ impl TokenService {
         if session.status != SessionStatus::ACTIVE {
             return Err(token::error::AuthCodeSessionInactive.into_error());
         }
-        if session.user_oid.as_uuid().to_string() != data.user_oid {
+        if session.user_oid != data.user_oid {
             return Err(token::error::AuthCodeSessionUserMismatch.into_error());
         }
         Ok((session.effective_acr(now), session.amr))

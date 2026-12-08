@@ -16,7 +16,7 @@ use identity_domain::{
         ManagementScope, UserPermissionAuthority,
     },
     client::model::ClientOid,
-    client_authorization::AccessTokenPrincipal,
+    oauth_grant::AccessTokenPrincipal,
     openid_connect::resource::{
         OAuthResource, OAuthResourceRepository, OAuthResourceRepositoryError,
     },

@@ -383,8 +383,8 @@ async fn postgres_audit_query_rejects_rows_with_unknown_enum_values() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_token_replay_names_the_presenting_client_and_the_token_owner() {
-    use identity_domain::client_authorization::repository::ClientAuthorizationRepository;
-    use identity_infrastructure::database::repository::client_authorization::ClientAuthorizationRepositoryImpl;
+    use identity_domain::oauth_grant::{ClientAuthorizationOid, GrantArtifactRepository};
+    use identity_infrastructure::database::repository::oauth_grant::PgGrantArtifactRepository;
 
     isolated(|db| async move {
         let user_oid = Uuid::new_v4();
@@ -405,8 +405,8 @@ async fn postgres_token_replay_names_the_presenting_client_and_the_token_owner()
         )
         .await;
 
-        ClientAuthorizationRepositoryImpl::new(db.clone())
-            .revoke_access_tokens_for_authorization_code(code_oid)
+        PgGrantArtifactRepository::new(db.clone())
+            .revoke_access_tokens_for_authorization_code(ClientAuthorizationOid::from_uuid(code_oid))
             .await
             .unwrap();
 

@@ -1,4 +1,4 @@
-use identity_domain::openid_connect::par::PAR_REQUEST_URI_PREFIX;
+use identity_domain::oauth_grant::PAR_REQUEST_URI_PREFIX;
 use jiff::Timestamp;
 use serde_json::{Value, from_slice};
 
@@ -33,7 +33,7 @@ impl AuthorizeService {
                 identity_domain::openid_connect::identifier::parse_client_id(&params.client_id)
                     .map_err(|_| authorize::error::RequestUriInvalid.into_error())?;
             let stored = self
-                .client_authorization_repo
+                .grant_artifact_repo
                 .consume_pushed_authorization_request(
                     &request_uri_digest(uri),
                     ClientOid::from_uuid(client_oid),
