@@ -1,7 +1,5 @@
-use identity_domain::openid_connect::{
-    API_RESOURCE, GrantType, OAuthProtocolVersion, OpenIdConnectClientSettings,
-    TokenEndpointAuthMethod,
-};
+use identity_domain::client::{GrantType, OAuthProtocolVersion, OpenIdConnectClientSettings};
+use identity_domain::protocol::{API_RESOURCE, TokenEndpointAuthMethod};
 use serde_json::json;
 
 use crate::{

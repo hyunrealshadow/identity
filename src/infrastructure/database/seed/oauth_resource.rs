@@ -5,7 +5,7 @@
 //! before any resource-owned built-in API scope is inserted.
 
 use async_trait::async_trait;
-use identity_domain::openid_connect::API_RESOURCE;
+use identity_domain::protocol::API_RESOURCE;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait,
     QueryFilter, Set, TransactionTrait, sea_query::OnConflict,

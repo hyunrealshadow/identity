@@ -25,7 +25,7 @@ use identity_domain::{
         UpdateClientTransaction,
     },
     key::PublicJwk,
-    openid_connect::SubjectType,
+    protocol::SubjectType,
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt as _, rng};

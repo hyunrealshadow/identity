@@ -1,7 +1,9 @@
 use identity_domain::{
     authentication::{AuthenticationContextClass, reported_acr},
+    client::OAuthProtocolVersion,
+    oauth_grant::CodeChallengeMethod,
     oauth_grant::{AccessTokenPrincipal, AuthorizationCodeData},
-    openid_connect::{API_RESOURCE, CodeChallengeMethod, OAuthProtocolVersion, ScopeSet},
+    protocol::{API_RESOURCE, ScopeSet},
 };
 use jiff::{SignedDuration, Timestamp};
 use tracing::{Span, debug, field::display};
@@ -150,7 +152,7 @@ impl TokenService {
         // Report the most preferred requested class the live session meets.
         let session_acr = reported_acr(session_acr, &data.acr_values);
         let protected_session_id =
-            identity_domain::openid_connect::identifier::session_id(data.session_oid);
+            identity_domain::protocol::identifier::session_id(data.session_oid);
 
         validate_code_redirect_uri(
             params.redirect_uri.as_deref(),
@@ -280,8 +282,7 @@ impl TokenService {
             } else {
                 audience.as_str()
             };
-        let client_id_str =
-            identity_domain::openid_connect::identifier::client_id(record.client_oid);
+        let client_id_str = identity_domain::protocol::identifier::client_id(record.client_oid);
         let lifetimes = self.token_lifetimes();
         let access_token_record = self
             .grant_artifact_repo
@@ -309,7 +310,7 @@ impl TokenService {
             "access_token_oid",
             EventValue::Text(access_token_record.oid.as_uuid().to_string()),
         ));
-        let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+        let subject = identity_domain::protocol::identifier::user_subject(user_oid);
         let access_token = self
             .sign_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,

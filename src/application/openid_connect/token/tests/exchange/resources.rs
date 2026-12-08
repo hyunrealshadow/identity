@@ -1,6 +1,6 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use identity_domain::{
-    authentication::SessionOid, authorization::OAuthResource, openid_connect::ScopeSet,
+    authentication::SessionOid, authorization::OAuthResource, protocol::ScopeSet,
 };
 use jiff::SignedDuration;
 
@@ -239,9 +239,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
         resources: vec![BILLING.to_owned()],
         code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
         redirect_uri: Some("https://client.example.com/callback".to_owned()),
-        client_id: Some(identity_domain::openid_connect::identifier::client_id(
-            Uuid::nil(),
-        )),
+        client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
         client_secret: Some("secret-123".to_owned()),
         client_secret_basic: true,
         client_assertion_type: None,
@@ -277,7 +275,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
     let (id, _) = jwt::decode_with_verifier(initial.id_token.as_ref().unwrap(), &verifier).unwrap();
     assert_eq!(
         id.audience().unwrap(),
-        [identity_domain::openid_connect::identifier::client_id(Uuid::nil()).as_str()]
+        [identity_domain::protocol::identifier::client_id(Uuid::nil()).as_str()]
     );
     let refresh_token = initial.refresh_token.unwrap();
     let refresh_oid = Uuid::from_slice(&STANDARD.decode(&refresh_token).unwrap()).unwrap();
@@ -296,9 +294,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
         resources: vec![BILLING.to_owned()],
         refresh_token,
         scope: None,
-        client_id: Some(identity_domain::openid_connect::identifier::client_id(
-            Uuid::nil(),
-        )),
+        client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
         client_secret: Some("secret-123".to_owned()),
         client_secret_basic: true,
         client_assertion_type: None,
@@ -351,9 +347,7 @@ async fn resource_selection_preserves_the_full_refresh_grant_and_rejects_expansi
             resources: Vec::new(),
             refresh_token: STANDARD.encode(next_oid.as_bytes()),
             scope: None,
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_owned()),
             client_secret_basic: true,
             client_assertion_type: None,

@@ -48,7 +48,8 @@ use identity_application::{
         security_notification::SecurityNotifier,
     },
 };
-use identity_domain::openid_connect::{BUILTIN_CLIENT_SECRET_LIFETIME, WorkloadAuthenticator};
+use identity_domain::client::BUILTIN_CLIENT_SECRET_LIFETIME;
+use identity_domain::protocol::WorkloadAuthenticator;
 type Error = Box<dyn StdError + Send + Sync>;
 use sea_orm::DatabaseConnection;
 
@@ -68,18 +69,17 @@ use identity_infrastructure::{
     },
     database::{
         repository::{
-            audit_query::AuditQueryRepositoryImpl,
+            audit::PgAuditQueryRepository,
             authentication::{PgChallengeRepository, PgLoginRepository, PgSessionRepository},
             authorization::{
                 PgAuthorityQueryRepository, PgGroupRepository, PgResourceRepository,
                 PgRoleRepository,
             },
             client::{PgClientCredentialRepository, PgClientRepository},
-            install::InstallRepositoryImpl,
-            instance_setting::InstanceSettingRepositoryImpl,
             key::PgKeyRepository,
             oauth_grant::{PgGrantArtifactRepository, PgUserConsentRepository},
             overview::PgInstanceOverviewRepository,
+            setting::{PgInstallRepository, PgInstanceSettingRepository},
             user::{PgUserCredentialRepository, PgUserRepository},
         },
         seed::console::ConsoleClientSeedConfig,
@@ -297,7 +297,7 @@ pub fn build_services(
         )
         .with_events(Arc::clone(&events)),
         instance_setting: InstanceSettingService::new(
-            Arc::new(InstanceSettingRepositoryImpl::new(
+            Arc::new(PgInstanceSettingRepository::new(
                 db.clone(),
                 settings.registry(),
             )),
@@ -317,7 +317,7 @@ pub fn build_services(
             key_generator: key_generator.clone(),
             certificate_generator: Arc::new(CertificateGeneratorImpl),
             repository: Arc::new(
-                InstallRepositoryImpl::new(db.clone())
+                PgInstallRepository::new(db.clone())
                     .with_console_client_config(console_installation),
             ),
             runtime_key_ring: settings.key_ring(),
@@ -325,7 +325,7 @@ pub fn build_services(
             client_secret_lifetime: BUILTIN_CLIENT_SECRET_LIFETIME,
         },
         audit_query: AuditQueryService::new(
-            Arc::new(AuditQueryRepositoryImpl::new(db.clone())),
+            Arc::new(PgAuditQueryRepository::new(db.clone())),
             data_protector.clone(),
         ),
         instance_overview: InstanceOverviewService::new(Arc::new(

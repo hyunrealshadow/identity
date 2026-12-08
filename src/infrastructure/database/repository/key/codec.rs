@@ -127,7 +127,7 @@ pub(crate) fn decode_public_jwk(raw: Value) -> Result<PublicJwk, KeyRepositoryEr
 }
 
 pub(super) fn normalize_jwk_kid(mut jwk: PublicJwk, oid: Uuid) -> PublicJwk {
-    jwk.set_key_id(identity_domain::openid_connect::identifier::key_id(oid));
+    jwk.set_key_id(identity_domain::protocol::identifier::key_id(oid));
     jwk
 }
 

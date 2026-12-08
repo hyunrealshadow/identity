@@ -96,7 +96,7 @@ async fn validate_token(depot: &mut Depot) -> Result<(), UserinfoWebError> {
         .validate_access_token(&token)
         .await?;
     if !claims.audience.iter().any(|audience| {
-        *audience == identity_domain::openid_connect::identifier::client_id(claims.client_oid)
+        *audience == identity_domain::protocol::identifier::client_id(claims.client_oid)
     }) {
         return Err(openid_connect::error::InvalidToken.into_error().into());
     }

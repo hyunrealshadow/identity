@@ -16,13 +16,12 @@ use crate::{
     },
     domain::{
         authentication::repository::LoginRepository,
+        client::OpenIdConnectClient,
         client::{ClientCredentialRepository, ClientOid, ClientRepository},
         key::repository::KeyRepository,
+        oauth_grant::{AuthorizationRequest, AuthorizationRequestData, ResponseType},
         oauth_grant::{GrantArtifactRepository, UserConsentRepository},
-        openid_connect::{
-            AuthorizationRequest, AuthorizationRequestData, OpenIdConnectClient, ResponseType,
-            ScopeSet, model::claim::JwtClaimNames,
-        },
+        protocol::{ScopeSet, claim::JwtClaimNames},
         user::{UserOid, repository::UserRepository},
     },
     observability::EventSink,

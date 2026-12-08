@@ -20,9 +20,9 @@ use uuid::Uuid;
 
 use super::{challenge_to_domain, query_failed};
 use crate::database::{
-    audit,
     entity::{authentication_challenge, login, user, user_credential},
     query::jsonb_exists,
+    repository::audit,
     repository::user::encode_password,
 };
 

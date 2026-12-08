@@ -1,7 +1,8 @@
 //! Shared standard-claim output for token signers.
 
 use identity_domain::{
-    openid_connect::{ClaimsRequest, ScopeSet, model::claim::JwtClaimNames},
+    oauth_grant::ClaimsRequest,
+    protocol::{ScopeSet, claim::JwtClaimNames},
     user::User,
 };
 use serde_json::{Map, Value, to_value};

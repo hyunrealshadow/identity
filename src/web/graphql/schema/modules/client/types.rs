@@ -16,7 +16,7 @@ use identity_domain::{
         ClientCredentialSummary, ClientCredentialType, ClientOid, GrantType, OAuthProtocolVersion,
         OpenIdConnectClient, OpenIdConnectClientPlatformType,
     },
-    openid_connect::{SubjectType, TokenEndpointAuthMethod},
+    protocol::{SubjectType, TokenEndpointAuthMethod},
 };
 use jiff::Timestamp;
 use uuid::Uuid;

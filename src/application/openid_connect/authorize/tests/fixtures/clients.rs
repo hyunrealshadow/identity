@@ -1,6 +1,7 @@
 use identity_domain::{
     authentication::AuthenticationContextClass,
-    openid_connect::{GrantType, OAuthProtocolVersion, TokenEndpointAuthMethod},
+    client::{GrantType, OAuthProtocolVersion},
+    protocol::TokenEndpointAuthMethod,
 };
 
 use crate::openid_connect::tests::fixtures::client::{

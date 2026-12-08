@@ -3,11 +3,12 @@ use crate::openid_connect::jose::{
 };
 use identity_domain::{
     authentication::AuthenticationContextClass,
+    client::GrantType,
     key::{JwaEncryptionAlgorithm, JwaSigningAlgorithm, JweContentEncryption, JwsAlgorithm},
-    openid_connect::{
-        ClaimType, Display, GrantType, ResponseMode, ResponseType, SubjectType,
-        TokenEndpointAuthMethod,
-        model::claim::{JwtClaimNames, StandardScopes},
+    oauth_grant::{Display, ResponseMode, ResponseType},
+    protocol::{
+        ClaimType, SubjectType, TokenEndpointAuthMethod,
+        claim::{JwtClaimNames, StandardScopes},
     },
 };
 

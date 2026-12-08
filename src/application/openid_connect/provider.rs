@@ -11,12 +11,10 @@ use crate::{
 };
 use identity_domain::{
     authorization::{AuthorityQueryRepository, catalog, catalog::ManagementScope},
+    client::{OAuthProtocolVersion, OpenIdConnectClient},
     key::repository::KeyRepository,
     oauth_grant::AccessTokenPrincipal,
-    openid_connect::{
-        API_RESOURCE, OAuthProtocolVersion, OpenIdConnectClient, ScopeSet, is_scope_pattern,
-        scope_pattern_matches,
-    },
+    protocol::{API_RESOURCE, ScopeSet, is_scope_pattern, scope_pattern_matches},
 };
 use std::{collections::BTreeSet, sync::Arc};
 

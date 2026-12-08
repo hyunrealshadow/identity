@@ -154,7 +154,7 @@ async fn records<C: ConnectionTrait>(
                     }
                     let key_ids = bound
                         .iter()
-                        .map(|(_, oid)| identity_domain::openid_connect::identifier::key_id(*oid))
+                        .map(|(_, oid)| identity_domain::protocol::identifier::key_id(*oid))
                         .collect();
                     (algorithms, key_ids, row.has_certificate)
                 }

@@ -24,8 +24,8 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::database::{
-    audit,
     entity::{group_membership, user, user_group},
+    repository::audit,
 };
 
 use super::repository::{
@@ -83,7 +83,7 @@ pub async fn bootstrap_owner(
             ))
         })?;
 
-    let membership_oid = GroupMembershipOid::new(Uuid::new_v4());
+    let membership_oid = GroupMembershipOid::generate();
     let eligible = user::Entity::find_by_id(user_id)
         .filter(available_user())
         .filter(Expr::exists(

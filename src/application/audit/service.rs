@@ -73,9 +73,13 @@ impl AuditQueryService {
     ) -> Result<AuditEventPageResult, AppError> {
         let normalized_query = normalize_query(request.query.as_deref());
         let time_zone = parse_time_zone(request.time_zone.as_deref())?;
+        let order_fingerprint = (
+            request.order.field.as_str(),
+            request.order.direction.as_str(),
+        );
         let prepared = prepare_raw_page::<cursor_kind::AuditEvent, _>(
             self.data_protector.as_ref(),
-            &(&normalized_query, time_zone.name(), request.order),
+            &(&normalized_query, time_zone.name(), order_fingerprint),
             RawPageArgs::from_i32(
                 request.first,
                 request.after.as_deref(),

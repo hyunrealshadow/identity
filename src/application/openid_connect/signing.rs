@@ -6,15 +6,17 @@ use std::{
 use identity_domain::{
     authentication::AuthenticationContextClass,
     client::ClientCredentialRepository,
+    client::OpenIdConnectClient,
     key::{
         JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyJwk, KeyWithMaterial,
         repository::{KeyRepository, KeyRepositoryError},
     },
+    oauth_grant::ClaimsRequest,
     oauth_grant::{AccessTokenOid, AccessTokenPrincipal},
-    openid_connect::{
-        ClaimsRequest, OpenIdConnectClient, ScopeParseError, ScopeSet,
+    protocol::{
+        ScopeParseError, ScopeSet,
+        claim::{JwtClaimNames, JwtTokenType},
         identifier::{access_token_id, key_id as format_key_id, parse_key_id},
-        model::claim::{JwtClaimNames, JwtTokenType},
     },
     user::User,
 };

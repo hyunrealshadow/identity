@@ -19,7 +19,6 @@ use super::{
     codec::{decode_login, encode_acr_list},
 };
 use crate::database::{
-    audit,
     entity::{
         client::{Column as ClientColumn, Entity as ClientEntity},
         client_authorization::{
@@ -29,6 +28,7 @@ use crate::database::{
         session::{Column as SessionColumn, Entity as SessionEntity},
         user::{Column as UserColumn, Entity as UserEntity},
     },
+    repository::audit,
     repository::shared,
     timestamp::ToDb,
 };

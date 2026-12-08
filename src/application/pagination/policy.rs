@@ -4,7 +4,7 @@ use crate::error::{
 };
 use identity_domain::pagination::{CursorKind, MAX_PAGE_SIZE, PaginationError, cursor_kind};
 
-use super::codec::CursorCodecError;
+use super::codec::{CursorCodecError, CursorKeyCodec};
 
 /// Domain error catalog selected when validating pagination inputs or cursors
 /// for a [`CursorKind`].
@@ -17,7 +17,7 @@ pub enum PageErrorProfile {
 }
 
 /// Associates each [`CursorKind`] with its application error catalog.
-pub trait CursorPolicy: CursorKind {
+pub trait CursorPolicy: CursorKind<Key: CursorKeyCodec> {
     const ERRORS: PageErrorProfile;
 }
 

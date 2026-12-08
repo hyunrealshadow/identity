@@ -15,8 +15,8 @@ use identity_domain::{
         ScopeQuery, ScopeStateTransaction, UpdateScopeTransaction,
         validate_business_scope_reference,
     },
-    openid_connect::API_RESOURCE,
     pagination::{Page, PageItem, SortKey},
+    protocol::API_RESOURCE,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
@@ -368,7 +368,7 @@ mod tests {
             CreateScopeTransaction, ManagementAuthority, ManagementScope, RequestId, ResourceOid,
             ScopeOid, trusted_built_in_permission_oid,
         },
-        openid_connect::API_RESOURCE,
+        protocol::API_RESOURCE,
     };
     use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};

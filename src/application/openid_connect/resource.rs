@@ -4,8 +4,9 @@ use identity_domain::{
     authorization::{
         ACCOUNT_SELF_SERVICE_SCOPES, AuthorityQueryError, STANDARD_OIDC_SCOPES, valid_resource_uri,
     },
+    client::OpenIdConnectClient,
     oauth_grant::AccessTokenPrincipal,
-    openid_connect::{API_RESOURCE, OpenIdConnectClient, ResourceScopeCoverage, ScopeSet},
+    protocol::{API_RESOURCE, ResourceScopeCoverage, ScopeSet},
 };
 
 use crate::{

@@ -5,7 +5,6 @@ use sea_orm::{ConnectOptions, Database, DatabaseConnection, DbErr as SeaOrmDbErr
 
 use crate::config::DatabaseConfig;
 
-pub mod audit;
 pub mod client_authorization_boundary;
 pub mod entity;
 pub mod owner_bootstrap;

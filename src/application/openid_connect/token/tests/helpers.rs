@@ -1,4 +1,4 @@
-use identity_domain::openid_connect::OAuthProtocolVersion;
+use identity_domain::client::OAuthProtocolVersion;
 
 use super::*;
 

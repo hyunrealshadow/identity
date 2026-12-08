@@ -9,7 +9,7 @@ use crate::{
     },
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use identity_domain::openid_connect::OpenIdConnectClient;
+use identity_domain::client::OpenIdConnectClient;
 use serde_json::{Value, from_slice};
 use url::Url;
 

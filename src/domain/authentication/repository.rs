@@ -2,7 +2,6 @@ use std::error::Error as StdError;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -58,12 +57,8 @@ pub enum SessionRepositoryError {
 }
 
 /// Stable sort key for session pagination.
-///
-/// Retains `Serialize` / `Deserialize` until Commit 7 moves `CursorKind::Key`
-/// wire serialization into `application::pagination::codec`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionSortKey {
-    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
     pub last_active_at: Timestamp,
     pub id: i64,
 }

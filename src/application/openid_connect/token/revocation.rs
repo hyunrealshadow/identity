@@ -6,14 +6,13 @@ use super::{TokenRevocationParams, TokenService, resolve_client_id};
 use crate::{
     application::error::{AppError, codes::token},
     domain::{
+        client::OpenIdConnectClientMetadata,
         key::DataProtectionError,
         oauth_grant::{
             ClientAuthenticationMode, ClientAuthorizationData, ClientAuthorizationOid,
             ClientAuthorizationType,
         },
-        openid_connect::{
-            OpenIdConnectClientMetadata, TokenEndpointAuthMethod, model::claim::JwtClaimNames,
-        },
+        protocol::{TokenEndpointAuthMethod, claim::JwtClaimNames},
     },
 };
 
@@ -27,9 +26,8 @@ impl TokenService {
             params.client_assertion.as_deref(),
         )?;
         if params.client_secret.is_none() && params.client_assertion.is_none() {
-            let client_oid =
-                identity_domain::openid_connect::identifier::parse_client_id(&client_id)
-                    .map_err(token::error::ClientIdInvalid::map_source())?;
+            let client_oid = identity_domain::protocol::identifier::parse_client_id(&client_id)
+                .map_err(token::error::ClientIdInvalid::map_source())?;
             let client = self
                 .client_repo
                 .find_by_oid(identity_domain::client::ClientOid::from_uuid(client_oid))
@@ -239,7 +237,7 @@ impl TokenService {
                 payload
                     .jwt_id()
                     .and_then(|value| {
-                        identity_domain::openid_connect::identifier::parse_access_token_id(value)
+                        identity_domain::protocol::identifier::parse_access_token_id(value)
                             .ok()
                             .map(|oid| ClientAuthorizationOid::from_uuid(oid.as_uuid()))
                     })
@@ -248,8 +246,7 @@ impl TokenService {
                             .claim(JwtClaimNames::CLIENT_ID)
                             .and_then(|value| value.as_str())
                             .and_then(|value| {
-                                identity_domain::openid_connect::identifier::parse_client_id(value)
-                                    .ok()
+                                identity_domain::protocol::identifier::parse_client_id(value).ok()
                             }),
                     )
             }))

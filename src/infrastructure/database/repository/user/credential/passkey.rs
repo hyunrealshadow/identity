@@ -22,12 +22,12 @@ use super::{
     PgUserCredentialRepository, mfa,
 };
 use crate::database::{
-    audit,
     entity::{
         user::{Column as UserColumn, Entity as UserEntity},
         user_credential::{self, Column as UserCredentialColumn, Entity as UserCredentialEntity},
     },
     query::json_text,
+    repository::audit,
     repository::{
         authorization::lifecycle::{
             RecoverableAdminError, ensure_recoverable_authorization_administrator,

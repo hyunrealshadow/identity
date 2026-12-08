@@ -67,7 +67,7 @@ async fn oidc_sid_names_the_session_but_is_not_its_cookie_credential() {
     let (ctx, _, _) = crate::oauth2::consent::fixtures::consent_test_state().await;
     let oid = SessionOid::generate();
     let cookie_handle = protect_session_id(&ctx, oid).await.unwrap();
-    let oidc_sid = identity_domain::openid_connect::identifier::session_id(oid);
+    let oidc_sid = identity_domain::protocol::identifier::session_id(oid);
 
     assert!(unprotect_session_id(&ctx, &oidc_sid).await.is_err());
     assert_eq!(parse_oidc_sid(&cookie_handle), None);

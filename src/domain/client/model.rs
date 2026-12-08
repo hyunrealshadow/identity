@@ -19,12 +19,10 @@ use crate::{
     authorization::LocalizedText,
     global_id::{GlobalId, kind},
     key::{JwaEncryptionAlgorithm, JweContentEncryption, JwsAlgorithm},
-    openid_connect::{
-        ResponseType,
-        model::{
-            provider::{SubjectType, TokenEndpointAuthMethod},
-            scope,
-        },
+    oauth_grant::ResponseType,
+    protocol::{
+        provider::{SubjectType, TokenEndpointAuthMethod},
+        scope,
     },
 };
 
@@ -811,7 +809,7 @@ impl OpenIdConnectClient {
 
     pub fn subject_identifier(&self, user_oid: Uuid, issuer: &Url) -> String {
         match self.metadata.subject_type.unwrap_or(SubjectType::Public) {
-            SubjectType::Public => crate::openid_connect::identifier::user_subject(user_oid),
+            SubjectType::Public => crate::protocol::identifier::user_subject(user_oid),
             SubjectType::Pairwise => {
                 let sector_identifier = self
                     .metadata
@@ -876,7 +874,7 @@ mod tests {
         OpenIdConnectClientMetadata, OpenIdConnectClientPlatform, OpenIdConnectClientPlatformType,
         OpenIdConnectClientSettings, pairwise_subject_identifier,
     };
-    use crate::openid_connect::ResponseType;
+    use crate::oauth_grant::ResponseType;
 
     fn dummy_client(protocol: ClientProtocol) -> Client {
         Client {

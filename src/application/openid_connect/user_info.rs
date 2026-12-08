@@ -27,11 +27,12 @@ use crate::{
         authorization::AuthorityQueryRepository,
         client::{ClientCredentialRepository, ClientOid, ClientRepository},
         key::KeyData,
+        oauth_grant::ClaimsRequest,
         oauth_grant::{
             AccessTokenPrincipal, ClientAuthorizationData, ClientAuthorizationType,
             GrantArtifactRepository,
         },
-        openid_connect::{ClaimsRequest, ScopeSet, model::claim::JwtClaimNames},
+        protocol::{ScopeSet, claim::JwtClaimNames},
         user::{UserOid, repository::UserRepository},
     },
 };
@@ -163,9 +164,9 @@ impl UserInfoService {
         let issuer = self.provider_service.issuer()?;
         let now = SystemTime::now();
         payload.set_issuer(issuer.as_str());
-        payload.set_audience(vec![
-            identity_domain::openid_connect::identifier::client_id(client.client().oid.as_uuid()),
-        ]);
+        payload.set_audience(vec![identity_domain::protocol::identifier::client_id(
+            client.client().oid.as_uuid(),
+        )]);
         payload.set_issued_at(&now);
 
         let token = super::signing::encode_asymmetric_jwt(payload, header, &private_key, alg)
@@ -305,9 +306,8 @@ impl UserInfoService {
         let jti = payload
             .jwt_id()
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
-        let access_token_oid =
-            identity_domain::openid_connect::identifier::parse_access_token_id(jti)
-                .map_err(|_| openid_connect::error::InvalidToken.into_error())?;
+        let access_token_oid = identity_domain::protocol::identifier::parse_access_token_id(jti)
+            .map_err(|_| openid_connect::error::InvalidToken.into_error())?;
         let access_token_record = self
             .grant_artifact_repo
             .find_by_oid(
@@ -336,7 +336,7 @@ impl UserInfoService {
             .and_then(|value| value.as_str())
             .ok_or_else(|| openid_connect::error::InvalidToken.into_error())?;
         if client_id
-            != identity_domain::openid_connect::identifier::client_id(
+            != identity_domain::protocol::identifier::client_id(
                 access_token_record.client_oid.as_uuid(),
             )
         {
@@ -447,9 +447,10 @@ impl UserInfoService {
                 let KeyData::Asymmetric(data) = &key.data else {
                     continue;
                 };
-                let key_id = binding.jwk.key_id().map(str::to_owned).unwrap_or_else(|| {
-                    identity_domain::openid_connect::identifier::key_id(binding.oid)
-                });
+                let key_id =
+                    binding.jwk.key_id().map(str::to_owned).unwrap_or_else(|| {
+                        identity_domain::protocol::identifier::key_id(binding.oid)
+                    });
                 return Ok((*alg, key_id, data.private_key.clone()));
             }
         }

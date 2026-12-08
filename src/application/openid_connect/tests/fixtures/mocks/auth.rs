@@ -13,7 +13,7 @@ use identity_domain::{
         PreparedAuthorizationRecord, PushedAuthorizationRequestData, RefreshRotation,
         SelectionSource, SpentRefreshToken,
     },
-    openid_connect::ScopeSet,
+    protocol::ScopeSet,
     user::UserOid,
 };
 use jiff::Timestamp;

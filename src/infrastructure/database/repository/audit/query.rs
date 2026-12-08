@@ -6,12 +6,11 @@ use std::str::FromStr;
 use async_trait::async_trait;
 use identity_domain::{
     audit::{
-        AuditAction, AuditActor, AuditActorKind, AuditAuthMethod, AuditCategory, AuditChange,
-        AuditEvent, AuditEventOid, AuditEventOrderDirection, AuditEventPage,
-        AuditEventPageDirection, AuditEventQuery, AuditEventRecord, AuditEventSortKey,
-        AuditFailureReason, AuditIdentifierMatch, AuditOutcome, AuditQueryExpr, AuditQueryField,
-        AuditQueryRepository, AuditQueryRepositoryError, AuditTarget, AuditTargetKind,
-        AuditTextMatcher,
+        AuditAction, AuditActor, AuditActorKind, AuditCategory, AuditEvent, AuditEventOid,
+        AuditEventOrderDirection, AuditEventPage, AuditEventPageDirection, AuditEventQuery,
+        AuditEventRecord, AuditEventSortKey, AuditFailureReason, AuditIdentifierMatch,
+        AuditOutcome, AuditQueryExpr, AuditQueryField, AuditQueryRepository,
+        AuditQueryRepositoryError, AuditTarget, AuditTargetKind, AuditTextMatcher,
     },
     global_id::DecodedGlobalId,
     pagination::PageWindow,
@@ -20,22 +19,24 @@ use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
     sea_query::{Expr, ExprTrait, Func, LikeExpr, SimpleExpr, extension::postgres::PgExpr},
 };
-use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    keyset::{KeysetOrder, KeysetRows, KeysetSelect},
-    sql_support::{contains_pattern, escape_like},
+    super::{
+        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        sql_support::{contains_pattern, escape_like},
+    },
+    codec::{decode_auth_methods, decode_changes},
 };
 use crate::database::entity::audit::{
     Column as AuditColumn, Entity as AuditEntity, Model as AuditModel,
 };
 
-pub struct AuditQueryRepositoryImpl {
+pub struct PgAuditQueryRepository {
     db: DatabaseConnection,
 }
 
-impl AuditQueryRepositoryImpl {
+impl PgAuditQueryRepository {
     #[must_use]
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
@@ -43,7 +44,7 @@ impl AuditQueryRepositoryImpl {
 }
 
 #[async_trait]
-impl AuditQueryRepository for AuditQueryRepositoryImpl {
+impl AuditQueryRepository for PgAuditQueryRepository {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "audit.list"))]
     async fn list_events(
         &self,
@@ -218,7 +219,7 @@ fn auth_method_predicate(matcher: &AuditTextMatcher) -> SimpleExpr {
     match matcher {
         AuditTextMatcher::Exists => column.is_not_null(),
         AuditTextMatcher::Exact(value) => {
-            Expr::col(column).contains(Expr::val(Value::from(vec![value.clone()])))
+            Expr::col(column).contains(Expr::val(serde_json::Value::from(vec![value.clone()])))
         }
         AuditTextMatcher::Prefix(text) | AuditTextMatcher::Contains(text) => Expr::col(column)
             .cast_as("text")
@@ -323,18 +324,8 @@ fn to_domain(model: AuditModel) -> Result<AuditEvent, AuditQueryRepositoryError>
         (None, None) => None,
         _ => return Err(corrupt()),
     };
-    let auth_methods = match model.auth_methods {
-        None => Vec::new(),
-        Some(value) => serde_json::from_value::<Vec<String>>(value)
-            .map_err(|_| corrupt())?
-            .iter()
-            .map(|method| parse::<AuditAuthMethod>(method))
-            .collect::<Result<_, _>>()?,
-    };
-    let changes = match model.changes {
-        None => Vec::new(),
-        Some(value) => serde_json::from_value::<Vec<AuditChange>>(value).map_err(|_| corrupt())?,
-    };
+    let auth_methods = decode_auth_methods(model.auth_methods)?;
+    let changes = decode_changes(model.changes)?;
     Ok(AuditEvent {
         oid: AuditEventOid::from_uuid(model.oid),
         occurred_at: model.occurred_at.instant(),

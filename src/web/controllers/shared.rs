@@ -139,7 +139,7 @@ pub async fn unprotect_session_id(
 /// The session an OpenID Connect `sid` names. A `sid` is the session's Global
 /// ID; it identifies the session and proves nothing on its own.
 pub fn parse_oidc_sid(sid: &str) -> Option<SessionOid> {
-    identity_domain::openid_connect::identifier::parse_session_id(sid)
+    identity_domain::protocol::identifier::parse_session_id(sid)
         .ok()
         .map(SessionOid::from_uuid)
 }

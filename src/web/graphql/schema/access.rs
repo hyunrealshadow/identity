@@ -4,7 +4,7 @@ use async_graphql::{Enum, InputObject, TypeDirective};
 use identity_application::{authorization::DEFAULT_RECENT_AAL2_TTL, setting::SessionSettings};
 use identity_domain::{
     authorization::{HumanAuthenticationRequirement, ManagementScope},
-    openid_connect::ApiScope,
+    protocol::ApiScope,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Enum)]

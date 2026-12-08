@@ -114,7 +114,7 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
             .unwrap()
             .console_client_id
             .unwrap();
-        assert_eq!(console["clientId"], identity_domain::openid_connect::identifier::client_id(console_oid));
+        assert_eq!(console["clientId"], identity_domain::protocol::identifier::client_id(console_oid));
         assert_eq!(console["redirectUri"], "https://identity.example.test/console/callback");
         assert_eq!(console["postLogoutRedirectUri"], "https://identity.example.test/console/logout");
         assert_eq!(console["accountUrl"], "https://identity.example.test/account");

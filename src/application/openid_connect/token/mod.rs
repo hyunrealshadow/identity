@@ -16,6 +16,7 @@ use crate::{
         authentication::repository::SessionRepository,
         authorization::AuthorityQueryRepository,
         client::{ClientCredentialRepository, ClientOid, ClientRepository},
+        client::{GrantType, OpenIdConnectClient},
         key::{JwsAlgorithm, repository::KeyRepository},
         oauth_grant::{
             AccessTokenData, AccessTokenOid, ClientAuthorizationData, ClientAuthorizationOid,
@@ -23,7 +24,7 @@ use crate::{
             GrantArtifactRepository, PreparedAuthorizationRecord, RefreshTokenData,
             device_code_digest,
         },
-        openid_connect::{GrantType, OpenIdConnectClient, ScopeSet},
+        protocol::ScopeSet,
         user::{User, UserOid, repository::UserRepository},
     },
     key::runtime::RuntimeKeyRingProvider,

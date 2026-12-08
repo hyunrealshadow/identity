@@ -19,7 +19,7 @@ use identity_domain::{
     },
     client::ClientRepositoryError,
     key::KeyRepositoryError,
-    openid_connect::API_RESOURCE,
+    protocol::API_RESOURCE,
     user::{UserOid, repository::UserRepositoryError},
 };
 use jiff::Timestamp;
@@ -37,8 +37,8 @@ use super::{
     },
 };
 use crate::database::{
-    audit,
     entity::{client, client_scope, resource, scope},
+    repository::audit,
 };
 
 /// Failure of a shared management authority or audit step. Every management

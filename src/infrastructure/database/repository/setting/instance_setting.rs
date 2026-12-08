@@ -20,8 +20,8 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, TransactionTrait
 use serde_json::Value;
 
 use super::{
-    authorization::authority_guard::{append_guarded_audit, recheck_authority},
-    setting::write_settings,
+    super::authorization::authority_guard::{append_guarded_audit, recheck_authority},
+    rows::write_settings,
 };
 use crate::{
     database::{entity::setting::Entity as SettingEntity, query::advisory_transaction_lock},
@@ -31,12 +31,12 @@ use crate::{
 /// Advisory lock serializing instance settings writes.
 const INSTANCE_SETTINGS_LOCK: i64 = 7_311_927_402_118_505_231;
 
-pub struct InstanceSettingRepositoryImpl {
+pub struct PgInstanceSettingRepository {
     db: DatabaseConnection,
     registry: Arc<SettingRegistry>,
 }
 
-impl InstanceSettingRepositoryImpl {
+impl PgInstanceSettingRepository {
     #[must_use]
     pub fn new(db: DatabaseConnection, registry: Arc<SettingRegistry>) -> Self {
         Self { db, registry }
@@ -65,7 +65,7 @@ async fn load_raw_and_snapshot<C: ConnectionTrait>(
 }
 
 #[async_trait]
-impl InstanceSettingRepository for InstanceSettingRepositoryImpl {
+impl InstanceSettingRepository for PgInstanceSettingRepository {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "load_instance_settings"))]
     async fn load_snapshot(&self) -> Result<SettingsSnapshot, InstanceSettingRepositoryError> {
         Ok(load_raw_and_snapshot(&self.db, &self.registry).await?.1)

@@ -24,12 +24,12 @@ use super::codec::{
     encode_recovery_code,
 };
 use crate::database::{
-    audit,
     entity::{
         user::{Column as UserColumn, Entity as UserEntity},
         user_credential::{self, Column as UserCredentialColumn, Entity as UserCredentialEntity},
     },
     query::{json_field, json_text, jsonb_exists, jsonb_set},
+    repository::audit,
     repository::{
         authorization::lifecycle::{
             RecoverableAdminError, ensure_recoverable_authorization_administrator,

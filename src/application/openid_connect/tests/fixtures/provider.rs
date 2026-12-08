@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use identity_domain::{
     authorization::{ManagementScope, OAuthResource},
-    openid_connect::{API_RESOURCE, ApiScope, model::claim::StandardScopes},
+    protocol::{API_RESOURCE, ApiScope, claim::StandardScopes},
 };
 
 use super::{

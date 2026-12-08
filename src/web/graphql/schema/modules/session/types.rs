@@ -18,7 +18,7 @@ impl SessionNode {
     /// none, so no session is reported as current.
     pub(crate) fn new(session: Session, current_session_oid: Option<SessionOid>) -> Self {
         Self {
-            id: ID(GlobalId::<SessionGlobalId>::new(Uuid::from(session.oid)).encode()),
+            id: ID(GlobalId::<SessionGlobalId>::from_uuid(Uuid::from(session.oid)).encode()),
             current: current_session_oid == Some(session.oid),
             session,
         }

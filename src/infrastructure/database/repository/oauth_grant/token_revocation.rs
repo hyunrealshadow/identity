@@ -1,7 +1,6 @@
 use super::{query, query_error, query_failed};
 use crate::database::timestamp::ToDb;
 use crate::database::{
-    audit,
     client_authorization_boundary::authority_withdrawn,
     entity::{
         client,
@@ -12,6 +11,7 @@ use crate::database::{
         },
     },
     query::{advisory_transaction_lock, json_text},
+    repository::audit,
 };
 use identity_domain::audit::{AuditAction, AuditActor, AuditFailureReason, AuditRecord};
 use identity_domain::{

@@ -5,7 +5,7 @@ use crate::openid_connect::tests::fixtures::{
 use super::*;
 use identity_domain::{
     authorization::catalog::ManagementScope,
-    openid_connect::{ApiScope, model::claim::StandardScopes},
+    protocol::{ApiScope, StandardScopes},
 };
 
 #[tokio::test]
@@ -29,10 +29,15 @@ async fn validation_uses_catalog_and_discovery_lists_only_standard_scopes() {
             ))),
         ));
     // The scope catalog grows with every API resource; discovery publishes only standard OIDC scopes.
-    let discovery = serde_json::to_value(provider.discovery_metadata().await.unwrap()).unwrap();
+    let discovery = provider.discovery_metadata().await.unwrap();
     assert_eq!(
-        discovery.get("scopes_supported"),
-        Some(&serde_json::json!(StandardScopes::ALL))
+        discovery.scopes_supported,
+        Some(
+            StandardScopes::ALL
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect()
+        )
     );
     provider
         .validate_scope_names("openid orders.read orders.read")

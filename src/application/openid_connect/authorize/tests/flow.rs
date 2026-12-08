@@ -8,10 +8,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     authentication::{AuthenticationContextClass, LoginStatus, model::Login},
     key::material::AsymmetricKeyData,
+    oauth_grant::PromptValue,
     oauth_grant::{ConsentState, SelectionSource},
-    openid_connect::{
-        API_RESOURCE, PromptValue, ScopeSet, SubjectType, model::claim::JwtClaimNames,
-    },
+    protocol::{API_RESOURCE, ScopeSet, SubjectType, claim::JwtClaimNames},
 };
 use jiff::SignedDuration;
 use serde_json::json;
@@ -973,7 +972,7 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
         header
             .claim(JwtClaimNames::KID)
             .and_then(|value| value.as_str()),
-        Some(identity_domain::openid_connect::identifier::key_id(binding_oid).as_str())
+        Some(identity_domain::protocol::identifier::key_id(binding_oid).as_str())
     );
     assert_eq!(
         payload.claim(JwtClaimNames::NONCE).and_then(|v| v.as_str()),
@@ -1098,7 +1097,7 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
     let (payload, _) = jwt::decode_with_verifier(id_token, &verifier).unwrap();
     assert_eq!(
         payload.audience().unwrap(),
-        [identity_domain::openid_connect::identifier::client_id(TEST_CLIENT_ID).as_str()]
+        [identity_domain::protocol::identifier::client_id(TEST_CLIENT_ID).as_str()]
     );
     assert_eq!(
         payload.claim(JwtClaimNames::C_HASH).unwrap(),

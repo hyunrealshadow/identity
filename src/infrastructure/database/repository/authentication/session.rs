@@ -24,7 +24,6 @@ use super::{
     codec::{decode_acr, decode_session},
 };
 use crate::database::{
-    audit,
     client_authorization_boundary::withdraw_artifacts,
     entity::{
         client_authorization::{self, Column as ClientAuthorizationColumn},
@@ -33,6 +32,7 @@ use crate::database::{
         user::{self, Column as UserColumn, Entity as UserEntity},
     },
     query::json_text,
+    repository::audit,
     repository::{
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
         shared::{

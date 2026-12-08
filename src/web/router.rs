@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use identity_domain::openid_connect::WorkloadAuthenticator;
+use identity_domain::protocol::WorkloadAuthenticator;
 use identity_infrastructure::{
     AppState,
     config::{AppConfig, TlsTermination},

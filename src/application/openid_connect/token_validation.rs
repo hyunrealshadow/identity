@@ -11,10 +11,10 @@ use identity_domain::{
         AccessTokenData, AccessTokenPrincipal, ClientAuthorizationOid, GrantArtifactRepository,
         GrantArtifactRepositoryError,
     },
-    openid_connect::{
+    protocol::{
         ScopeSet,
+        claim::{JwtClaimNames, JwtTokenType},
         identifier::{parse_client_id, parse_user_subject},
-        model::claim::{JwtClaimNames, JwtTokenType},
     },
     user::{
         UserOid,

@@ -8,7 +8,7 @@ pub mod email;
 pub mod global_id;
 pub mod key;
 pub mod oauth_grant;
-pub mod openid_connect;
 pub mod pagination;
+pub mod protocol;
 pub mod time_zone;
 pub mod user;

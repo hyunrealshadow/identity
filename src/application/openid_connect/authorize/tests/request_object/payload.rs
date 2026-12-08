@@ -39,7 +39,7 @@ async fn parse_request_object_payload_preserves_registered_claims() {
             ("response_type", json!("code")),
             (
                 "client_id",
-                json!(identity_domain::openid_connect::identifier::client_id(
+                json!(identity_domain::protocol::identifier::client_id(
                     TEST_CLIENT_ID
                 )),
             ),
@@ -47,7 +47,7 @@ async fn parse_request_object_payload_preserves_registered_claims() {
             ("scope", json!("openid profile")),
             (
                 "iss",
-                json!(identity_domain::openid_connect::identifier::client_id(
+                json!(identity_domain::protocol::identifier::client_id(
                     TEST_CLIENT_ID
                 )),
             ),
@@ -64,7 +64,7 @@ async fn parse_request_object_payload_preserves_registered_claims() {
 
     assert_eq!(
         parsed["iss"],
-        json!(identity_domain::openid_connect::identifier::client_id(
+        json!(identity_domain::protocol::identifier::client_id(
             TEST_CLIENT_ID
         ))
     );
@@ -77,7 +77,7 @@ async fn parse_request_object_payload_preserves_registered_claims() {
             [
                 (
                     "client_id",
-                    json!(identity_domain::openid_connect::identifier::client_id(
+                    json!(identity_domain::protocol::identifier::client_id(
                         TEST_CLIENT_ID
                     )),
                 ),
@@ -188,7 +188,7 @@ async fn parse_rsa_encrypted_signed_request_object() {
         [
             (
                 "client_id",
-                json!(identity_domain::openid_connect::identifier::client_id(
+                json!(identity_domain::protocol::identifier::client_id(
                     TEST_CLIENT_ID
                 )),
             ),
@@ -211,7 +211,7 @@ async fn parse_rsa_encrypted_signed_request_object() {
 
     assert_eq!(
         parsed["client_id"],
-        identity_domain::openid_connect::identifier::client_id(TEST_CLIENT_ID)
+        identity_domain::protocol::identifier::client_id(TEST_CLIENT_ID)
     );
     assert_eq!(parsed["scope"], "openid profile");
     assert_eq!(parsed["state"], "encrypted-state");
@@ -241,7 +241,7 @@ async fn parse_ecdh_encrypted_signed_request_object() {
         [
             (
                 "client_id",
-                json!(identity_domain::openid_connect::identifier::client_id(
+                json!(identity_domain::protocol::identifier::client_id(
                     TEST_CLIENT_ID
                 )),
             ),
@@ -333,7 +333,7 @@ async fn parse_encrypted_request_object_rejects_unknown_kid() {
         [
             (
                 "client_id",
-                json!(identity_domain::openid_connect::identifier::client_id(
+                json!(identity_domain::protocol::identifier::client_id(
                     TEST_CLIENT_ID
                 )),
             ),

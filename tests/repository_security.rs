@@ -26,13 +26,11 @@ use identity_domain::{
         repository::{PasswordReplacement, PasswordReplacementKind, UserCredentialRepository},
     },
 };
-use identity_infrastructure::database::{
+use identity_infrastructure::database::repository::{
     audit,
-    repository::{
-        authentication::{PgLoginRepository, PgSessionRepository},
-        shared,
-        user::{PgUserCredentialRepository, PgUserRepository},
-    },
+    authentication::{PgLoginRepository, PgSessionRepository},
+    shared,
+    user::{PgUserCredentialRepository, PgUserRepository},
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};

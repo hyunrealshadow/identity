@@ -5,8 +5,8 @@
 //! [`AuditAction`]; the category and target kind follow from it, so a record
 //! cannot pair an action with the wrong object type.
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use std::collections::BTreeMap;
+
 use strum::{AsRefStr, Display, EnumIter, EnumString, IntoStaticStr};
 use uuid::Uuid;
 
@@ -70,21 +70,8 @@ pub enum AuditActorKind {
 
 /// Type of the object an action applies to.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    Display,
-    AsRefStr,
-    IntoStaticStr,
-    EnumString,
-    EnumIter,
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Display, AsRefStr, IntoStaticStr, EnumString, EnumIter,
 )]
-#[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum AuditTargetKind {
     User,
@@ -153,21 +140,8 @@ impl AuditAuthMethod {
 
 /// A changed attribute of an audited object.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    Display,
-    AsRefStr,
-    IntoStaticStr,
-    EnumString,
-    EnumIter,
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Display, AsRefStr, IntoStaticStr, EnumString, EnumIter,
 )]
-#[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 pub enum AuditField {
     Name,
@@ -399,11 +373,10 @@ pub struct AuditCorrelation {
 
 /// A reference to another object inside recorded changes, such as a group
 /// member or an assigned role, with its display snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRef {
     pub kind: AuditTargetKind,
     pub oid: Uuid,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
 
@@ -418,38 +391,177 @@ impl AuditRef {
     }
 }
 
+/// Pure-domain structured value recorded inside [`AuditChangeValue`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum AuditValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Uint(u64),
+    Float(f64),
+    Text(String),
+    Array(Vec<AuditValue>),
+    Object(BTreeMap<String, AuditValue>),
+}
+
+/// Conversion into [`AuditValue`] without coupling `identity-domain` to `serde`.
+pub trait IntoAuditValue {
+    #[allow(clippy::wrong_self_convention)]
+    fn into_audit_value(&self) -> AuditValue;
+}
+
+impl IntoAuditValue for AuditValue {
+    fn into_audit_value(&self) -> AuditValue {
+        self.clone()
+    }
+}
+
+impl IntoAuditValue for bool {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Bool(*self)
+    }
+}
+
+impl IntoAuditValue for i32 {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Int(i64::from(*self))
+    }
+}
+
+impl IntoAuditValue for i64 {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Int(*self)
+    }
+}
+
+impl IntoAuditValue for u32 {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Uint(u64::from(*self))
+    }
+}
+
+impl IntoAuditValue for u64 {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Uint(*self)
+    }
+}
+
+impl IntoAuditValue for usize {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Uint(*self as u64)
+    }
+}
+
+impl IntoAuditValue for f64 {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Float(*self)
+    }
+}
+
+impl IntoAuditValue for str {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Text(self.to_owned())
+    }
+}
+
+impl IntoAuditValue for String {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Text(self.clone())
+    }
+}
+
+impl<T: IntoAuditValue + ?Sized> IntoAuditValue for &T {
+    fn into_audit_value(&self) -> AuditValue {
+        (*self).into_audit_value()
+    }
+}
+
+impl<T: IntoAuditValue> IntoAuditValue for Option<T> {
+    fn into_audit_value(&self) -> AuditValue {
+        match self {
+            Some(value) => value.into_audit_value(),
+            None => AuditValue::Null,
+        }
+    }
+}
+
+impl<T: IntoAuditValue> IntoAuditValue for [T] {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Array(self.iter().map(IntoAuditValue::into_audit_value).collect())
+    }
+}
+
+impl<T: IntoAuditValue> IntoAuditValue for Vec<T> {
+    fn into_audit_value(&self) -> AuditValue {
+        self.as_slice().into_audit_value()
+    }
+}
+
+impl<T: IntoAuditValue, const N: usize> IntoAuditValue for [T; N] {
+    fn into_audit_value(&self) -> AuditValue {
+        self.as_slice().into_audit_value()
+    }
+}
+
+impl<T: IntoAuditValue> IntoAuditValue for BTreeMap<String, T> {
+    fn into_audit_value(&self) -> AuditValue {
+        AuditValue::Object(
+            self.iter()
+                .map(|(k, v)| (k.clone(), v.into_audit_value()))
+                .collect(),
+        )
+    }
+}
+
+impl IntoAuditValue for AuditRef {
+    fn into_audit_value(&self) -> AuditValue {
+        let mut map = BTreeMap::new();
+        map.insert(
+            "kind".to_owned(),
+            AuditValue::Text(self.kind.as_ref().to_owned()),
+        );
+        map.insert("oid".to_owned(), AuditValue::Text(self.oid.to_string()));
+        if let Some(label) = &self.label {
+            map.insert("label".to_owned(), AuditValue::Text(label.clone()));
+        }
+        AuditValue::Object(map)
+    }
+}
+
+impl IntoAuditValue for LocalizedText {
+    fn into_audit_value(&self) -> AuditValue {
+        let mut map = BTreeMap::new();
+        map.insert("locale".to_owned(), AuditValue::Text(self.locale.clone()));
+        map.insert("value".to_owned(), AuditValue::Text(self.value.clone()));
+        AuditValue::Object(map)
+    }
+}
+
 /// Before and after state of one changed attribute.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AuditChangeValue {
     /// A scalar or structured value.
     Value {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        old: Option<Value>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        new: Option<Value>,
+        old: Option<AuditValue>,
+        new: Option<AuditValue>,
     },
     /// Members added to and removed from a collection.
     Set {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        added: Vec<Value>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        removed: Vec<Value>,
+        added: Vec<AuditValue>,
+        removed: Vec<AuditValue>,
     },
     /// A secret whose values are never recorded.
     Redacted,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AuditChange {
     pub field: AuditField,
-    #[serde(flatten)]
     pub value: AuditChangeValue,
 }
 
 /// Changed attributes of one audited action. Unchanged values are skipped.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct AuditChanges(Vec<AuditChange>);
 
 impl AuditChanges {
@@ -459,7 +571,7 @@ impl AuditChanges {
     }
 
     /// Records `old` → `new` when they differ.
-    pub fn diff<T: Serialize + PartialEq + ?Sized>(
+    pub fn diff<T: IntoAuditValue + PartialEq + ?Sized>(
         &mut self,
         field: AuditField,
         old: &T,
@@ -469,8 +581,8 @@ impl AuditChanges {
             self.0.push(AuditChange {
                 field,
                 value: AuditChangeValue::Value {
-                    old: to_value(old),
-                    new: to_value(new),
+                    old: to_non_null(old),
+                    new: to_non_null(new),
                 },
             });
         }
@@ -478,8 +590,8 @@ impl AuditChanges {
     }
 
     /// Records the initial value of a created object.
-    pub fn set<T: Serialize + ?Sized>(&mut self, field: AuditField, new: &T) -> &mut Self {
-        let new = to_value(new);
+    pub fn set<T: IntoAuditValue + ?Sized>(&mut self, field: AuditField, new: &T) -> &mut Self {
+        let new = to_non_null(new);
         if new.as_ref().is_some_and(|value| !is_empty(value)) {
             self.0.push(AuditChange {
                 field,
@@ -492,7 +604,7 @@ impl AuditChanges {
     /// Records collection membership changes between `old` and `new`.
     pub fn members<T, I, J>(&mut self, field: AuditField, old: I, new: J) -> &mut Self
     where
-        T: Serialize + PartialEq,
+        T: IntoAuditValue + PartialEq,
         I: IntoIterator<Item = T>,
         J: IntoIterator<Item = T>,
     {
@@ -504,14 +616,14 @@ impl AuditChanges {
     }
 
     /// Records explicitly added and removed members.
-    pub fn delta<T: Serialize>(
+    pub fn delta<T: IntoAuditValue>(
         &mut self,
         field: AuditField,
         added: &[T],
         removed: &[T],
     ) -> &mut Self {
-        let added: Vec<Value> = added.iter().filter_map(to_value).collect();
-        let removed: Vec<Value> = removed.iter().filter_map(to_value).collect();
+        let added: Vec<AuditValue> = added.iter().filter_map(to_non_null).collect();
+        let removed: Vec<AuditValue> = removed.iter().filter_map(to_non_null).collect();
         if !added.is_empty() || !removed.is_empty() {
             self.0.push(AuditChange {
                 field,
@@ -527,15 +639,11 @@ impl AuditChanges {
         before: &LocalizedMetadata,
         after: &LocalizedMetadata,
     ) -> &mut Self {
-        let before_names = localized_values(&before.names);
-        let after_names = localized_values(&after.names);
-        let before_descriptions = localized_values(&before.descriptions);
-        let after_descriptions = localized_values(&after.descriptions);
-        self.diff(AuditField::Names, &before_names, &after_names)
+        self.diff(AuditField::Names, &before.names, &after.names)
             .diff(
                 AuditField::Descriptions,
-                &before_descriptions,
-                &after_descriptions,
+                &before.descriptions,
+                &after.descriptions,
             )
     }
 
@@ -559,36 +667,25 @@ impl AuditChanges {
     }
 }
 
-fn localized_values(entries: &[LocalizedText]) -> Vec<Value> {
-    entries
-        .iter()
-        .map(|entry| {
-            serde_json::json!({
-                "locale": entry.locale,
-                "value": entry.value,
-            })
-        })
-        .collect()
-}
-
 impl From<Vec<AuditChange>> for AuditChanges {
     fn from(value: Vec<AuditChange>) -> Self {
         Self(value)
     }
 }
 
-fn to_value<T: Serialize + ?Sized>(value: &T) -> Option<Value> {
-    match serde_json::to_value(value) {
-        Ok(Value::Null) | Err(_) => None,
-        Ok(value) => Some(value),
+fn to_non_null<T: IntoAuditValue + ?Sized>(value: &T) -> Option<AuditValue> {
+    match value.into_audit_value() {
+        AuditValue::Null => None,
+        value => Some(value),
     }
 }
 
-fn is_empty(value: &Value) -> bool {
+fn is_empty(value: &AuditValue) -> bool {
     match value {
-        Value::String(text) => text.is_empty(),
-        Value::Array(items) => items.is_empty(),
-        Value::Object(map) => map.is_empty(),
+        AuditValue::Null => true,
+        AuditValue::Text(text) => text.is_empty(),
+        AuditValue::Array(items) => items.is_empty(),
+        AuditValue::Object(map) => map.is_empty(),
         _ => false,
     }
 }
@@ -705,8 +802,6 @@ impl AuditRecord {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]
@@ -718,8 +813,14 @@ mod tests {
             "new",
         );
         assert_eq!(
-            serde_json::to_value(&changes).unwrap(),
-            json!([{ "field": "description", "type": "value", "old": "old", "new": "new" }])
+            changes.as_slice(),
+            &[AuditChange {
+                field: AuditField::Description,
+                value: AuditChangeValue::Value {
+                    old: Some(AuditValue::Text("old".to_owned())),
+                    new: Some(AuditValue::Text("new".to_owned())),
+                },
+            }]
         );
     }
 
@@ -728,8 +829,11 @@ mod tests {
         let mut changes = AuditChanges::new();
         changes.secret(AuditField::Password);
         assert_eq!(
-            serde_json::to_value(&changes).unwrap(),
-            json!([{ "field": "password", "type": "redacted" }])
+            changes.as_slice(),
+            &[AuditChange {
+                field: AuditField::Password,
+                value: AuditChangeValue::Redacted,
+            }]
         );
     }
 
@@ -739,8 +843,14 @@ mod tests {
         changes.members(AuditField::Roles, ["a", "b"], ["b", "c"]);
         changes.members(AuditField::Scopes, ["x"], ["x"]);
         assert_eq!(
-            serde_json::to_value(&changes).unwrap(),
-            json!([{ "field": "roles", "type": "set", "added": ["c"], "removed": ["a"] }])
+            changes.as_slice(),
+            &[AuditChange {
+                field: AuditField::Roles,
+                value: AuditChangeValue::Set {
+                    added: vec![AuditValue::Text("c".to_owned())],
+                    removed: vec![AuditValue::Text("a".to_owned())],
+                },
+            }]
         );
     }
 
@@ -752,20 +862,6 @@ mod tests {
             .set(AuditField::Description, "")
             .set::<Option<String>>(AuditField::Email, &None);
         assert_eq!(changes.as_slice().len(), 1);
-    }
-
-    #[test]
-    fn stored_changes_round_trip() {
-        let mut changes = AuditChanges::new();
-        changes
-            .diff(AuditField::Enabled, &true, &false)
-            .members(AuditField::Members, [1], [2])
-            .secret(AuditField::Totp);
-        let stored = serde_json::to_value(&changes).unwrap();
-        assert_eq!(
-            serde_json::from_value::<AuditChanges>(stored).unwrap(),
-            changes
-        );
     }
 
     #[test]

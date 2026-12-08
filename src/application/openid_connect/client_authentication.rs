@@ -11,12 +11,12 @@ use std::sync::Arc;
 
 use crate::key::jwk_wire::PublicJwkWire;
 use identity_domain::{
+    client::{ClientAssertionType, OpenIdConnectClient},
     client::{
         ClientCredentialData, ClientCredentialRepository, ClientCredentialType, ClientOid,
         ClientRepository,
     },
     key::PublicJwk,
-    openid_connect::{ClientAssertionType, OpenIdConnectClient},
 };
 use jiff::Timestamp;
 use josekit::{jwt, jwt::JwtPayload};
@@ -32,7 +32,7 @@ use crate::{
     },
     domain::{
         key::JwsAlgorithm,
-        openid_connect::{TokenEndpointAuthMethod, model::claim::JwtClaimNames},
+        protocol::{TokenEndpointAuthMethod, claim::JwtClaimNames},
     },
     openid_connect::{
         jwt_checks::{
@@ -105,7 +105,7 @@ impl ClientAuthenticator {
     }
 
     async fn load_client(&self, client_id: &str) -> Result<OpenIdConnectClient, AppError> {
-        let client_oid = identity_domain::openid_connect::identifier::parse_client_id(client_id)
+        let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
             .map_err(token::error::ClientIdInvalid::map_source())?;
 
         self.client_repo
@@ -138,7 +138,7 @@ impl ClientAuthenticator {
         client_id: &str,
         client_secret: &str,
     ) -> Result<Uuid, AppError> {
-        let client_oid = identity_domain::openid_connect::identifier::parse_client_id(client_id)
+        let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
             .map_err(token::error::ClientIdInvalid::map_source())?;
         let client = self
             .client_repo
@@ -191,7 +191,7 @@ impl ClientAuthenticator {
         if let Err(error) = &result
             && rejects_presented_credential(error)
             && let Ok(client_oid) =
-                identity_domain::openid_connect::identifier::parse_client_id(client_id)
+                identity_domain::protocol::identifier::parse_client_id(client_id)
         {
             // A rejected credential can only be reached for an existing client.
             self.credential_repo
@@ -218,9 +218,8 @@ impl ClientAuthenticator {
         if let (Some(ClientAssertionType::JwtBearer), Some(assertion)) =
             (client_assertion_type, client_assertion)
         {
-            let client_oid =
-                identity_domain::openid_connect::identifier::parse_client_id(client_id)
-                    .map_err(token::error::ClientIdInvalid::map_source())?;
+            let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
+                .map_err(token::error::ClientIdInvalid::map_source())?;
             let client = self
                 .client_repo
                 .find_by_oid(ClientOid::from_uuid(client_oid))
@@ -263,9 +262,8 @@ impl ClientAuthenticator {
         }
 
         let Some(client_secret) = client_secret else {
-            let client_oid =
-                identity_domain::openid_connect::identifier::parse_client_id(client_id)
-                    .map_err(token::error::ClientIdInvalid::map_source())?;
+            let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
+                .map_err(token::error::ClientIdInvalid::map_source())?;
             let client = self
                 .client_repo
                 .find_by_oid(ClientOid::from_uuid(client_oid))
@@ -283,7 +281,7 @@ impl ClientAuthenticator {
             return Err(token::error::ClientAuthRequired.into_error());
         };
 
-        let client_oid = identity_domain::openid_connect::identifier::parse_client_id(client_id)
+        let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
             .map_err(token::error::ClientIdInvalid::map_source())?;
         let client = self
             .client_repo
@@ -356,7 +354,7 @@ impl ClientAuthenticator {
         client_id: &str,
         assertion: &str,
     ) -> Result<Uuid, AppError> {
-        let client_oid = identity_domain::openid_connect::identifier::parse_client_id(client_id)
+        let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
             .map_err(token::error::ClientIdInvalid::map_source())?;
         let client = self
             .client_repo
@@ -376,7 +374,7 @@ impl ClientAuthenticator {
         client_id: &str,
         assertion: &str,
     ) -> Result<Uuid, AppError> {
-        let client_oid = identity_domain::openid_connect::identifier::parse_client_id(client_id)
+        let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
             .map_err(token::error::ClientIdInvalid::map_source())?;
         let client = self
             .client_repo

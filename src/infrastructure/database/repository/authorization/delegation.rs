@@ -13,7 +13,7 @@ use identity_domain::{
     authorization::{
         AuthorizationRepositoryError, ManagementScope, ScopeOid, built_in_permission_oid,
     },
-    openid_connect::API_RESOURCE,
+    protocol::API_RESOURCE,
 };
 use jiff::Timestamp;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};

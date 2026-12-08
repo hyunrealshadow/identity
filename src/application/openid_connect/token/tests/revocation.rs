@@ -16,9 +16,7 @@ use super::*;
 fn request(token: String) -> TokenRevocationParams {
     TokenRevocationParams {
         token,
-        client_id: Some(identity_domain::openid_connect::identifier::client_id(
-            Uuid::nil(),
-        )),
+        client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
         client_secret: Some("secret-123".to_owned()),
         client_secret_basic: true,
         client_assertion_type: None,
@@ -207,14 +205,14 @@ async fn signed_access_token_revokes_only_its_record() {
         .unwrap();
     let issuer = service.provider_service.issuer().unwrap();
     let (key_id, private_key_pem, alg) = service.load_signing_key().await.unwrap();
-    let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
+    let client_id = identity_domain::protocol::identifier::client_id(Uuid::nil());
     let client = service
         .client_repo
         .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
         .await
         .unwrap()
         .unwrap();
-    let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+    let subject = identity_domain::protocol::identifier::user_subject(user_oid);
     let token = service
         .sign_access_token(AccessTokenJwtInput {
             resources: &[],

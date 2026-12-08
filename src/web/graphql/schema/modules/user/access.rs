@@ -7,7 +7,7 @@
 
 use async_graphql::{Context, Error, Guard, Result, Value};
 use identity_application::authorization::ManagementTarget;
-use identity_domain::{authorization::ManagementScope, openid_connect::ApiScope, user::UserOid};
+use identity_domain::{authorization::ManagementScope, protocol::ApiScope, user::UserOid};
 
 use crate::graphql::schema::{
     RequestContext, authorization::request_context, management_guard::ManagementGuard,

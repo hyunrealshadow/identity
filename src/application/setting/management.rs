@@ -138,25 +138,33 @@ impl EditableSettingGroup {
             Self::Protocol => {
                 audited.diff(
                     AuditField::Settings,
-                    &before.openid_connect,
-                    &after.openid_connect,
+                    &crate::audit::audit_value_from_serialize(&before.openid_connect),
+                    &crate::audit::audit_value_from_serialize(&after.openid_connect),
                 );
             }
             Self::Authentication => {
                 audited.diff(
                     AuditField::Settings,
-                    &before.authentication,
-                    &after.authentication,
+                    &crate::audit::audit_value_from_serialize(&before.authentication),
+                    &crate::audit::audit_value_from_serialize(&after.authentication),
                 );
             }
             Self::Session => {
-                audited.diff(AuditField::Settings, &before.session, &after.session);
+                audited.diff(
+                    AuditField::Settings,
+                    &crate::audit::audit_value_from_serialize(&before.session),
+                    &crate::audit::audit_value_from_serialize(&after.session),
+                );
             }
             Self::Email => {
                 audited.diff(
                     AuditField::Settings,
-                    &email_delivery_audit_values(&before.email_delivery),
-                    &email_delivery_audit_values(&after.email_delivery),
+                    &crate::audit::audit_value_from_json(email_delivery_audit_values(
+                        &before.email_delivery,
+                    )),
+                    &crate::audit::audit_value_from_json(email_delivery_audit_values(
+                        &after.email_delivery,
+                    )),
                 );
                 if email_delivery_secrets_changed(&before.email_delivery, &after.email_delivery) {
                     audited.secret(AuditField::Password);
@@ -165,15 +173,19 @@ impl EditableSettingGroup {
             Self::EmailPolicy => {
                 audited.diff(
                     AuditField::Settings,
-                    &before.email_policy,
-                    &after.email_policy,
+                    &crate::audit::audit_value_from_serialize(&before.email_policy),
+                    &crate::audit::audit_value_from_serialize(&after.email_policy),
                 );
             }
             Self::EmailTemplate(kind) => {
                 audited.diff(
                     AuditField::Settings,
-                    &email_template_audit_values(before.email_templates.get(&kind)),
-                    &email_template_audit_values(after.email_templates.get(&kind)),
+                    &crate::audit::audit_value_from_json(email_template_audit_values(
+                        before.email_templates.get(&kind),
+                    )),
+                    &crate::audit::audit_value_from_json(email_template_audit_values(
+                        after.email_templates.get(&kind),
+                    )),
                 );
             }
         }
@@ -592,7 +604,7 @@ pub(super) fn map_repository_error(error: InstanceSettingRepositoryError) -> App
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::openid_connect::OAuthProtocolVersion;
+    use identity_domain::client::OAuthProtocolVersion;
 
     use super::*;
     use crate::setting::{
@@ -1028,7 +1040,7 @@ mod tests {
         };
 
         let record = EditableSettingGroup::Email.audit_record(&before, &after);
-        let serialized = serde_json::to_string(&record.changes).unwrap();
+        let serialized = format!("{:?}", record.changes);
         assert!(serialized.contains("smtp.example.test"), "{serialized}");
         assert!(serialized.contains("[redacted]"), "{serialized}");
         assert!(

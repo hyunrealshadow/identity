@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use identity_domain::{
     authorization::{ClientScopeAuthority, ManagementScope, is_trusted_management_permission},
     client::ClientOid,
-    openid_connect::API_RESOURCE,
+    protocol::API_RESOURCE,
 };
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
 use uuid::Uuid;

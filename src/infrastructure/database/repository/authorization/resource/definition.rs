@@ -13,8 +13,8 @@ use identity_domain::{
         ManagementScope, ResourceOid, ResourceOrder, ResourceQuery, ResourceStateTransaction,
         UpdateResourceTransaction,
     },
-    openid_connect::API_RESOURCE,
     pagination::{Page, PageItem, SortKey},
+    protocol::API_RESOURCE,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait,

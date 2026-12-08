@@ -7,12 +7,13 @@ use crate::{
 };
 use identity_domain::{
     authentication::AuthenticationContextClass,
+    client::OpenIdConnectClient,
     oauth_grant::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationOid,
         DeviceAuthorizationApproval, DeviceAuthorizationRequestData, DeviceRequestStatus,
         USER_CODE_LENGTH, normalize_user_code,
     },
-    openid_connect::{OpenIdConnectClient, ScopeSet},
+    protocol::ScopeSet,
     user::UserOid,
 };
 use jiff::Timestamp;

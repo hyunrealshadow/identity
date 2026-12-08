@@ -10,7 +10,6 @@
 //! Credentials, tokens, and secret values are never recorded.
 
 use identity_application::audit as audit_context;
-pub use identity_application::audit::{AuditRequestContext, as_system, with_actor, with_request};
 use identity_domain::audit::{AuditActor, AuditActorKind, AuditRecord, AuditTargetKind};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityName, EntityTrait,
@@ -19,6 +18,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use super::codec::{encode_auth_methods, encode_changes};
 use crate::{
     database::entity::{
         audit::{Column as AuditColumn, Entity as AuditEntity},
@@ -46,19 +46,9 @@ pub async fn record<C: ConnectionTrait>(conn: &C, record: AuditRecord) -> Result
     let (request_id, trace_id) = correlation(&record);
     let request = audit_context::current_request();
     let target_kind = record.target_oid.map(|_| record.action.target_kind());
-    let changes = (!record.changes.is_empty())
-        .then(|| serde_json::to_value(&record.changes))
-        .transpose()
+    let changes = encode_changes(record.changes.as_slice())
         .map_err(|error| DbErr::Custom(format!("audit changes are not serializable: {error}")))?;
-    let auth_methods = (!record.auth_methods.is_empty()).then(|| {
-        serde_json::Value::from(
-            record
-                .auth_methods
-                .iter()
-                .map(|method| <&'static str>::from(*method))
-                .collect::<Vec<_>>(),
-        )
-    });
+    let auth_methods = encode_auth_methods(&record.auth_methods);
 
     let actor_label = label_expr(
         actor.label.clone(),

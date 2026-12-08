@@ -1,6 +1,7 @@
 use identity_domain::{
+    client::OpenIdConnectClient,
     key::{JwaSigningAlgorithm, JwsAlgorithm},
-    openid_connect::{OpenIdConnectClient, ScopeSet},
+    protocol::ScopeSet,
 };
 
 use crate::{

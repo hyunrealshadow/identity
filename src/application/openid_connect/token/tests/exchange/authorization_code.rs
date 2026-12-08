@@ -2,9 +2,10 @@ use std::iter;
 
 use identity_domain::{
     authentication::{AuthenticationContextClass, SessionOid},
+    client::{OAuthProtocolVersion, OpenIdConnectClientSettings},
     key::{KeyJwk, KeyJwkOid, PublicJwk},
     oauth_grant::{AccessTokenData, AccessTokenPrincipal, ClientAuthenticationMode},
-    openid_connect::{OAuthProtocolVersion, OpenIdConnectClientSettings, TokenEndpointAuthMethod},
+    protocol::TokenEndpointAuthMethod,
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, from_slice, json};
@@ -63,9 +64,7 @@ async fn expired_authorization_code_has_a_distinct_error() {
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_owned()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_owned()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -136,9 +135,7 @@ async fn oauth20_client_may_omit_token_redirect_when_authorization_omitted_it() 
                 resources: Vec::new(),
                 code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: None,
-                client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                    Uuid::nil()
-                )),
+                client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
                 client_secret: Some("secret-123".to_owned()),
                 client_secret_basic: true,
                 client_assertion_type: None,
@@ -187,9 +184,7 @@ async fn oidc10_single_redirect_client_may_omit_token_redirect() {
                 resources: Vec::new(),
                 code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: None,
-                client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                    Uuid::nil()
-                )),
+                client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
                 client_secret: Some("secret-123".to_owned()),
                 client_secret_basic: true,
                 client_assertion_type: None,
@@ -244,9 +239,7 @@ async fn exchange_authorization_code_revokes_code_after_success() {
             resources: Vec::new(),
             code,
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -264,11 +257,11 @@ async fn exchange_authorization_code_revokes_code_after_success() {
         jwt::decode_with_verifier(result.id_token.as_ref().unwrap(), &verifier).unwrap();
     assert_eq!(
         access_payload.subject().unwrap(),
-        identity_domain::openid_connect::identifier::user_subject(user_oid)
+        identity_domain::protocol::identifier::user_subject(user_oid)
     );
     assert_eq!(
         id_payload.subject().unwrap(),
-        identity_domain::openid_connect::identifier::user_subject(user_oid)
+        identity_domain::protocol::identifier::user_subject(user_oid)
     );
     assert_eq!(
         id_payload.claim(JwtClaimNames::NONCE).unwrap(),
@@ -280,9 +273,7 @@ async fn exchange_authorization_code_revokes_code_after_success() {
     );
     assert_eq!(
         id_payload.claim(JwtClaimNames::AZP).unwrap(),
-        &json!(identity_domain::openid_connect::identifier::client_id(
-            Uuid::nil()
-        ))
+        &json!(identity_domain::protocol::identifier::client_id(Uuid::nil()))
     );
     assert_eq!(
         id_payload.claim(JwtClaimNames::AMR).unwrap(),
@@ -342,9 +333,7 @@ async fn exchange_authorization_code_without_openid_issues_no_id_token() {
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -397,9 +386,7 @@ async fn exchange_authorization_code_keeps_email_scope_claims_out_of_id_token() 
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -453,9 +440,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_code_flow_id_toke
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -476,7 +461,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_code_flow_id_toke
     // claims_request needed). sub stays the raw user oid (public subject type).
     assert_eq!(
         id_payload.subject().unwrap(),
-        identity_domain::openid_connect::identifier::user_subject(user_oid)
+        identity_domain::protocol::identifier::user_subject(user_oid)
     );
     assert_eq!(
         id_payload.claim(JwtClaimNames::NAME).unwrap(),
@@ -532,9 +517,7 @@ async fn scoped_claims_client_omits_claims_outside_granted_scope_in_code_flow_id
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -590,9 +573,7 @@ async fn exchange_authorization_code_rejects_invalid_pkce_verifier() {
             resources: Vec::new(),
             code,
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -677,9 +658,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
             resources: Vec::new(),
             code: code.clone(),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -698,9 +677,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
             resources: Vec::new(),
             code,
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -713,11 +690,9 @@ async fn exchange_authorization_code_rejects_reused_code() {
     assert!(
         repo.find_by_oid(
             identity_domain::oauth_grant::ClientAuthorizationOid::from_uuid(
-                identity_domain::openid_connect::identifier::parse_access_token_id(
-                    &access_token_jti,
-                )
-                .unwrap()
-                .as_uuid(),
+                identity_domain::protocol::identifier::parse_access_token_id(&access_token_jti,)
+                    .unwrap()
+                    .as_uuid(),
             ),
         )
         .await
@@ -784,9 +759,7 @@ async fn exchange_authorization_code_returns_refresh_token_for_offline_access() 
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -860,9 +833,7 @@ async fn exchange_authorization_code_signs_and_validates_supported_default_algs(
                 resources: Vec::new(),
                 code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: Some("https://client.example.com/callback".to_string()),
-                client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                    Uuid::nil(),
-                )),
+                client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
                 client_secret: Some("secret-123".to_string()),
                 client_secret_basic: true,
                 client_assertion_type: None,
@@ -876,11 +847,11 @@ async fn exchange_authorization_code_signs_and_validates_supported_default_algs(
         let id_payload = decode_jwt_with_alg(result.id_token.as_ref().unwrap(), &public_key, alg);
         assert_eq!(
             access_payload.subject().unwrap(),
-            identity_domain::openid_connect::identifier::user_subject(user_oid)
+            identity_domain::protocol::identifier::user_subject(user_oid)
         );
         assert_eq!(
             id_payload.subject().unwrap(),
-            identity_domain::openid_connect::identifier::user_subject(user_oid)
+            identity_domain::protocol::identifier::user_subject(user_oid)
         );
         assert_eq!(
             id_payload.claim(JwtClaimNames::AT_HASH).unwrap(),
@@ -939,9 +910,7 @@ async fn claims_request_reaches_userinfo_from_the_record_and_not_the_jwt() {
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_owned()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_owned()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -1050,9 +1019,7 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -1072,13 +1039,13 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
         access_header
             .claim(JwtClaimNames::KID)
             .and_then(|value| value.as_str()),
-        Some(identity_domain::openid_connect::identifier::key_id(binding_oid).as_str())
+        Some(identity_domain::protocol::identifier::key_id(binding_oid).as_str())
     );
     assert_eq!(
         id_header
             .claim(JwtClaimNames::KID)
             .and_then(|value| value.as_str()),
-        Some(identity_domain::openid_connect::identifier::key_id(binding_oid).as_str())
+        Some(identity_domain::protocol::identifier::key_id(binding_oid).as_str())
     );
 }
 
@@ -1106,7 +1073,7 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
         vec![ec_binding, rsa_binding.clone()],
     ));
 
-    let expected_kid = identity_domain::openid_connect::identifier::key_id(rsa_binding.oid);
+    let expected_kid = identity_domain::protocol::identifier::key_id(rsa_binding.oid);
     for scope in ["openid offline_access profile", "offline_access profile"] {
         let has_openid = scope.split_whitespace().any(|value| value == "openid");
         let record = repo
@@ -1139,9 +1106,7 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
                 resources: Vec::new(),
                 code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: Some("https://client.example.com/callback".to_owned()),
-                client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                    Uuid::nil(),
-                )),
+                client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
                 client_secret: Some("secret-123".to_owned()),
                 client_secret_basic: true,
                 client_assertion_type: None,
@@ -1155,9 +1120,7 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
                 resources: Vec::new(),
                 scope: None,
                 refresh_token: issued.refresh_token.clone().unwrap(),
-                client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                    Uuid::nil(),
-                )),
+                client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
                 client_secret: Some("secret-123".to_owned()),
                 client_secret_basic: true,
                 client_assertion_type: None,
@@ -1230,9 +1193,7 @@ async fn scoped_user_claims_in_access_token_are_opt_in_for_code_and_refresh() {
                 resources: Vec::new(),
                 code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: Some("https://client.example.com/callback".to_owned()),
-                client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                    Uuid::nil(),
-                )),
+                client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
                 client_secret: Some("secret-123".to_owned()),
                 client_secret_basic: true,
                 client_assertion_type: None,
@@ -1246,9 +1207,7 @@ async fn scoped_user_claims_in_access_token_are_opt_in_for_code_and_refresh() {
                 resources: Vec::new(),
                 scope: None,
                 refresh_token: issued.refresh_token.clone().unwrap(),
-                client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                    Uuid::nil(),
-                )),
+                client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
                 client_secret: Some("secret-123".to_owned()),
                 client_secret_basic: true,
                 client_assertion_type: None,
@@ -1266,7 +1225,7 @@ async fn scoped_user_claims_in_access_token_are_opt_in_for_code_and_refresh() {
             .unwrap();
             assert_eq!(
                 access_claims["sub"],
-                identity_domain::openid_connect::identifier::user_subject(user_oid)
+                identity_domain::protocol::identifier::user_subject(user_oid)
             );
             assert_eq!(access_claims["name"], "A");
             if has_email {
@@ -1335,8 +1294,8 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
             .unwrap()
             .unwrap();
         let user = test_user(user_oid);
-        let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
-        let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+        let client_id = identity_domain::protocol::identifier::client_id(Uuid::nil());
+        let subject = identity_domain::protocol::identifier::user_subject(user_oid);
         let psid = Uuid::new_v4().to_string();
         let access_token = service
             .sign_access_token(AccessTokenJwtInput {
@@ -1394,7 +1353,7 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
         let id_payload = decode_jwt_with_alg(&id_token, &public_key, alg);
         assert_eq!(
             access_payload.subject().unwrap(),
-            identity_domain::openid_connect::identifier::user_subject(user_oid)
+            identity_domain::protocol::identifier::user_subject(user_oid)
         );
         assert_eq!(
             access_payload.claim(JwtClaimNames::AMR).unwrap(),
@@ -1454,9 +1413,7 @@ async fn successful_exchange_emits_consumption_and_issuance_events() {
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_owned()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_owned()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -1519,9 +1476,7 @@ async fn failed_exchange_emits_a_single_rejected_issuance_event() {
             resources: Vec::new(),
             code: STANDARD.encode(code_oid.as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_owned()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_owned()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -1630,9 +1585,7 @@ async fn code_exchange_inherits_global_oauth_version_and_honors_client_override(
                 resources: Vec::new(),
                 code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
                 redirect_uri: None,
-                client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                    Uuid::nil(),
-                )),
+                client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
                 client_secret: Some("secret-123".to_owned()),
                 client_secret_basic: true,
                 client_assertion_type: None,
@@ -1658,9 +1611,7 @@ async fn unreadable_key_material_is_not_an_invalid_code() {
             resources: Vec::new(),
             code: STANDARD.encode(Uuid::new_v4().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_owned()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_owned()),
             client_secret_basic: true,
             client_assertion_type: None,

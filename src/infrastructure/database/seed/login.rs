@@ -32,7 +32,9 @@ use crate::{
         },
         repository::setting::read_section,
     },
-    domain::openid_connect::{ApiScope, GrantType, ResponseType, model::claim::StandardScopes},
+    domain::client::GrantType,
+    domain::oauth_grant::ResponseType,
+    domain::protocol::{ApiScope, claim::StandardScopes},
 };
 
 /// Scopes the Login application requests for sign-in and the account center.

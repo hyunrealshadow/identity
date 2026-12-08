@@ -9,7 +9,7 @@ use identity_application::{
     },
     openid_connect::{authorize::AuthorizationRequestParams, par::PushedAuthorizationParams},
 };
-use identity_domain::openid_connect::ClientAssertionType;
+use identity_domain::client::ClientAssertionType;
 use salvo::{Depot, Request, Response, handler, handler::HoopedHandler, http::ParseError};
 use serde_json::json;
 use url::form_urlencoded::parse;

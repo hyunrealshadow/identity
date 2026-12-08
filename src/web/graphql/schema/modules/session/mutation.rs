@@ -1,6 +1,6 @@
 use async_graphql::{Context, ID, Object, Result};
 use identity_application::error::codes::graphql;
-use identity_domain::{authentication::SessionOid, global_id::GlobalId, openid_connect::ApiScope};
+use identity_domain::{authentication::SessionOid, global_id::GlobalId, protocol::ApiScope};
 use tracing::warn;
 
 use super::{

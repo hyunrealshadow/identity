@@ -9,7 +9,7 @@ use std::{collections::BTreeSet, sync::Arc};
 use identity_domain::{
     authorization::{ActorContext, AuthorityQueryRepository, ManagementScope},
     client::model::ClientOid,
-    openid_connect::{API_RESOURCE, ScopeSet},
+    protocol::{API_RESOURCE, ScopeSet},
     user::UserOid,
 };
 use jiff::Timestamp;

@@ -58,15 +58,15 @@ impl From<AuditEventOrder> for DomainAuditEventOrder {
 fn global_id(kind: domain::AuditTargetKind, oid: Uuid) -> Option<ID> {
     use domain::AuditTargetKind as Kind;
     let encoded = match kind {
-        Kind::User => GlobalId::<kind::User>::new(oid).encode(),
-        Kind::Client => GlobalId::<kind::Client>::new(oid).encode(),
-        Kind::Role => GlobalId::<kind::Role>::new(oid).encode(),
-        Kind::Group => GlobalId::<kind::Group>::new(oid).encode(),
-        Kind::Scope => GlobalId::<kind::Scope>::new(oid).encode(),
-        Kind::Resource => GlobalId::<kind::Resource>::new(oid).encode(),
-        Kind::Key => GlobalId::<kind::Key>::new(oid).encode(),
-        Kind::Session => GlobalId::<kind::Session>::new(oid).encode(),
-        Kind::Passkey => GlobalId::<kind::Passkey>::new(oid).encode(),
+        Kind::User => GlobalId::<kind::User>::from_uuid(oid).encode(),
+        Kind::Client => GlobalId::<kind::Client>::from_uuid(oid).encode(),
+        Kind::Role => GlobalId::<kind::Role>::from_uuid(oid).encode(),
+        Kind::Group => GlobalId::<kind::Group>::from_uuid(oid).encode(),
+        Kind::Scope => GlobalId::<kind::Scope>::from_uuid(oid).encode(),
+        Kind::Resource => GlobalId::<kind::Resource>::from_uuid(oid).encode(),
+        Kind::Key => GlobalId::<kind::Key>::from_uuid(oid).encode(),
+        Kind::Session => GlobalId::<kind::Session>::from_uuid(oid).encode(),
+        Kind::Passkey => GlobalId::<kind::Passkey>::from_uuid(oid).encode(),
         Kind::Setting | Kind::DeviceAuthorization => return None,
     };
     Some(ID(encoded))
@@ -381,8 +381,14 @@ impl From<&domain::AuditChange> for AuditChangeNode {
             AuditChangeValue::Value { old, new } => Self {
                 field,
                 kind: AuditChangeKind::Value,
-                old_value: old.clone().map(Json),
-                new_value: new.clone().map(Json),
+                old_value: old
+                    .as_ref()
+                    .map(identity_application::audit::audit_value_to_json)
+                    .map(Json),
+                new_value: new
+                    .as_ref()
+                    .map(identity_application::audit::audit_value_to_json)
+                    .map(Json),
                 added: Vec::new(),
                 removed: Vec::new(),
             },
@@ -391,8 +397,16 @@ impl From<&domain::AuditChange> for AuditChangeNode {
                 kind: AuditChangeKind::Set,
                 old_value: None,
                 new_value: None,
-                added: added.iter().cloned().map(Json).collect(),
-                removed: removed.iter().cloned().map(Json).collect(),
+                added: added
+                    .iter()
+                    .map(identity_application::audit::audit_value_to_json)
+                    .map(Json)
+                    .collect(),
+                removed: removed
+                    .iter()
+                    .map(identity_application::audit::audit_value_to_json)
+                    .map(Json)
+                    .collect(),
             },
             AuditChangeValue::Redacted => Self {
                 field,

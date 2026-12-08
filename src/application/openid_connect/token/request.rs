@@ -1,4 +1,4 @@
-use identity_domain::openid_connect::ClientAssertionType;
+use identity_domain::client::ClientAssertionType;
 
 #[derive(Debug, Clone)]
 pub struct AuthorizationCodeGrantParams {

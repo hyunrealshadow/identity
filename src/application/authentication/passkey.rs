@@ -1,16 +1,13 @@
 //! Account-bound Passkey use cases. Cryptographic verification and persistence are ports.
 use std::{fmt, sync::Arc};
 
-use identity_domain::{
-    authentication::{
-        AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengeOid,
-        ChallengePayload, ChallengePurpose, ChallengeRepository, LoginOid,
-        PasskeyAuthenticationPayload, PasskeyChallengeOid, PasskeyRegistrationPayload, SessionOid,
-    },
-    global_id::{self, kind},
+use identity_domain::authentication::{
+    AuthenticationChallenge, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengeOid,
+    ChallengePayload, ChallengePurpose, ChallengeRepository, LoginOid,
+    PasskeyAuthenticationPayload, PasskeyChallengeOid, PasskeyRegistrationPayload, SessionOid,
 };
 use jiff::{SignedDuration, Timestamp};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::Error as _};
 use uuid::Uuid;
 
 use crate::{
@@ -140,9 +137,19 @@ pub trait PasskeyAuthenticator: Send + Sync {
     ) -> Result<VerifiedPasskey, AppError>;
 }
 
+fn deserialize_passkey_challenge_oid<'de, D>(deserializer: D) -> Result<Uuid, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    PasskeyChallengeOid::decode(&value)
+        .map(|id| id.as_uuid())
+        .map_err(D::Error::custom)
+}
+
 #[derive(Deserialize)]
 struct AssertionEnvelope {
-    #[serde(deserialize_with = "global_id::deserialize_oid::<kind::PasskeyChallenge, _>")]
+    #[serde(deserialize_with = "deserialize_passkey_challenge_oid")]
     challenge_id: Uuid,
     credential: serde_json::Value,
 }

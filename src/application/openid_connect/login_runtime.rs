@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use identity_domain::{
+    client::LoginRotationPolicy,
     client::{ClientOid, ClientRepository},
-    openid_connect::{LoginRotationPolicy, identifier},
+    protocol::identifier,
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -97,7 +98,7 @@ mod tests {
 
     use identity_domain::{
         client::{ClientOid, ClientRepository, ClientRepositoryError},
-        openid_connect::{LoginRotationPolicy, LoginRuntimeConfig},
+        client::{LoginRotationPolicy, LoginRuntimeConfig},
     };
     use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
@@ -274,7 +275,7 @@ mod tests {
         let config = service.runtime_config().await.unwrap().unwrap();
         assert_eq!(
             config.oauth_client.client_id,
-            identity_domain::openid_connect::identifier::client_id(client_oid)
+            identity_domain::protocol::identifier::client_id(client_oid)
         );
         assert_eq!(service.maintain().await.unwrap(), 1);
         assert_eq!(

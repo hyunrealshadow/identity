@@ -1,8 +1,7 @@
 use std::time::{Duration as TimeDuration, SystemTime};
 
-use identity_domain::openid_connect::{
-    ClientAssertionType, OpenIdConnectClientSettings, TokenEndpointAuthMethod,
-};
+use identity_domain::client::{ClientAssertionType, OpenIdConnectClientSettings};
+use identity_domain::protocol::TokenEndpointAuthMethod;
 use jiff::SignedDuration;
 
 use crate::{
@@ -38,7 +37,7 @@ async fn par_accepts_issuer_token_and_par_assertion_audiences_without_weakening_
         }),
         vec![secret_credential(CLIENT_SECRET_JWT_SECRET)],
     );
-    let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
+    let client_id = identity_domain::protocol::identifier::client_id(Uuid::nil());
     for audience in [
         "https://identity.example.com/",
         "https://identity.example.com/oauth2/token",
@@ -526,7 +525,7 @@ async fn public_flow_switch_blocks_none_but_preserves_confidential_authenticatio
             }),
             vec![secret_credential("secret-123")],
         );
-        let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
+        let client_id = identity_domain::protocol::identifier::client_id(Uuid::nil());
         assert_eq!(
             service
                 .authenticate_client(&client_id, None, false, None, None)
@@ -553,8 +552,7 @@ async fn public_flow_switch_blocks_none_but_preserves_confidential_authenticatio
 #[tokio::test]
 async fn rejected_client_secret_is_audited_for_that_client_only() {
     let client_id = "Q2xpZW50OgAAAAAAAAAAAAAAAAAAAAA";
-    let client_oid =
-        identity_domain::openid_connect::identifier::parse_client_id(client_id).unwrap();
+    let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id).unwrap();
     let credentials = vec![secret_credential("secret-123")];
     let mut credential_repo =
         crate::openid_connect::tests::fixtures::mocks::MockClientCredentialRepository::new();

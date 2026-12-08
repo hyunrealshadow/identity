@@ -4,7 +4,7 @@ use identity_domain::{
         AccessTokenData, AccessTokenOid, AccessTokenPrincipal, ClientAuthenticationMode,
         ClientAuthorizationData, ClientAuthorizationOid,
     },
-    openid_connect::{API_RESOURCE, TokenEndpointAuthMethod},
+    protocol::{API_RESOURCE, TokenEndpointAuthMethod},
 };
 use jiff::{SignedDuration, Timestamp};
 use url::form_urlencoded::Serializer;
@@ -88,7 +88,7 @@ impl AuthorizeService {
 
         let issuer = self.provider_service.issuer()?;
         let (signing_key_id, signing_key_pem, signing_alg) = self.load_signing_key_impl().await?;
-        let audience = identity_domain::openid_connect::identifier::client_id(client_id);
+        let audience = identity_domain::protocol::identifier::client_id(client_id);
         let auth_time_val = authentication
             .auth_time
             .unwrap_or_else(|| Timestamp::now().as_second());
@@ -121,7 +121,7 @@ impl AuthorizeService {
                     },
                 )
                 .await?;
-            let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+            let subject = identity_domain::protocol::identifier::user_subject(user_oid);
             Some(
                 self.sign_access_token(AccessTokenJwtInput {
                     resources: &resources,
@@ -249,7 +249,7 @@ impl AuthorizeService {
 
         let issuer = self.provider_service.issuer()?;
         let (signing_key_id, signing_key_pem, signing_alg) = self.load_signing_key_impl().await?;
-        let audience = identity_domain::openid_connect::identifier::client_id(client_id);
+        let audience = identity_domain::protocol::identifier::client_id(client_id);
         let scope =
             ScopeSet::parse(&request.scope).map_err(authorize::error::ScopeInvalid::map_source())?;
         let access_token_audience = if scope.has_api_scopes() {
@@ -292,7 +292,7 @@ impl AuthorizeService {
                     },
                 )
                 .await?;
-            let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+            let subject = identity_domain::protocol::identifier::user_subject(user_oid);
             Some(
                 self.sign_access_token(AccessTokenJwtInput {
                     resources: &resources,

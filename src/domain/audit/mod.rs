@@ -8,7 +8,7 @@ pub mod repository;
 pub use event::{
     AuditAction, AuditActor, AuditActorKind, AuditAuthMethod, AuditCategory, AuditChange,
     AuditChangeValue, AuditChanges, AuditCorrelation, AuditFailureReason, AuditField, AuditOutcome,
-    AuditRecord, AuditRef, AuditTargetKind,
+    AuditRecord, AuditRef, AuditTargetKind, AuditValue, IntoAuditValue,
 };
 pub use model::{
     AuditEvent, AuditEventOid, AuditEventOrder, AuditEventOrderDirection, AuditEventOrderField,

@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 
 use identity_domain::{
     authorization::{AuthorityQueryError, effective_scope_names},
-    openid_connect::{AuthorizationRequestData, CodeChallengeMethod, ResponseType, ScopeSet},
+    oauth_grant::{AuthorizationRequestData, CodeChallengeMethod, ResponseType},
+    protocol::ScopeSet,
     user::UserOid,
 };
 use tracing::Span;

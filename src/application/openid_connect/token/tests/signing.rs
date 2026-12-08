@@ -372,7 +372,7 @@ pub(super) async fn id_token_key_selection_uses_client_algorithm_and_published_b
         .unwrap();
     assert_eq!(
         kid,
-        identity_domain::openid_connect::identifier::key_id(ec_binding.oid)
+        identity_domain::protocol::identifier::key_id(ec_binding.oid)
     );
     assert_eq!(alg.as_str(), "ES256");
     let (_, _, fallback_alg) = service
@@ -658,8 +658,8 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
         .unwrap()
         .unwrap();
     let user = test_user(user_oid);
-    let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
-    let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+    let client_id = identity_domain::protocol::identifier::client_id(Uuid::nil());
+    let subject = identity_domain::protocol::identifier::user_subject(user_oid);
     let key_id = Uuid::from(key.descriptor.oid).to_string();
 
     let session_oid = identity_domain::authentication::SessionOid::generate();
@@ -805,8 +805,8 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
     .unwrap()
     .unwrap();
     let user = test_user(user_oid);
-    let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
-    let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+    let client_id = identity_domain::protocol::identifier::client_id(Uuid::nil());
+    let subject = identity_domain::protocol::identifier::user_subject(user_oid);
     let issuer = provider_service().issuer().unwrap();
     let private_key_pem = match &key.data {
         KeyData::Asymmetric(data) => data.private_key.clone(),
@@ -816,7 +816,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
         .create(
             ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AccessToken(identity_domain::oauth_grant::AccessTokenData {
-                resources: vec![identity_domain::openid_connect::API_RESOURCE.to_owned()],
+                resources: vec![identity_domain::protocol::API_RESOURCE.to_owned()],
                 scope: "management.user.read".to_owned(),
                 user_oid: Some(UserOid::from_uuid(user_oid)),
                 principal: identity_domain::oauth_grant::AccessTokenPrincipal::User,
@@ -834,7 +834,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
         .unwrap();
     let token = token_service
         .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
-            resources: &[identity_domain::openid_connect::API_RESOURCE.to_owned()],
+            resources: &[identity_domain::protocol::API_RESOURCE.to_owned()],
             token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
                 record.oid.as_uuid(),
             ),
@@ -842,7 +842,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
             private_key_pem: &private_key_pem,
             alg: JwaSigningAlgorithm::Rs256,
             issuer: &issuer,
-            audience: identity_domain::openid_connect::API_RESOURCE,
+            audience: identity_domain::protocol::API_RESOURCE,
             client_id: &client_id,
             subject: &subject,
             principal: identity_domain::oauth_grant::AccessTokenPrincipal::User,

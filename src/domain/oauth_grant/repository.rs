@@ -13,7 +13,7 @@ use super::{
 use crate::{
     authentication::{LoginOid, SessionOid},
     client::ClientOid,
-    openid_connect::ScopeSet,
+    protocol::ScopeSet,
     user::UserOid,
 };
 

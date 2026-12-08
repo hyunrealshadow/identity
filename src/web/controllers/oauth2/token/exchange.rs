@@ -6,7 +6,7 @@ use identity_application::{
         RefreshTokenGrantParams,
     },
 };
-use identity_domain::openid_connect::GrantType;
+use identity_domain::client::GrantType;
 use salvo::{Depot, Request, handler, handler::HoopedHandler};
 
 use super::{

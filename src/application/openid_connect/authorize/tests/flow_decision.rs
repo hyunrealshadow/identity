@@ -8,7 +8,8 @@ use identity_domain::{
     authentication::{AMR_PASSWORD, AuthenticationContextClass, model::ActiveSession},
     client::ClientOid,
     oauth_grant::SelectionSource,
-    openid_connect::{AuthorizationRequest, OAuthErrorCode, PromptValue, ResponseType, ScopeSet},
+    oauth_grant::{AuthorizationRequest, PromptValue, ResponseType},
+    protocol::{OAuthErrorCode, ScopeSet},
 };
 use jiff::{SignedDuration, Timestamp};
 use url::Url;

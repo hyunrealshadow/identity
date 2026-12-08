@@ -8,7 +8,7 @@
 use identity_domain::{
     authentication::AuthenticationContextClass,
     authorization::{authority::UserPermissionAuthority, catalog::ManagementScope},
-    openid_connect::{API_RESOURCE, ScopeSet},
+    protocol::{API_RESOURCE, ScopeSet},
 };
 
 /// Use the session's effective class. Historical AMR values survive the
@@ -71,7 +71,7 @@ mod tests {
 
     use identity_domain::{
         authorization::{authority::UserPermissionAuthority, catalog::ManagementScope},
-        openid_connect::ScopeSet,
+        protocol::ScopeSet,
         user::UserOid,
     };
 

@@ -406,7 +406,7 @@ impl PgGroupRepository {
         {
             return Err(GroupRepositoryError::MembershipAlreadyActive);
         }
-        let membership_oid = GroupMembershipOid::new(Uuid::new_v4());
+        let membership_oid = GroupMembershipOid::generate();
         group_membership::ActiveModel {
             oid: Set(membership_oid.as_uuid()),
             group_id: Set(group.id),
@@ -554,7 +554,7 @@ impl PgGroupRepository {
         if !added_ids.is_empty() {
             group_role::Entity::insert_many(added_ids.iter().map(|role_id| {
                 group_role::ActiveModel {
-                    oid: Set(GroupRoleOid::new(Uuid::new_v4()).as_uuid()),
+                    oid: Set(GroupRoleOid::generate().as_uuid()),
                     group_id: Set(group.id),
                     role_id: Set(*role_id),
                     granted_by_user_id: Set(granted_by),

@@ -15,7 +15,7 @@ use serde_json::{json, to_value};
 use url::Url;
 use uuid::Uuid;
 
-use super::authorization::lifecycle as authorization_lifecycle;
+use super::super::authorization::lifecycle as authorization_lifecycle;
 use crate::{
     application::{
         error::{
@@ -28,16 +28,17 @@ use crate::{
         user::CredentialType,
     },
     database::{
-        audit, owner_bootstrap,
+        owner_bootstrap,
         query::advisory_transaction_lock,
+        repository::audit,
         seed::{console, console::ConsoleClientSeedConfig, login, rbac},
     },
     domain::{
         client::ClientCredentialData,
+        client::GrantType,
         key::{KeyData, KeyType, SymmetricKeyAlgorithm, SymmetricKeyData},
-        openid_connect::{
-            API_RESOURCE, GrantType, ResponseType, SubjectType, TokenEndpointAuthMethod,
-        },
+        oauth_grant::ResponseType,
+        protocol::{API_RESOURCE, SubjectType, TokenEndpointAuthMethod},
     },
     infrastructure::{
         crypto::key::generate_jwks_for_key,
@@ -62,7 +63,7 @@ use crate::{
     },
 };
 
-pub struct InstallRepositoryImpl {
+pub struct PgInstallRepository {
     db: DatabaseConnection,
     /// Startup/process configuration, used only when the installation input
     /// itself does not carry a console origin.
@@ -72,7 +73,7 @@ pub struct InstallRepositoryImpl {
 // Deliberately distinct from the process-lifetime startup guard lock.
 const INSTALL_TRANSACTION_LOCK_ID: i64 = 841_463_791_178_241_512;
 
-impl InstallRepositoryImpl {
+impl PgInstallRepository {
     #[must_use]
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db, console: None }
@@ -85,7 +86,7 @@ impl InstallRepositoryImpl {
 }
 
 #[async_trait]
-impl InstallRepository for InstallRepositoryImpl {
+impl InstallRepository for PgInstallRepository {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "create_installation"))]
     async fn create_installation(&self, data: InstallationData) -> Result<(), AppError> {
         let now = Timestamp::now();
@@ -97,9 +98,10 @@ impl InstallRepository for InstallRepositoryImpl {
         let normalized_email =
             normalize_email(&data.email).map_err(|_| install::error::EmailInvalid.into_error())?;
         let password_json =
-            super::user::encode_password(&data.password).map_err(AppError::internal)?;
-        let key_json = super::key::encode_key_data(&KeyData::Asymmetric(data.key_data.clone()))
-            .map_err(AppError::internal)?;
+            super::super::user::encode_password(&data.password).map_err(AppError::internal)?;
+        let key_json =
+            super::super::key::encode_key_data(&KeyData::Asymmetric(data.key_data.clone()))
+                .map_err(AppError::internal)?;
 
         let txn = self.db.begin().await.map_err(AppError::internal)?;
 
@@ -175,7 +177,7 @@ impl InstallRepository for InstallRepositoryImpl {
             .map_err(AppError::internal)?
             .ok_or_else(|| common::error::InternalError.into_error())?;
         group_membership::ActiveModel {
-            oid: Set(GroupMembershipOid::new(Uuid::new_v4()).as_uuid()),
+            oid: Set(GroupMembershipOid::generate().as_uuid()),
             group_id: Set(owner_group_id),
             user_id: Set(created_user.id),
             granted_by_user_id: Set(None),
@@ -370,11 +372,12 @@ impl InstallRepository for InstallRepositoryImpl {
         let mut sym_key_bytes = [0u8; 32];
         rng().fill(&mut sym_key_bytes[..]);
         let sym_key_b64 = STANDARD.encode(sym_key_bytes);
-        let sym_key_json = super::key::encode_key_data(&KeyData::Symmetric(SymmetricKeyData {
-            key: sym_key_b64,
-            algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
-        }))
-        .map_err(AppError::internal)?;
+        let sym_key_json =
+            super::super::key::encode_key_data(&KeyData::Symmetric(SymmetricKeyData {
+                key: sym_key_b64,
+                algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
+            }))
+            .map_err(AppError::internal)?;
         let symmetric_key_oid = Uuid::new_v4();
         key::ActiveModel {
             oid: Set(symmetric_key_oid),

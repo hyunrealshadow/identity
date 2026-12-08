@@ -4,7 +4,7 @@ use identity_application::{
 };
 use identity_domain::{
     global_id::{GlobalId, kind},
-    openid_connect::ApiScope,
+    protocol::ApiScope,
     user::{MfaMethod, repository::UserProfilePatch},
 };
 

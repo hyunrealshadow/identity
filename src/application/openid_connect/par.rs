@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
+    client::ClientAssertionType,
     client::ClientOid,
     oauth_grant::{
         ClientAuthorizationData, GrantArtifactRepository, PAR_REQUEST_URI_PREFIX,
         PushedAuthorizationRequestData,
     },
-    openid_connect::ClientAssertionType,
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng};

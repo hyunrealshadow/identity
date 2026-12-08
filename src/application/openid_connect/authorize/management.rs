@@ -18,7 +18,8 @@ use crate::{
 };
 use identity_domain::{
     authentication::AuthenticationContextClass,
-    openid_connect::{AuthorizationRequestData, CodeChallengeMethod, ResponseType, ScopeSet},
+    oauth_grant::{AuthorizationRequestData, CodeChallengeMethod, ResponseType},
+    protocol::ScopeSet,
     user::UserOid,
 };
 use tracing::Span;

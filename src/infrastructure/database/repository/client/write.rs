@@ -17,7 +17,7 @@ use identity_domain::{
         OpenIdConnectClientPlatform, OpenIdConnectClientSettings, UpdateClientTransaction,
         derived_auth_methods, max_active_credentials,
     },
-    openid_connect::SubjectType,
+    protocol::SubjectType,
 };
 use jiff::Timestamp;
 use sea_orm::{

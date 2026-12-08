@@ -7,7 +7,7 @@ use jiff::Timestamp;
 pub(crate) use crate::application::openid_connect::authorize::FlowDecision;
 use crate::{
     application::{error::AppError, openid_connect::authorize::AuthorizeService},
-    domain::{authentication::model::ActiveSession, openid_connect::AuthorizationRequest},
+    domain::{authentication::model::ActiveSession, oauth_grant::AuthorizationRequest},
     infrastructure::AppState,
 };
 

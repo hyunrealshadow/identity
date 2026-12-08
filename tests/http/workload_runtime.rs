@@ -77,7 +77,7 @@ async fn console_workload_fetches_only_its_public_configuration() {
     assert_eq!(config["accountUrl"], "https://login.example.com/account");
     assert_eq!(
         config["clientId"],
-        identity_domain::openid_connect::identifier::client_id(
+        identity_domain::protocol::identifier::client_id(
             uuid::Uuid::parse_str(CONSOLE_CLIENT_ID).unwrap()
         )
     );

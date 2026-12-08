@@ -28,7 +28,7 @@ use identity_application::{
     setting::{AppSettings, SessionSettings, Setting, management::InstanceSettingService},
     user::{invitation::InvitationService, management::UserManagementService},
 };
-use identity_domain::openid_connect::WorkloadAuthenticator;
+use identity_domain::protocol::WorkloadAuthenticator;
 
 /// The composed application services. `identity-boot` assembles them.
 pub struct AppServices {

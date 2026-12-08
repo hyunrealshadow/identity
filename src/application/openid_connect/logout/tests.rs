@@ -355,26 +355,26 @@ fn signed_id_token_hint_for_test(
     };
     let mut header = JwsHeader::new();
     header.set_token_type("JWT");
-    header.set_key_id(identity_domain::openid_connect::identifier::key_id(
+    header.set_key_id(identity_domain::protocol::identifier::key_id(
         signing.binding.oid,
     ));
     let now = SystemTime::now();
     let mut payload = JwtPayload::new();
     payload.set_issuer(issuer);
-    payload.set_subject(identity_domain::openid_connect::identifier::user_subject(
+    payload.set_subject(identity_domain::protocol::identifier::user_subject(
         Uuid::new_v4(),
     ));
-    payload.set_audience(vec![
-        identity_domain::openid_connect::identifier::client_id(audience),
-    ]);
+    payload.set_audience(vec![identity_domain::protocol::identifier::client_id(
+        audience,
+    )]);
     payload.set_issued_at(&now);
     payload.set_expires_at(&(now - Duration::from_secs(60)));
     payload
         .set_claim(
             "azp",
-            Some(json!(
-                identity_domain::openid_connect::identifier::client_id(audience)
-            )),
+            Some(json!(identity_domain::protocol::identifier::client_id(
+                audience
+            ))),
         )
         .unwrap();
     let signer = RS256.signer_from_pem(key.private_key.as_bytes()).unwrap();
@@ -730,7 +730,7 @@ async fn builds_backchannel_logout_token_with_sid_and_subject() {
     let client_oid = Uuid::new_v4();
     let session_oid = SessionOid::generate();
     let user_oid = Uuid::new_v4();
-    let sid = identity_domain::openid_connect::identifier::session_id(session_oid);
+    let sid = identity_domain::protocol::identifier::session_id(session_oid);
     let (service, signing) = service_with_clients_and_signing(vec![test_client(
         client_oid,
         None,
@@ -774,7 +774,7 @@ async fn builds_backchannel_logout_token_with_sid_and_subject() {
                     .and_then(|audience| audience.as_str())
             })
         }),
-        Some(identity_domain::openid_connect::identifier::client_id(client_oid).as_str())
+        Some(identity_domain::protocol::identifier::client_id(client_oid).as_str())
     );
     assert_eq!(
         payload.claim("sid").and_then(|value| value.as_str()),
@@ -782,7 +782,7 @@ async fn builds_backchannel_logout_token_with_sid_and_subject() {
     );
     assert_eq!(
         payload.subject(),
-        Some(identity_domain::openid_connect::identifier::user_subject(user_oid).as_str())
+        Some(identity_domain::protocol::identifier::user_subject(user_oid).as_str())
     );
     assert!(payload.claim("iat").is_some());
     assert!(payload.claim("jti").is_some());
@@ -847,7 +847,7 @@ async fn backchannel_logout_uses_subject_when_sid_is_unavailable_and_client_allo
     .0;
     assert_eq!(
         payload.subject(),
-        Some(identity_domain::openid_connect::identifier::user_subject(user_oid).as_str())
+        Some(identity_domain::protocol::identifier::user_subject(user_oid).as_str())
     );
     assert!(payload.claim("sid").is_none());
 }
@@ -980,7 +980,7 @@ async fn rejects_client_id_that_does_not_match_id_token_hint() {
                 "https://identity.example.com/",
                 hinted_client_oid,
             )),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
+            client_id: Some(identity_domain::protocol::identifier::client_id(
                 requested_client_oid,
             )),
             logout_hint: None,

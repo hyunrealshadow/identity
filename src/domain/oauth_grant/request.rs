@@ -7,7 +7,7 @@ use super::claims::ClaimsRequest;
 use crate::{
     authentication::AuthenticationContextClass,
     client::{ClientOid, GrantType},
-    openid_connect::ScopeSet,
+    protocol::ScopeSet,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Display, AsRefStr)]
@@ -339,7 +339,7 @@ mod tests {
     use super::{
         AuthorizationRequest, AuthorizationRequestData, PromptValue, ResponseMode, ResponseType,
     };
-    use crate::{client::ClientOid, openid_connect::ScopeSet};
+    use crate::{client::ClientOid, protocol::ScopeSet};
 
     #[test]
     fn parse_response_type_code() {

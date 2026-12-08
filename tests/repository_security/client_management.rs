@@ -18,7 +18,7 @@ use identity_domain::{
         OpenIdConnectClientPlatformType, RevokeClientCredentialTransaction,
         UpdateClientTransaction,
     },
-    openid_connect::{SubjectType, TokenEndpointAuthMethod},
+    protocol::{SubjectType, TokenEndpointAuthMethod},
     user::UserOid,
 };
 use identity_infrastructure::database::{

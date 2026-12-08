@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::SystemTime};
 
-use identity_domain::{authentication::SessionOid, openid_connect::identifier};
+use identity_domain::{authentication::SessionOid, protocol::identifier};
 use josekit::{
     jws::JwsHeader,
     jwt::{self, JwtPayload},
@@ -23,9 +23,9 @@ use crate::{
     },
     domain::{
         authentication::repository::SessionRepository,
+        client::OpenIdConnectClient,
         client::{ClientOid, ClientRepository},
         key::{JwaSigningAlgorithm, KeyData, repository::KeyRepository},
-        openid_connect::OpenIdConnectClient,
     },
     key::runtime::RuntimeKeyRingProvider,
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
@@ -524,15 +524,13 @@ impl LogoutService {
         let now = SystemTime::now();
         let mut payload = JwtPayload::new();
         payload.set_issuer(issuer.as_str());
-        payload.set_audience(vec![
-            identity_domain::openid_connect::identifier::client_id(audience),
-        ]);
+        payload.set_audience(vec![identity_domain::protocol::identifier::client_id(
+            audience,
+        )]);
         payload.set_issued_at(&now);
-        payload.set_jwt_id(
-            identity_domain::openid_connect::identifier::logout_token_id(
-                identity_domain::oauth_grant::LogoutTokenOid::generate(),
-            ),
-        );
+        payload.set_jwt_id(identity_domain::protocol::identifier::logout_token_id(
+            identity_domain::oauth_grant::LogoutTokenOid::generate(),
+        ));
         if let Some(protected_session_id) = protected_session_id {
             payload
                 .set_claim("sid", Some(json!(protected_session_id)))

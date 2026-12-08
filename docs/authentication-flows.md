@@ -349,7 +349,7 @@ protocol flow.
 
 Interactive sessions carry an authentication context class reference. The
 classes are defined once, by `AuthenticationContextClass` in
-`src/domain/auth/acr.rs` (mirrored for the frontends in
+`src/domain/authentication/acr.rs` (mirrored for the frontends in
 `packages/graphql-access/src/acr.ts`), and discovery advertises them in
 `acr_values_supported`:
 

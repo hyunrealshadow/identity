@@ -1,4 +1,4 @@
-use identity_domain::openid_connect::{ScopeSet, identifier::parse_client_id};
+use identity_domain::protocol::{ScopeSet, identifier::parse_client_id};
 use url::Url;
 
 use super::AuthorizeService;

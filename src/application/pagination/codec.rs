@@ -1,13 +1,170 @@
 use std::fmt::{self, Write as _};
 
-use identity_domain::{key::DataProtectionError, pagination::Cursor};
+use identity_domain::{
+    authentication::repository::SessionSortKey,
+    key::DataProtectionError,
+    pagination::{AuditCursorKey, Cursor, SortKey, Tie, TimestampOidKey},
+};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use super::policy::{CursorPolicy, invalid_cursor_error, map_decode_error};
 use crate::{data_protection::DataProtector, error::AppError};
 
 const CURSOR_VERSION: u8 = 1;
+
+/// Wire serialization adapter for domain cursor keys (`CursorKind::Key`).
+///
+/// Keeps `identity-domain` free of `serde` while preserving the exact JSON
+/// plaintext wire format inside encrypted Relay cursor envelopes.
+pub trait CursorKeyCodec: Sized {
+    type Wire: Serialize + DeserializeOwned;
+
+    fn to_wire(&self) -> Self::Wire;
+    fn from_wire(wire: Self::Wire) -> Self;
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum TieWire {
+    Id(i64),
+    Oid(Uuid),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum SortKeyWire {
+    Timestamp {
+        #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+        at: Timestamp,
+        tie: TieWire,
+    },
+    Text {
+        value: String,
+        tie: TieWire,
+    },
+}
+
+impl CursorKeyCodec for SortKey {
+    type Wire = SortKeyWire;
+
+    fn to_wire(&self) -> Self::Wire {
+        match self {
+            Self::Timestamp { at, tie } => SortKeyWire::Timestamp {
+                at: *at,
+                tie: match tie {
+                    Tie::Id(id) => TieWire::Id(*id),
+                    Tie::Oid(oid) => TieWire::Oid(*oid),
+                },
+            },
+            Self::Text { value, tie } => SortKeyWire::Text {
+                value: value.clone(),
+                tie: match tie {
+                    Tie::Id(id) => TieWire::Id(*id),
+                    Tie::Oid(oid) => TieWire::Oid(*oid),
+                },
+            },
+        }
+    }
+
+    fn from_wire(wire: Self::Wire) -> Self {
+        match wire {
+            SortKeyWire::Timestamp { at, tie } => Self::Timestamp {
+                at,
+                tie: match tie {
+                    TieWire::Id(id) => Tie::Id(id),
+                    TieWire::Oid(oid) => Tie::Oid(oid),
+                },
+            },
+            SortKeyWire::Text { value, tie } => Self::Text {
+                value,
+                tie: match tie {
+                    TieWire::Id(id) => Tie::Id(id),
+                    TieWire::Oid(oid) => Tie::Oid(oid),
+                },
+            },
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TimestampOidKeyWire {
+    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+    at: Timestamp,
+    oid: Uuid,
+}
+
+impl CursorKeyCodec for TimestampOidKey {
+    type Wire = TimestampOidKeyWire;
+
+    fn to_wire(&self) -> Self::Wire {
+        TimestampOidKeyWire {
+            at: self.at,
+            oid: self.oid,
+        }
+    }
+
+    fn from_wire(wire: Self::Wire) -> Self {
+        Self {
+            at: wire.at,
+            oid: wire.oid,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SessionSortKeyWire {
+    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+    last_active_at: Timestamp,
+    id: i64,
+}
+
+impl CursorKeyCodec for SessionSortKey {
+    type Wire = SessionSortKeyWire;
+
+    fn to_wire(&self) -> Self::Wire {
+        SessionSortKeyWire {
+            last_active_at: self.last_active_at,
+            id: self.id,
+        }
+    }
+
+    fn from_wire(wire: Self::Wire) -> Self {
+        Self {
+            last_active_at: wire.last_active_at,
+            id: wire.id,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AuditCursorKeyWire {
+    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+    occurred_at: Timestamp,
+    id: i64,
+    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
+    snapshot_at: Timestamp,
+}
+
+impl CursorKeyCodec for AuditCursorKey {
+    type Wire = AuditCursorKeyWire;
+
+    fn to_wire(&self) -> Self::Wire {
+        AuditCursorKeyWire {
+            occurred_at: self.occurred_at,
+            id: self.id,
+            snapshot_at: self.snapshot_at,
+        }
+    }
+
+    fn from_wire(wire: Self::Wire) -> Self {
+        Self {
+            occurred_at: wire.occurred_at,
+            id: wire.id,
+            snapshot_at: wire.snapshot_at,
+        }
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct CursorEnvelope<Key> {
@@ -17,11 +174,11 @@ struct CursorEnvelope<Key> {
 }
 
 #[cfg(test)]
-pub(crate) fn forge_envelope_bytes<Key: Serialize>(scope: &str, key: Key) -> Vec<u8> {
+pub(crate) fn forge_envelope_bytes<Key: CursorKeyCodec>(scope: &str, key: Key) -> Vec<u8> {
     serde_json::to_vec(&CursorEnvelope {
         v: CURSOR_VERSION,
         scope: scope.to_owned(),
-        key,
+        key: key.to_wire(),
     })
     .expect("test envelope should serialize")
 }
@@ -142,7 +299,7 @@ pub async fn encode_cursors<K: CursorPolicy>(
         .map(|key| CursorEnvelope {
             v: CURSOR_VERSION,
             scope: scope_fingerprint.to_owned(),
-            key: *key,
+            key: (*key).to_wire(),
         })
         .collect::<Vec<_>>();
     let tokens = protect_json_cursors(protector, K::PURPOSE, &envelopes)
@@ -157,14 +314,84 @@ pub async fn decode_cursor<K: CursorPolicy>(
     scope_fingerprint: &str,
     token: &str,
 ) -> Result<K::Key, AppError> {
-    let envelope: CursorEnvelope<K::Key> = unprotect_json_cursor(protector, K::PURPOSE, token)
-        .await
-        .map_err(|error| map_decode_error(K::ERRORS, error))?;
-    if envelope.v != CURSOR_VERSION
-        || envelope.scope != scope_fingerprint
-        || !K::validate_key(&envelope.key)
+    let envelope: CursorEnvelope<<K::Key as CursorKeyCodec>::Wire> =
+        unprotect_json_cursor(protector, K::PURPOSE, token)
+            .await
+            .map_err(|error| map_decode_error(K::ERRORS, error))?;
+    let key = K::Key::from_wire(envelope.key);
+    if envelope.v != CURSOR_VERSION || envelope.scope != scope_fingerprint || !K::validate_key(&key)
     {
         return Err(invalid_cursor_error(K::ERRORS));
     }
-    Ok(envelope.key)
+    Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_wire_formats_match_exact_json_contracts() {
+        let ts = Timestamp::from_microsecond(1_700_000_000_123_456).unwrap();
+        let oid = Uuid::parse_str("019c1234-5678-7abc-9def-0123456789ab").unwrap();
+
+        let sort_ts = SortKey::created_at_id(ts, 42);
+        let json = serde_json::to_string(&sort_ts.to_wire()).unwrap();
+        assert_eq!(
+            json,
+            r#"{"Timestamp":{"at":1700000000123456,"tie":{"Id":42}}}"#
+        );
+        assert_eq!(
+            SortKey::from_wire(serde_json::from_str(&json).unwrap()),
+            sort_ts
+        );
+
+        let sort_text = SortKey::text_oid("alice", oid);
+        let json = serde_json::to_string(&sort_text.to_wire()).unwrap();
+        assert_eq!(
+            json,
+            r#"{"Text":{"value":"alice","tie":{"Oid":"019c1234-5678-7abc-9def-0123456789ab"}}}"#
+        );
+        assert_eq!(
+            SortKey::from_wire(serde_json::from_str(&json).unwrap()),
+            sort_text
+        );
+
+        let ts_oid = TimestampOidKey { at: ts, oid };
+        let json = serde_json::to_string(&ts_oid.to_wire()).unwrap();
+        assert_eq!(
+            json,
+            r#"{"at":1700000000123456,"oid":"019c1234-5678-7abc-9def-0123456789ab"}"#
+        );
+        assert_eq!(
+            TimestampOidKey::from_wire(serde_json::from_str(&json).unwrap()),
+            ts_oid
+        );
+
+        let session = SessionSortKey {
+            last_active_at: ts,
+            id: 7,
+        };
+        let json = serde_json::to_string(&session.to_wire()).unwrap();
+        assert_eq!(json, r#"{"last_active_at":1700000000123456,"id":7}"#);
+        assert_eq!(
+            SessionSortKey::from_wire(serde_json::from_str(&json).unwrap()),
+            session
+        );
+
+        let audit = AuditCursorKey {
+            occurred_at: ts,
+            id: 9,
+            snapshot_at: ts,
+        };
+        let json = serde_json::to_string(&audit.to_wire()).unwrap();
+        assert_eq!(
+            json,
+            r#"{"occurred_at":1700000000123456,"id":9,"snapshot_at":1700000000123456}"#
+        );
+        assert_eq!(
+            AuditCursorKey::from_wire(serde_json::from_str(&json).unwrap()),
+            audit
+        );
+    }
 }

@@ -17,8 +17,8 @@ use identity_domain::{
         EffectiveGroupSource, EffectivePermission, EffectivePermissionSource, GroupOid,
         ManagementScope, RoleOid, UserRole,
     },
-    openid_connect::ApiScope,
     pagination::{PageInput, cursor_kind},
+    protocol::ApiScope,
     user::UserOid,
 };
 use uuid::Uuid;

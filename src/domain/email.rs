@@ -3,11 +3,10 @@
 //! invitation or sign-in code always has its email on the way.
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 
 /// One rendered message to a single recipient. The sender adds a plain-text
 /// alternative derived from the HTML body.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EmailMessage {
     pub to_address: String,
     pub to_name: Option<String>,
@@ -34,8 +33,7 @@ pub struct OutboundEmail {
 }
 
 /// Where a queued message stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmailDeliveryStatus {
     /// Waiting for, or being tried by, a delivery worker.
     Queued,
@@ -46,8 +44,7 @@ pub enum EmailDeliveryStatus {
 }
 
 /// Why a queued message was given up. Never carries server text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmailDeliveryFailure {
     /// What it carried stopped working before it could be sent.
     Expired,
@@ -69,10 +66,9 @@ pub enum EmailDeliveryFailure {
 }
 
 /// The latest delivery outcome of a message, recorded on what it carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmailDeliveryReport {
     pub status: EmailDeliveryStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<EmailDeliveryFailure>,
     pub at: Timestamp,
 }

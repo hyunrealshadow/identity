@@ -2,9 +2,8 @@
 //! the ID token.
 
 use identity_domain::{
-    authentication::AuthenticationContextClass,
-    oauth_grant::ClientAuthenticationMode,
-    openid_connect::{ClientAssertionType, TokenEndpointAuthMethod},
+    authentication::AuthenticationContextClass, client::ClientAssertionType,
+    oauth_grant::ClientAuthenticationMode, protocol::TokenEndpointAuthMethod,
 };
 use jiff::Timestamp;
 use url::Url;

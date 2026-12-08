@@ -11,7 +11,7 @@ use crate::{
     },
     domain::{
         authentication::model::{ActiveSession, Login},
-        openid_connect::ScopeSet,
+        protocol::ScopeSet,
     },
     infrastructure::AppState,
     web::{

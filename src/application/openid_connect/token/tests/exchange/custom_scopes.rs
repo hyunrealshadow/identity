@@ -88,9 +88,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
             resources: vec!["urn:orders".into()],
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".into()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".into()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -137,9 +135,7 @@ async fn custom_scopes_round_trip_through_code_tokens_and_narrowed_refresh() {
         resources: vec!["urn:orders".into()],
         refresh_token: response.refresh_token.unwrap(),
         scope: Some("orders.read".into()),
-        client_id: Some(identity_domain::openid_connect::identifier::client_id(
-            Uuid::nil(),
-        )),
+        client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
         client_secret: Some("secret-123".into()),
         client_secret_basic: true,
         client_assertion_type: None,
@@ -219,7 +215,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
         ],
     });
 
-    let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
+    let client_id = identity_domain::protocol::identifier::client_id(Uuid::nil());
 
     // 1. Introspection on an identity-only token (aud: [client_id]) drops removed
     //    protocol scopes and becomes inactive when all scopes are removed.
@@ -269,7 +265,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
             issuer: &issuer,
             audience: &client_id,
             client_id: &client_id,
-            subject: &identity_domain::openid_connect::identifier::user_subject(user_oid),
+            subject: &identity_domain::protocol::identifier::user_subject(user_oid),
             principal: AccessTokenPrincipal::User,
             client: &client,
             user: Some(&user),
@@ -408,7 +404,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
             issuer: &issuer,
             audience: "urn:orders",
             client_id: &client_id,
-            subject: &identity_domain::openid_connect::identifier::user_subject(user_oid),
+            subject: &identity_domain::protocol::identifier::user_subject(user_oid),
             principal: AccessTokenPrincipal::User,
             client: &client,
             user: Some(&user),

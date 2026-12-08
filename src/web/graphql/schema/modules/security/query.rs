@@ -1,5 +1,5 @@
 use async_graphql::{Context, Object, Result};
-use identity_domain::openid_connect::ApiScope;
+use identity_domain::protocol::ApiScope;
 
 use super::types::{AccountSecurity, PasskeyNode};
 use crate::graphql::schema::{

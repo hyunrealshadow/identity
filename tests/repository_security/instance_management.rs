@@ -36,7 +36,7 @@ use identity_infrastructure::{
         key_rotation::KeyRotationMaterialGeneratorImpl,
     },
     database::{
-        repository::{instance_setting::InstanceSettingRepositoryImpl, key::PgKeyRepository},
+        repository::{key::PgKeyRepository, setting::PgInstanceSettingRepository},
         seed,
     },
 };
@@ -78,7 +78,7 @@ fn enable_registration(
     )
 }
 
-async fn load_state(repo: &InstanceSettingRepositoryImpl) -> InstanceSettingsState {
+async fn load_state(repo: &PgInstanceSettingRepository) -> InstanceSettingsState {
     InstanceSettingsState::from(&repo.load_snapshot().await.unwrap())
 }
 
@@ -88,7 +88,7 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
-        let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
+        let repo = PgInstanceSettingRepository::with_application_registry(db.clone());
         let group = EditableSettingGroup::Protocol;
         let before = load_state(&repo).await;
         assert!(!before.openid_connect.dynamic_registration.enabled);
@@ -133,7 +133,7 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
-        let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
+        let repo = PgInstanceSettingRepository::with_application_registry(db.clone());
         let group = EditableSettingGroup::Authentication;
         let before = load_state(&repo).await;
         assert!(before.authentication.sign_in.identifier_enumeration_allowed);
@@ -192,7 +192,7 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
-        let repo = InstanceSettingRepositoryImpl::with_application_registry(db.clone());
+        let repo = PgInstanceSettingRepository::with_application_registry(db.clone());
         let group = EditableSettingGroup::Email;
         let before = load_state(&repo).await;
         assert!(!before.email_delivery.is_configured());
@@ -486,7 +486,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
                 .successor
                 .key_ids
                 .iter()
-                .all(|kid| identity_domain::openid_connect::identifier::parse_key_id(kid).is_ok())
+                .all(|kid| identity_domain::protocol::identifier::parse_key_id(kid).is_ok())
         );
 
         // Another algorithm is added beside it; once it exists, the ES256

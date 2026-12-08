@@ -26,6 +26,36 @@ pub const EMAIL_QUEUE: &str = "identity.email";
 /// Data-protection purpose of a queued message.
 const QUEUED_EMAIL_PURPOSE: &str = "email.queue.message";
 
+#[derive(Clone, Serialize, Deserialize)]
+struct EmailMessageDto {
+    to_address: String,
+    to_name: Option<String>,
+    subject: String,
+    html: String,
+}
+
+impl From<&EmailMessage> for EmailMessageDto {
+    fn from(message: &EmailMessage) -> Self {
+        Self {
+            to_address: message.to_address.clone(),
+            to_name: message.to_name.clone(),
+            subject: message.subject.clone(),
+            html: message.html.clone(),
+        }
+    }
+}
+
+impl From<EmailMessageDto> for EmailMessage {
+    fn from(dto: EmailMessageDto) -> Self {
+        Self {
+            to_address: dto.to_address,
+            to_name: dto.to_name,
+            subject: dto.subject,
+            html: dto.html,
+        }
+    }
+}
+
 /// One queued message. Only `kind` and `expires_at` are readable without
 /// the data-protection key.
 #[derive(Clone, Serialize, Deserialize)]
@@ -88,7 +118,7 @@ impl EmailQueue {
         email: &OutboundEmail,
         report_to: Option<Uuid>,
     ) -> Result<(), DbErr> {
-        let plain = serde_json::to_vec(&email.message).map_err(failed)?;
+        let plain = serde_json::to_vec(&EmailMessageDto::from(&email.message)).map_err(failed)?;
         let message = self
             .protector
             .protect(QUEUED_EMAIL_PURPOSE, &plain)
@@ -163,6 +193,28 @@ impl EmailQueue {
             .unprotect(QUEUED_EMAIL_PURPOSE, &job.message)
             .await
             .map_err(|_| "message_unreadable")?;
-        serde_json::from_slice(&plain).map_err(|_| "message_unreadable")
+        serde_json::from_slice::<EmailMessageDto>(&plain)
+            .map(EmailMessage::from)
+            .map_err(|_| "message_unreadable")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn email_message_dto_preserves_json_wire_format() {
+        let message = EmailMessage {
+            to_address: "alice@example.test".to_owned(),
+            to_name: Some("Alice".to_owned()),
+            subject: "Verify".to_owned(),
+            html: "<p>Hello</p>".to_owned(),
+        };
+        let bytes = serde_json::to_vec(&EmailMessageDto::from(&message)).unwrap();
+        let decoded: EmailMessage = serde_json::from_slice::<EmailMessageDto>(&bytes)
+            .unwrap()
+            .into();
+        assert_eq!(decoded, message);
     }
 }

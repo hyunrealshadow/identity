@@ -2,11 +2,11 @@ use super::AuthorizeService;
 use crate::error::{AppError, codes::authorize};
 use crate::observability::{BusinessEvent, EventValue};
 use identity_domain::{
+    oauth_grant::{AuthorizationRequest, AuthorizationRequestData},
     oauth_grant::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationOid,
         ClientAuthorizationType, StoredAuthorizationRequest,
     },
-    openid_connect::{AuthorizationRequest, AuthorizationRequestData},
 };
 use jiff::{SignedDuration, Timestamp};
 

@@ -7,8 +7,8 @@
 //! administrator removes it explicitly.
 
 use identity_domain::{
-    authentication::AuthenticationContextClass,
-    openid_connect::{OpenIdConnectClientPlatformType, SubjectType},
+    authentication::AuthenticationContextClass, client::OpenIdConnectClientPlatformType,
+    protocol::SubjectType,
 };
 use url::Url;
 
@@ -332,7 +332,7 @@ pub(crate) async fn validate_subject_identifier(
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::openid_connect::SubjectType;
+    use identity_domain::protocol::SubjectType;
 
     use super::{validate_advanced_settings, validate_subject_identifier};
     use crate::{

@@ -1,7 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::{HeaderMap, header};
 use identity_application::error::{AppError, codes::token};
-use identity_domain::openid_connect::ClientAssertionType;
+use identity_domain::client::ClientAssertionType;
 
 pub(super) fn parse_basic_client_auth(headers: &HeaderMap) -> Option<(String, String)> {
     let header = headers.get(header::AUTHORIZATION)?.to_str().ok()?;

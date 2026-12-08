@@ -5,8 +5,9 @@ use identity_application::error::{
 };
 use identity_domain::{
     authentication::SessionOid,
+    client::OpenIdConnectClient,
     oauth_grant::{ConsentState, StoredAuthorizationRequest},
-    openid_connect::{OpenIdConnectClient, ScopeSet},
+    protocol::ScopeSet,
 };
 use identity_infrastructure::AppState;
 use salvo::{Depot, Request, handler, handler::HoopedHandler};

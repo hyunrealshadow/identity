@@ -26,7 +26,7 @@ use identity_domain::{
         ids::AuthorizationVersion,
         recovery::OwnerAccessSnapshot,
     },
-    openid_connect::API_RESOURCE,
+    protocol::API_RESOURCE,
     user::UserOid,
 };
 use sea_orm::{

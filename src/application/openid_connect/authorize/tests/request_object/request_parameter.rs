@@ -1,4 +1,4 @@
-use identity_domain::openid_connect::API_RESOURCE;
+use identity_domain::protocol::API_RESOURCE;
 
 use crate::openid_connect::authorize::tests::fixtures::*;
 use crate::openid_connect::authorize::tests::*;
@@ -56,7 +56,7 @@ async fn validate_request_supports_request_parameter() {
             ("response_mode", json!("form_post")),
             (
                 "client_id",
-                json!(identity_domain::openid_connect::identifier::client_id(
+                json!(identity_domain::protocol::identifier::client_id(
                     TEST_CLIENT_ID
                 )),
             ),
@@ -69,7 +69,7 @@ async fn validate_request_supports_request_parameter() {
 
     let params = AuthorizationRequestParams {
         resources: Vec::new(),
-        client_id: identity_domain::openid_connect::identifier::client_id(TEST_CLIENT_ID),
+        client_id: identity_domain::protocol::identifier::client_id(TEST_CLIENT_ID),
         response_type: String::new(),
         redirect_uri: String::new(),
         scope: String::new(),
@@ -102,7 +102,7 @@ async fn validate_request_supports_request_parameter_without_outer_client_id() {
             ("response_type", json!("code")),
             (
                 "client_id",
-                json!(identity_domain::openid_connect::identifier::client_id(
+                json!(identity_domain::protocol::identifier::client_id(
                     TEST_CLIENT_ID
                 )),
             ),
@@ -139,7 +139,7 @@ async fn validate_request_rejects_mismatched_request_object_field() {
             ("response_type", json!("code")),
             (
                 "client_id",
-                json!(identity_domain::openid_connect::identifier::client_id(
+                json!(identity_domain::protocol::identifier::client_id(
                     TEST_CLIENT_ID
                 )),
             ),

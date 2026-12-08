@@ -3,7 +3,7 @@ use identity_domain::{
     oauth_grant::{
         AccessTokenPrincipal, PreparedAuthorizationRecord, RefreshRotation, SpentRefreshToken,
     },
-    openid_connect::{API_RESOURCE, ScopeSet},
+    protocol::{API_RESOURCE, ScopeSet},
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -224,10 +224,8 @@ impl TokenService {
         let session_acr = reported_acr(session_acr, &refresh_data.acr_values);
         let protected_session_id = refresh_data
             .session_oid
-            .map(identity_domain::openid_connect::identifier::session_id);
-        if identity_domain::openid_connect::identifier::client_id(authenticated_client_oid)
-            != client_id
-        {
+            .map(identity_domain::protocol::identifier::session_id);
+        if identity_domain::protocol::identifier::client_id(authenticated_client_oid) != client_id {
             return Err(token::error::RefreshTokenClientMismatch.into_error());
         }
 
@@ -326,7 +324,7 @@ impl TokenService {
         // Every token is prepared before the presented one is spent, so a
         // failure here leaves the grant usable.
         let access_token_oid = Uuid::new_v4();
-        let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
+        let subject = identity_domain::protocol::identifier::user_subject(user_oid);
         let access_token = self
             .sign_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,

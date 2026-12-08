@@ -2,7 +2,7 @@ use identity_domain::{
     authentication::SessionOid,
     key::DataProtectionError,
     oauth_grant::ClientAuthorization,
-    openid_connect::{ApiScope, ScopeSet},
+    protocol::{ApiScope, ScopeSet},
 };
 use jiff::SignedDuration;
 use serde_json::{Value, from_slice, json};
@@ -62,9 +62,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_refreshed_id_toke
             resources: Vec::new(),
             code: STANDARD.encode(record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -79,9 +77,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_refreshed_id_toke
             resources: Vec::new(),
             scope: None,
             refresh_token: initial.refresh_token.unwrap(),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -96,7 +92,7 @@ async fn scoped_claims_client_includes_profile_email_claims_in_refreshed_id_toke
 
     assert_eq!(
         id_payload.subject().unwrap(),
-        identity_domain::openid_connect::identifier::user_subject(user_oid)
+        identity_domain::protocol::identifier::user_subject(user_oid)
     );
     assert_eq!(
         id_payload.claim(JwtClaimNames::NAME).unwrap(),
@@ -145,9 +141,7 @@ async fn exchange_refresh_token_returns_new_access_token() {
             resources: Vec::new(),
             code: STANDARD.encode(refresh_record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -166,9 +160,7 @@ async fn exchange_refresh_token_returns_new_access_token() {
             resources: Vec::new(),
             scope: None,
             refresh_token: initial_refresh_token.clone(),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -201,7 +193,7 @@ async fn exchange_refresh_token_returns_new_access_token() {
     let access_payload = refreshed.access_token.split('.').nth(1).unwrap();
     let access_payload: Value =
         from_slice(&URL_SAFE_NO_PAD.decode(access_payload).unwrap()).unwrap();
-    let access_oid = identity_domain::openid_connect::identifier::parse_access_token_id(
+    let access_oid = identity_domain::protocol::identifier::parse_access_token_id(
         access_payload["jti"].as_str().unwrap(),
     )
     .unwrap();
@@ -219,9 +211,7 @@ async fn exchange_refresh_token_returns_new_access_token() {
             resources: Vec::new(),
             scope: None,
             refresh_token: initial_refresh_token,
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -269,7 +259,7 @@ async fn exchange_refresh_token_returns_new_access_token() {
         "success",
         "access_token_oid",
         EventValue::Text(
-            identity_domain::openid_connect::identifier::parse_access_token_id(
+            identity_domain::protocol::identifier::parse_access_token_id(
                 initial_access["jti"].as_str().unwrap(),
             )
             .unwrap()
@@ -434,9 +424,7 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
             resources: Vec::new(),
             code: STANDARD.encode(refresh_record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -451,9 +439,7 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
             resources: Vec::new(),
             scope: None,
             refresh_token: initial.refresh_token.unwrap(),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -604,9 +590,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
             resources: Vec::new(),
             code: STANDARD.encode(refresh_record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -639,9 +623,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
             resources: Vec::new(),
             scope: None,
             refresh_token: initial_refresh_token,
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -733,9 +715,7 @@ async fn refresh_token_stores_none_auth_time_when_code_has_none() {
             resources: Vec::new(),
             code: STANDARD.encode(refresh_record.oid.as_uuid().as_bytes()),
             redirect_uri: Some("https://client.example.com/callback".to_string()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_string()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -797,9 +777,7 @@ async fn refresh_token_accepts_expired_temporary_lock_and_rejects_active_or_perm
                 resources: Vec::new(),
                 scope: None,
                 refresh_token: STANDARD.encode(refresh_record.oid.as_uuid().as_bytes()),
-                client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                    Uuid::nil(),
-                )),
+                client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
                 client_secret: Some("secret-123".to_owned()),
                 client_secret_basic: true,
                 client_assertion_type: None,
@@ -831,9 +809,7 @@ async fn unreadable_key_material_is_not_an_invalid_refresh_token() {
             resources: Vec::new(),
             scope: None,
             refresh_token: STANDARD.encode(Uuid::new_v4().as_bytes()),
-            client_id: Some(identity_domain::openid_connect::identifier::client_id(
-                Uuid::nil(),
-            )),
+            client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
             client_secret: Some("secret-123".to_owned()),
             client_secret_basic: true,
             client_assertion_type: None,
@@ -850,9 +826,7 @@ fn refresh_params(refresh_token: &str) -> RefreshTokenGrantParams {
         resources: Vec::new(),
         scope: None,
         refresh_token: refresh_token.to_owned(),
-        client_id: Some(identity_domain::openid_connect::identifier::client_id(
-            Uuid::nil(),
-        )),
+        client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
         client_secret: Some("secret-123".to_owned()),
         client_secret_basic: true,
         client_assertion_type: None,

@@ -269,7 +269,7 @@ async fn load_session(depot: &mut Depot, req: &mut Request) -> WebResult<()> {
     request.session_oid = session_to_revoke.as_ref().map(|(oid, _)| *oid);
     request.protected_session_id = session_to_revoke
         .as_ref()
-        .map(|(oid, _)| identity_domain::openid_connect::identifier::session_id(*oid));
+        .map(|(oid, _)| identity_domain::protocol::identifier::session_id(*oid));
 
     depot.insert_typed(LogoutContext {
         request,

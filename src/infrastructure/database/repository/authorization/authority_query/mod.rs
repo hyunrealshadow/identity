@@ -21,8 +21,8 @@ use identity_domain::{
     },
     client::model::ClientOid,
     oauth_grant::AccessTokenPrincipal,
-    openid_connect::API_RESOURCE,
     pagination::Page,
+    protocol::API_RESOURCE,
     user::UserOid,
 };
 use sea_orm::{

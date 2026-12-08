@@ -17,7 +17,7 @@
 use identity_domain::audit::AuditAction;
 use identity_domain::{
     authorization::catalog::{ManagementScope, validate_catalog},
-    openid_connect::{ApiScope, model::claim::StandardScopes},
+    protocol::{ApiScope, claim::StandardScopes},
 };
 use jiff::Timestamp;
 use sea_orm::{

@@ -1,4 +1,4 @@
-use identity_domain::openid_connect::GrantType;
+use identity_domain::client::GrantType;
 use serde_json::{Value, from_slice};
 
 use super::{RecordingSink, decode_unverified_payload};
@@ -16,9 +16,7 @@ fn request(scope: &str) -> ClientCredentialsGrantParams {
     ClientCredentialsGrantParams {
         resources: Vec::new(),
         scope: Some(scope.to_owned()),
-        client_id: Some(identity_domain::openid_connect::identifier::client_id(
-            Uuid::nil(),
-        )),
+        client_id: Some(identity_domain::protocol::identifier::client_id(Uuid::nil())),
         client_secret: Some("secret-123".to_owned()),
         client_secret_basic: true,
         client_assertion_type: None,
@@ -88,7 +86,7 @@ async fn client_credentials_issues_only_access_token_for_assigned_api_scope() {
         "success",
         "access_token_oid",
         EventValue::Text(
-            identity_domain::openid_connect::identifier::parse_access_token_id(
+            identity_domain::protocol::identifier::parse_access_token_id(
                 access["jti"].as_str().unwrap(),
             )
             .unwrap()
@@ -170,7 +168,7 @@ async fn client_credentials_uses_client_id_token_algorithm_for_access_token() {
         header
             .claim(JwtClaimNames::KID)
             .and_then(|value| value.as_str()),
-        Some(identity_domain::openid_connect::identifier::key_id(rsa_binding.oid).as_str())
+        Some(identity_domain::protocol::identifier::key_id(rsa_binding.oid).as_str())
     );
 }
 

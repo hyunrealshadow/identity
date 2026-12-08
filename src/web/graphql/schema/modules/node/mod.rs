@@ -3,11 +3,10 @@ use std::collections::HashMap;
 use async_graphql::{Context, Guard, ID, Interface, Object, Result};
 use identity_application::{authorization::ManagementTarget, error::codes::graphql};
 use identity_domain::{
-    audit::AuditEventOid,
     authentication::SessionOid,
     authorization::ManagementScope,
     global_id::DecodedGlobalId,
-    openid_connect::ApiScope,
+    protocol::ApiScope,
     user::{PasskeyOid, PasskeySummary, User, UserOid},
 };
 
@@ -307,15 +306,14 @@ async fn load_node(
     } else if decoded.is::<AuditEventGlobalId>() {
         let oid = decoded
             .into_typed::<AuditEventGlobalId>()
-            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?
-            .oid();
+            .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
         loader
             .check_instance_management(ctx, ManagementScope::AuditRead)
             .await?;
         let event = request
             .services()
             .audit_query()
-            .find_event(AuditEventOid::from_uuid(oid))
+            .find_event(oid)
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(event.map(AuditEventNode::new).map(Box::new).map(Node::from))

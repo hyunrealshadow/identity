@@ -55,14 +55,12 @@ impl TokenService {
             let Some(owner) = payload
                 .claim("client_id")
                 .and_then(Value::as_str)
-                .and_then(|id| {
-                    identity_domain::openid_connect::identifier::parse_client_id(id).ok()
-                })
+                .and_then(|id| identity_domain::protocol::identifier::parse_client_id(id).ok())
             else {
                 return Ok(json!({"active": false}));
             };
             let Some(oid) = payload.jwt_id().and_then(|id| {
-                identity_domain::openid_connect::identifier::parse_access_token_id(id)
+                identity_domain::protocol::identifier::parse_access_token_id(id)
                     .ok()
                     .map(|id| ClientAuthorizationOid::from_uuid(id.as_uuid()))
             }) else {
@@ -105,12 +103,10 @@ impl TokenService {
                             let Some(user_oid) = data.user_oid else {
                                 return Ok(json!({"active": false}));
                             };
-                            identity_domain::openid_connect::identifier::user_subject(user_oid)
+                            identity_domain::protocol::identifier::user_subject(user_oid)
                         }
                         AccessTokenPrincipal::Client => {
-                            identity_domain::openid_connect::identifier::client_id(
-                                record.client_oid,
-                            )
+                            identity_domain::protocol::identifier::client_id(record.client_oid)
                         }
                     };
                     (
@@ -125,7 +121,7 @@ impl TokenService {
                 }
                 ClientAuthorizationData::RefreshToken(data) if !access => (
                     &data.scope,
-                    identity_domain::openid_connect::identifier::user_subject(data.user_oid),
+                    identity_domain::protocol::identifier::user_subject(data.user_oid),
                     Some(data.user_oid),
                     data.session_oid,
                     None,
@@ -195,10 +191,10 @@ impl TokenService {
         };
 
         let mut response = json!({
-            "active": true, "scope": live_scope, "client_id": identity_domain::openid_connect::identifier::client_id(record.client_oid),
+            "active": true, "scope": live_scope, "client_id": identity_domain::protocol::identifier::client_id(record.client_oid),
             "sub": subject, "iss": self.provider_service.issuer()?.as_str(),
             "exp": record.expires_at.as_second(), "iat": record.created_at.as_second(),
-            "jti": identity_domain::openid_connect::identifier::access_token_id(AccessTokenOid::from_uuid(record.oid.as_uuid()))
+            "jti": identity_domain::protocol::identifier::access_token_id(AccessTokenOid::from_uuid(record.oid.as_uuid()))
         });
         if access {
             response["token_type"] = json!("Bearer");

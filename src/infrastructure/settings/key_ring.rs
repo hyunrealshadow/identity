@@ -73,9 +73,7 @@ impl CachedRuntimeKeyRingProvider {
                         bindings.get(&(key.descriptor.oid, JwkAlgorithm::from(algorithm)))
                     {
                         signing_key = Some(RuntimeSigningKey {
-                            key_id: identity_domain::openid_connect::identifier::key_id(
-                                binding.oid,
-                            ),
+                            key_id: identity_domain::protocol::identifier::key_id(binding.oid),
                             private_key_pem: data.private_key.clone(),
                             algorithm,
                         });
@@ -345,7 +343,7 @@ mod tests {
             jwk: PublicJwk::Rsa {
                 key_use: Some("sig".to_owned()),
                 alg: Some(algorithm.as_str().to_owned()),
-                kid: Some(identity_domain::openid_connect::identifier::key_id(oid)),
+                kid: Some(identity_domain::protocol::identifier::key_id(oid)),
                 n: "n".to_owned(),
                 e: "AQAB".to_owned(),
                 x5c: None,
@@ -379,8 +377,7 @@ mod tests {
         assert_eq!(
             first_ring.signing_key().map(|k| k.key_id.as_str()),
             Some(
-                identity_domain::openid_connect::identifier::key_id(first_binding.oid.as_uuid())
-                    .as_str()
+                identity_domain::protocol::identifier::key_id(first_binding.oid.as_uuid()).as_str()
             )
         );
 
@@ -398,7 +395,7 @@ mod tests {
         assert_eq!(
             next_ring.signing_key().map(|k| k.key_id.as_str()),
             Some(
-                identity_domain::openid_connect::identifier::key_id(second_binding.oid.as_uuid())
+                identity_domain::protocol::identifier::key_id(second_binding.oid.as_uuid())
                     .as_str()
             )
         );

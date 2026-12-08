@@ -30,7 +30,7 @@ impl Query {
             connection.edges.push(ScopeEdge::new(
                 OpaqueCursor::from_cursor(Cursor::from_token(format!("cursor-{index}"))),
                 ScopeNode::new(Scope {
-                    oid: ScopeOid::new(Uuid::new_v4()),
+                    oid: ScopeOid::generate(),
                     resource_oid: None,
                     code: format!("item.{index}"),
                     name: "Read item".into(),

@@ -1,5 +1,5 @@
 use crate::temp_dir::TempDir;
-use identity_domain::openid_connect::{
+use identity_domain::protocol::{
     AuthenticatedWorkload, BuiltInWorkload, WorkloadAuthenticator as _,
 };
 use identity_infrastructure::auth::workload::StaticTokenWorkloadAuthenticator;

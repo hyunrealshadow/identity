@@ -1,6 +1,6 @@
 use super::*;
 
-use identity_domain::{authorization::valid_resource_uri, openid_connect::API_RESOURCE};
+use identity_domain::{authorization::valid_resource_uri, protocol::API_RESOURCE};
 
 impl RbacManagementService {
     #[tracing::instrument(skip_all, name = "rbac.resource.find")]

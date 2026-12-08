@@ -6,7 +6,7 @@
 //! account/session self-service scopes.
 
 use crate::authorization::catalog::is_reserved_management_name;
-use crate::openid_connect::model::claim::StandardScopes;
+use crate::protocol::claim::StandardScopes;
 
 pub const STANDARD_OIDC_SCOPES: &[&str] = &[
     StandardScopes::OPENID,

@@ -2,13 +2,13 @@ use super::{
     codec::{parse_stored_authorization_request, serialize_stored_authorization_request},
     query_error,
 };
-use crate::database::audit;
 use crate::database::entity::{
     client_authorization,
     client_authorization::{
         Column as ClientAuthorizationColumn, Entity as ClientAuthorizationEntity,
     },
 };
+use crate::database::repository::audit;
 use crate::database::timestamp::ToDb;
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},

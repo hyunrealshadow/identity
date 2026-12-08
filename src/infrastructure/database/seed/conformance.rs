@@ -18,9 +18,9 @@ use identity_application::{
     },
     user::{Argon2Options, Argon2Variant, Argon2Version},
 };
-use identity_domain::openid_connect::{
-    GrantType, OpenIdConnectCredentialData, ResponseType, TokenEndpointAuthMethod,
-};
+use identity_domain::client::GrantType;
+use identity_domain::oauth_grant::ResponseType;
+use identity_domain::protocol::{OpenIdConnectCredentialData, TokenEndpointAuthMethod};
 use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
@@ -39,7 +39,6 @@ use crate::{
     application::{error::AppError, user::CredentialType},
     auth::password::PasswordHasherImpl,
     database::{
-        audit,
         entity::{
             client,
             client::{Column as ClientColumn, Entity as ClientEntity},
@@ -63,6 +62,7 @@ use crate::{
             user::{Column as UserColumn, Entity as UserEntity},
             user_credential,
         },
+        repository::audit,
         repository::{client::serialize_credential_data, setting::write_settings},
         timestamp::DbTimestamp,
     },

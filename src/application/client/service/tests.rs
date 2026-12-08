@@ -1,6 +1,5 @@
-use identity_domain::openid_connect::{
-    GrantType, OpenIdConnectClientPlatformType, TokenEndpointAuthMethod,
-};
+use identity_domain::client::{GrantType, OpenIdConnectClientPlatformType};
+use identity_domain::protocol::TokenEndpointAuthMethod;
 
 use super::{new_secret, parse_jwks_uri, validate_settings};
 use crate::{

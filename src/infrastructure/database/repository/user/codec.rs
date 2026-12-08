@@ -100,8 +100,12 @@ pub(crate) fn stored_required_actions(
 }
 
 /// The stored action codes, for audit membership changes.
-fn stored_action_codes(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
+fn stored_action_codes(value: &Value) -> impl Iterator<Item = &str> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
 }
 
 /// Encode an action set as the sorted array `required_actions` stores.
@@ -188,8 +192,8 @@ pub(crate) fn user_attribute_changes(
         .diff(AuditField::Locale, &before.locale, &after.locale)
         .diff(
             AuditField::Preferences,
-            &before.preferences,
-            &after.preferences,
+            &identity_application::audit::audit_value_from_json(before.preferences.clone()),
+            &identity_application::audit::audit_value_from_json(after.preferences.clone()),
         )
         .diff(AuditField::Address, &address(before), &address(after))
         .diff(AuditField::Enabled, &before.enabled, &after.enabled);

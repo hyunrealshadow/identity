@@ -28,13 +28,13 @@ use super::{
     },
 };
 use crate::database::{
-    audit,
     client_authorization_boundary::ClientWithdrawal,
     entity::{
         client::{Column as ClientColumn, Entity as ClientEntity},
         client_openid_connect_credential,
         client_openid_connect_credential::Column as CredentialColumn,
     },
+    repository::audit,
     repository::shared::encode_nonnullable_expiry,
     timestamp::{DbTimestamp, ToDb},
 };

@@ -373,7 +373,7 @@ async fn ensure_role_permissions(
         .map_err(AppError::internal)?;
     for scope_id in desired.difference(&current) {
         role_permission::ActiveModel {
-            oid: Set(RolePermissionOid::new(Uuid::new_v4()).as_uuid()),
+            oid: Set(RolePermissionOid::generate().as_uuid()),
             role_id: Set(role_id),
             scope_id: Set(*scope_id),
             ..Default::default()

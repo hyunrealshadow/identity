@@ -213,7 +213,8 @@ pub async fn record_delivery(
     oid: Uuid,
     report: &EmailDeliveryReport,
 ) -> Result<(), DbErr> {
-    let report = serde_json::to_value(report).map_err(|error| DbErr::Custom(error.to_string()))?;
+    let report = serde_json::to_value(super::codec::EmailDeliveryReportDto::from(*report))
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
     let state = (ChallengeEntity, ChallengeColumn::State);
     ChallengeEntity::update_many()
         .col_expr(

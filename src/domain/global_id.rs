@@ -18,7 +18,6 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
 use uuid::Uuid;
 
 pub trait GlobalIdType {
@@ -177,12 +176,6 @@ impl<T> GlobalId<T> {
 }
 
 impl<T: GlobalIdType> GlobalId<T> {
-    /// Transitional constructor accepting any [`Into<Uuid>`]; prefer [`Self::from_uuid`].
-    #[must_use]
-    pub fn new(oid: impl Into<Uuid>) -> Self {
-        Self::from_uuid(oid.into())
-    }
-
     #[must_use]
     pub fn encode(&self) -> String {
         debug_assert!(valid_type_name(T::TYPE_NAME));
@@ -201,7 +194,7 @@ impl<T: GlobalIdType> GlobalId<T> {
 /// Encode `oid` as a Global ID of kind `T`.
 #[must_use]
 pub fn encode<T: GlobalIdType>(oid: impl Into<Uuid>) -> String {
-    GlobalId::<T>::new(oid).encode()
+    GlobalId::<T>::from_uuid(oid.into()).encode()
 }
 
 /// Decode a Global ID of kind `T`; any other kind or a raw UUID is rejected.
@@ -254,22 +247,6 @@ impl DecodedGlobalId {
     }
 }
 
-/// Serde adapters for a plain UUID field presented as a Global ID, for use
-/// with `#[serde(serialize_with = "...::<Kind, _>", deserialize_with = "...")]`.
-pub fn serialize_oid<T: GlobalIdType, S: Serializer>(
-    oid: &Uuid,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&encode::<T>(*oid))
-}
-
-pub fn deserialize_oid<'de, T: GlobalIdType, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Uuid, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    decode::<T>(&value).map_err(D::Error::custom)
-}
-
 fn valid_type_name(type_name: &str) -> bool {
     !type_name.is_empty()
         && type_name
@@ -282,7 +259,6 @@ mod tests {
     use std::collections::{BTreeSet, HashSet};
 
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use serde::{Deserialize, Serialize};
     use uuid::Uuid;
 
     use super::{DecodedGlobalId, GlobalId, GlobalIdType, decode, encode, kind};
@@ -322,32 +298,6 @@ mod tests {
         let raw = "019c1234-5678-7abc-9def-0123456789ab";
         assert!(DecodedGlobalId::decode(raw).is_err());
         assert!(GlobalId::<kind::Client>::decode(raw).is_err());
-    }
-
-    #[derive(Serialize, Deserialize)]
-    struct Envelope {
-        #[serde(
-            serialize_with = "super::serialize_oid::<kind::PasskeyChallenge, _>",
-            deserialize_with = "super::deserialize_oid::<kind::PasskeyChallenge, _>"
-        )]
-        challenge_id: Uuid,
-    }
-
-    #[test]
-    fn serde_adapter_round_trips_and_rejects_raw_uuid() {
-        let uuid = Uuid::new_v4();
-        let json = serde_json::to_string(&Envelope { challenge_id: uuid }).unwrap();
-
-        assert!(!json.contains(&uuid.to_string()));
-        assert_eq!(
-            serde_json::from_str::<Envelope>(&json)
-                .unwrap()
-                .challenge_id,
-            uuid
-        );
-        assert!(
-            serde_json::from_str::<Envelope>(&format!(r#"{{"challenge_id":"{uuid}"}}"#)).is_err()
-        );
     }
 
     struct BareKind;

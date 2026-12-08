@@ -16,12 +16,13 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     client::ClientRepository,
+    client::{ClientAssertionType, GrantType, OpenIdConnectClient},
     oauth_grant::{
         ClientAuthenticationMode, DeviceAuthorizationRequestData, DeviceRequestStatus,
         GrantArtifactRepository, GrantArtifactRepositoryError, USER_CODE_ALPHABET,
         USER_CODE_LENGTH, device_code_digest, format_user_code,
     },
-    openid_connect::{ClientAssertionType, GrantType, OpenIdConnectClient, ScopeSet},
+    protocol::ScopeSet,
 };
 use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng as random_rng};

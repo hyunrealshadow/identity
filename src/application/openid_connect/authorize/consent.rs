@@ -3,8 +3,10 @@ use crate::error::{AppError, codes::authorize};
 use crate::observability::{BusinessEvent, EventValue};
 use identity_domain::{
     client::ClientOid,
+    client::OpenIdConnectClient,
+    oauth_grant::AuthorizationRequestData,
     oauth_grant::{ClientAuthorizationOid, ConsentState},
-    openid_connect::{AuthorizationRequestData, OpenIdConnectClient, ScopeSet},
+    protocol::ScopeSet,
     user::UserOid,
 };
 use jiff::Timestamp;

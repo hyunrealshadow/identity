@@ -60,7 +60,7 @@ use crate::{
             AuthorizationCodeData, ClientAuthorizationData, ClientAuthorizationType,
             GrantArtifactRepository, RefreshTokenData,
         },
-        openid_connect::model::claim::JwtClaimNames,
+        protocol::claim::JwtClaimNames,
         user::{
             User, UserOid,
             repository::{UserRepository, UserRepositoryError},

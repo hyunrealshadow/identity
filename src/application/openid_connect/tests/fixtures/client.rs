@@ -1,9 +1,10 @@
 use identity_domain::{
     client::{Client, ClientOid, ClientProtocol, ClientRepository, ClientRepositoryError},
-    openid_connect::{
+    client::{
         GrantType, OpenIdConnectClient, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
-        OpenIdConnectClientPlatformType, OpenIdConnectClientSettings, TokenEndpointAuthMethod,
+        OpenIdConnectClientPlatformType, OpenIdConnectClientSettings,
     },
+    protocol::TokenEndpointAuthMethod,
 };
 use jiff::Timestamp;
 use url::Url;

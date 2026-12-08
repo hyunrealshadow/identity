@@ -24,9 +24,7 @@ use crate::{
         AppError,
         codes::{authorization, rbac},
     },
-    domain::openid_connect::{
-        ApiScope, is_scope_pattern, model::claim::StandardScopes, scope_pattern_matches,
-    },
+    domain::protocol::{ApiScope, claim::StandardScopes, is_scope_pattern, scope_pattern_matches},
     infrastructure::database::{
         entity::{
             client, client_scope, role, role_permission, scope,

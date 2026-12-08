@@ -1,6 +1,5 @@
 use identity_domain::{
-    key::PublicJwk,
-    openid_connect::{CodeChallengeMethod, OAuthProtocolVersion},
+    client::OAuthProtocolVersion, key::PublicJwk, oauth_grant::CodeChallengeMethod,
 };
 use josekit::JoseError;
 use serde_json::{Value, from_slice};

@@ -6,7 +6,6 @@ use super::{
 };
 use crate::database::timestamp::ToDb;
 use crate::database::{
-    audit,
     entity::{
         client::{Column as ClientColumn, Entity as ClientEntity},
         client_authorization::{
@@ -20,6 +19,7 @@ use crate::database::{
             Column as UserClientConsentColumn, Entity as UserClientConsentEntity,
         },
     },
+    repository::audit,
 };
 use identity_application::error::ErrorContext;
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
@@ -29,7 +29,7 @@ use identity_domain::{
         ClientAuthorizationOid, ClientAuthorizationType, ConsentState,
         GrantArtifactRepositoryError, UserConsentRepositoryError,
     },
-    openid_connect::{API_RESOURCE, ScopeSet},
+    protocol::{API_RESOURCE, ScopeSet},
     user::UserOid,
 };
 use jiff::Timestamp;

@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::request::DynamicClientJwks;
 use crate::{
     application::error::{AppError, codes::registration},
-    domain::openid_connect::OpenIdConnectClient,
+    domain::client::OpenIdConnectClient,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -99,7 +99,7 @@ pub(super) fn registration_client_uri(issuer: &Url, client_id: Uuid) -> Result<U
     let base = issuer.as_str().trim_end_matches('/');
     Url::parse(&format!(
         "{base}/oauth2/clients/{}",
-        identity_domain::openid_connect::identifier::client_id(client_id)
+        identity_domain::protocol::identifier::client_id(client_id)
     ))
     .map_err(registration::error::ClientLookupFailed::map_source())
 }
@@ -118,9 +118,7 @@ pub(super) fn response_from_client(
     let scope = (!client.assigned_scopes().is_empty()).then(|| client.assigned_scopes().join(" "));
 
     Ok(DynamicClientRegistrationResponse {
-        client_id: identity_domain::openid_connect::identifier::client_id(
-            client.client().oid.as_uuid(),
-        ),
+        client_id: identity_domain::protocol::identifier::client_id(client.client().oid.as_uuid()),
         registration_access_token,
         registration_client_uri: Some(registration_client_uri(
             issuer,

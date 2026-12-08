@@ -15,7 +15,7 @@ use identity_domain::{
         PushedAuthorizationRequestData, RefreshRotation, SelectionSource, SpentRefreshToken,
         UserConsentRepository, UserConsentRepositoryError,
     },
-    openid_connect::ScopeSet,
+    protocol::ScopeSet,
     user::UserOid,
 };
 use jiff::Timestamp;

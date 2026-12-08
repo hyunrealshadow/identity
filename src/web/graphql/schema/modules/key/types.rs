@@ -78,7 +78,7 @@ impl KeyNode {
             .first()
             .cloned()
             .unwrap_or_else(|| {
-                GlobalId::<KeyGlobalId>::new(self.view.record.oid.as_uuid()).encode()
+                GlobalId::<KeyGlobalId>::from_uuid(self.view.record.oid.as_uuid()).encode()
             })
     }
 

@@ -8,8 +8,8 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     authentication::SessionOid,
+    oauth_grant::AuthorizationRequestData,
     oauth_grant::{AuthorizationCodeData, ClientAuthorizationData, ClientAuthorizationOid},
-    openid_connect::AuthorizationRequestData,
     user::UserOid,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -150,7 +150,7 @@ pub(super) fn session_state_for_authorize_response(
     rand::rng().fill(&mut salt_bytes);
     let salt = URL_SAFE_NO_PAD.encode(salt_bytes);
     Ok(calculate_session_state(
-        &identity_domain::openid_connect::identifier::client_id(request.client_id),
+        &identity_domain::protocol::identifier::client_id(request.client_id),
         &origin,
         op_browser_state,
         &salt,

@@ -7,11 +7,12 @@ use identity_domain::{
         model::{ActiveSession, Login},
     },
     client::ClientOid,
+    oauth_grant::PromptValue,
     oauth_grant::{
         AuthorizationInteractionState, AuthorizationRequestData, ClientAuthorizationOid,
         ConsentState, StoredAuthorizationRequest,
     },
-    openid_connect::{OAuthErrorCode, PromptValue},
+    protocol::OAuthErrorCode,
 };
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;

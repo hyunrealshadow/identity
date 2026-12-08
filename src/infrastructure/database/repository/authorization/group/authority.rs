@@ -12,7 +12,7 @@ use identity_domain::{
         GroupEntityKind, GroupRepositoryError, ManagementAuthority, ManagementAuthorizationError,
         ManagementScope,
     },
-    openid_connect::API_RESOURCE,
+    protocol::API_RESOURCE,
     user::UserOid,
 };
 use sea_orm::{

@@ -1,4 +1,4 @@
-use identity_domain::openid_connect::ClientAssertionType;
+use identity_domain::client::ClientAssertionType;
 
 use crate::error::{codes::token, kind::ErrorKind};
 
@@ -40,7 +40,7 @@ pub(super) fn issuance_result(error: &AppError) -> (&'static str, &'static str) 
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::openid_connect::ClientAssertionType;
+    use identity_domain::client::ClientAssertionType;
     use serde_json::{Value, json};
 
     use super::*;

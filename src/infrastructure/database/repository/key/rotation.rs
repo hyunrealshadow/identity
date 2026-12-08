@@ -20,13 +20,13 @@ use super::{
 use crate::{
     crypto::key_jwk::KeyJwkGeneratorImpl,
     database::{
-        audit,
         entity::{
             key,
             key::{Column as KeyColumn, Entity as KeyEntity},
             key_jwk,
         },
         query::advisory_transaction_lock,
+        repository::audit,
         timestamp::{DbTimestamp, ToDb},
     },
 };
@@ -209,9 +209,7 @@ pub(super) async fn insert_key<C: ConnectionTrait>(
     for generated in jwks {
         let binding_oid = Uuid::new_v4();
         let mut jwk = generated.jwk;
-        jwk.set_key_id(identity_domain::openid_connect::identifier::key_id(
-            binding_oid,
-        ));
+        jwk.set_key_id(identity_domain::protocol::identifier::key_id(binding_oid));
         let jwk = encode_public_jwk(&jwk).map_err(|error| DbErr::Custom(error.to_string()))?;
         key_jwk::ActiveModel {
             oid: Set(binding_oid),

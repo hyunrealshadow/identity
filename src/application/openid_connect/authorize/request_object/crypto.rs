@@ -9,9 +9,10 @@ use crate::openid_connect::jose::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
+    client::OpenIdConnectClient,
     client::{ClientCredentialData, ClientCredentialType},
     key::{JwsAlgorithm, KeyData, PublicJwk},
-    openid_connect::{OpenIdConnectClient, model::claim::JwtClaimNames},
+    protocol::claim::JwtClaimNames,
 };
 use josekit::{jwe::JweHeader, jwt};
 use serde_json::{Map, Value};

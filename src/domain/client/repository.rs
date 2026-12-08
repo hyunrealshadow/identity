@@ -24,8 +24,8 @@ use crate::{
     authentication::SessionOid,
     authorization::LocalizedText,
     authorization::{ManagementAuthority, ManagementAuthorizationError},
-    openid_connect::model::provider::{ParseSubjectTypeError, ParseTokenEndpointAuthMethodError},
     pagination::{Page, PageWindow},
+    protocol::provider::{ParseSubjectTypeError, ParseTokenEndpointAuthMethodError},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

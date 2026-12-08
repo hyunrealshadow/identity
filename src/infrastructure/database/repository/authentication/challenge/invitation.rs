@@ -30,11 +30,11 @@ use super::{
 };
 use crate::{
     database::{
-        audit,
         entity::{
             user::{self, Column as UserColumn, Entity as UserEntity},
             user_credential,
         },
+        repository::audit,
         repository::{
             authorization::lifecycle::renew_user_version_in_txn,
             shared::lock_user_credentials,
@@ -126,7 +126,7 @@ pub(in crate::database::repository) async fn issue_in_txn<C: ConnectionTrait>(
             counter,
             state: &InvitationStateRowDto {
                 email_normalized: email_normalized.to_owned(),
-                delivery: Some(EmailDeliveryReport::queued(invitation.sent_at)),
+                delivery: Some(EmailDeliveryReport::queued(invitation.sent_at).into()),
             },
             expires_at: invitation.expires_at,
         },
@@ -182,6 +182,7 @@ pub(super) async fn find_for_user(
         delivery: invitation
             .state
             .delivery
+            .map(EmailDeliveryReport::from)
             .unwrap_or_else(|| EmailDeliveryReport::queued(sent_at)),
     }))
 }
@@ -324,8 +325,16 @@ pub(super) async fn accept(
                 if let Some(after_actions) = &after_actions {
                     changes.members(
                         AuditField::RequiredActions,
-                        before_actions.as_array().into_iter().flatten(),
-                        after_actions.as_array().into_iter().flatten(),
+                        before_actions
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(serde_json::Value::as_str),
+                        after_actions
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(serde_json::Value::as_str),
                     );
                 }
             }),

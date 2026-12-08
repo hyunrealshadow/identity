@@ -5,9 +5,7 @@ use std::{
 
 use async_trait::async_trait;
 use http::{StatusCode, header};
-use identity_domain::openid_connect::{
-    AuthenticatedWorkload, BuiltInWorkload, WorkloadAuthenticator,
-};
+use identity_domain::protocol::{AuthenticatedWorkload, BuiltInWorkload, WorkloadAuthenticator};
 use identity_infrastructure::{
     config::TraceContextConfig,
     observability::{context, context::TraceTrustPolicy},

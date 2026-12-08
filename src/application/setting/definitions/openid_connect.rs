@@ -1,4 +1,4 @@
-use identity_domain::openid_connect::OAuthProtocolVersion;
+use identity_domain::client::OAuthProtocolVersion;
 use serde::{Deserialize, Serialize};
 
 use crate::setting::{SettingRange, SettingSection, SettingValidationError};
@@ -141,7 +141,7 @@ impl SettingSection for OpenIdConnectSettings {
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::openid_connect::OAuthProtocolVersion;
+    use identity_domain::client::OAuthProtocolVersion;
     use serde_json::json;
 
     use super::{

@@ -7,8 +7,8 @@ use identity_domain::{
         GroupOrder, GroupRepository, ManagementScope, ResourceOid, RoleOid, UserRoleGrant,
         UserRoleGrantQuery, UserRoleOrder, built_in_permission_oid,
     },
-    openid_connect::API_RESOURCE,
     pagination::{PageDirection, PageItem, PageWindow, SortKey},
+    protocol::API_RESOURCE,
     user::UserOid,
 };
 use identity_infrastructure::database::repository::authorization::{

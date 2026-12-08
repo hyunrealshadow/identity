@@ -7,7 +7,6 @@ use std::{
 };
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use crate::authentication::repository::SessionSortKey;
@@ -19,24 +18,17 @@ pub const DEFAULT_PAGE_SIZE: usize = 20;
 pub const MAX_PAGE_SIZE: usize = 100;
 
 /// Unique tie-breaker persisted alongside a primary keyset column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tie {
     Id(i64),
     Oid(Uuid),
 }
 
 /// Unified keyset sort key for standard timestamp/text ordered Relay queries.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SortKey {
-    Timestamp {
-        #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
-        at: Timestamp,
-        tie: Tie,
-    },
-    Text {
-        value: String,
-        tie: Tie,
-    },
+    Timestamp { at: Timestamp, tie: Tie },
+    Text { value: String, tie: Tie },
 }
 
 impl SortKey {
@@ -74,32 +66,29 @@ impl SortKey {
 }
 
 /// Keyset position combining a UTC microsecond timestamp and a UUID tie-breaker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimestampOidKey {
-    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
     pub at: Timestamp,
     pub oid: Uuid,
 }
 
 /// Keyset position plus snapshot anchor for stable time-windowed audit queries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuditCursorKey {
-    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
     pub occurred_at: Timestamp,
     pub id: i64,
-    #[serde(with = "jiff::fmt::serde::timestamp::microsecond::required")]
     pub snapshot_at: Timestamp,
 }
 
 /// Registry contract for every paginated collection that issues opaque Relay cursors.
 ///
 /// Each kind carries an AEAD domain-separation `PURPOSE` string (`"cursor:<slug>"`)
-/// and a strongly-typed serializable `Key`, so cursors minted for one collection
+/// and a strongly-typed `Key`, so cursors minted for one collection
 /// cannot decode as another even at runtime.
 pub trait CursorKind: 'static {
     const NAME: &'static str;
     const PURPOSE: &'static str;
-    type Key: Serialize + DeserializeOwned + Send + Sync;
+    type Key: Send + Sync;
 
     fn validate_key(_key: &Self::Key) -> bool {
         true

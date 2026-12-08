@@ -3,8 +3,8 @@ use crate::error::codes::auth;
 use crate::error::{AppError, codes::authorize};
 use identity_domain::{
     authentication::{AuthenticationContextClass, LoginStatus, SessionOid, model::Login},
+    client::OpenIdConnectClient,
     oauth_grant::{ClientAuthorizationOid, SelectionSource, StoredAuthorizationRequest},
-    openid_connect::OpenIdConnectClient,
     user::UserOid,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -162,7 +162,7 @@ impl AuthorizeService {
             .await?;
         if super::stored_request_has_prompt(
             continue_context.stored.request.prompt.as_ref(),
-            identity_domain::openid_connect::PromptValue::Login,
+            identity_domain::oauth_grant::PromptValue::Login,
         ) || continue_context.stored.interaction.selection_source
             == Some(SelectionSource::Reauthentication)
         {

@@ -16,7 +16,6 @@ use uuid::Uuid;
 
 use super::super::codec::{decode_recovery_code, encode_recovery_code};
 use crate::database::{
-    audit,
     entity::{
         user::Column as UserColumn,
         user::Entity as UserEntity,
@@ -25,6 +24,7 @@ use crate::database::{
             Relation as UserCredentialRelation,
         },
     },
+    repository::audit,
     repository::{
         authorization::lifecycle::withdraw_user_authority_in_txn, shared::lock_user_credentials,
     },

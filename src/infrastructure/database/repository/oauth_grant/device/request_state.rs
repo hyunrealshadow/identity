@@ -6,7 +6,6 @@ use super::{
 };
 use crate::database::timestamp::{DbTimestamp, ToDb};
 use crate::database::{
-    audit,
     entity::{
         client_authorization,
         client_authorization::{
@@ -15,6 +14,7 @@ use crate::database::{
         login::{Column as LoginColumn, Entity as LoginEntity},
         session::{Column as SessionColumn, Entity as SessionEntity},
     },
+    repository::audit,
     repository::{
         authorization::lifecycle as authorization_lifecycle,
         oauth_grant::codec::{
@@ -30,7 +30,7 @@ use identity_domain::{
         ClientAuthorizationOid, DeviceAuthorizationApproval, DeviceAuthorizationData,
         DevicePollOutcome, GrantArtifactRepositoryError, SLOW_DOWN_INCREMENT_SECONDS,
     },
-    openid_connect::ScopeSet,
+    protocol::ScopeSet,
     user::UserOid,
 };
 use jiff::{SignedDuration, Timestamp};

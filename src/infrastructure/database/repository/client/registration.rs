@@ -10,7 +10,7 @@ use identity_domain::{
         OpenIdConnectClient, OpenIdConnectClientRegistration,
     },
     oauth_grant::ClientAuthorizationType,
-    openid_connect::API_RESOURCE,
+    protocol::API_RESOURCE,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
@@ -27,7 +27,7 @@ use super::{
     read::find_enabled_by_oid,
 };
 use crate::database::{
-    audit, client_authorization_boundary,
+    client_authorization_boundary,
     entity::{
         client,
         client::{Column as ClientColumn, Entity as ClientEntity},
@@ -58,6 +58,7 @@ use crate::database::{
         resource::{Column as ResourceColumn, Entity as ResourceEntity},
         scope::{Column as ScopeColumn, Entity as ScopeEntity},
     },
+    repository::audit,
     repository::localized,
     timestamp::{DbTimestamp, ToDb},
 };

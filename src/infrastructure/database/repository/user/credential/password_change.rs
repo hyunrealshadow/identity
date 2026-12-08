@@ -20,7 +20,6 @@ use super::{
     super::codec::encode_password, PgUserCredentialRepository, current_password, replaced_passwords,
 };
 use crate::database::{
-    audit,
     entity::{
         authentication_challenge::{Column as ChallengeColumn, Entity as ChallengeEntity},
         client_authorization::{
@@ -32,6 +31,7 @@ use crate::database::{
         user_credential::{self, Column as UserCredentialColumn, Entity as UserCredentialEntity},
     },
     query::{json_text, jsonb_exists},
+    repository::audit,
     repository::{
         authentication::lock_account_sessions,
         authorization::lifecycle::withdraw_user_authority_for_login_in_txn, setting::read_section,

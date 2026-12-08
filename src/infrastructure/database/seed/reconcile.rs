@@ -12,8 +12,9 @@ use uuid::Uuid;
 use crate::{
     application::error::AppError,
     database::{
-        audit, client_authorization_boundary,
+        client_authorization_boundary,
         entity::{client, role, user_group},
+        repository::audit,
     },
 };
 

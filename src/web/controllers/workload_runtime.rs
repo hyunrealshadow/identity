@@ -1,5 +1,5 @@
 use http::StatusCode;
-use identity_domain::openid_connect::BuiltInWorkload;
+use identity_domain::protocol::BuiltInWorkload;
 use salvo::{Depot, Router, handler};
 
 use crate::{

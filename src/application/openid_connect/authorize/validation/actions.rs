@@ -1,10 +1,11 @@
 use std::collections::HashSet;
 
 use identity_domain::authentication::AuthenticationContextClass;
-use identity_domain::openid_connect::{
-    AuthorizationRequest, CodeChallengeMethod, Display, OAuthProtocolVersion, OpenIdConnectClient,
-    PromptValue, ResponseMode, ResponseType, ScopeSet, TokenEndpointAuthMethod,
+use identity_domain::client::{OAuthProtocolVersion, OpenIdConnectClient};
+use identity_domain::oauth_grant::{
+    AuthorizationRequest, CodeChallengeMethod, Display, PromptValue, ResponseMode, ResponseType,
 };
+use identity_domain::protocol::{ScopeSet, TokenEndpointAuthMethod};
 use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
@@ -53,9 +54,8 @@ impl AuthorizeService {
             Self::validate_required_params(&params)?;
         }
 
-        let client_id =
-            identity_domain::openid_connect::identifier::parse_client_id(&params.client_id)
-                .map_err(authorize::error::ClientIdInvalid::map_source())?;
+        let client_id = identity_domain::protocol::identifier::parse_client_id(&params.client_id)
+            .map_err(authorize::error::ClientIdInvalid::map_source())?;
 
         let client = self
             .client_repo

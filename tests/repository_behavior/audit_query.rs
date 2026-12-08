@@ -9,19 +9,18 @@ use identity_domain::{
     audit::{
         AuditAction, AuditActor, AuditActorKind, AuditCategory, AuditChangeValue, AuditEventOid,
         AuditEventOrder, AuditEventOrderDirection, AuditEventOrderField, AuditField, AuditOutcome,
-        AuditQueryRepository, AuditQueryRepositoryError, AuditRecord,
+        AuditQueryRepository, AuditQueryRepositoryError, AuditRecord, AuditValue,
     },
     client::{ClientOid, ClientRepository},
     global_id::{encode, kind},
     key::DataProtectionError,
 };
-use identity_infrastructure::database::{
-    audit::{self, AuditRequestContext},
-    repository::{audit_query::AuditQueryRepositoryImpl, client::PgClientRepository},
+use identity_infrastructure::database::repository::{
+    audit::{self, AuditRequestContext, PgAuditQueryRepository},
+    client::PgClientRepository,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::TransactionTrait;
-use serde_json::json;
 use uuid::Uuid;
 
 use super::{isolated, row, sql};
@@ -158,7 +157,7 @@ async fn postgres_audit_query_supports_lucene_time_zones_enums_and_frozen_cursor
         )
         .await;
 
-        let repo = Arc::new(AuditQueryRepositoryImpl::new(db.clone()));
+        let repo = Arc::new(PgAuditQueryRepository::new(db.clone()));
         let service = AuditQueryService::new(repo.clone(), Arc::new(PassthroughTestProtector));
 
         // 1. Time-zone-aware calendar date filtering
@@ -339,7 +338,7 @@ async fn postgres_audit_writer_snapshots_labels_and_request_context_inside_the_t
         .await;
         assert_eq!(stored.try_get::<i64>("", "n").unwrap(), 1);
 
-        let repo = AuditQueryRepositoryImpl::new(db.clone());
+        let repo = PgAuditQueryRepository::new(db.clone());
         let service = AuditQueryService::new(Arc::new(repo), Arc::new(PassthroughTestProtector));
         let result = service.list_events(page(&format!("target:{role_oid}"))).await.unwrap();
         let event = &result.page.items[0].item;
@@ -351,7 +350,8 @@ async fn postgres_audit_writer_snapshots_labels_and_request_context_inside_the_t
         assert!(matches!(
             &event.changes[0].value,
             AuditChangeValue::Value { old: Some(old), new: Some(new) }
-                if *old == json!("Readers") && *new == json!("Auditors")
+                if *old == AuditValue::Text("Readers".to_owned())
+                    && *new == AuditValue::Text("Auditors".to_owned())
         ));
     })
     .await;
@@ -370,7 +370,7 @@ async fn postgres_audit_query_rejects_rows_with_unknown_enum_values() {
             ),
         )
         .await;
-        let repo = AuditQueryRepositoryImpl::new(db.clone());
+        let repo = PgAuditQueryRepository::new(db.clone());
         let error = repo
             .find_event(AuditEventOid::from_uuid(oid))
             .await
@@ -411,7 +411,7 @@ async fn postgres_token_replay_names_the_presenting_client_and_the_token_owner()
             .unwrap();
 
         let service = AuditQueryService::new(
-            Arc::new(AuditQueryRepositoryImpl::new(db.clone())),
+            Arc::new(PgAuditQueryRepository::new(db.clone())),
             Arc::new(PassthroughTestProtector),
         );
         let result = service.list_events(page("action:token_replay")).await.unwrap();
@@ -471,7 +471,7 @@ async fn postgres_identifier_rejection_is_audited_without_keeping_the_identifier
         .unwrap();
 
         let service = AuditQueryService::new(
-            Arc::new(AuditQueryRepositoryImpl::new(db.clone())),
+            Arc::new(PgAuditQueryRepository::new(db.clone())),
             Arc::new(PassthroughTestProtector),
         );
         let result = service

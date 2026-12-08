@@ -13,7 +13,7 @@ use identity_domain::{
         model::AsymmetricKeyAlgorithm,
     },
     oauth_grant::ClientAuthorizationType,
-    openid_connect::model::claim::{JwtClaimNames, JwtTokenType},
+    protocol::claim::{JwtClaimNames, JwtTokenType},
 };
 use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
@@ -42,7 +42,7 @@ use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value as SeaOrmValu
 use serde_json::{Value, json, to_value};
 use uuid::Uuid;
 
-use identity_domain::openid_connect::API_RESOURCE as RESOURCE_AUDIENCE;
+use identity_domain::protocol::API_RESOURCE as RESOURCE_AUDIENCE;
 use identity_web::graphql::router;
 
 use identity_domain::global_id::{
@@ -410,7 +410,7 @@ async fn graphql_http_hides_nodes_owned_by_another_user() {
         ..FixtureOptions::default()
     })
     .await;
-    let foreign_id = GlobalId::<UserGlobalId>::new(Uuid::new_v4()).encode();
+    let foreign_id = GlobalId::<UserGlobalId>::generate().encode();
     let query = format!("query {{ node(id: \"{foreign_id}\") {{ id }} }}");
     let mut response = graphql_post(&fixture, &query).await;
 
@@ -489,7 +489,7 @@ async fn graphql_http_denies_rbac_writes_without_management_authority() {
 
 #[tokio::test]
 async fn graphql_http_denies_client_management_without_management_authority() {
-    let id = GlobalId::<ClientGlobalId>::new(Uuid::new_v4()).encode();
+    let id = GlobalId::<ClientGlobalId>::generate().encode();
     let version = Uuid::new_v4();
     for (field, operation) in [
         (
@@ -605,7 +605,7 @@ async fn graphql_http_denies_email_settings_without_management_authority() {
 
 #[tokio::test]
 async fn graphql_http_account_access_queries_require_only_user_read() {
-    let resource_id = GlobalId::<ResourceGlobalId>::new(Uuid::new_v4()).encode();
+    let resource_id = GlobalId::<ResourceGlobalId>::generate().encode();
     for query in [
         "query { accountGroups { edges { joinedAt node { id name } } totalCount } }".to_owned(),
         "query { accountRoles { edges { source grantedAt groupId node { id name } } totalCount } }"
@@ -704,8 +704,7 @@ async fn graphql_http_rejects_a_raw_uuid_session_id() {
 
 #[tokio::test]
 async fn graphql_http_denies_audit_reads_without_management_authority() {
-    let audit_id =
-        GlobalId::<identity_domain::global_id::kind::AuditEvent>::new(Uuid::new_v4()).encode();
+    let audit_id = GlobalId::<identity_domain::global_id::kind::AuditEvent>::generate().encode();
     for (field, query) in [
         (
             "auditEvents",
@@ -813,7 +812,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
             "kty": "RSA",
             "use": "sig",
             "alg": "RS256",
-            "kid": identity_domain::openid_connect::identifier::key_id(key_jwk_oid),
+            "kid": identity_domain::protocol::identifier::key_id(key_jwk_oid),
             "n": "n",
             "e": "AQAB",
         }),
@@ -992,26 +991,24 @@ fn access_token(
     let now = SystemTime::now();
     let mut header = JwsHeader::new();
     header.set_token_type(JwtTokenType::ACCESS_TOKEN);
-    header.set_key_id(identity_domain::openid_connect::identifier::key_id(key_oid));
+    header.set_key_id(identity_domain::protocol::identifier::key_id(key_oid));
     let mut payload = JwtPayload::new();
     payload.set_issuer("https://identity.example.com/");
-    payload.set_subject(identity_domain::openid_connect::identifier::user_subject(
+    payload.set_subject(identity_domain::protocol::identifier::user_subject(
         user_oid,
     ));
     payload.set_audience(vec![audience]);
     payload.set_issued_at(&now);
     payload.set_expires_at(&(now + TimeDuration::from_secs(3600)));
-    payload.set_jwt_id(
-        identity_domain::openid_connect::identifier::access_token_id(
-            identity_domain::oauth_grant::AccessTokenOid::from_uuid(token_oid),
-        ),
-    );
+    payload.set_jwt_id(identity_domain::protocol::identifier::access_token_id(
+        identity_domain::oauth_grant::AccessTokenOid::from_uuid(token_oid),
+    ));
     payload
         .set_claim(
             JwtClaimNames::CLIENT_ID,
-            Some(json!(
-                identity_domain::openid_connect::identifier::client_id(client_oid)
-            )),
+            Some(json!(identity_domain::protocol::identifier::client_id(
+                client_oid
+            ))),
         )
         .unwrap();
     payload

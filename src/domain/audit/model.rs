@@ -1,48 +1,14 @@
-use std::fmt;
-
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::event::{
     AuditAction, AuditActor, AuditAuthMethod, AuditCategory, AuditChange, AuditFailureReason,
     AuditOutcome, AuditTargetKind,
 };
+use crate::global_id::{GlobalId, kind};
 
-/// Stable UUID object identifier (`oid`) of a persisted security audit record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct AuditEventOid(pub Uuid);
-
-impl AuditEventOid {
-    #[must_use]
-    pub const fn from_uuid(uuid: Uuid) -> Self {
-        Self(uuid)
-    }
-
-    #[must_use]
-    pub const fn as_uuid(self) -> Uuid {
-        self.0
-    }
-}
-
-impl fmt::Display for AuditEventOid {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl From<Uuid> for AuditEventOid {
-    fn from(value: Uuid) -> Self {
-        Self(value)
-    }
-}
-
-impl From<AuditEventOid> for Uuid {
-    fn from(value: AuditEventOid) -> Self {
-        value.0
-    }
-}
+/// Stable object identifier (`oid`) of a persisted security audit record.
+pub type AuditEventOid = GlobalId<kind::AuditEvent>;
 
 /// An immutable audit record as persisted in `audit`.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,22 +46,41 @@ pub struct AuditEventSortKey {
 }
 
 /// Supported sort fields for security audit event connections.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AuditEventOrderField {
     #[default]
     OccurredAt,
 }
 
+impl AuditEventOrderField {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OccurredAt => "OccurredAt",
+        }
+    }
+}
+
 /// Sort directions for security audit event connections.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AuditEventOrderDirection {
     Asc,
     #[default]
     Desc,
 }
 
+impl AuditEventOrderDirection {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Asc => "Asc",
+            Self::Desc => "Desc",
+        }
+    }
+}
+
 /// Order specification for querying security audit events.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AuditEventOrder {
     pub field: AuditEventOrderField,
     pub direction: AuditEventOrderDirection,

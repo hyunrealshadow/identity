@@ -1,8 +1,8 @@
 use async_graphql::{Context, Object, Result};
 use identity_domain::{
     authentication::SessionOid,
-    openid_connect::ApiScope,
     pagination::{MAX_PAGE_SIZE, cursor_kind},
+    protocol::ApiScope,
 };
 use uuid::Uuid;
 

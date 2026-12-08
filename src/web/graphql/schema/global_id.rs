@@ -6,11 +6,10 @@ use identity_domain::{
     audit::AuditEventOid,
     authorization::{GroupOid, ResourceOid, RoleOid, ScopeOid},
     client::{ClientCredentialOid, ClientOid},
-    global_id::{GlobalId, GlobalIdType, kind},
+    global_id::{GlobalId, GlobalIdType},
     key::KeyOid,
     user::UserOid,
 };
-use uuid::Uuid;
 
 use super::error::app_error;
 
@@ -20,26 +19,6 @@ pub(crate) fn encode_global_id<T: GlobalIdType>(id: GlobalId<T>) -> ID {
 
 pub(crate) fn decode_global_id<T: GlobalIdType>(ctx: &Context<'_>, id: &ID) -> Result<GlobalId<T>> {
     GlobalId::<T>::decode(id.as_str()).map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))
-}
-
-fn encode_oid<T: GlobalIdType>(oid: Uuid) -> ID {
-    encode_global_id(GlobalId::<T>::from_uuid(oid))
-}
-
-fn decode_oid<T: GlobalIdType>(ctx: &Context<'_>, id: &ID) -> Result<Uuid> {
-    decode_global_id::<T>(ctx, id).map(Uuid::from)
-}
-
-macro_rules! global_ids {
-    ($($kind:ident: $oid:ty, $wrap:expr, $unwrap:expr => $encode:ident, $decode:ident;)+) => {$(
-        pub(crate) fn $encode(oid: $oid) -> ID {
-            encode_oid::<kind::$kind>($unwrap(oid))
-        }
-
-        pub(crate) fn $decode(ctx: &Context<'_>, id: &ID) -> Result<$oid> {
-            decode_oid::<kind::$kind>(ctx, id).map($wrap)
-        }
-    )+};
 }
 
 pub(crate) fn user_global_id(oid: UserOid) -> ID {
@@ -98,10 +77,20 @@ pub(crate) fn decode_resource_oid(ctx: &Context<'_>, id: &ID) -> Result<Resource
     decode_global_id(ctx, id)
 }
 
-global_ids! {
-    Key: KeyOid, KeyOid::from_uuid, |oid: KeyOid| oid.as_uuid() => key_global_id, decode_key_oid;
-    AuditEvent: AuditEventOid, AuditEventOid::from_uuid, |oid: AuditEventOid| oid.as_uuid()
-        => audit_event_global_id, decode_audit_event_oid;
+pub(crate) fn key_global_id(oid: KeyOid) -> ID {
+    encode_global_id(oid)
+}
+
+pub(crate) fn decode_key_oid(ctx: &Context<'_>, id: &ID) -> Result<KeyOid> {
+    decode_global_id(ctx, id)
+}
+
+pub(crate) fn audit_event_global_id(oid: AuditEventOid) -> ID {
+    encode_global_id(oid)
+}
+
+pub(crate) fn decode_audit_event_oid(ctx: &Context<'_>, id: &ID) -> Result<AuditEventOid> {
+    decode_global_id(ctx, id)
 }
 
 pub(crate) fn decode_role_oids(ctx: &Context<'_>, ids: &[ID]) -> Result<Vec<RoleOid>> {

@@ -3,7 +3,7 @@ use crate::{
     error::{AppError, codes::provider},
     setting::InstallationSettings,
 };
-use identity_domain::openid_connect::OpenIdProviderMetadata;
+use identity_domain::protocol::OpenIdProviderMetadata;
 use url::Url;
 
 impl OpenIdProviderService {

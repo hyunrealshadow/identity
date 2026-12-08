@@ -8,7 +8,7 @@ use identity_application::{
 use identity_domain::{
     authentication::{AuthenticationContextClass, authentication_is_fresh},
     authorization::ManagementScope,
-    openid_connect::ApiScope,
+    protocol::ApiScope,
 };
 use jiff::Timestamp;
 

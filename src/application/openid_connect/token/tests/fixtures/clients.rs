@@ -1,6 +1,7 @@
 use identity_domain::{
+    client::GrantType,
     key::{JwaSigningAlgorithm, JwsAlgorithm},
-    openid_connect::{GrantType, TokenEndpointAuthMethod},
+    protocol::TokenEndpointAuthMethod,
 };
 
 use crate::openid_connect::tests::fixtures::client::{

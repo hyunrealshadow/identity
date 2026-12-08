@@ -7,11 +7,10 @@ use crate::{
     application::error::{AppError, codes::registration},
     client::{MAX_REDIRECT_URIS, MAX_URI_LENGTH},
     domain::{
+        client::{GrantType, OpenIdConnectClientPlatformType},
         key::{JwaSigningAlgorithm, JwsAlgorithm},
-        openid_connect::{
-            GrantType, OpenIdConnectClientPlatformType, ResponseType, TokenEndpointAuthMethod,
-            model::claim::StandardScopes,
-        },
+        oauth_grant::ResponseType,
+        protocol::{TokenEndpointAuthMethod, claim::StandardScopes},
     },
     openid_connect::{
         jose::{

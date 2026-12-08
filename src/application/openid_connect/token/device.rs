@@ -10,7 +10,7 @@
 
 use identity_domain::{
     oauth_grant::{AccessTokenPrincipal, ClientAuthenticationMode, ClientAuthorization},
-    openid_connect::API_RESOURCE,
+    protocol::API_RESOURCE,
 };
 use jiff::{SignedDuration, Timestamp};
 use tracing::{Span, field::display};
@@ -21,11 +21,11 @@ use super::{
 };
 use crate::{
     domain::{
+        client::GrantType,
         oauth_grant::{
             ClientAuthorizationData, DeviceAuthorizationApproval, DeviceConsumeOutcome,
             RefreshTokenData,
         },
-        openid_connect::GrantType,
     },
     error::codes::token,
     observability::{BusinessEvent, EventValue},
@@ -311,7 +311,7 @@ impl TokenService {
         };
 
         let access_token_oid = Uuid::new_v4();
-        let subject = identity_domain::openid_connect::identifier::user_subject(user.oid);
+        let subject = identity_domain::protocol::identifier::user_subject(user.oid);
         let access_token = self
             .sign_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,

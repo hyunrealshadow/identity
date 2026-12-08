@@ -15,7 +15,7 @@ impl AuthorizeService {
         request: ThirdPartyInitiatedLoginRequest,
     ) -> Result<Url, AppError> {
         let client_id =
-            identity_domain::openid_connect::identifier::parse_client_id(request.client_id.trim())
+            identity_domain::protocol::identifier::parse_client_id(request.client_id.trim())
                 .map_err(authorize::error::ClientIdInvalid::map_source())?;
 
         let client = self
@@ -37,9 +37,7 @@ impl AuthorizeService {
             query.append_pair("iss", issuer.as_str());
             query.append_pair(
                 "client_id",
-                &identity_domain::openid_connect::identifier::client_id(
-                    client.client().oid.as_uuid(),
-                ),
+                &identity_domain::protocol::identifier::client_id(client.client().oid.as_uuid()),
             );
             if let Some(login_hint) = request.login_hint.as_deref() {
                 query.append_pair("login_hint", login_hint);

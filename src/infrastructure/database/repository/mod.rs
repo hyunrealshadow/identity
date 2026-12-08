@@ -1,9 +1,7 @@
-pub mod audit_query;
+pub mod audit;
 pub mod authentication;
 pub mod authorization;
 pub mod client;
-pub mod install;
-pub mod instance_setting;
 pub mod key;
 pub(crate) mod keyset;
 pub(crate) mod localized;

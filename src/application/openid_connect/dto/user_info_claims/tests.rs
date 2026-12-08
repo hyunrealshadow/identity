@@ -1,6 +1,6 @@
 use identity_domain::{
     oauth_grant::ClaimsRequest,
-    openid_connect::ScopeSet,
+    protocol::ScopeSet,
     user::{User, UserOid},
 };
 use jiff::Timestamp;

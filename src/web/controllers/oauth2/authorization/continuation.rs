@@ -28,7 +28,7 @@ use crate::{
     domain::{
         authentication::LoginStatus,
         oauth_grant::{ConsentState, PromptValue},
-        openid_connect::OAuthErrorCode,
+        protocol::OAuthErrorCode,
     },
 };
 

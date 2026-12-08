@@ -5,7 +5,7 @@ use identity_application::error::{
     codes::{authorize::AuthorizeErrorCode, common::CommonErrorCode},
     kind::ErrorKind,
 };
-use identity_domain::openid_connect::{OAuthErrorCode, OAuthErrorResponse};
+use identity_domain::protocol::{OAuthErrorCode, OAuthErrorResponse};
 use identity_infrastructure::{AppState, i18n::resolve_locale_from_headers};
 
 pub(super) fn authorize_error_status(kind: ErrorKind) -> StatusCode {
@@ -138,7 +138,7 @@ mod tests {
         kind::ErrorKind,
     };
     use identity_boot::test_app_state_with_mock_settings;
-    use identity_domain::openid_connect::OAuthErrorCode;
+    use identity_domain::protocol::OAuthErrorCode;
 
     use super::{authorize_error_status, authorize_oauth_error_code, oauth_error_response};
 

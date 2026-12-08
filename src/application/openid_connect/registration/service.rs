@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use identity_domain::{
     authorization::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
-    openid_connect::{API_RESOURCE, model::scope},
+    protocol::{API_RESOURCE, scope},
 };
 use jiff::{SignedDuration, Timestamp};
 use url::Url;
@@ -33,10 +33,9 @@ use crate::{
             OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
             OpenIdConnectClientRegistration, OpenIdConnectClientSettings,
         },
-        openid_connect::{
-            DEFAULT_GRANT_TYPES, GrantType, ResponseType, ScopeSet, SubjectType,
-            TokenEndpointAuthMethod,
-        },
+        client::{DEFAULT_GRANT_TYPES, GrantType},
+        oauth_grant::ResponseType,
+        protocol::{ScopeSet, SubjectType, TokenEndpointAuthMethod},
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
     openid_connect::remote::{RemoteDocumentFetcher, UnconfiguredRemoteDocumentFetcher},
@@ -209,8 +208,7 @@ impl DynamicClientRegistrationService {
             }
             registration::error::ClientCreateFailed.with_source(error)
         })?;
-        response.client_id =
-            identity_domain::openid_connect::identifier::client_id(client_id.as_uuid());
+        response.client_id = identity_domain::protocol::identifier::client_id(client_id.as_uuid());
         response.registration_client_uri =
             Some(registration_client_uri(issuer, client_id.as_uuid())?);
         self.record_client_change("client.registered", client_id.as_uuid(), "success");
@@ -340,7 +338,7 @@ impl DynamicClientRegistrationService {
         Ok((
             registration,
             DynamicClientRegistrationResponse {
-                client_id: identity_domain::openid_connect::identifier::client_id(client_id),
+                client_id: identity_domain::protocol::identifier::client_id(client_id),
                 registration_access_token: Some(registration_access_token),
                 registration_client_uri: Some(registration_client_uri),
                 client_secret,
@@ -454,7 +452,7 @@ impl DynamicClientRegistrationService {
         {
             return Err(registration::error::InvalidClientMetadata.into_error());
         }
-        let client_oid = identity_domain::openid_connect::identifier::parse_client_id(client_id)
+        let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
             .map_err(|_| registration::error::InvalidRegistrationAccessToken.into_error())?;
         let existing = self
             .repo
@@ -582,7 +580,7 @@ impl DynamicClientRegistrationService {
                 }
                 _ => registration::error::ClientUpdateFailed.with_source(error),
             })?;
-        response.client_id = identity_domain::openid_connect::identifier::client_id(client_oid);
+        response.client_id = identity_domain::protocol::identifier::client_id(client_oid);
         response.registration_client_uri = Some(registration_client_uri(issuer, client_oid)?);
         response.registration_access_token = Some(registration_access_token.to_owned());
         self.record_client_change("client.updated", client_oid, "success");
@@ -666,7 +664,7 @@ impl DynamicClientRegistrationService {
             return Err(registration::error::DynamicRegistrationDisabled.into_error());
         }
 
-        let client_oid = identity_domain::openid_connect::identifier::parse_client_id(client_id)
+        let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
             .map_err(|_| registration::error::InvalidRegistrationAccessToken.into_error())?;
         let client = self
             .repo
@@ -691,7 +689,7 @@ impl DynamicClientRegistrationService {
             return Err(registration::error::DynamicRegistrationDisabled.into_error());
         }
 
-        let client_oid = identity_domain::openid_connect::identifier::parse_client_id(client_id)
+        let client_oid = identity_domain::protocol::identifier::parse_client_id(client_id)
             .map_err(|_| registration::error::InvalidRegistrationAccessToken.into_error())?;
         let client = self
             .repo

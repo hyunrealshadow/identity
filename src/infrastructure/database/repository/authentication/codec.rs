@@ -8,7 +8,7 @@ use identity_domain::{
         LoginRepositoryError, PasskeyAuthenticationPayload, PasskeyRegistrationPayload, Session,
         SessionOid, SessionRepositoryError, TotpEnrollmentPayload,
     },
-    email::EmailDeliveryReport,
+    email::{EmailDeliveryFailure, EmailDeliveryReport, EmailDeliveryStatus},
     user::{
         OpaquePasskeyKey, PasskeyCredentialId, PasskeyName, PasskeyOid, PasskeyRecord,
         PasskeySummary, Password, RecoveryCodeCredentialData, UserOid,
@@ -176,6 +176,105 @@ pub(super) struct VerificationStateRowDto {
     pub current_email_normalized: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum EmailDeliveryStatusDto {
+    Queued,
+    Delivered,
+    Failed,
+}
+
+impl From<EmailDeliveryStatus> for EmailDeliveryStatusDto {
+    fn from(status: EmailDeliveryStatus) -> Self {
+        match status {
+            EmailDeliveryStatus::Queued => Self::Queued,
+            EmailDeliveryStatus::Delivered => Self::Delivered,
+            EmailDeliveryStatus::Failed => Self::Failed,
+        }
+    }
+}
+
+impl From<EmailDeliveryStatusDto> for EmailDeliveryStatus {
+    fn from(dto: EmailDeliveryStatusDto) -> Self {
+        match dto {
+            EmailDeliveryStatusDto::Queued => Self::Queued,
+            EmailDeliveryStatusDto::Delivered => Self::Delivered,
+            EmailDeliveryStatusDto::Failed => Self::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum EmailDeliveryFailureDto {
+    Expired,
+    NotConfigured,
+    InvalidAddress,
+    AuthenticationFailed,
+    Rejected,
+    TransportFailed,
+    SecretUnavailable,
+    MessageUnreadable,
+}
+
+impl From<EmailDeliveryFailure> for EmailDeliveryFailureDto {
+    fn from(failure: EmailDeliveryFailure) -> Self {
+        match failure {
+            EmailDeliveryFailure::Expired => Self::Expired,
+            EmailDeliveryFailure::NotConfigured => Self::NotConfigured,
+            EmailDeliveryFailure::InvalidAddress => Self::InvalidAddress,
+            EmailDeliveryFailure::AuthenticationFailed => Self::AuthenticationFailed,
+            EmailDeliveryFailure::Rejected => Self::Rejected,
+            EmailDeliveryFailure::TransportFailed => Self::TransportFailed,
+            EmailDeliveryFailure::SecretUnavailable => Self::SecretUnavailable,
+            EmailDeliveryFailure::MessageUnreadable => Self::MessageUnreadable,
+        }
+    }
+}
+
+impl From<EmailDeliveryFailureDto> for EmailDeliveryFailure {
+    fn from(dto: EmailDeliveryFailureDto) -> Self {
+        match dto {
+            EmailDeliveryFailureDto::Expired => Self::Expired,
+            EmailDeliveryFailureDto::NotConfigured => Self::NotConfigured,
+            EmailDeliveryFailureDto::InvalidAddress => Self::InvalidAddress,
+            EmailDeliveryFailureDto::AuthenticationFailed => Self::AuthenticationFailed,
+            EmailDeliveryFailureDto::Rejected => Self::Rejected,
+            EmailDeliveryFailureDto::TransportFailed => Self::TransportFailed,
+            EmailDeliveryFailureDto::SecretUnavailable => Self::SecretUnavailable,
+            EmailDeliveryFailureDto::MessageUnreadable => Self::MessageUnreadable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct EmailDeliveryReportDto {
+    pub status: EmailDeliveryStatusDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<EmailDeliveryFailureDto>,
+    pub at: Timestamp,
+}
+
+impl From<EmailDeliveryReport> for EmailDeliveryReportDto {
+    fn from(report: EmailDeliveryReport) -> Self {
+        Self {
+            status: report.status.into(),
+            failure: report.failure.map(Into::into),
+            at: report.at,
+        }
+    }
+}
+
+impl From<EmailDeliveryReportDto> for EmailDeliveryReport {
+    fn from(dto: EmailDeliveryReportDto) -> Self {
+        Self {
+            status: dto.status.into(),
+            failure: dto.failure.map(Into::into),
+            at: dto.at,
+        }
+    }
+}
+
 /// What an invitation challenge keeps besides its link digest.
 #[derive(Serialize, Deserialize)]
 pub(super) struct InvitationStateRowDto {
@@ -184,7 +283,7 @@ pub(super) struct InvitationStateRowDto {
     pub email_normalized: String,
     /// Where the invitation email stands; the delivery worker updates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery: Option<EmailDeliveryReport>,
+    pub delivery: Option<EmailDeliveryReportDto>,
 }
 
 fn corrupt(message: impl Into<String>) -> ChallengeRepositoryError {
@@ -568,7 +667,7 @@ mod tests {
         // 8b. Account-bound InvitationState
         let invitation = InvitationStateRowDto {
             email_normalized: "ada@example.com".to_owned(),
-            delivery: Some(EmailDeliveryReport::queued(now)),
+            delivery: Some(EmailDeliveryReport::queued(now).into()),
         };
         let raw = to_value(&invitation).unwrap();
         let decoded: InvitationStateRowDto = from_value(raw).unwrap();

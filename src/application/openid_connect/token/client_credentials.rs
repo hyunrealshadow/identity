@@ -1,13 +1,13 @@
 use identity_domain::{
     authorization::STANDARD_OIDC_SCOPES,
     oauth_grant::{AccessTokenPrincipal, ClientAuthenticationMode},
-    openid_connect::{API_RESOURCE, ScopeSet},
+    protocol::{API_RESOURCE, ScopeSet},
 };
 use jiff::{SignedDuration, Timestamp};
 
 use super::exchange::issuance_result;
 use crate::{
-    domain::openid_connect::TokenEndpointAuthMethod,
+    domain::protocol::TokenEndpointAuthMethod,
     error::codes::token,
     observability::{BusinessEvent, EventValue},
     openid_connect::signing::AccessTokenJwtInput,

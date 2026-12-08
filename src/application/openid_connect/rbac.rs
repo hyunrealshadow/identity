@@ -11,8 +11,9 @@ use identity_domain::{
         ACCOUNT_SELF_SERVICE_SCOPES, AuthorityQueryError, AuthorityQueryRepository,
         STANDARD_OIDC_SCOPES, catalog::is_management_scope_name, effective_scope_names,
     },
+    client::OpenIdConnectClient,
     oauth_grant::AccessTokenPrincipal,
-    openid_connect::{API_RESOURCE, OpenIdConnectClient, ScopeSet},
+    protocol::{API_RESOURCE, ScopeSet},
     user::UserOid,
 };
 
@@ -185,7 +186,7 @@ pub(crate) async fn current_scope(
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::openid_connect::ScopeSet;
+    use identity_domain::protocol::ScopeSet;
 
     use super::{business_scope_names, clip_scope};
 

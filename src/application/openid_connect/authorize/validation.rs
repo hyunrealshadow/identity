@@ -30,7 +30,7 @@ impl AuthorizeService {
                 return Err(common::error::InvalidRequest.into_error());
             }
             let client_oid =
-                identity_domain::openid_connect::identifier::parse_client_id(&params.client_id)
+                identity_domain::protocol::identifier::parse_client_id(&params.client_id)
                     .map_err(|_| authorize::error::RequestUriInvalid.into_error())?;
             let stored = self
                 .grant_artifact_repo

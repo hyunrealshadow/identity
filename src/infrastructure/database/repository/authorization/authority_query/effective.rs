@@ -12,8 +12,8 @@ use identity_domain::{
         ManagementScope, ResourceOid, RoleOid, ScopeOid, UserRole, UserRoleGrant,
         UserRoleGrantPageData, UserRoleGrantQuery, UserRoleOid, built_in_permission_oid,
     },
-    openid_connect::API_RESOURCE,
     pagination::{Page, PageItem, SortKey, VersionedPage},
+    protocol::API_RESOURCE,
     user::UserOid,
 };
 use sea_orm::{

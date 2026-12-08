@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use identity_application::openid_connect::jose::asymmetric_verifier_from_public_jwk;
 use identity_domain::{
     key::PublicJwk,
-    openid_connect::{AuthenticatedWorkload, BuiltInWorkload, WorkloadAuthenticator},
+    protocol::{AuthenticatedWorkload, BuiltInWorkload, WorkloadAuthenticator},
 };
 use josekit::{jwt, jwt::JwtPayload};
 use reqwest::{Certificate, Client, RequestBuilder, Response, Url, redirect::Policy};
@@ -485,7 +485,7 @@ struct Jwks {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use identity_domain::openid_connect::{
+    use identity_domain::protocol::{
         AuthenticatedWorkload, BuiltInWorkload, WorkloadAuthenticator as _,
     };
     use josekit::jwt::JwtPayload;

@@ -1,4 +1,4 @@
-use identity_domain::openid_connect::AuthorizationRequest;
+use identity_domain::oauth_grant::AuthorizationRequest;
 use salvo::{Depot, Request, Response, handler, handler::HoopedHandler};
 
 use super::{

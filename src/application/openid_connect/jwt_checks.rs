@@ -1,7 +1,7 @@
 use josekit::jwt::JwtPayload;
 use serde_json::Value;
 
-use crate::domain::openid_connect::model::claim::JwtClaimNames;
+use crate::domain::protocol::claim::JwtClaimNames;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JwtTimeValidationError {
@@ -94,7 +94,7 @@ mod tests {
     use super::{
         JwtTimeValidationError, audience_value_matches, validate_required_exp_and_optional_window,
     };
-    use crate::domain::openid_connect::model::claim::JwtClaimNames;
+    use crate::domain::protocol::claim::JwtClaimNames;
 
     #[test]
     fn audience_value_matches_string_or_array() {

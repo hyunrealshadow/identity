@@ -1,8 +1,7 @@
 //! Scope and essential-claim filtering for UserInfo and ID Tokens.
 
-use identity_domain::openid_connect::{
-    ClaimsRequest, ClaimsRequestSection, ScopeSet, model::claim::JwtClaimNames,
-};
+use identity_domain::oauth_grant::{ClaimsRequest, ClaimsRequestSection};
+use identity_domain::protocol::{ScopeSet, claim::JwtClaimNames};
 
 use super::UserInfoClaims;
 

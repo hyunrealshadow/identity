@@ -1,6 +1,6 @@
 use crate::error::{error_message, log_app_error};
 use http::{HeaderMap, StatusCode, header::HeaderName};
-use identity_domain::openid_connect::{AuthorizationRequestData, ResponseType};
+use identity_domain::oauth_grant::{AuthorizationRequestData, ResponseType};
 use salvo::{Depot, Request, Response, Writer, async_trait};
 use url::{Url, form_urlencoded::parse};
 
@@ -18,9 +18,8 @@ use crate::{
         response::{WebError, app_state, redirect_to_response, render_app_error, render_html},
         shared::{generate_csp_nonce, inline_script_csp_header_value, login_redirect},
     },
-    domain::openid_connect::{
-        AuthorizationRequest, OAuthErrorCode, OAuthErrorResponse, ResponseMode,
-    },
+    domain::oauth_grant::{AuthorizationRequest, ResponseMode},
+    domain::protocol::{OAuthErrorCode, OAuthErrorResponse},
     infrastructure::AppState,
     infrastructure::i18n::resolve_locale_from_headers,
     views::render::render_view,
@@ -322,8 +321,9 @@ mod tests {
     use http::{HeaderMap, HeaderValue, StatusCode, header};
     use identity_application::error::codes::authorize;
     use identity_boot::test_app_state_with_mock_settings;
-    use identity_domain::openid_connect::{
-        AuthorizationRequest, OAuthErrorCode, ResponseMode, ResponseType, ScopeSet,
+    use identity_domain::{
+        oauth_grant::{AuthorizationRequest, ResponseMode, ResponseType},
+        protocol::{OAuthErrorCode, ScopeSet},
     };
     use salvo::test::ResponseExt;
     use url::Url;
