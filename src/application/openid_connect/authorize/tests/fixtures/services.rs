@@ -4,7 +4,7 @@ use crate::openid_connect::tests::fixtures::{
     sessions::own_sessions,
 };
 use base64::engine::general_purpose::STANDARD;
-use identity_domain::data_protection::{DataProtectionError, KeyRing};
+use identity_domain::key::{DataProtectionError, DataProtectionKeyRing};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::{
@@ -16,8 +16,8 @@ use crate::{
         },
         remote::test_remote_fetcher,
         tests::fixtures::mocks::{
-            MockKeyJwkRepository, MockKeyRepository as MockallKeyRepository,
-            MockOpenIdConnectCredentialRepository, MockUserRepository,
+            MockKeyRepository as MockallKeyRepository, MockOpenIdConnectCredentialRepository,
+            MockUserRepository,
         },
     },
     setting::Setting,
@@ -79,17 +79,25 @@ pub(in crate::openid_connect) fn test_data_protector() -> Arc<dyn DataProtector>
     let raw_key = STANDARD.encode([0x42u8; 32]);
     let provider = StaticRuntimeKeyRingProvider {
         value: Arc::new(RuntimeKeyRing::new(
-            KeyRing::new(vec![Key {
-                oid: KeyOid::from(Uuid::new_v4()),
-                r#type: KeyType::Symmetric,
+            DataProtectionKeyRing::new(vec![KeyWithMaterial {
+                descriptor: KeyDescriptor {
+                    oid: KeyOid::generate(),
+                    key_type: KeyType::Symmetric,
+                    key_use: KeyUse::Encryption,
+                    algorithms: vec![],
+                    key_ids: vec![],
+                    has_certificate: false,
+                    rotated_from: None,
+                    created_at: Timestamp::now(),
+                    expires_at: Some(Timestamp::now() + SignedDuration::from_hours(1)),
+                    rotated_at: None,
+                    revoked_at: None,
+                    updated_at: None,
+                },
                 data: KeyData::Symmetric(SymmetricKeyData {
                     key: raw_key,
                     algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
                 }),
-                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(1)),
-                revoked_at: None,
-                created_at: Timestamp::now(),
-                updated_at: None,
             }]),
             None,
         )),
@@ -118,7 +126,7 @@ impl RuntimeKeyRingProvider for StaticRuntimeKeyRingProvider {
 struct TestSigningAlgorithmDetector;
 
 impl SigningAlgorithmDetector for TestSigningAlgorithmDetector {
-    fn detect(&self, key: &Key) -> Vec<JwaSigningAlgorithm> {
+    fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
         match key.data {
             KeyData::Asymmetric(_) => vec![JwaSigningAlgorithm::Rs256],
             KeyData::Symmetric(_) => vec![],
@@ -144,7 +152,6 @@ pub(in crate::openid_connect) fn build_test_service(
         login_repo,
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
-        key_jwk_repo: Arc::new(MockKeyJwkRepository::new()),
         provider_service: provider_service(),
         signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
@@ -159,6 +166,7 @@ pub(in crate::openid_connect) fn stub_key_repo() -> MockallKeyRepository {
         .returning(|| Ok(vec![]));
     mock.expect_list_decryptable_symmetric()
         .returning(|| Ok(vec![]));
+    mock.expect_list_active_jwks().returning(|| Ok(vec![]));
     mock
 }
 

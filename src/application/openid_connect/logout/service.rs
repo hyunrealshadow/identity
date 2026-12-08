@@ -23,7 +23,7 @@ use crate::{
     },
     domain::{
         authentication::repository::SessionRepository,
-        key::{JwaSigningAlgorithm, KeyData, KeyJwkRepository, repository::KeyRepository},
+        key::{JwaSigningAlgorithm, KeyData, repository::KeyRepository},
         openid_connect::{OpenIdConnectClient, OpenIdConnectClientRepository},
     },
     key::runtime::RuntimeKeyRingProvider,
@@ -111,7 +111,6 @@ pub struct LogoutServiceDependencies {
     pub client_repo: Arc<dyn OpenIdConnectClientRepository>,
     pub provider_service: Arc<OpenIdProviderService>,
     pub key_repo: Arc<dyn KeyRepository>,
-    pub key_jwk_repo: Arc<dyn KeyJwkRepository>,
     pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub backchannel_sender: Arc<dyn BackChannelLogoutSender>,
     pub session_repo: Arc<dyn SessionRepository>,
@@ -146,11 +145,7 @@ impl LogoutService {
         Self {
             client_repo: deps.client_repo,
             provider_service: deps.provider_service,
-            crypto: OidcTokenCrypto::new(
-                deps.key_repo,
-                deps.key_jwk_repo,
-                deps.signing_algorithm_detector,
-            ),
+            crypto: OidcTokenCrypto::new(deps.key_repo, deps.signing_algorithm_detector),
             backchannel_sender: deps.backchannel_sender,
             session_repo: deps.session_repo,
             events: Arc::new(NoopEventSink),

@@ -31,7 +31,6 @@ pub struct TokenServiceDependencies {
     pub client_authorization_repo: Arc<dyn ClientAuthorizationRepository>,
     pub device_repo: Arc<dyn DeviceAuthorizationRepository>,
     pub key_repo: Arc<dyn KeyRepository>,
-    pub key_jwk_repo: Arc<dyn KeyJwkRepository>,
     pub user_repo: Arc<dyn UserRepository>,
     pub client_repo: Arc<dyn OpenIdConnectClientRepository>,
     pub credential_repo: Arc<dyn OpenIdConnectCredentialRepository>,
@@ -60,12 +59,8 @@ impl TokenService {
             client_repo: deps.client_repo,
             provider_service: deps.provider_service,
             data_protector: deps.data_protector,
-            crypto: OidcTokenCrypto::new(
-                deps.key_repo,
-                deps.key_jwk_repo,
-                deps.signing_algorithm_detector,
-            )
-            .with_credential_repo(deps.credential_repo),
+            crypto: OidcTokenCrypto::new(deps.key_repo, deps.signing_algorithm_detector)
+                .with_credential_repo(deps.credential_repo),
             session_repo: deps.session_repo,
             events: Arc::new(NoopEventSink),
             management_authority_repo: deps.management_authority_repo,

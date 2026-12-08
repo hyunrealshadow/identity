@@ -181,11 +181,14 @@ mod tests {
     #[tokio::test]
     async fn an_rsa_jwks_covers_what_the_runtime_would_use_it_for() {
         let client_oid = Uuid::new_v4();
-        let jwks = from_value::<Vec<PublicJwk>>(json!([
+        let jwks = from_value::<Vec<crate::key::jwk_wire::PublicJwkWire>>(json!([
             {"kty":"RSA","use":"enc","alg":"RSA-OAEP","kid":"enc","n":RSA_N,"e":"AQAB"},
             {"kty":"RSA","use":"sig","kid":"sig","n":RSA_N,"e":"AQAB"}
         ]))
-        .unwrap();
+        .unwrap()
+        .into_iter()
+        .map(PublicJwk::from)
+        .collect();
         let coverage = service(vec![credential(
             client_oid,
             OpenIdConnectCredentialType::ClientJsonWebKeySet,

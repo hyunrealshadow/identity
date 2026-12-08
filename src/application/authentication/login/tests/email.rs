@@ -10,7 +10,7 @@ use identity_domain::{
         DeliveryDecision, EmailVerification, EmailVerificationAdmission, EmailVerificationOutcome,
         EmailVerificationRequest, InvitationAcceptance, LoginOid, NewAccount, RegistrationOutcome,
     },
-    data_protection::DataProtectionError,
+    key::DataProtectionError,
     user::{Password, User, UserInvitationStatus, UserOid},
 };
 

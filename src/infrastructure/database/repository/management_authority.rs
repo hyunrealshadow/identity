@@ -10,13 +10,13 @@ use identity_application::{
         evaluate_management_authority,
     },
     client::ClientManagementRepositoryError,
-    key::management::KeyManagementRepositoryError,
     rbac::{GroupManagementRepositoryError, RbacManagementRepositoryError},
     setting::{SessionSettings, management::InstanceSettingRepositoryError},
 };
 use identity_domain::{
     audit::AuditRecord,
     authorization::{ActorPrincipal, ManagementScope, authority::UserPermissionAuthority},
+    key::KeyRepositoryError,
     openid_connect::API_RESOURCE,
     user::{UserOid, repository::UserRepositoryError},
 };
@@ -68,7 +68,7 @@ impl_from_management_authority_error!(
     ClientManagementRepositoryError,
     GroupManagementRepositoryError,
     InstanceSettingRepositoryError,
-    KeyManagementRepositoryError,
+    KeyRepositoryError,
     RbacManagementRepositoryError,
 );
 
@@ -117,7 +117,7 @@ impl_from_recoverable_admin_error!(
     ClientManagementRepositoryError => LastRecoverableAdministrator,
     GroupManagementRepositoryError => LastRecoveryProtected,
     InstanceSettingRepositoryError => LastRecoverableAdministrator,
-    KeyManagementRepositoryError => LastRecoverableAdministrator,
+    KeyRepositoryError => LastRecoverableAdministrator,
     RbacManagementRepositoryError => LastRecoverableAdministrator,
 );
 

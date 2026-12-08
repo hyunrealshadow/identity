@@ -9,7 +9,7 @@ use identity_domain::{
         AccessTokenData, AccessTokenPrincipal, DeviceAuthorizationRepository,
         DeviceAuthorizationRepositoryError,
     },
-    key::{JwaSigningAlgorithm, Key, KeyData},
+    key::{JwaSigningAlgorithm, KeyData, KeyWithMaterial},
     openid_connect::{
         OpenIdConnectClientRepository, OpenIdConnectClientRepositoryError, ScopeSet,
         identifier::{parse_client_id, parse_user_subject},
@@ -55,7 +55,7 @@ pub(super) fn decode_access_token_header_kid_alg(
 
 pub(super) fn verify_jwt_with_key_and_expected_issuer(
     token: &str,
-    key: &Key,
+    key: &KeyWithMaterial,
     alg: JwaSigningAlgorithm,
     expected_issuer: &str,
 ) -> Option<(JwtPayload, JwsHeader)> {

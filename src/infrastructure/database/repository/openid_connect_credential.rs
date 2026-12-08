@@ -1,5 +1,6 @@
 use crate::database::timestamp::ToDb;
 use async_trait::async_trait;
+use identity_application::key::jwk_wire::PublicJwkWire;
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditFailureReason, AuditRecord},
     client::model::ClientOid,
@@ -31,7 +32,7 @@ struct RawClientSecretData {
 struct RawClientPublicKeyData {
     public_key: String,
     #[serde(default)]
-    jwk: Option<PublicJwk>,
+    jwk: Option<PublicJwkWire>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,7 +42,7 @@ struct RawClientJsonWebKeySetData {
     expires_at: String,
     public_keys: Vec<String>,
     #[serde(default)]
-    jwks: Vec<PublicJwk>,
+    jwks: Vec<PublicJwkWire>,
 }
 
 pub(crate) struct SerializedCredentialData {
@@ -69,7 +70,7 @@ pub(crate) fn serialize_data(credential: OpenIdConnectCredentialData) -> Seriali
                 hint,
                 data: json!({
                     "public_key": public_key,
-                    "jwk": jwk,
+                    "jwk": jwk.map(PublicJwkWire::from),
                 }),
             }
         }
@@ -87,7 +88,7 @@ pub(crate) fn serialize_data(credential: OpenIdConnectCredentialData) -> Seriali
                 "last_updated": last_updated,
                 "expires_at": expires_at,
                 "public_keys": public_keys,
-                "jwks": jwks,
+                "jwks": jwks.into_iter().map(PublicJwkWire::from).collect::<Vec<_>>(),
             }),
         },
     }
@@ -124,7 +125,7 @@ fn deserialize_data(
             from_value::<RawClientPublicKeyData>(raw.clone())
                 .map(|data| OpenIdConnectCredentialData::ClientPublicKey {
                     public_key: data.public_key,
-                    jwk: data.jwk,
+                    jwk: data.jwk.map(PublicJwk::from),
                 })
                 .map_err(OpenIdConnectCredentialRepositoryError::DeserializeData)
         }
@@ -147,7 +148,7 @@ fn deserialize_data(
                         last_updated,
                         expires_at,
                         public_keys: data.public_keys,
-                        jwks: data.jwks,
+                        jwks: data.jwks.into_iter().map(PublicJwk::from).collect(),
                     })
                 })
         }

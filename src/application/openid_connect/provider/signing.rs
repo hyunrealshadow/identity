@@ -1,13 +1,15 @@
 use super::OpenIdProviderService;
 use crate::error::{AppError, codes::provider};
-use identity_domain::key::{JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, Key, KeyData};
+use identity_domain::key::{
+    JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyWithMaterial,
+};
 
 pub trait SigningAlgorithmDetector: Send + Sync {
-    fn detect(&self, key: &Key) -> Vec<JwaSigningAlgorithm>;
+    fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm>;
 }
 
 pub(super) fn detect_id_token_signing_algorithms(
-    keys: &[Key],
+    keys: &[KeyWithMaterial],
     detector: &dyn SigningAlgorithmDetector,
 ) -> Vec<JwsAlgorithm> {
     let mut algos = Vec::new();
@@ -36,14 +38,16 @@ impl OpenIdProviderService {
                     .list_active_asymmetric()
                     .await
                     .map_err(provider::error::KeyLookupFailed::map_source())?;
-                if let Some(key_jwk_repo) = &self.key_jwk_repo {
-                    let bindings = key_jwk_repo
-                        .list_active()
-                        .await
-                        .map_err(provider::error::KeyLookupFailed::map_source())?;
+                let bindings = key_repo
+                    .list_active_jwks()
+                    .await
+                    .map_err(provider::error::KeyLookupFailed::map_source())?;
+                if !bindings.is_empty() {
                     let mut algorithms = bindings
                         .into_iter()
-                        .filter(|binding| keys.iter().any(|key| key.oid == binding.key_oid))
+                        .filter(|binding| {
+                            keys.iter().any(|key| key.descriptor.oid == binding.key_oid)
+                        })
                         .filter_map(|binding| match binding.algorithm {
                             JwkAlgorithm::Signing(algorithm) => {
                                 Some(JwsAlgorithm::Asymmetric(algorithm))

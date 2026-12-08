@@ -77,7 +77,9 @@ impl KeyNode {
             .key_ids
             .first()
             .cloned()
-            .unwrap_or_else(|| GlobalId::<KeyGlobalId>::new(self.view.record.oid.0).encode())
+            .unwrap_or_else(|| {
+                GlobalId::<KeyGlobalId>::new(self.view.record.oid.as_uuid()).encode()
+            })
     }
 
     #[graphql(name = "use")]

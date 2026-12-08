@@ -1,4 +1,4 @@
-use identity_domain::data_protection::DataProtectionError;
+use identity_domain::key::DataProtectionError;
 
 use crate::error::{
     AppError,

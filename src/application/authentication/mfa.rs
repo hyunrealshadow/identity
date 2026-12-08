@@ -666,7 +666,7 @@ mod tests {
 
     use async_trait::async_trait;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use identity_domain::{authentication::LoginOid, data_protection::DataProtectionError};
+    use identity_domain::{authentication::LoginOid, key::DataProtectionError};
 
     use super::{
         GeneratedTotpEnrollment, MfaService, TotpEnrollmentGenerator, find_recovery_code,

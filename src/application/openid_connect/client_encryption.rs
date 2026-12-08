@@ -122,11 +122,14 @@ mod tests {
 
     #[tokio::test]
     async fn selects_matching_algorithm_from_a_client_jwks() {
-        let jwks = from_value::<Vec<PublicJwk>>(json!([
+        let jwks = from_value::<Vec<crate::key::jwk_wire::PublicJwkWire>>(json!([
             {"kty":"RSA","use":"enc","alg":"RSA-OAEP","kid":"rsa","n":"AQAB","e":"AQAB"},
             {"kty":"EC","use":"enc","alg":"ECDH-ES","kid":"ec","crv":"P-256","x":"AQAB","y":"AQAB"}
         ]))
-        .unwrap();
+        .unwrap()
+        .into_iter()
+        .map(PublicJwk::from)
+        .collect();
         let client_oid = Uuid::new_v4();
         let credential = OpenIdConnectCredential {
             oid: Uuid::new_v4(),

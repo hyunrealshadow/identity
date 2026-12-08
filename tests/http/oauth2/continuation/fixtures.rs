@@ -8,10 +8,7 @@ use identity_domain::{
         AuthorizationInteractionState, ClientAuthorizationType, ConsentState, SelectionSource,
         StoredAuthorizationRequest,
     },
-    key::{
-        KeyData, KeyType,
-        material::{SymmetricKeyAlgorithm, SymmetricKeyData},
-    },
+    key::KeyType,
     openid_connect::{AuthorizationRequestData, OpenIdConnectClientSettings},
 };
 use identity_infrastructure::{
@@ -321,11 +318,10 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
         id: 41,
         oid: symmetric_key_oid,
         r#type: KeyType::Symmetric.to_string(),
-        data: to_value(KeyData::Symmetric(SymmetricKeyData {
-            key: STANDARD.encode([0x42u8; 32]),
-            algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
-        }))
-        .unwrap(),
+        data: serde_json::json!({
+            "key": STANDARD.encode([0x42u8; 32]),
+            "algorithm": "x_cha_cha20_poly1305",
+        }),
         expires_at: (now + SignedDuration::from_hours(1)).into(),
         revoked_at: None,
         rotated_from_oid: None,

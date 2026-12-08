@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use crate::key::jwk_wire::PublicJwkWire;
 use identity_domain::{
     key::PublicJwk,
     openid_connect::{
@@ -584,7 +585,7 @@ impl ClientAuthenticator {
 
 #[derive(Debug, serde::Deserialize)]
 struct RemoteJwks {
-    keys: Vec<PublicJwk>,
+    keys: Vec<PublicJwkWire>,
 }
 
 async fn fetch_and_verify_jwks_uri(
@@ -612,6 +613,7 @@ async fn fetch_and_verify_jwks_uri(
         return Err(token::error::AssertionVerifyFailed.into_error());
     }
     for jwk in jwks.keys {
+        let jwk = PublicJwk::from(jwk);
         if let Ok(payload) = decode_assertion_with_jwk(algorithm, assertion, &jwk) {
             return Ok(Some(payload));
         }

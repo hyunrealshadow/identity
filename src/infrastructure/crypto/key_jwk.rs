@@ -4,10 +4,13 @@ use serde_json::{from_value, to_value};
 use crate::{
     application::{
         error::{AppError, codes::key},
-        key::asymmetric::{GeneratedKeyJwk, KeyJwkGenerator},
+        key::{
+            asymmetric::{GeneratedKeyJwk, KeyJwkGenerator},
+            jwk_wire::PublicJwkWire,
+        },
     },
+    domain::key::JwaSigningAlgorithm,
     domain::key::generator::KeyMaterialError,
-    domain::key::{JwaSigningAlgorithm, PublicJwk},
     infrastructure::crypto::key::{generate_all_jwks_for_key, generate_jwks_for_key},
 };
 
@@ -22,8 +25,9 @@ fn bindings(
         .map(|(algorithm, jwk)| {
             let jwk_value =
                 to_value(jwk).map_err(key::error::JwkSerializationFailed::map_source())?;
-            let jwk = from_value::<PublicJwk>(jwk_value)
-                .map_err(key::error::JwkSerializationFailed::map_source())?;
+            let jwk = from_value::<PublicJwkWire>(jwk_value)
+                .map_err(key::error::JwkSerializationFailed::map_source())?
+                .into();
             let algorithm = algorithm
                 .parse()
                 .map_err(|_| key::error::UnsupportedAlgorithm::new(&algorithm).into_error())?;

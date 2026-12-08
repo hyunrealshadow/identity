@@ -4,8 +4,8 @@ use super::*;
 async fn discovery_advertises_only_published_signing_algorithms() {
     let key = make_asymmetric_key(generate_rsa_pem());
     let binding = KeyJwk {
-        oid: KeyJwkOid(Uuid::new_v4()),
-        key_oid: key.oid,
+        oid: KeyJwkOid::generate(),
+        key_oid: key.descriptor.oid,
         algorithm: JwkAlgorithm::Signing(JwaSigningAlgorithm::Rs256),
         jwk: PublicJwk::Rsa {
             key_use: Some("sig".to_owned()),
@@ -19,10 +19,6 @@ async fn discovery_advertises_only_published_signing_algorithms() {
         },
         created_at: Timestamp::now(),
     };
-    let mut jwk_repo = MockKeyJwkRepository::new();
-    jwk_repo
-        .expect_list_active()
-        .returning(move || Ok(vec![binding.clone()]));
     let service = OpenIdProviderService::for_test(
         SettingsSnapshot::default()
             .with_section(&AppSettings {
@@ -38,8 +34,10 @@ async fn discovery_advertises_only_published_signing_algorithms() {
             }),
     )
     .await
-    .with_key_repo(Arc::new(key_repo_with_keys(vec![key])))
-    .with_key_jwk_repo(Arc::new(jwk_repo));
+    .with_key_repo(Arc::new(key_repo_with_keys_and_bindings(
+        vec![key],
+        vec![binding],
+    )));
 
     let metadata = service.discovery_metadata().await.unwrap();
     assert_eq!(
@@ -142,7 +140,7 @@ async fn discovery_maps_key_repo_errors() {
 
 fn rsa_binding(key_oid: identity_domain::key::KeyOid, algorithm: JwkAlgorithm) -> KeyJwk {
     KeyJwk {
-        oid: KeyJwkOid(Uuid::new_v4()),
+        oid: KeyJwkOid::from_uuid(Uuid::new_v4()),
         key_oid,
         algorithm,
         jwk: PublicJwk::Rsa {
@@ -163,12 +161,8 @@ async fn provider_with_bindings(bindings: Vec<JwkAlgorithm>) -> OpenIdProviderSe
     let key = make_asymmetric_key(generate_rsa_pem());
     let bindings = bindings
         .into_iter()
-        .map(|algorithm| rsa_binding(key.oid, algorithm))
+        .map(|algorithm| rsa_binding(key.descriptor.oid, algorithm))
         .collect::<Vec<_>>();
-    let mut jwk_repo = MockKeyJwkRepository::new();
-    jwk_repo
-        .expect_list_active()
-        .returning(move || Ok(bindings.clone()));
     OpenIdProviderService::for_test(
         SettingsSnapshot::default()
             .with_section(&AppSettings {
@@ -184,8 +178,10 @@ async fn provider_with_bindings(bindings: Vec<JwkAlgorithm>) -> OpenIdProviderSe
             }),
     )
     .await
-    .with_key_repo(Arc::new(key_repo_with_keys(vec![key])))
-    .with_key_jwk_repo(Arc::new(jwk_repo))
+    .with_key_repo(Arc::new(key_repo_with_keys_and_bindings(
+        vec![key],
+        bindings,
+    )))
 }
 
 #[tokio::test]

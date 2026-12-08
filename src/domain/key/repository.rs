@@ -2,24 +2,99 @@ use std::error::Error as StdError;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use serde_json::Error as SerdeJsonError;
 use thiserror::Error;
 
-use crate::key::{Key, KeyData, KeyOid};
+use crate::{
+    authorization::{ManagementAuthority, ManagementAuthorizationError},
+    key::{
+        GeneratedKeyJwk, JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyOid,
+        KeyStatus, KeyUse, KeyWithMaterial, PublicJwk,
+    },
+    pagination::{Page, PageWindow, TimestampOidKey},
+};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyFilter {
+    pub key_use: Option<KeyUse>,
+    pub statuses: Vec<KeyStatus>,
+}
+
+pub struct KeyQuery {
+    pub filter: KeyFilter,
+    pub now: Timestamp,
+    pub window: PageWindow<TimestampOidKey>,
+}
+
+pub type KeyPageData = Page<KeyDescriptor, TimestampOidKey>;
+
+#[derive(Debug, Clone)]
+pub struct CreateKeyJwkInput {
+    pub key_oid: KeyOid,
+    pub algorithm: JwkAlgorithm,
+    pub jwk: PublicJwk,
+}
+
+pub struct RotationMaterial {
+    pub data: KeyData,
+    pub jwks: Vec<GeneratedKeyJwk>,
+}
+
+/// A new, independent key. Its JWK bindings receive their `kid` on insert.
+pub struct CreateKeyTransaction {
+    pub authority: ManagementAuthority,
+    pub data: KeyData,
+    pub jwks: Vec<GeneratedKeyJwk>,
+    pub now: Timestamp,
+}
+
+pub struct RotateKeyTransaction {
+    pub authority: ManagementAuthority,
+    pub key_oid: KeyOid,
+    pub material: RotationMaterial,
+    /// Also revoke the predecessor in the same transaction, for a key that
+    /// must stop verifying or decrypting immediately.
+    pub revoke_previous: bool,
+    pub now: Timestamp,
+}
+
+pub struct RevokeKeyTransaction {
+    pub authority: ManagementAuthority,
+    pub key_oid: KeyOid,
+    pub now: Timestamp,
+}
+
+/// The rotated key and its successor.
+#[derive(Debug, Clone)]
+pub struct KeyRotationResult {
+    pub previous: KeyDescriptor,
+    pub successor: KeyDescriptor,
+}
 
 #[derive(Debug, Error)]
 pub enum KeyRepositoryError {
-    #[error("failed to query key")]
-    QueryFailed(#[source] Box<dyn StdError + Send + Sync>),
+    #[error("key storage failed")]
+    Storage(#[source] Box<dyn StdError + Send + Sync>),
 
-    #[error("failed to list available keys")]
-    ListAvailableFailed(#[source] Box<dyn StdError + Send + Sync>),
+    #[error("management authorization failed")]
+    Authorization(#[source] ManagementAuthorizationError),
 
-    #[error("failed to serialize key data")]
-    Serialize(#[source] SerdeJsonError),
+    #[error("security audit write failed")]
+    AuditFailed(#[source] Box<dyn StdError + Send + Sync>),
 
-    #[error("failed to deserialize key data")]
-    Deserialize(#[source] SerdeJsonError),
+    #[error("no recoverable authorization administrator would remain")]
+    LastRecoverableAdministrator,
+
+    #[error("key not found")]
+    NotFound,
+
+    #[error("key is not in use")]
+    NotActive,
+
+    #[error("the last active key of its use cannot be revoked")]
+    LastActiveKey,
+
+    #[error("key already revoked")]
+    AlreadyRevoked,
 
     #[error("invalid key type: {0}")]
     InvalidKeyType(String),
@@ -27,39 +102,90 @@ pub enum KeyRepositoryError {
     #[error("certificate can only be attached to asymmetric keys")]
     CertificateRequiresAsymmetricKey,
 
-    #[error("failed to create key")]
-    CreateFailed(#[source] Box<dyn StdError + Send + Sync>),
+    #[error("invalid public jwk: {0}")]
+    InvalidPublicJwk(String),
 
-    #[error("failed to update key")]
-    UpdateFailed(#[source] Box<dyn StdError + Send + Sync>),
+    #[error("unsupported JWK signing algorithm: {0}")]
+    UnsupportedAlgorithm(String),
 }
 
 #[async_trait]
 pub trait KeyRepository: Send + Sync {
-    async fn find_by_oid(&self, oid: KeyOid) -> Result<Option<Key>, KeyRepositoryError>;
+    async fn find_by_oid(&self, oid: KeyOid)
+    -> Result<Option<KeyWithMaterial>, KeyRepositoryError>;
 
     /// Lists unrevoked, unexpired asymmetric keys usable for new signatures.
-    async fn list_active_asymmetric(&self) -> Result<Vec<Key>, KeyRepositoryError>;
+    async fn list_active_asymmetric(&self) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError>;
 
     /// Lists unrevoked symmetric keys, including expired keys retained to
     /// decrypt payloads created before their encryption lifetime ended.
-    async fn list_decryptable_symmetric(&self) -> Result<Vec<Key>, KeyRepositoryError>;
+    async fn list_decryptable_symmetric(&self) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError>;
 
     async fn create(
         &self,
         data: &KeyData,
         expires_at: Option<Timestamp>,
-    ) -> Result<Key, KeyRepositoryError>;
+    ) -> Result<KeyWithMaterial, KeyRepositoryError>;
 
     async fn update_certificate_by_oid(
         &self,
         oid: KeyOid,
         certificate_pem: &str,
-    ) -> Result<Option<Key>, KeyRepositoryError>;
+    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError>;
 
     async fn revoke_by_oid(
         &self,
         oid: KeyOid,
         revoked_at: Timestamp,
-    ) -> Result<Option<Key>, KeyRepositoryError>;
+    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError>;
+
+    async fn create_jwk_batch(
+        &self,
+        inputs: Vec<CreateKeyJwkInput>,
+    ) -> Result<Vec<KeyJwk>, KeyRepositoryError>;
+
+    async fn list_active_jwks(&self) -> Result<Vec<KeyJwk>, KeyRepositoryError>;
+
+    async fn find_active_jwk_by_key_oid_and_algorithm(
+        &self,
+        key_oid: KeyOid,
+        algorithm: JwaSigningAlgorithm,
+    ) -> Result<Option<KeyJwk>, KeyRepositoryError>;
+
+    async fn delete_jwks_by_key_oid(&self, key_oid: KeyOid) -> Result<(), KeyRepositoryError>;
+
+    async fn count(&self, filter: KeyFilter, now: Timestamp) -> Result<u64, KeyRepositoryError>;
+
+    async fn list(&self, query: KeyQuery) -> Result<KeyPageData, KeyRepositoryError>;
+
+    async fn find(&self, oid: KeyOid) -> Result<Option<KeyDescriptor>, KeyRepositoryError>;
+
+    async fn create_managed(
+        &self,
+        transaction: CreateKeyTransaction,
+    ) -> Result<KeyDescriptor, KeyRepositoryError>;
+
+    async fn rotate(
+        &self,
+        transaction: RotateKeyTransaction,
+    ) -> Result<KeyRotationResult, KeyRepositoryError>;
+
+    async fn revoke_managed(
+        &self,
+        transaction: RevokeKeyTransaction,
+    ) -> Result<KeyDescriptor, KeyRepositoryError>;
+
+    async fn list_due_for_rotation(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError>;
+
+    /// Inserts the successor, its JWK bindings and marks the predecessor in
+    /// one transaction. A competing instance returns false after rechecking.
+    async fn rotate_if_due(
+        &self,
+        previous_oid: KeyOid,
+        material: RotationMaterial,
+        now: Timestamp,
+    ) -> Result<bool, KeyRepositoryError>;
 }

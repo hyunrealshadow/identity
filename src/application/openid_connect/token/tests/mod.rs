@@ -5,7 +5,7 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use identity_domain::{data_protection::KeyRing, key::JwsAlgorithm};
+use identity_domain::key::{DataProtectionKeyRing, JwsAlgorithm};
 use jiff::{SignedDuration, Timestamp};
 use josekit::{
     jwk::{
@@ -32,7 +32,7 @@ use uuid::Uuid;
 use self::fixtures::{
     InMemoryClientRepository, InMemoryDataProtector, InMemoryUserRepository,
     MockClientAuthorizationRepository, ScopedClaimsClientRepository, cred_repo_with,
-    jwk_repo_with_bindings, key_repo_with_keys, provider_service, signing_algorithm_detector,
+    provider_service, signing_algorithm_detector,
 };
 use super::{
     AuthorizationCodeGrantParams, ClientCredentialsGrantParams, DeviceCodeGrantParams,
@@ -51,7 +51,8 @@ use crate::{
             ClientAuthorizationType, RefreshTokenData,
         },
         key::{
-            JwaSigningAlgorithm, Key, KeyData, KeyJwk, KeyJwkOid, KeyOid, KeyType, PublicJwk,
+            JwaSigningAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid, KeyType,
+            KeyUse, KeyWithMaterial,
             generator::{AsymmetricKeyGenerator, AsymmetricKeySpec, KeyMaterialError},
             material::AsymmetricKeyData,
         },
@@ -69,7 +70,7 @@ use crate::{
     openid_connect::{
         tests::fixtures::{
             client::{test_client, test_metadata, test_platforms, test_scopes},
-            mocks::{MockDeviceAuthorizationRepository, MockKeyJwkRepository, MockKeyRepository},
+            mocks::{MockDeviceAuthorizationRepository, MockKeyRepository},
         },
         user_info::{UserInfoService, UserInfoServiceDependencies},
     },

@@ -9,7 +9,7 @@ use crate::{
         client_authorization::{
             ClientAuthenticationMode, ClientAuthorizationData, ClientAuthorizationType,
         },
-        data_protection::DataProtectionError,
+        key::DataProtectionError,
         openid_connect::{
             OpenIdConnectClientMetadata, TokenEndpointAuthMethod, model::claim::JwtClaimNames,
         },

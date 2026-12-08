@@ -1,26 +1,18 @@
 use std::sync::Arc;
 
-use identity_domain::key::KeyJwk;
+pub use identity_domain::key::GeneratedKeyJwk;
+use identity_domain::key::{
+    AsymmetricKeyAlgorithm, CreateKeyJwkInput, JwaSigningAlgorithm, KEY_LIFETIME, KeyData, KeyJwk,
+    KeyOid, KeyRepository, KeyWithMaterial,
+    generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
+};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::rotation::KEY_LIFETIME;
 use crate::{
     application::error::{AppError, codes::key},
-    domain::key::{
-        CreateKeyJwkInput, JwaSigningAlgorithm, JwkAlgorithm, KeyJwkRepository, PublicJwk,
-        generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
-        model::{AsymmetricKeyAlgorithm, Key, KeyData},
-        repository::KeyRepository,
-    },
     key::runtime::RuntimeKeyRingProvider,
 };
-
-#[derive(Debug, Clone)]
-pub struct GeneratedKeyJwk {
-    pub algorithm: JwkAlgorithm,
-    pub jwk: PublicJwk,
-}
 
 pub trait KeyJwkGenerator: Send + Sync {
     fn generate(
@@ -51,7 +43,6 @@ pub struct AsymmetricKeyService {
     repo: Arc<dyn KeyRepository>,
     generator: Arc<dyn AsymmetricKeyGenerator>,
     jwk_generator: Arc<dyn KeyJwkGenerator>,
-    jwk_repo: Option<Arc<dyn KeyJwkRepository>>,
     runtime_key_ring: Option<Arc<dyn RuntimeKeyRingProvider>>,
 }
 
@@ -61,13 +52,11 @@ impl AsymmetricKeyService {
         repo: Arc<dyn KeyRepository>,
         generator: Arc<dyn AsymmetricKeyGenerator>,
         jwk_generator: Arc<dyn KeyJwkGenerator>,
-        jwk_repo: Option<Arc<dyn KeyJwkRepository>>,
     ) -> Self {
         Self {
             repo,
             generator,
             jwk_generator,
-            jwk_repo,
             runtime_key_ring: None,
         }
     }
@@ -88,33 +77,28 @@ impl AsymmetricKeyService {
         Ok(())
     }
 
-    pub async fn list_available(&self) -> Result<Vec<Key>, AppError> {
+    pub async fn list_available(&self) -> Result<Vec<KeyWithMaterial>, AppError> {
         Ok(self.repo.list_active_asymmetric().await?)
     }
 
     pub async fn list_available_jwks(&self) -> Result<Vec<KeyJwk>, AppError> {
-        match self.jwk_repo {
-            Some(ref jwk_repo) => {
-                let mut jwks = jwk_repo.list_active().await?;
-                if let Some(key_id) = self.runtime_key_ring.as_ref().and_then(|provider| {
-                    provider
-                        .current_value()
-                        .signing_key()
-                        .map(|key| key.key_id.clone())
-                }) {
-                    prioritize_current_signing_key(&mut jwks, &key_id);
-                }
-                Ok(jwks)
-            }
-            None => Ok(vec![]),
+        let mut jwks = self.repo.list_active_jwks().await?;
+        if let Some(key_id) = self.runtime_key_ring.as_ref().and_then(|provider| {
+            provider
+                .current_value()
+                .signing_key()
+                .map(|key| key.key_id.clone())
+        }) {
+            prioritize_current_signing_key(&mut jwks, &key_id);
         }
+        Ok(jwks)
     }
 
     pub async fn find_active_signing_key_by_kid(
         &self,
         kid: &str,
         alg: JwaSigningAlgorithm,
-    ) -> Result<Option<Key>, AppError> {
+    ) -> Result<Option<KeyWithMaterial>, AppError> {
         let bindings = self.list_available_jwks().await?;
         let Some(binding) = crate::openid_connect::find_signing_binding_by_kid(&bindings, kid, alg)
         else {
@@ -126,7 +110,7 @@ impl AsymmetricKeyService {
     pub async fn generate_and_store(
         &self,
         input: GenerateAsymmetricKeyInput,
-    ) -> Result<Key, AppError> {
+    ) -> Result<KeyWithMaterial, AppError> {
         let spec = AsymmetricKeySpec {
             algorithm: input.algorithm,
             signing: None,
@@ -142,23 +126,22 @@ impl AsymmetricKeyService {
         let expires_at = Some(Timestamp::now() + KEY_LIFETIME);
         let key = self
             .repo
-            .create(&KeyData::Asymmetric(data.clone()), expires_at)
+            .create(&KeyData::Asymmetric(data), expires_at)
             .await?;
 
-        if let Some(ref jwk_repo) = self.jwk_repo {
-            jwk_repo
-                .create_batch(build_jwk_inputs(&key, self.jwk_generator.as_ref())?)
-                .await?;
+        let jwk_inputs = build_jwk_inputs(&key, self.jwk_generator.as_ref())?;
+        if !jwk_inputs.is_empty() {
+            self.repo.create_jwk_batch(jwk_inputs).await?;
         }
 
         self.refresh_runtime_key_ring().await?;
         Ok(key)
     }
 
-    pub async fn revoke(&self, oid: Uuid) -> Result<Key, AppError> {
+    pub async fn revoke(&self, oid: KeyOid) -> Result<KeyWithMaterial, AppError> {
         let key = self
             .repo
-            .revoke_by_oid(oid.into(), Timestamp::now())
+            .revoke_by_oid(oid, Timestamp::now())
             .await?
             .ok_or(key::error::NotFound)?;
         self.refresh_runtime_key_ring().await?;
@@ -176,25 +159,24 @@ fn prioritize_current_signing_key(jwks: &mut [KeyJwk], key_id: &str) {
 }
 
 fn build_jwk_inputs(
-    key: &Key,
+    key: &KeyWithMaterial,
     jwk_generator: &dyn KeyJwkGenerator,
 ) -> Result<Vec<CreateKeyJwkInput>, AppError> {
     let KeyData::Asymmetric(data) = &key.data else {
         return Ok(vec![]);
     };
 
-    let key_id = Uuid::from(key.oid).to_string();
+    let key_id = Uuid::from(key.descriptor.oid).to_string();
     let jwks = jwk_generator.generate(&data.private_key, &key_id, data.certificate.as_deref())?;
 
-    jwks.into_iter()
-        .map(|generated| {
-            Ok(CreateKeyJwkInput {
-                key_oid: key.oid,
-                algorithm: generated.algorithm,
-                jwk: generated.jwk,
-            })
+    Ok(jwks
+        .into_iter()
+        .map(|generated| CreateKeyJwkInput {
+            key_oid: key.descriptor.oid,
+            algorithm: generated.algorithm,
+            jwk: generated.jwk,
         })
-        .collect()
+        .collect())
 }
 
 fn validate_certificate_pem(certificate_pem: &str) -> Result<(), AppError> {
@@ -219,8 +201,8 @@ mod tests {
     #[test]
     fn published_jwks_start_with_the_runtime_signing_key() {
         let binding = |kid: Uuid| KeyJwk {
-            oid: KeyJwkOid(kid),
-            key_oid: KeyOid(Uuid::new_v4()),
+            oid: KeyJwkOid::from_uuid(kid),
+            key_oid: KeyOid::generate(),
             algorithm: "RS256".parse().unwrap(),
             jwk: PublicJwk::Rsa {
                 key_use: Some("sig".to_owned()),
@@ -241,7 +223,7 @@ mod tests {
 
         prioritize_current_signing_key(&mut jwks, &current.to_string());
 
-        let published: Vec<_> = jwks.iter().map(|binding| binding.oid.0).collect();
+        let published: Vec<_> = jwks.iter().map(|binding| binding.oid.as_uuid()).collect();
         assert_eq!(published, vec![current, previous, another]);
     }
 }

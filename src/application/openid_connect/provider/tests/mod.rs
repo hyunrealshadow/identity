@@ -6,10 +6,11 @@ use uuid::Uuid;
 use super::{OpenIdProviderService, OpenIdProviderSettings, SigningAlgorithmDetector};
 use crate::{
     domain::key::{
-        JwaSigningAlgorithm, JwkAlgorithm, Key, KeyData, KeyJwk, KeyJwkOid, KeyOid, KeyType,
-        PublicJwk, material::AsymmetricKeyData, repository::KeyRepositoryError,
+        JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid,
+        KeyType, KeyUse, KeyWithMaterial, PublicJwk, material::AsymmetricKeyData,
+        repository::KeyRepositoryError,
     },
-    openid_connect::tests::fixtures::mocks::{MockKeyJwkRepository, MockKeyRepository},
+    openid_connect::tests::fixtures::mocks::MockKeyRepository,
     setting::{
         AppSettings, DynamicRegistrationSettings, InstallationSettings, OpenIdConnectSettings,
         SessionSettings, Setting, SettingsSnapshot,
@@ -51,16 +52,25 @@ fn expected_id_token_algorithms(values: &[&str]) -> Vec<String> {
     values.iter().copied().map(str::to_owned).collect()
 }
 
-fn key_repo_with_keys(keys: Vec<Key>) -> MockKeyRepository {
+fn key_repo_with_keys(keys: Vec<KeyWithMaterial>) -> MockKeyRepository {
+    key_repo_with_keys_and_bindings(keys, Vec::new())
+}
+
+fn key_repo_with_keys_and_bindings(
+    keys: Vec<KeyWithMaterial>,
+    bindings: Vec<KeyJwk>,
+) -> MockKeyRepository {
     let mut mock = MockKeyRepository::new();
     let k = keys.clone();
     mock.expect_find_by_oid()
-        .returning(move |oid| Ok(k.iter().find(|key| key.oid == oid).cloned()));
+        .returning(move |oid| Ok(k.iter().find(|key| key.descriptor.oid == oid).cloned()));
     let k = keys;
     mock.expect_list_active_asymmetric()
         .returning(move || Ok(k.clone()));
     mock.expect_list_decryptable_symmetric()
         .returning(|| Ok(vec![]));
+    mock.expect_list_active_jwks()
+        .returning(move || Ok(bindings.clone()));
     mock
 }
 
@@ -68,19 +78,20 @@ fn key_repo_failing() -> MockKeyRepository {
     let mut mock = MockKeyRepository::new();
     mock.expect_find_by_oid().returning(|_| Ok(None));
     mock.expect_list_active_asymmetric().returning(|| {
-        Err(KeyRepositoryError::ListAvailableFailed(Box::new(
-            IoError::other("boom"),
-        )))
+        Err(KeyRepositoryError::Storage(Box::new(IoError::other(
+            "boom",
+        ))))
     });
     mock.expect_list_decryptable_symmetric()
         .returning(|| Ok(vec![]));
+    mock.expect_list_active_jwks().returning(|| Ok(vec![]));
     mock
 }
 
 struct TestSigningAlgorithmDetector;
 
 impl SigningAlgorithmDetector for TestSigningAlgorithmDetector {
-    fn detect(&self, key: &Key) -> Vec<JwaSigningAlgorithm> {
+    fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
         let KeyData::Asymmetric(data) = &key.data else {
             return vec![];
         };
@@ -108,19 +119,27 @@ fn test_signing_algorithm_detector() -> Arc<dyn SigningAlgorithmDetector> {
     Arc::new(TestSigningAlgorithmDetector)
 }
 
-fn make_asymmetric_key(private_key_pem: String) -> Key {
-    Key {
-        oid: KeyOid(Uuid::new_v4()),
-        r#type: KeyType::Asymmetric,
+fn make_asymmetric_key(private_key_pem: String) -> KeyWithMaterial {
+    KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: KeyOid::generate(),
+            key_type: KeyType::Asymmetric,
+            key_use: KeyUse::Signing,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: false,
+            rotated_from: None,
+            created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
+            updated_at: None,
+        },
         data: KeyData::Asymmetric(AsymmetricKeyData {
             public_key: String::new(),
             private_key: private_key_pem,
             certificate: None,
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }
 }
 

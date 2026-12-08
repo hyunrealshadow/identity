@@ -16,113 +16,73 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use identity_domain::key::{
-    AsymmetricKeyAlgorithm, JwaSigningAlgorithm, Key, KeyData, KeyOid, KeyType,
+    AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KeyData, KeyOid, KeyRepository,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
+};
+pub use identity_domain::key::{
+    CreateKeyTransaction, KeyDescriptor as ManagedKeyRecord, KeyFilter as ManagedKeyFilter,
+    KeyPageData as ManagedKeyPageData, KeyQuery as ManagedKeyQuery, KeyRotationResult,
+    KeyStatus as ManagedKeyStatus, KeyUse as ManagedKeyUse, RevokeKeyTransaction,
+    RotateKeyTransaction,
 };
 use jiff::Timestamp;
 use serde::Serialize;
-use thiserror::Error;
-use uuid::Uuid;
 
 use super::{
-    asymmetric::{GeneratedKeyJwk, KeyJwkGenerator},
-    rotation::{KeyRotationMaterialGenerator, RotationMaterial},
+    asymmetric::KeyJwkGenerator, rotation::KeyRotationMaterialGenerator,
     runtime::RuntimeKeyRingProvider,
 };
 use crate::{
-    authorization::{ManagementAuthority, ManagementAuthorizationError},
+    authorization::ManagementAuthority,
     data_protection::DataProtector,
-    error::{
-        AppError,
-        codes::{authorization, instance},
-    },
+    error::{AppError, codes::instance},
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
-    pagination::{Cursor, Page, PageInput, PageWindow, TimestampOidKey, cursor_kind, paginate},
+    pagination::{Cursor, Page, PageInput, cursor_kind, paginate},
 };
 
 const KEY_ORDER_CREATED_AT_DESC: u8 = 1;
 
-/// What a key is used for. Asymmetric keys sign tokens; symmetric keys
-/// protect data at rest and in transit between requests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Serialize)]
+struct ManagedKeyCursorFilter {
+    key_use: Option<ManagedKeyUseWire>,
+    statuses: Vec<ManagedKeyStatusWire>,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ManagedKeyUse {
+enum ManagedKeyUseWire {
     Signing,
     Encryption,
 }
 
-impl ManagedKeyUse {
-    #[must_use]
-    pub const fn key_type(self) -> KeyType {
-        match self {
-            Self::Signing => KeyType::Asymmetric,
-            Self::Encryption => KeyType::Symmetric,
-        }
-    }
-
-    #[must_use]
-    pub fn from_key_type(value: &KeyType) -> Self {
-        match value {
-            KeyType::Asymmetric => Self::Signing,
-            KeyType::Symmetric => Self::Encryption,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ManagedKeyStatus {
-    /// Used for new signatures or new encryption.
+enum ManagedKeyStatusWire {
     Active,
-    /// Replaced by a successor; still verifies or decrypts until it expires.
     Retired,
     Expired,
     Revoked,
 }
 
-impl ManagedKeyStatus {
-    #[must_use]
-    pub fn of(
-        now: Timestamp,
-        expires_at: Option<Timestamp>,
-        rotated_at: Option<Timestamp>,
-        revoked_at: Option<Timestamp>,
-    ) -> Self {
-        if revoked_at.is_some() {
-            Self::Revoked
-        } else if expires_at.is_some_and(|expires_at| expires_at <= now) {
-            Self::Expired
-        } else if rotated_at.is_some() {
-            Self::Retired
-        } else {
-            Self::Active
+impl From<&ManagedKeyFilter> for ManagedKeyCursorFilter {
+    fn from(filter: &ManagedKeyFilter) -> Self {
+        Self {
+            key_use: filter.key_use.map(|value| match value {
+                ManagedKeyUse::Signing => ManagedKeyUseWire::Signing,
+                ManagedKeyUse::Encryption => ManagedKeyUseWire::Encryption,
+            }),
+            statuses: filter
+                .statuses
+                .iter()
+                .map(|status| match status {
+                    ManagedKeyStatus::Active => ManagedKeyStatusWire::Active,
+                    ManagedKeyStatus::Retired => ManagedKeyStatusWire::Retired,
+                    ManagedKeyStatus::Expired => ManagedKeyStatusWire::Expired,
+                    ManagedKeyStatus::Revoked => ManagedKeyStatusWire::Revoked,
+                })
+                .collect(),
         }
-    }
-}
-
-/// Key metadata safe to show an operator.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ManagedKeyRecord {
-    pub oid: KeyOid,
-    pub key_use: ManagedKeyUse,
-    /// JWA names for signing keys, the cipher for encryption keys.
-    pub algorithms: Vec<String>,
-    /// Published `kid` values of a signing key.
-    pub key_ids: Vec<String>,
-    pub has_certificate: bool,
-    pub rotated_from: Option<KeyOid>,
-    pub created_at: Timestamp,
-    pub expires_at: Option<Timestamp>,
-    pub rotated_at: Option<Timestamp>,
-    pub revoked_at: Option<Timestamp>,
-}
-
-impl ManagedKeyRecord {
-    #[must_use]
-    pub fn status(&self, now: Timestamp) -> ManagedKeyStatus {
-        ManagedKeyStatus::of(now, self.expires_at, self.rotated_at, self.revoked_at)
     }
 }
 
@@ -135,49 +95,18 @@ pub struct ManagedKeyView {
     pub in_use: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct ManagedKeyFilter {
-    pub key_use: Option<ManagedKeyUse>,
-    pub statuses: Vec<ManagedKeyStatus>,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct ManagedKeyPageRequest {
     pub filter: ManagedKeyFilter,
     pub page: PageInput,
 }
 
-pub struct ManagedKeyQuery {
-    pub filter: ManagedKeyFilter,
-    pub now: Timestamp,
-    pub window: PageWindow<TimestampOidKey>,
-}
-
-pub type ManagedKeyPageData = Page<ManagedKeyRecord, TimestampOidKey>;
 pub type ManagedKeyPage = Page<ManagedKeyView, Cursor<cursor_kind::Key>>;
 
 #[derive(Debug, Clone)]
 pub struct KeyLifecycleCommand {
     pub key_oid: KeyOid,
     pub client_mutation_id: Option<String>,
-}
-
-pub struct RotateKeyTransaction {
-    pub authority: ManagementAuthority,
-    pub key_oid: KeyOid,
-    pub material: RotationMaterial,
-    /// Also revoke the predecessor in the same transaction, for a key that
-    /// must stop verifying or decrypting immediately.
-    pub revoke_previous: bool,
-    pub now: Timestamp,
-}
-
-/// A new, independent key. Its JWK bindings receive their `kid` on insert.
-pub struct CreateKeyTransaction {
-    pub authority: ManagementAuthority,
-    pub data: KeyData,
-    pub jwks: Vec<GeneratedKeyJwk>,
-    pub now: Timestamp,
 }
 
 #[derive(Debug, Clone)]
@@ -204,79 +133,8 @@ pub fn signing_key_algorithms() -> Vec<(JwaSigningAlgorithm, AsymmetricKeyAlgori
         .collect()
 }
 
-pub struct RevokeKeyTransaction {
-    pub authority: ManagementAuthority,
-    pub key_oid: KeyOid,
-    pub now: Timestamp,
-}
-
-/// The rotated key and its successor.
-#[derive(Debug, Clone)]
-pub struct KeyRotationResult {
-    pub previous: ManagedKeyRecord,
-    pub successor: ManagedKeyRecord,
-}
-
-#[derive(Debug, Error)]
-pub enum KeyManagementRepositoryError {
-    #[error("key storage failed")]
-    Storage(#[source] Box<dyn std::error::Error + Send + Sync>),
-    #[error("management authorization failed")]
-    Authorization(#[source] ManagementAuthorizationError),
-    #[error("security audit write failed")]
-    AuditFailed(#[source] Box<dyn std::error::Error + Send + Sync>),
-    #[error("no recoverable authorization administrator would remain")]
-    LastRecoverableAdministrator,
-    #[error("key not found")]
-    NotFound,
-    #[error("key is not in use")]
-    NotActive,
-    #[error("the last active key of its use cannot be revoked")]
-    LastActiveKey,
-    #[error("key already revoked")]
-    AlreadyRevoked,
-}
-
-#[async_trait]
-pub trait KeyManagementRepository: Send + Sync {
-    async fn count(
-        &self,
-        filter: ManagedKeyFilter,
-        now: Timestamp,
-    ) -> Result<u64, KeyManagementRepositoryError>;
-
-    async fn list(
-        &self,
-        query: ManagedKeyQuery,
-    ) -> Result<ManagedKeyPageData, KeyManagementRepositoryError>;
-
-    async fn find(
-        &self,
-        oid: KeyOid,
-    ) -> Result<Option<ManagedKeyRecord>, KeyManagementRepositoryError>;
-
-    /// Loads the key with its material, for generating a successor only.
-    async fn find_material(&self, oid: KeyOid)
-    -> Result<Option<Key>, KeyManagementRepositoryError>;
-
-    async fn create(
-        &self,
-        transaction: CreateKeyTransaction,
-    ) -> Result<ManagedKeyRecord, KeyManagementRepositoryError>;
-
-    async fn rotate(
-        &self,
-        transaction: RotateKeyTransaction,
-    ) -> Result<KeyRotationResult, KeyManagementRepositoryError>;
-
-    async fn revoke(
-        &self,
-        transaction: RevokeKeyTransaction,
-    ) -> Result<ManagedKeyRecord, KeyManagementRepositoryError>;
-}
-
 pub struct KeyManagementService {
-    repository: Arc<dyn KeyManagementRepository>,
+    repository: Arc<dyn KeyRepository>,
     generator: Arc<dyn KeyRotationMaterialGenerator>,
     key_generator: Arc<dyn AsymmetricKeyGenerator>,
     jwk_generator: Arc<dyn KeyJwkGenerator>,
@@ -288,7 +146,7 @@ pub struct KeyManagementService {
 impl KeyManagementService {
     #[must_use]
     pub fn new(
-        repository: Arc<dyn KeyManagementRepository>,
+        repository: Arc<dyn KeyRepository>,
         generator: Arc<dyn KeyRotationMaterialGenerator>,
         key_generator: Arc<dyn AsymmetricKeyGenerator>,
         jwk_generator: Arc<dyn KeyJwkGenerator>,
@@ -321,7 +179,7 @@ impl KeyManagementService {
             ManagedKeyUse::Encryption => ring
                 .data_protection()
                 .encrypting_key(now)
-                .is_some_and(|key| key.oid == record.oid),
+                .is_some_and(|key| key.descriptor.oid == record.oid),
         };
         ManagedKeyView {
             status: record.status(now),
@@ -332,21 +190,22 @@ impl KeyManagementService {
 
     #[tracing::instrument(skip_all, name = "key.management.count")]
     pub async fn count(&self, filter: ManagedKeyFilter) -> Result<u64, AppError> {
-        self.repository
+        Ok(self
+            .repository
             .count(normalize_filter(filter), Timestamp::now())
-            .await
-            .map_err(map_repository_error)
+            .await?)
     }
 
     #[tracing::instrument(skip_all, name = "key.management.list")]
     pub async fn list(&self, request: ManagedKeyPageRequest) -> Result<ManagedKeyPage, AppError> {
         let filter = normalize_filter(request.filter);
+        let cursor_filter = ManagedKeyCursorFilter::from(&filter);
         let now = Timestamp::now();
         let page = paginate::<cursor_kind::Key, _, _, _, _>(
             self.data_protector.as_ref(),
-            (KEY_ORDER_CREATED_AT_DESC, filter),
+            (KEY_ORDER_CREATED_AT_DESC, cursor_filter),
             request.page,
-            |(_, filter), window| async move {
+            |_, window| async move {
                 self.repository
                     .list(ManagedKeyQuery {
                         filter,
@@ -354,7 +213,7 @@ impl KeyManagementService {
                         window,
                     })
                     .await
-                    .map_err(map_repository_error)
+                    .map_err(AppError::from)
             },
         )
         .await?;
@@ -363,11 +222,7 @@ impl KeyManagementService {
 
     #[tracing::instrument(skip_all, name = "key.management.find")]
     pub async fn find(&self, oid: KeyOid) -> Result<Option<ManagedKeyView>, AppError> {
-        let record = self
-            .repository
-            .find(oid)
-            .await
-            .map_err(map_repository_error)?;
+        let record = self.repository.find(oid).await?;
         Ok(record.map(|record| self.view(record, Timestamp::now())))
     }
 
@@ -403,14 +258,13 @@ impl KeyManagementService {
             let now = Timestamp::now();
             let record = self
                 .repository
-                .create(CreateKeyTransaction {
+                .create_managed(CreateKeyTransaction {
                     authority: authority.clone(),
                     data: KeyData::Asymmetric(data),
                     jwks,
                     now,
                 })
-                .await
-                .map_err(map_repository_error)?;
+                .await?;
             self.refresh().await;
             Ok(self.view(record, now))
         }
@@ -420,7 +274,7 @@ impl KeyManagementService {
             Ok(view) => {
                 event = event.outcome("success").attribute(
                     "key_oid",
-                    EventValue::Text(Uuid::from(view.record.oid).to_string()),
+                    EventValue::Text(view.record.oid.as_uuid().to_string()),
                 );
             }
             Err(error) => {
@@ -465,9 +319,8 @@ impl KeyManagementService {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
             let previous = self
                 .repository
-                .find_material(command.key_oid)
-                .await
-                .map_err(map_repository_error)?
+                .find_by_oid(command.key_oid)
+                .await?
                 .ok_or(instance::error::KeyNotFound)?;
             // Generation happens outside the transaction; the repository
             // re-checks that the key is still in use before storing it.
@@ -482,8 +335,7 @@ impl KeyManagementService {
                     revoke_previous,
                     now,
                 })
-                .await
-                .map_err(map_repository_error)?;
+                .await?;
             self.refresh().await;
             Ok((
                 self.view(rotated.previous, now),
@@ -511,13 +363,12 @@ impl KeyManagementService {
             let now = Timestamp::now();
             let record = self
                 .repository
-                .revoke(RevokeKeyTransaction {
+                .revoke_managed(RevokeKeyTransaction {
                     authority: authority.clone(),
                     key_oid: command.key_oid,
                     now,
                 })
-                .await
-                .map_err(map_repository_error)?;
+                .await?;
             self.refresh().await;
             Ok(self.view(record, now))
         }
@@ -536,7 +387,7 @@ impl KeyManagementService {
 
     fn emit<T>(&self, name: &'static str, oid: KeyOid, result: &Result<T, AppError>) {
         let mut event = BusinessEvent::business(name)
-            .attribute("key_oid", EventValue::Text(Uuid::from(oid).to_string()));
+            .attribute("key_oid", EventValue::Text(oid.as_uuid().to_string()));
         match result {
             Ok(_) => event = event.outcome("success"),
             Err(error) => {
@@ -561,20 +412,6 @@ fn validate_client_mutation_id(value: Option<&str>) -> Result<(), AppError> {
     crate::authorization::validate_client_mutation_id_with(value, |max| {
         instance::error::InvalidClientMutationId::new(max).with_field("client_mutation_id")
     })
-}
-
-fn map_repository_error(error: KeyManagementRepositoryError) -> AppError {
-    use KeyManagementRepositoryError as Error;
-    match error {
-        error @ Error::Storage(_) => instance::error::StorageFailed.with_source(error),
-        Error::Authorization(source) => AppError::from(source),
-        error @ Error::AuditFailed(_) => authorization::error::AuditWriteFailed.with_source(error),
-        Error::LastRecoverableAdministrator => authorization::error::LastOwnerProtected.into(),
-        Error::NotFound => instance::error::KeyNotFound.into(),
-        Error::NotActive => instance::error::KeyNotCurrent.into(),
-        Error::LastActiveKey => instance::error::LastActiveKey.into(),
-        Error::AlreadyRevoked => instance::error::KeyAlreadyRevoked.into(),
-    }
 }
 
 #[cfg(test)]

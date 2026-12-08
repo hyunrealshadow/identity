@@ -321,7 +321,13 @@ impl KubernetesServiceAccountWorkloadAuthenticator {
         let keys = jwks
             .keys
             .into_iter()
-            .filter_map(|key| from_value::<PublicJwk>(to_value(key).ok()?).ok())
+            .filter_map(|key| {
+                from_value::<identity_application::key::jwk_wire::PublicJwkWire>(
+                    to_value(key).ok()?,
+                )
+                .ok()
+                .map(PublicJwk::from)
+            })
             .collect::<Vec<_>>();
         if keys.is_empty() {
             return Err("cluster JWKS contained no usable keys".to_owned());
@@ -757,8 +763,11 @@ mod tests {
         let rotated_jwt = jwt::encode_with_signer(&payload, &header, &signer).unwrap();
 
         // Seed cache with an expired-refresh-interval snapshot holding only the old key.
-        let old_parsed: PublicJwk =
-            serde_json::from_str(&serde_json::to_string(&old_pub).unwrap()).unwrap();
+        let old_parsed: PublicJwk = serde_json::from_str::<
+            identity_application::key::jwk_wire::PublicJwkWire,
+        >(&serde_json::to_string(&old_pub).unwrap())
+        .unwrap()
+        .into();
         *authenticator.keys.lock().await = Some((
             std::time::Instant::now() - Duration::from_secs(15),
             vec![old_parsed],

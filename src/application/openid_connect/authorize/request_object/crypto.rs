@@ -150,8 +150,8 @@ impl AuthorizeService {
         let keys = if let Some(kid) = header.key_id() {
             let bindings = self
                 .crypto
-                .key_jwk_repo
-                .list_active()
+                .key_repo
+                .list_active_jwks()
                 .await
                 .map_err(authorize::error::LoadRequestFailed::map_source())?;
             let binding = bindings

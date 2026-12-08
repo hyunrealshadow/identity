@@ -1,11 +1,9 @@
 use crate::{
     application::error::{
         AppError,
-        codes::{common, key},
+        codes::{authorization, common, instance, key},
     },
-    domain::key::{
-        generator::KeyMaterialError, jwk::KeyJwkRepositoryError, repository::KeyRepositoryError,
-    },
+    domain::key::{generator::KeyMaterialError, repository::KeyRepositoryError},
 };
 
 impl From<KeyMaterialError> for AppError {
@@ -22,17 +20,28 @@ impl From<KeyMaterialError> for AppError {
 impl From<KeyRepositoryError> for AppError {
     fn from(error: KeyRepositoryError) -> Self {
         match error {
+            error @ KeyRepositoryError::Storage(_) => {
+                instance::error::StorageFailed.with_source(error)
+            }
+            KeyRepositoryError::Authorization(source) => Self::from(source),
+            error @ KeyRepositoryError::AuditFailed(_) => {
+                authorization::error::AuditWriteFailed.with_source(error)
+            }
+            KeyRepositoryError::LastRecoverableAdministrator => {
+                authorization::error::LastOwnerProtected.into()
+            }
+            KeyRepositoryError::NotFound => instance::error::KeyNotFound.into(),
+            KeyRepositoryError::NotActive => instance::error::KeyNotCurrent.into(),
+            KeyRepositoryError::LastActiveKey => instance::error::LastActiveKey.into(),
+            KeyRepositoryError::AlreadyRevoked => instance::error::KeyAlreadyRevoked.into(),
             KeyRepositoryError::InvalidKeyType(_) => key::error::InvalidKeyType.into(),
             KeyRepositoryError::CertificateRequiresAsymmetricKey => {
                 key::error::CertificateRequiresAsymmetricKey.into()
             }
-            other => common::error::InternalError.with_source(other),
+            other @ (KeyRepositoryError::InvalidPublicJwk(_)
+            | KeyRepositoryError::UnsupportedAlgorithm(_)) => {
+                common::error::InternalError.with_source(other)
+            }
         }
-    }
-}
-
-impl From<KeyJwkRepositoryError> for AppError {
-    fn from(error: KeyJwkRepositoryError) -> Self {
-        common::error::InternalError.with_source(error)
     }
 }

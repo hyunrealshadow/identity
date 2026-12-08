@@ -447,7 +447,10 @@ impl UserInfoService {
                 .iter()
                 .filter(|binding| binding.algorithm == JwkAlgorithm::Signing(*alg))
             {
-                let Some(key) = keys.iter().find(|key| key.oid == binding.key_oid) else {
+                let Some(key) = keys
+                    .iter()
+                    .find(|key| key.descriptor.oid == binding.key_oid)
+                else {
                     continue;
                 };
                 let KeyData::Asymmetric(data) = &key.data else {

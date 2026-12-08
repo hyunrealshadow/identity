@@ -12,7 +12,7 @@ use crate::{
 use identity_domain::{
     authorization::{catalog, catalog::ManagementScope},
     client_authorization::AccessTokenPrincipal,
-    key::{KeyJwkRepository, repository::KeyRepository},
+    key::repository::KeyRepository,
     openid_connect::{
         API_RESOURCE, OAuthProtocolVersion, OpenIdConnectClient, ScopeSet, is_scope_pattern,
         resource::OAuthResourceRepository, scope_catalog::ScopeCatalogRepository,
@@ -55,7 +55,6 @@ pub struct OpenIdProviderService {
     pub(super) rbac_authorization_repo: Arc<dyn RbacAuthorizationRepository>,
     scope_catalog: Arc<dyn ScopeCatalogRepository>,
     key_repo: Option<Arc<dyn KeyRepository>>,
-    key_jwk_repo: Option<Arc<dyn KeyJwkRepository>>,
     signing_algorithm_detector: Option<Arc<dyn SigningAlgorithmDetector>>,
 }
 
@@ -68,7 +67,6 @@ impl OpenIdProviderService {
             rbac_authorization_repo: ports.rbac_authorization_repo,
             scope_catalog: ports.scope_catalog,
             key_repo: None,
-            key_jwk_repo: None,
             signing_algorithm_detector: None,
         }
     }
@@ -243,11 +241,6 @@ impl OpenIdProviderService {
 
     pub fn with_key_repo(mut self, key_repo: Arc<dyn KeyRepository>) -> Self {
         self.key_repo = Some(key_repo);
-        self
-    }
-
-    pub fn with_key_jwk_repo(mut self, key_jwk_repo: Arc<dyn KeyJwkRepository>) -> Self {
-        self.key_jwk_repo = Some(key_jwk_repo);
         self
     }
 

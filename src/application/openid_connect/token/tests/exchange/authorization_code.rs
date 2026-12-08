@@ -616,8 +616,10 @@ async fn exchange_authorization_code_rejects_reused_code() {
         KeyData::Symmetric(_) => unreachable!("test signing key must be asymmetric"),
     };
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
-    let key_repo = Arc::new(key_repo_with_keys(vec![key.clone()]));
-    let jwk_repo = Arc::new(jwk_repo_with_bindings(vec![binding]));
+    let key_repo = Arc::new(key_repo_with_keys_and_bindings(
+        vec![key.clone()],
+        vec![binding],
+    ));
     let user = test_user(user_oid);
     let service = TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
@@ -626,7 +628,6 @@ async fn exchange_authorization_code_rejects_reused_code() {
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo.clone(),
         key_repo: key_repo.clone(),
-        key_jwk_repo: jwk_repo.clone(),
         user_repo: Arc::new(InMemoryUserRepository { user: user.clone() }),
         client_repo: Arc::new(InMemoryClientRepository),
         credential_repo: Arc::new(cred_repo_with(vec![OpenIdConnectCredential {
@@ -731,7 +732,6 @@ async fn exchange_authorization_code_rejects_reused_code() {
             key_repo,
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
-            Some(jwk_repo),
         )),
         provider_service: provider_service(),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
@@ -960,8 +960,8 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
     let key = key_for_algorithm("RS256");
     let binding_oid = Uuid::new_v4();
     let binding = KeyJwk {
-        oid: KeyJwkOid::from(binding_oid),
-        key_oid: key.oid,
+        oid: KeyJwkOid::from_uuid(binding_oid),
+        key_oid: key.descriptor.oid,
         algorithm: "RS256".parse().unwrap(),
         jwk: PublicJwk::Rsa {
             key_use: Some("sig".to_owned()),
@@ -986,8 +986,10 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo.clone(),
-        key_repo: Arc::new(key_repo_with_keys(vec![key.clone()])),
-        key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
+        key_repo: Arc::new(key_repo_with_keys_and_bindings(
+            vec![key.clone()],
+            vec![binding],
+        )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
         }),
@@ -1091,11 +1093,10 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
             algorithm: JwaSigningAlgorithm::Rs256,
         }),
     );
-    service.crypto.key_repo = Arc::new(key_repo_with_keys(vec![default_ec_key, requested_rsa_key]));
-    service.crypto.key_jwk_repo = Arc::new(jwk_repo_with_bindings(vec![
-        ec_binding,
-        rsa_binding.clone(),
-    ]));
+    service.crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(
+        vec![default_ec_key, requested_rsa_key],
+        vec![ec_binding, rsa_binding.clone()],
+    ));
 
     let expected_kid = identity_domain::openid_connect::identifier::key_id(rsa_binding.oid);
     for scope in ["openid offline_access profile", "offline_access profile"] {
@@ -1290,7 +1291,7 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
         let key = key_for_algorithm(alg);
         let (key_id, private_key, public_key) = match &key.data {
             KeyData::Asymmetric(data) => (
-                Uuid::from(key.oid).to_string(),
+                Uuid::from(key.descriptor.oid).to_string(),
                 data.private_key.clone(),
                 data.public_key.clone(),
             ),

@@ -10,7 +10,7 @@ use identity_domain::{
     authentication::SessionOid,
     client_authorization::{AccessTokenData, ClientAuthorizationType},
     key::{
-        KeyData, KeyType,
+        KeyType,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
         model::AsymmetricKeyAlgorithm,
     },
@@ -795,7 +795,11 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         id: 1,
         oid: key_oid,
         r#type: KeyType::Asymmetric.to_string(),
-        data: to_value(KeyData::Asymmetric(key_data.clone())).unwrap(),
+        data: serde_json::json!({
+            "public_key": key_data.public_key,
+            "private_key": key_data.private_key,
+            "certificate": key_data.certificate,
+        }),
         expires_at: (now + SignedDuration::from_hours(24)).into(),
         revoked_at: None,
         rotated_from_oid: None,

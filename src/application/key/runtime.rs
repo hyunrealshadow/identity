@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use identity_domain::key::JwaSigningAlgorithm;
+use identity_domain::key::{DataProtectionKeyRing, JwaSigningAlgorithm};
 
-use crate::{application::error::AppError, domain::data_protection::KeyRing};
+use crate::application::error::AppError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeSigningKey {
@@ -14,13 +14,16 @@ pub struct RuntimeSigningKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeKeyRing {
-    data_protection: KeyRing,
+    data_protection: DataProtectionKeyRing,
     signing_key: Option<RuntimeSigningKey>,
 }
 
 impl RuntimeKeyRing {
     #[must_use]
-    pub fn new(data_protection: KeyRing, signing_key: Option<RuntimeSigningKey>) -> Self {
+    pub fn new(
+        data_protection: DataProtectionKeyRing,
+        signing_key: Option<RuntimeSigningKey>,
+    ) -> Self {
         Self {
             data_protection,
             signing_key,
@@ -28,7 +31,7 @@ impl RuntimeKeyRing {
     }
 
     #[must_use]
-    pub fn data_protection(&self) -> &KeyRing {
+    pub fn data_protection(&self) -> &DataProtectionKeyRing {
         &self.data_protection
     }
 

@@ -6,7 +6,8 @@ use identity_domain::{
     authentication::{SessionOid, repository::LoginRepository},
     client_authorization::{ClientAuthorization, ClientAuthorizationType},
     key::{
-        JwaSigningAlgorithm, Key, KeyData, KeyJwk, KeyJwkOid, KeyOid, KeyType, PublicJwk,
+        JwaSigningAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid, KeyType, KeyUse,
+        KeyWithMaterial, PublicJwk,
         material::{AsymmetricKeyData, SymmetricKeyAlgorithm, SymmetricKeyData},
     },
     openid_connect::{

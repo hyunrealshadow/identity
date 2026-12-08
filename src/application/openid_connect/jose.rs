@@ -206,7 +206,8 @@ pub fn decode_with_verifier(
 }
 
 pub fn public_jwk_to_jose(jwk: &PublicJwk) -> Result<Jwk, JoseError> {
-    let jwk_json = to_vec(jwk).map_err(|error| JoseError::InvalidJwkFormat(error.into()))?;
+    let wire = crate::key::jwk_wire::PublicJwkWire::from(jwk);
+    let jwk_json = to_vec(&wire).map_err(|error| JoseError::InvalidJwkFormat(error.into()))?;
     Jwk::from_bytes(&jwk_json)
 }
 

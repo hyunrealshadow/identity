@@ -98,8 +98,8 @@ impl InstallRepository for InstallRepositoryImpl {
             normalize_email(&data.email).map_err(|_| install::error::EmailInvalid.into_error())?;
         let password_json =
             super::user::encode_password(&data.password).map_err(AppError::internal)?;
-        let key_json =
-            to_value(KeyData::Asymmetric(data.key_data.clone())).map_err(AppError::internal)?;
+        let key_json = super::key::encode_key_data(&KeyData::Asymmetric(data.key_data.clone()))
+            .map_err(AppError::internal)?;
 
         let txn = self.db.begin().await.map_err(AppError::internal)?;
 
@@ -371,7 +371,7 @@ impl InstallRepository for InstallRepositoryImpl {
         let mut sym_key_bytes = [0u8; 32];
         rng().fill(&mut sym_key_bytes[..]);
         let sym_key_b64 = STANDARD.encode(sym_key_bytes);
-        let sym_key_json = to_value(KeyData::Symmetric(SymmetricKeyData {
+        let sym_key_json = super::key::encode_key_data(&KeyData::Symmetric(SymmetricKeyData {
             key: sym_key_b64,
             algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
         }))

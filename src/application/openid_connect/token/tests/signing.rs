@@ -2,9 +2,10 @@ use serde_json::{from_value, json, to_value};
 
 use super::*;
 use crate::error::code::AppErrorCode;
+use crate::key::jwk_wire::PublicJwkWire;
 use crate::openid_connect::token::tests::fixtures::{
     AssignedScopesClientRepository, TestManagementAuthorityRepository, TestRbacRepository,
-    mock_client_auth_repo, sessions_of, sessions_with,
+    key_repo_with_keys_and_bindings, mock_client_auth_repo, sessions_of, sessions_with,
 };
 
 pub(super) fn expected_at_hash(access_token: &str) -> String {
@@ -28,7 +29,7 @@ pub(super) fn expected_at_hash_for_alg(access_token: &str, alg: &str) -> String 
     }
 }
 
-pub(super) fn key_jwk_binding(key: &Key, alg: &str, binding_oid: Uuid) -> KeyJwk {
+pub(super) fn key_jwk_binding(key: &KeyWithMaterial, alg: &str, binding_oid: Uuid) -> KeyJwk {
     let private_key = match &key.data {
         KeyData::Asymmetric(data) => data.private_key.as_str(),
         KeyData::Symmetric(_) => panic!("signing key bindings require asymmetric keys"),
@@ -51,42 +52,37 @@ pub(super) fn key_jwk_binding(key: &Key, alg: &str, binding_oid: Uuid) -> KeyJwk
     jwk.set_key_id(binding_oid.to_string());
 
     KeyJwk {
-        oid: KeyJwkOid::from(binding_oid),
-        key_oid: key.oid,
+        oid: KeyJwkOid::from_uuid(binding_oid),
+        key_oid: key.descriptor.oid,
         algorithm: alg.parse().unwrap(),
-        jwk: from_value::<PublicJwk>(to_value(jwk).unwrap()).unwrap(),
+        jwk: from_value::<PublicJwkWire>(to_value(jwk).unwrap())
+            .unwrap()
+            .into(),
         created_at: Timestamp::now(),
     }
 }
 
-pub(super) fn key_for_algorithm(alg: &str) -> Key {
-    if let Some(data) = rsa_pss_key_for_algorithm(alg) {
-        return Key {
-            oid: KeyOid(Uuid::new_v4()),
-            r#type: KeyType::Asymmetric,
-            data: KeyData::Asymmetric(AsymmetricKeyData {
-                certificate: Some(alg.to_owned()),
-                ..data
-            }),
-            expires_at: None,
-            revoked_at: None,
+pub(super) fn key_for_algorithm(alg: &str) -> KeyWithMaterial {
+    let data = rsa_pss_key_for_algorithm(alg).unwrap_or_else(|| key_data_for_algorithm(alg));
+    KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: KeyOid::generate(),
+            key_type: KeyType::Asymmetric,
+            key_use: KeyUse::Signing,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: true,
+            rotated_from: None,
             created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
             updated_at: None,
-        };
-    }
-
-    let data = key_data_for_algorithm(alg);
-    Key {
-        oid: KeyOid(Uuid::new_v4()),
-        r#type: KeyType::Asymmetric,
+        },
         data: KeyData::Asymmetric(AsymmetricKeyData {
             certificate: Some(alg.to_owned()),
             ..data
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }
 }
 
@@ -209,18 +205,24 @@ pub(super) fn decode_jwt_with_alg(token: &str, public_key_pem: &str, alg: &str) 
 
 pub(super) fn build_token_service_with_key(
     repo: Arc<MockClientAuthorizationRepository>,
-    key: Key,
+    key: KeyWithMaterial,
     user_oid: Uuid,
 ) -> TokenService {
-    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
+    let binding = key_jwk_binding(
+        &key,
+        &key_data_algorithm(&key),
+        key.descriptor.oid.as_uuid(),
+    );
     TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         management_authority_repo: TestManagementAuthorityRepository::shared(&[]),
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo,
-        key_repo: Arc::new(key_repo_with_keys(vec![key.clone()])),
-        key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
+        key_repo: Arc::new(key_repo_with_keys_and_bindings(
+            vec![key.clone()],
+            vec![binding],
+        )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
         }),
@@ -253,7 +255,11 @@ pub(super) fn build_token_service_with_scoped_claims(
         KeyData::Asymmetric(data) => data.public_key.as_bytes().to_vec(),
         KeyData::Symmetric(_) => unreachable!("test signing key must be asymmetric"),
     };
-    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
+    let binding = key_jwk_binding(
+        &key,
+        &key_data_algorithm(&key),
+        key.descriptor.oid.as_uuid(),
+    );
     let user = test_user(user_oid);
     (
         TokenService::new(TokenServiceDependencies {
@@ -262,8 +268,10 @@ pub(super) fn build_token_service_with_scoped_claims(
             rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
             device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
             client_authorization_repo: repo,
-            key_repo: Arc::new(key_repo_with_keys(vec![key.clone()])),
-            key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
+            key_repo: Arc::new(key_repo_with_keys_and_bindings(
+                vec![key.clone()],
+                vec![binding],
+            )),
             user_repo: Arc::new(InMemoryUserRepository { user: user.clone() }),
             client_repo: Arc::new(ScopedClaimsClientRepository),
             credential_repo: Arc::new(cred_repo_with(vec![OpenIdConnectCredential {
@@ -311,7 +319,7 @@ pub(super) async fn signing_key_provider_avoids_hot_path_repository_queries() {
     };
     let provider = Arc::new(StaticRuntimeKeyRingProvider {
         value: Arc::new(RuntimeKeyRing::new(
-            KeyRing::new(vec![]),
+            DataProtectionKeyRing::new(vec![]),
             Some(RuntimeSigningKey {
                 key_id: Uuid::new_v4().to_string(),
                 private_key_pem,
@@ -327,7 +335,6 @@ pub(super) async fn signing_key_provider_avoids_hot_path_repository_queries() {
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: Arc::new(MockClientAuthorizationRepository::new()),
         key_repo: Arc::new(MockKeyRepository::new()),
-        key_jwk_repo: Arc::new(MockKeyJwkRepository::new()),
         user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(Uuid::new_v4()),
         }),
@@ -353,11 +360,10 @@ pub(super) async fn id_token_key_selection_uses_client_algorithm_and_published_b
     let user_oid = Uuid::new_v4();
     let mut service =
         fixtures::build_token_service(Arc::new(MockClientAuthorizationRepository::new()), user_oid);
-    service.crypto.key_repo = Arc::new(key_repo_with_keys(vec![rsa, ec]));
-    service.crypto.key_jwk_repo = Arc::new(jwk_repo_with_bindings(vec![
-        rsa_binding,
-        ec_binding.clone(),
-    ]));
+    service.crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(
+        vec![rsa, ec],
+        vec![rsa_binding, ec_binding.clone()],
+    ));
 
     let (kid, _, alg) = service
         .load_configured_signing_key(Some(&[JwsAlgorithm::Asymmetric(
@@ -431,7 +437,7 @@ pub(super) async fn require_auth_time_never_invents_an_authentication_timestamp(
     );
 }
 
-pub(super) fn key_data_algorithm(key: &Key) -> String {
+pub(super) fn key_data_algorithm(key: &KeyWithMaterial) -> String {
     match &key.data {
         KeyData::Asymmetric(data) => data
             .certificate
@@ -443,11 +449,15 @@ pub(super) fn key_data_algorithm(key: &Key) -> String {
 
 pub(super) fn user_info_service_with_provider(
     repo: Arc<MockClientAuthorizationRepository>,
-    key: Key,
+    key: KeyWithMaterial,
     user_oid: Uuid,
     provider: Arc<OpenIdProviderService>,
 ) -> UserInfoService {
-    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
+    let binding = key_jwk_binding(
+        &key,
+        &key_data_algorithm(&key),
+        key.descriptor.oid.as_uuid(),
+    );
     UserInfoService::new(UserInfoServiceDependencies {
         user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
@@ -456,10 +466,9 @@ pub(super) fn user_info_service_with_provider(
         credential_repo: Arc::new(cred_repo_with(vec![])),
         client_authorization_repo: repo,
         key_service: Arc::new(AsymmetricKeyService::new(
-            Arc::new(key_repo_with_keys(vec![key])),
+            Arc::new(key_repo_with_keys_and_bindings(vec![key], vec![binding])),
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
-            Some(Arc::new(jwk_repo_with_bindings(vec![binding]))),
         )),
         provider_service: provider,
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
@@ -471,7 +480,7 @@ pub(super) fn user_info_service_with_provider(
 
 pub(super) fn user_info_service_with_key(
     repo: Arc<MockClientAuthorizationRepository>,
-    key: Key,
+    key: KeyWithMaterial,
     user_oid: Uuid,
 ) -> UserInfoService {
     user_info_service_with_provider(repo, key, user_oid, provider_service())
@@ -578,7 +587,7 @@ pub(super) fn expected_at_hash_uses_sha512_for_512_bit_and_eddsa_algs() {
 pub(super) fn key_jwk_binding_uses_ec_shape_for_es256_keys() {
     let key = key_for_algorithm("ES256");
     let binding = key_jwk_binding(&key, "ES256", Uuid::new_v4());
-    let jwk = to_value(binding.jwk).unwrap();
+    let jwk = to_value(PublicJwkWire::from(binding.jwk)).unwrap();
 
     assert_eq!(jwk["kty"], json!("EC"));
     assert_eq!(jwk["crv"], json!("P-256"));
@@ -592,7 +601,7 @@ pub(super) fn key_jwk_binding_uses_ec_shape_for_es256_keys() {
 pub(super) fn key_jwk_binding_uses_okp_shape_for_eddsa_keys() {
     let key = key_for_algorithm("EdDSA");
     let binding = key_jwk_binding(&key, "EdDSA", Uuid::new_v4());
-    let jwk = to_value(binding.jwk).unwrap();
+    let jwk = to_value(PublicJwkWire::from(binding.jwk)).unwrap();
 
     assert_eq!(jwk["kty"], json!("OKP"));
     assert_eq!(jwk["crv"], json!("Ed25519"));
@@ -654,7 +663,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
     let user = test_user(user_oid);
     let client_id = identity_domain::openid_connect::identifier::client_id(Uuid::nil());
     let subject = identity_domain::openid_connect::identifier::user_subject(user_oid);
-    let key_id = Uuid::from(key.oid).to_string();
+    let key_id = Uuid::from(key.descriptor.oid).to_string();
 
     let session_oid = identity_domain::authentication::SessionOid::generate();
     let access_token_data = || {
@@ -753,7 +762,11 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
     token_service.client_repo = Arc::new(AssignedScopesClientRepository {
         scopes: vec!["management.user.read".to_owned()],
     });
-    let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::from(key.oid));
+    let binding = key_jwk_binding(
+        &key,
+        &key_data_algorithm(&key),
+        key.descriptor.oid.as_uuid(),
+    );
     let user_info = UserInfoService::new(UserInfoServiceDependencies {
         user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
@@ -764,10 +777,12 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
         credential_repo: Arc::new(cred_repo_with(vec![])),
         client_authorization_repo: repo.clone(),
         key_service: Arc::new(AsymmetricKeyService::new(
-            Arc::new(key_repo_with_keys(vec![key.clone()])),
+            Arc::new(key_repo_with_keys_and_bindings(
+                vec![key.clone()],
+                vec![binding],
+            )),
             Arc::new(TestAsymmetricKeyGenerator),
             test_key_jwk_generator(),
-            Some(Arc::new(jwk_repo_with_bindings(vec![binding]))),
         )),
         provider_service: provider_service(),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
@@ -817,7 +832,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
         .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
             resources: &[identity_domain::openid_connect::API_RESOURCE.to_owned()],
             token_oid: record.oid,
-            key_id: &Uuid::from(key.oid).to_string(),
+            key_id: &Uuid::from(key.descriptor.oid).to_string(),
             private_key_pem: &private_key_pem,
             alg: JwaSigningAlgorithm::Rs256,
             issuer: &issuer,

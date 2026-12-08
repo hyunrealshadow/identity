@@ -33,8 +33,9 @@ async fn rotate_keys(depot: &mut Depot, res: &mut Response) -> JsonWebResult<()>
         })
         .await?;
 
-    let key_id =
-        identity_domain::global_id::encode::<identity_domain::global_id::kind::Key>(key.oid);
+    let key_id = identity_domain::global_id::encode::<identity_domain::global_id::kind::Key>(
+        key.descriptor.oid,
+    );
     render_json(
         res,
         StatusCode::OK,

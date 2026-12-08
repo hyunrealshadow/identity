@@ -8,46 +8,42 @@ use identity_application::{
     openid_connect::provider::SigningAlgorithmDetector,
     setting::runtime::RefreshableSetting,
 };
-use identity_domain::{
-    data_protection::KeyRing,
-    key::{JwkAlgorithm, KeyData, KeyJwkRepository, repository::KeyRepository},
-};
+use identity_domain::key::{DataProtectionKeyRing, JwkAlgorithm, KeyData, KeyRepository};
 use sea_orm::DatabaseConnection;
 
 use super::cache::ReloadableCache;
 use crate::{
     crypto::signing_algorithm::SigningAlgorithmDetectorImpl,
-    database::repository::{key::KeyRepositoryImpl, key_jwk::KeyJwkRepositoryImpl},
+    database::repository::key::PgKeyRepository,
 };
 
 pub struct CachedRuntimeKeyRingProvider {
     key_repo: Arc<dyn KeyRepository>,
-    key_jwk_repo: Arc<dyn KeyJwkRepository>,
     signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     cache: ReloadableCache<RuntimeKeyRing>,
 }
 
 impl CachedRuntimeKeyRingProvider {
     pub async fn new(db: DatabaseConnection) -> Result<Self, AppError> {
-        let provider = Self::from_repositories(
-            Arc::new(KeyRepositoryImpl::new(db.clone())),
-            Arc::new(KeyJwkRepositoryImpl::new(db)),
+        let provider = Self::from_repository(
+            Arc::new(PgKeyRepository::new(db)),
             Arc::new(SigningAlgorithmDetectorImpl),
         );
         provider.refresh().await?;
         Ok(provider)
     }
 
-    fn from_repositories(
+    fn from_repository(
         key_repo: Arc<dyn KeyRepository>,
-        key_jwk_repo: Arc<dyn KeyJwkRepository>,
         signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     ) -> Self {
         Self {
             key_repo,
-            key_jwk_repo,
             signing_algorithm_detector,
-            cache: ReloadableCache::new(RuntimeKeyRing::new(KeyRing::new(vec![]), None)),
+            cache: ReloadableCache::new(RuntimeKeyRing::new(
+                DataProtectionKeyRing::new(vec![]),
+                None,
+            )),
         }
     }
 
@@ -61,7 +57,7 @@ impl CachedRuntimeKeyRingProvider {
             .any(|key| matches!(key.data, KeyData::Asymmetric(_)));
         if has_asymmetric {
             let mut bindings = HashMap::new();
-            for binding in self.key_jwk_repo.list_active().await? {
+            for binding in self.key_repo.list_active_jwks().await? {
                 bindings
                     .entry((binding.key_oid, binding.algorithm))
                     .or_insert(binding);
@@ -73,7 +69,9 @@ impl CachedRuntimeKeyRingProvider {
                 };
                 // A key signs only with the algorithms it publishes a binding for.
                 for algorithm in self.signing_algorithm_detector.detect(&key) {
-                    if let Some(binding) = bindings.get(&(key.oid, JwkAlgorithm::from(algorithm))) {
+                    if let Some(binding) =
+                        bindings.get(&(key.descriptor.oid, JwkAlgorithm::from(algorithm)))
+                    {
                         signing_key = Some(RuntimeSigningKey {
                             key_id: identity_domain::openid_connect::identifier::key_id(
                                 binding.oid,
@@ -88,7 +86,7 @@ impl CachedRuntimeKeyRingProvider {
         }
 
         Ok(RuntimeKeyRing::new(
-            KeyRing::new(symmetric_keys),
+            DataProtectionKeyRing::new(symmetric_keys),
             signing_key,
         ))
     }
@@ -144,10 +142,11 @@ mod tests {
         key::runtime::RuntimeKeyRingProvider, openid_connect::provider::SigningAlgorithmDetector,
     };
     use identity_domain::key::{
-        AsymmetricKeyData, CreateKeyJwkInput, JwaSigningAlgorithm, JwkAlgorithm, Key, KeyData,
-        KeyJwk, KeyJwkOid, KeyJwkRepository, KeyJwkRepositoryError, KeyOid, KeyType, PublicJwk,
+        AsymmetricKeyData, CreateKeyJwkInput, CreateKeyTransaction, JwaSigningAlgorithm,
+        JwkAlgorithm, KeyData, KeyDescriptor, KeyFilter, KeyJwk, KeyJwkOid, KeyOid, KeyPageData,
+        KeyQuery, KeyRepository, KeyRepositoryError, KeyRotationResult, KeyType, KeyUse,
+        KeyWithMaterial, PublicJwk, RevokeKeyTransaction, RotateKeyTransaction, RotationMaterial,
         SymmetricKeyAlgorithm, SymmetricKeyData,
-        repository::{KeyRepository, KeyRepositoryError},
     };
     use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
@@ -155,21 +154,28 @@ mod tests {
     use super::CachedRuntimeKeyRingProvider;
 
     struct StubKeyRepository {
-        symmetric: Vec<Key>,
-        asymmetric: Vec<Key>,
+        symmetric: Vec<KeyWithMaterial>,
+        asymmetric: Vec<KeyWithMaterial>,
+        active: Mutex<Vec<KeyJwk>>,
+        list_calls: AtomicUsize,
     }
 
     #[async_trait]
     impl KeyRepository for StubKeyRepository {
-        async fn find_by_oid(&self, _oid: KeyOid) -> Result<Option<Key>, KeyRepositoryError> {
+        async fn find_by_oid(
+            &self,
+            _oid: KeyOid,
+        ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
             Ok(None)
         }
 
-        async fn list_active_asymmetric(&self) -> Result<Vec<Key>, KeyRepositoryError> {
+        async fn list_active_asymmetric(&self) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
             Ok(self.asymmetric.clone())
         }
 
-        async fn list_decryptable_symmetric(&self) -> Result<Vec<Key>, KeyRepositoryError> {
+        async fn list_decryptable_symmetric(
+            &self,
+        ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
             Ok(self.symmetric.clone())
         }
 
@@ -177,7 +183,7 @@ mod tests {
             &self,
             _data: &KeyData,
             _expires_at: Option<Timestamp>,
-        ) -> Result<Key, KeyRepositoryError> {
+        ) -> Result<KeyWithMaterial, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -185,7 +191,7 @@ mod tests {
             &self,
             _oid: KeyOid,
             _certificate_pem: &str,
-        ) -> Result<Option<Key>, KeyRepositoryError> {
+        ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -193,39 +199,84 @@ mod tests {
             &self,
             _oid: KeyOid,
             _revoked_at: Timestamp,
-        ) -> Result<Option<Key>, KeyRepositoryError> {
+        ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
             unreachable!()
         }
-    }
 
-    struct StubKeyJwkRepository {
-        active: Mutex<Vec<KeyJwk>>,
-        list_calls: AtomicUsize,
-    }
-
-    #[async_trait]
-    impl KeyJwkRepository for StubKeyJwkRepository {
-        async fn create_batch(
+        async fn create_jwk_batch(
             &self,
             _inputs: Vec<CreateKeyJwkInput>,
-        ) -> Result<Vec<KeyJwk>, KeyJwkRepositoryError> {
+        ) -> Result<Vec<KeyJwk>, KeyRepositoryError> {
             unreachable!()
         }
 
-        async fn list_active(&self) -> Result<Vec<KeyJwk>, KeyJwkRepositoryError> {
+        async fn list_active_jwks(&self) -> Result<Vec<KeyJwk>, KeyRepositoryError> {
             self.list_calls.fetch_add(1, Ordering::SeqCst);
             Ok(self.active.lock().unwrap().clone())
         }
 
-        async fn find_active_by_key_oid_and_algorithm(
+        async fn find_active_jwk_by_key_oid_and_algorithm(
             &self,
             _key_oid: KeyOid,
             _algorithm: JwaSigningAlgorithm,
-        ) -> Result<Option<KeyJwk>, KeyJwkRepositoryError> {
-            panic!("key ring refresh must batch JWK lookup via list_active");
+        ) -> Result<Option<KeyJwk>, KeyRepositoryError> {
+            panic!("key ring refresh must batch JWK lookup via list_active_jwks");
         }
 
-        async fn delete_by_key_oid(&self, _key_oid: KeyOid) -> Result<(), KeyJwkRepositoryError> {
+        async fn delete_jwks_by_key_oid(&self, _key_oid: KeyOid) -> Result<(), KeyRepositoryError> {
+            unreachable!()
+        }
+
+        async fn count(
+            &self,
+            _filter: KeyFilter,
+            _now: Timestamp,
+        ) -> Result<u64, KeyRepositoryError> {
+            unreachable!()
+        }
+
+        async fn list(&self, _query: KeyQuery) -> Result<KeyPageData, KeyRepositoryError> {
+            unreachable!()
+        }
+
+        async fn find(&self, _oid: KeyOid) -> Result<Option<KeyDescriptor>, KeyRepositoryError> {
+            unreachable!()
+        }
+
+        async fn create_managed(
+            &self,
+            _transaction: CreateKeyTransaction,
+        ) -> Result<KeyDescriptor, KeyRepositoryError> {
+            unreachable!()
+        }
+
+        async fn rotate(
+            &self,
+            _transaction: RotateKeyTransaction,
+        ) -> Result<KeyRotationResult, KeyRepositoryError> {
+            unreachable!()
+        }
+
+        async fn revoke_managed(
+            &self,
+            _transaction: RevokeKeyTransaction,
+        ) -> Result<KeyDescriptor, KeyRepositoryError> {
+            unreachable!()
+        }
+
+        async fn list_due_for_rotation(
+            &self,
+            _now: Timestamp,
+        ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
+            unreachable!()
+        }
+
+        async fn rotate_if_due(
+            &self,
+            _previous_oid: KeyOid,
+            _material: RotationMaterial,
+            _now: Timestamp,
+        ) -> Result<bool, KeyRepositoryError> {
             unreachable!()
         }
     }
@@ -233,46 +284,62 @@ mod tests {
     struct StubDetector;
 
     impl SigningAlgorithmDetector for StubDetector {
-        fn detect(&self, _key: &Key) -> Vec<JwaSigningAlgorithm> {
+        fn detect(&self, _key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
             vec![JwaSigningAlgorithm::Rs256, JwaSigningAlgorithm::Ps256]
         }
     }
 
-    fn asymmetric_key(created_at: Timestamp) -> Key {
-        Key {
-            oid: KeyOid(Uuid::new_v4()),
-            r#type: KeyType::Asymmetric,
+    fn asymmetric_key(created_at: Timestamp) -> KeyWithMaterial {
+        KeyWithMaterial {
+            descriptor: KeyDescriptor {
+                oid: KeyOid::generate(),
+                key_type: KeyType::Asymmetric,
+                key_use: KeyUse::Signing,
+                algorithms: vec![],
+                key_ids: vec![],
+                has_certificate: false,
+                rotated_from: None,
+                created_at,
+                expires_at: Some(created_at + SignedDuration::from_hours(24 * 30)),
+                rotated_at: None,
+                revoked_at: None,
+                updated_at: None,
+            },
             data: KeyData::Asymmetric(AsymmetricKeyData {
                 public_key: "pub".to_owned(),
                 private_key: "priv".to_owned(),
                 certificate: None,
             }),
-            expires_at: Some(created_at + SignedDuration::from_hours(24 * 30)),
-            revoked_at: None,
-            created_at,
-            updated_at: None,
         }
     }
 
-    fn symmetric_key(created_at: Timestamp) -> Key {
-        Key {
-            oid: KeyOid(Uuid::new_v4()),
-            r#type: KeyType::Symmetric,
+    fn symmetric_key(created_at: Timestamp) -> KeyWithMaterial {
+        KeyWithMaterial {
+            descriptor: KeyDescriptor {
+                oid: KeyOid::generate(),
+                key_type: KeyType::Symmetric,
+                key_use: KeyUse::Encryption,
+                algorithms: vec![],
+                key_ids: vec![],
+                has_certificate: false,
+                rotated_from: None,
+                created_at,
+                expires_at: Some(created_at + SignedDuration::from_hours(24 * 30)),
+                rotated_at: None,
+                revoked_at: None,
+                updated_at: None,
+            },
             data: KeyData::Symmetric(SymmetricKeyData {
                 key: "sym-key".to_owned(),
                 algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
             }),
-            expires_at: Some(created_at + SignedDuration::from_hours(24 * 30)),
-            revoked_at: None,
-            created_at,
-            updated_at: None,
         }
     }
 
     fn jwk_binding(key_oid: KeyOid, algorithm: JwaSigningAlgorithm) -> KeyJwk {
         let oid = Uuid::new_v4();
         KeyJwk {
-            oid: KeyJwkOid(oid),
+            oid: KeyJwkOid::from_uuid(oid),
             key_oid,
             algorithm: JwkAlgorithm::from(algorithm),
             jwk: PublicJwk::Rsa {
@@ -294,46 +361,45 @@ mod tests {
         let now = Timestamp::now();
         let first_asym = asymmetric_key(now);
         let second_asym = asymmetric_key(now - SignedDuration::from_mins(5));
-        let first_binding = jwk_binding(first_asym.oid, JwaSigningAlgorithm::Rs256);
-        let second_binding = jwk_binding(second_asym.oid, JwaSigningAlgorithm::Ps256);
+        let first_binding = jwk_binding(first_asym.descriptor.oid, JwaSigningAlgorithm::Rs256);
+        let second_binding = jwk_binding(second_asym.descriptor.oid, JwaSigningAlgorithm::Ps256);
 
         let key_repo = Arc::new(StubKeyRepository {
             symmetric: vec![symmetric_key(now)],
             asymmetric: vec![first_asym.clone(), second_asym.clone()],
-        });
-        let jwk_repo = Arc::new(StubKeyJwkRepository {
             active: Mutex::new(vec![first_binding.clone(), second_binding.clone()]),
             list_calls: AtomicUsize::new(0),
         });
 
-        let provider = CachedRuntimeKeyRingProvider::from_repositories(
-            key_repo,
-            jwk_repo.clone(),
-            Arc::new(StubDetector),
-        );
+        let provider =
+            CachedRuntimeKeyRingProvider::from_repository(key_repo.clone(), Arc::new(StubDetector));
         provider.refresh().await.unwrap();
         let first_ring = provider.current_value();
-        assert_eq!(jwk_repo.list_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(key_repo.list_calls.load(Ordering::SeqCst), 1);
         assert_eq!(
             first_ring.signing_key().map(|k| k.key_id.as_str()),
-            Some(identity_domain::openid_connect::identifier::key_id(first_binding.oid.0).as_str())
+            Some(
+                identity_domain::openid_connect::identifier::key_id(first_binding.oid.as_uuid())
+                    .as_str()
+            )
         );
 
         // Unchanged key material must not replace the ArcSwap value.
         provider.refresh().await.unwrap();
         let same_ring = provider.current_value();
-        assert_eq!(jwk_repo.list_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(key_repo.list_calls.load(Ordering::SeqCst), 2);
         assert!(Arc::ptr_eq(&first_ring, &same_ring));
 
         // When the first key's active binding disappears, the second key is picked up.
-        *jwk_repo.active.lock().unwrap() = vec![second_binding.clone()];
+        *key_repo.active.lock().unwrap() = vec![second_binding.clone()];
         provider.refresh().await.unwrap();
         let next_ring = provider.current_value();
         assert!(!Arc::ptr_eq(&first_ring, &next_ring));
         assert_eq!(
             next_ring.signing_key().map(|k| k.key_id.as_str()),
             Some(
-                identity_domain::openid_connect::identifier::key_id(second_binding.oid.0).as_str()
+                identity_domain::openid_connect::identifier::key_id(second_binding.oid.as_uuid())
+                    .as_str()
             )
         );
     }

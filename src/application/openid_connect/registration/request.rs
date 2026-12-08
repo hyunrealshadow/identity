@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 use url::Url;
 
-use crate::domain::key::PublicJwk;
+use crate::key::jwk_wire::PublicJwkWire;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct DynamicClientRegistrationRequest {
@@ -61,7 +61,7 @@ where
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DynamicClientJwks {
-    pub keys: Vec<PublicJwk>,
+    pub keys: Vec<PublicJwkWire>,
 }
 
 #[cfg(test)]

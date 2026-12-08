@@ -6,14 +6,16 @@ use serde_json::{Value, json};
 
 use super::response::{JsonWebResult, app_state, render_json};
 use crate::{
-    application::{error::AppError, openid_connect::provider::OpenIdProviderService},
+    application::{
+        error::AppError, key::jwk_wire::PublicJwkWire,
+        openid_connect::provider::OpenIdProviderService,
+    },
     cors::{ClientCors, preflight},
-    domain::key::PublicJwk,
 };
 
 #[derive(Debug, Clone, Serialize)]
 pub struct JsonWebKeySetResponse {
-    keys: Vec<PublicJwk>,
+    keys: Vec<PublicJwkWire>,
 }
 
 pub fn routes() -> Router {
@@ -116,7 +118,10 @@ fn authorization_server_document(oidc: OpenIdProviderMetadata) -> Value {
 async fn keys_handler(depot: &mut Depot, res: &mut Response) -> JsonWebResult<()> {
     let ctx = app_state(depot)?;
     let key_jwks = ctx.services().key().list_available_jwks().await?;
-    let keys: Vec<PublicJwk> = key_jwks.into_iter().map(|binding| binding.jwk).collect();
+    let keys: Vec<PublicJwkWire> = key_jwks
+        .into_iter()
+        .map(|binding| PublicJwkWire::from(binding.jwk))
+        .collect();
 
     let response = JsonWebKeySetResponse { keys };
 

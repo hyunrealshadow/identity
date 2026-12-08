@@ -5,36 +5,32 @@
 //! scheduled rotation, re-check the key's lifecycle state under a row lock and
 //! append the semantic audit record before committing.
 
-use crate::database::timestamp::{DbTimestamp, ToDb};
-use identity_domain::audit::{AuditAction, AuditRecord};
 use std::collections::HashMap;
 
-use async_trait::async_trait;
-use identity_application::key::management::{
-    CreateKeyTransaction, KeyManagementRepository, KeyManagementRepositoryError, KeyRotationResult,
-    ManagedKeyFilter, ManagedKeyPageData, ManagedKeyQuery, ManagedKeyRecord, ManagedKeyStatus,
-    ManagedKeyUse, RevokeKeyTransaction, RotateKeyTransaction,
-};
 use identity_domain::{
+    audit::{AuditAction, AuditRecord},
     authorization::ManagementScope,
-    key::{JwkAlgorithm, Key, KeyOid, KeyType, SymmetricKeyAlgorithm},
+    key::{
+        CreateKeyTransaction, JwkAlgorithm, KeyDescriptor, KeyFilter, KeyOid, KeyPageData,
+        KeyQuery, KeyRotationResult, KeyStatus, KeyType, KeyUse, RevokeKeyTransaction,
+        RotateKeyTransaction, SymmetricKeyAlgorithm, repository::KeyRepositoryError,
+    },
     pagination::{PageItem, TimestampOidKey},
 };
 use jiff::Timestamp;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, FromQueryResult,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
 use uuid::Uuid;
 
 use super::{
-    key::to_domain,
-    key_rotation::{
+    PgKeyRepository,
+    codec::{parse_symmetric_algorithm_name, symmetric_algorithm_name},
+    rotation::{
         KEY_ROTATION_LOCK, KeyLifecycleRow, insert_key, insert_successor, select_key_lifecycle,
     },
-    keyset::{KeysetOrder, KeysetRows, KeysetSelect},
-    management_authority::{append_guarded_audit, recheck_authority},
 };
 use crate::database::{
     entity::{
@@ -42,21 +38,15 @@ use crate::database::{
         key_jwk::{Column as KeyJwkColumn, Entity as KeyJwkEntity},
     },
     query::{advisory_transaction_lock, json_text},
+    repository::{
+        keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        management_authority::{append_guarded_audit, recheck_authority},
+    },
+    timestamp::{DbTimestamp, ToDb},
 };
 
-pub struct KeyManagementRepositoryImpl {
-    db: DatabaseConnection,
-}
-
-impl KeyManagementRepositoryImpl {
-    #[must_use]
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
-    }
-}
-
-fn storage(error: impl std::error::Error + Send + Sync + 'static) -> KeyManagementRepositoryError {
-    KeyManagementRepositoryError::Storage(Box::new(error))
+fn storage(error: impl std::error::Error + Send + Sync + 'static) -> KeyRepositoryError {
+    KeyRepositoryError::Storage(Box::new(error))
 }
 
 #[derive(FromQueryResult)]
@@ -68,6 +58,7 @@ struct KeyMetadataRow {
     rotated_at: Option<DbTimestamp>,
     revoked_at: Option<DbTimestamp>,
     created_at: DbTimestamp,
+    updated_at: Option<DbTimestamp>,
     algorithm: Option<String>,
     has_certificate: bool,
 }
@@ -83,6 +74,7 @@ fn select_key_metadata() -> sea_orm::Select<KeyEntity> {
             KeyColumn::RotatedAt,
             KeyColumn::RevokedAt,
             KeyColumn::CreatedAt,
+            KeyColumn::UpdatedAt,
         ])
         .expr_as(
             json_text((KeyEntity, KeyColumn::Data), "algorithm"),
@@ -94,20 +86,13 @@ fn select_key_metadata() -> sea_orm::Select<KeyEntity> {
         )
 }
 
-fn lifecycle_status(row: &KeyLifecycleRow, now: Timestamp) -> ManagedKeyStatus {
-    ManagedKeyStatus::of(
+fn lifecycle_status(row: &KeyLifecycleRow, now: Timestamp) -> KeyStatus {
+    KeyStatus::of(
         now,
         Some(row.expires_at.instant()),
         row.rotated_at.map(|value| value.instant()),
         row.revoked_at.map(|value| value.instant()),
     )
-}
-
-fn symmetric_algorithm_name(algorithm: SymmetricKeyAlgorithm) -> &'static str {
-    match algorithm {
-        SymmetricKeyAlgorithm::Aes256Gcm => "AES-256-GCM",
-        SymmetricKeyAlgorithm::XChaCha20Poly1305 => "XChaCha20-Poly1305",
-    }
 }
 
 /// Builds metadata for `rows`, loading the JWK bindings of signing keys.
@@ -116,7 +101,7 @@ fn symmetric_algorithm_name(algorithm: SymmetricKeyAlgorithm) -> &'static str {
 async fn records<C: ConnectionTrait>(
     db: &C,
     rows: Vec<KeyMetadataRow>,
-) -> Result<Vec<ManagedKeyRecord>, KeyManagementRepositoryError> {
+) -> Result<Vec<KeyDescriptor>, KeyRepositoryError> {
     let oids = rows.iter().map(|row| row.oid).collect::<Vec<_>>();
     let mut bindings: HashMap<Uuid, Vec<(String, Uuid)>> = HashMap::new();
     if !oids.is_empty() {
@@ -138,14 +123,11 @@ async fn records<C: ConnectionTrait>(
     rows.into_iter()
         .map(|row| {
             let key_type = row.r#type.parse::<KeyType>().map_err(storage)?;
-            let key_use = ManagedKeyUse::from_key_type(&key_type);
+            let key_use = KeyUse::from_key_type(&key_type);
             let (algorithms, key_ids, has_certificate) = match key_type {
                 KeyType::Symmetric => {
                     let algorithm = match row.algorithm {
-                        Some(raw) => serde_json::from_value::<SymmetricKeyAlgorithm>(
-                            serde_json::Value::String(raw),
-                        )
-                        .map_err(storage)?,
+                        Some(raw) => parse_symmetric_algorithm_name(&raw)?,
                         None => SymmetricKeyAlgorithm::XChaCha20Poly1305,
                     };
                     (
@@ -177,17 +159,19 @@ async fn records<C: ConnectionTrait>(
                     (algorithms, key_ids, row.has_certificate)
                 }
             };
-            Ok(ManagedKeyRecord {
-                oid: KeyOid(row.oid),
+            Ok(KeyDescriptor {
+                oid: KeyOid::from_uuid(row.oid),
+                key_type,
                 key_use,
                 algorithms,
                 key_ids,
                 has_certificate,
-                rotated_from: row.rotated_from_oid.map(KeyOid),
+                rotated_from: row.rotated_from_oid.map(KeyOid::from_uuid),
                 created_at: row.created_at.instant(),
                 expires_at: Some(row.expires_at.instant()),
                 rotated_at: row.rotated_at.map(|value| value.instant()),
                 revoked_at: row.revoked_at.map(|value| value.instant()),
+                updated_at: row.updated_at.map(|value| value.instant()),
             })
         })
         .collect()
@@ -196,32 +180,32 @@ async fn records<C: ConnectionTrait>(
 async fn find_record<C: ConnectionTrait>(
     db: &C,
     oid: Uuid,
-) -> Result<ManagedKeyRecord, KeyManagementRepositoryError> {
+) -> Result<KeyDescriptor, KeyRepositoryError> {
     let row = select_key_metadata()
         .filter(KeyColumn::Oid.eq(oid))
         .into_model::<KeyMetadataRow>()
         .one(db)
         .await
         .map_err(storage)?
-        .ok_or(KeyManagementRepositoryError::NotFound)?;
+        .ok_or(KeyRepositoryError::NotFound)?;
     records(db, vec![row])
         .await?
         .pop()
-        .ok_or(KeyManagementRepositoryError::NotFound)
+        .ok_or(KeyRepositoryError::NotFound)
 }
 
-fn status_condition(status: ManagedKeyStatus, now: Timestamp) -> Condition {
+fn status_condition(status: KeyStatus, now: Timestamp) -> Condition {
     let now = now.to_db();
     match status {
-        ManagedKeyStatus::Revoked => Condition::all().add(KeyColumn::RevokedAt.is_not_null()),
-        ManagedKeyStatus::Expired => Condition::all()
+        KeyStatus::Revoked => Condition::all().add(KeyColumn::RevokedAt.is_not_null()),
+        KeyStatus::Expired => Condition::all()
             .add(KeyColumn::RevokedAt.is_null())
             .add(KeyColumn::ExpiresAt.lte(now)),
-        ManagedKeyStatus::Retired => Condition::all()
+        KeyStatus::Retired => Condition::all()
             .add(KeyColumn::RevokedAt.is_null())
             .add(KeyColumn::ExpiresAt.gt(now))
             .add(KeyColumn::RotatedAt.is_not_null()),
-        ManagedKeyStatus::Active => Condition::all()
+        KeyStatus::Active => Condition::all()
             .add(KeyColumn::RevokedAt.is_null())
             .add(KeyColumn::ExpiresAt.gt(now))
             .add(KeyColumn::RotatedAt.is_null()),
@@ -232,18 +216,18 @@ fn status_condition(status: ManagedKeyStatus, now: Timestamp) -> Condition {
 async fn lock_key<C: ConnectionTrait>(
     txn: &C,
     oid: KeyOid,
-) -> Result<KeyLifecycleRow, KeyManagementRepositoryError> {
+) -> Result<KeyLifecycleRow, KeyRepositoryError> {
     select_key_lifecycle()
-        .filter(KeyColumn::Oid.eq(Uuid::from(oid)))
+        .filter(KeyColumn::Oid.eq(oid.as_uuid()))
         .lock_exclusive()
         .into_model::<KeyLifecycleRow>()
         .one(txn)
         .await
         .map_err(storage)?
-        .ok_or(KeyManagementRepositoryError::NotFound)
+        .ok_or(KeyRepositoryError::NotFound)
 }
 
-fn filter_condition(filter: &ManagedKeyFilter, now: Timestamp) -> Condition {
+fn filter_condition(filter: &KeyFilter, now: Timestamp) -> Condition {
     let mut condition = Condition::all();
     if let Some(key_use) = filter.key_use {
         condition = condition.add(KeyColumn::Type.eq(key_use.key_type().to_string()));
@@ -258,14 +242,13 @@ fn filter_condition(filter: &ManagedKeyFilter, now: Timestamp) -> Condition {
     condition
 }
 
-#[async_trait]
-impl KeyManagementRepository for KeyManagementRepositoryImpl {
+impl PgKeyRepository {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "count_managed_keys"))]
-    async fn count(
+    pub(super) async fn count_impl(
         &self,
-        filter: ManagedKeyFilter,
+        filter: KeyFilter,
         now: Timestamp,
-    ) -> Result<u64, KeyManagementRepositoryError> {
+    ) -> Result<u64, KeyRepositoryError> {
         KeyEntity::find()
             .select_only()
             .column(KeyColumn::Id)
@@ -276,10 +259,10 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_managed_keys"))]
-    async fn list(
+    pub(super) async fn list_impl(
         &self,
-        query: ManagedKeyQuery,
-    ) -> Result<ManagedKeyPageData, KeyManagementRepositoryError> {
+        query: KeyQuery,
+    ) -> Result<KeyPageData, KeyRepositoryError> {
         let order = KeysetOrder::new(
             (KeyEntity, KeyColumn::CreatedAt),
             (KeyEntity, KeyColumn::Oid),
@@ -300,7 +283,7 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
             .map(|item| PageItem {
                 cursor: TimestampOidKey {
                     at: item.created_at,
-                    oid: Uuid::from(item.oid),
+                    oid: item.oid.as_uuid(),
                 },
                 item,
             })
@@ -309,36 +292,22 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "find_managed_key"))]
-    async fn find(
+    pub(super) async fn find_impl(
         &self,
         oid: KeyOid,
-    ) -> Result<Option<ManagedKeyRecord>, KeyManagementRepositoryError> {
-        match find_record(&self.db, Uuid::from(oid)).await {
+    ) -> Result<Option<KeyDescriptor>, KeyRepositoryError> {
+        match find_record(&self.db, oid.as_uuid()).await {
             Ok(record) => Ok(Some(record)),
-            Err(KeyManagementRepositoryError::NotFound) => Ok(None),
+            Err(KeyRepositoryError::NotFound) => Ok(None),
             Err(error) => Err(error),
         }
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "find_key_material"))]
-    async fn find_material(
-        &self,
-        oid: KeyOid,
-    ) -> Result<Option<Key>, KeyManagementRepositoryError> {
-        KeyEntity::find()
-            .filter(KeyColumn::Oid.eq(Uuid::from(oid)))
-            .one(&self.db)
-            .await
-            .map_err(storage)?
-            .map(|model| to_domain(model).map_err(storage))
-            .transpose()
-    }
-
     #[tracing::instrument(skip_all, name = "db.transaction", fields(db.system = "postgresql", db.operation = "rotate_key"))]
-    async fn rotate(
+    pub(super) async fn rotate_impl(
         &self,
         transaction: RotateKeyTransaction,
-    ) -> Result<KeyRotationResult, KeyManagementRepositoryError> {
+    ) -> Result<KeyRotationResult, KeyRepositoryError> {
         let RotateKeyTransaction {
             authority,
             key_oid,
@@ -355,8 +324,8 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
             .await
             .map_err(storage)?;
         let previous = lock_key(&txn, key_oid).await?;
-        if lifecycle_status(&previous, now) != ManagedKeyStatus::Active {
-            return Err(KeyManagementRepositoryError::NotActive);
+        if lifecycle_status(&previous, now) != KeyStatus::Active {
+            return Err(KeyRepositoryError::NotActive);
         }
         let key_type = previous.r#type.parse::<KeyType>().map_err(storage)?;
         let material_matches = material.data.key_type() == key_type
@@ -400,10 +369,10 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
     }
 
     #[tracing::instrument(skip_all, name = "db.transaction", fields(db.system = "postgresql", db.operation = "create_key"))]
-    async fn create(
+    pub(super) async fn create_managed_impl(
         &self,
         transaction: CreateKeyTransaction,
-    ) -> Result<ManagedKeyRecord, KeyManagementRepositoryError> {
+    ) -> Result<KeyDescriptor, KeyRepositoryError> {
         let CreateKeyTransaction {
             authority,
             data,
@@ -431,10 +400,10 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
     }
 
     #[tracing::instrument(skip_all, name = "db.transaction", fields(db.system = "postgresql", db.operation = "revoke_key"))]
-    async fn revoke(
+    pub(super) async fn revoke_managed_impl(
         &self,
         transaction: RevokeKeyTransaction,
-    ) -> Result<ManagedKeyRecord, KeyManagementRepositoryError> {
+    ) -> Result<KeyDescriptor, KeyRepositoryError> {
         let RevokeKeyTransaction {
             authority,
             key_oid,
@@ -447,23 +416,23 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
             .map_err(storage)?;
         let current = lock_key(&txn, key_oid).await?;
         match lifecycle_status(&current, now) {
-            ManagedKeyStatus::Revoked => return Err(KeyManagementRepositoryError::AlreadyRevoked),
+            KeyStatus::Revoked => return Err(KeyRepositoryError::AlreadyRevoked),
             // Every use keeps at least one active key.
-            ManagedKeyStatus::Active => {
+            KeyStatus::Active => {
                 let others = KeyEntity::find()
                     .select_only()
                     .column(KeyColumn::Id)
                     .filter(KeyColumn::Type.eq(current.r#type.clone()))
                     .filter(KeyColumn::Id.ne(current.id))
-                    .filter(status_condition(ManagedKeyStatus::Active, now))
+                    .filter(status_condition(KeyStatus::Active, now))
                     .count(&txn)
                     .await
                     .map_err(storage)?;
                 if others == 0 {
-                    return Err(KeyManagementRepositoryError::LastActiveKey);
+                    return Err(KeyRepositoryError::LastActiveKey);
                 }
             }
-            ManagedKeyStatus::Retired | ManagedKeyStatus::Expired => {}
+            KeyStatus::Retired | KeyStatus::Expired => {}
         }
         KeyEntity::update_many()
             .col_expr(KeyColumn::RevokedAt, Expr::value(Some(now.to_db())))
@@ -488,13 +457,12 @@ impl KeyManagementRepository for KeyManagementRepositoryImpl {
 mod tests {
     use std::collections::BTreeMap;
 
-    use identity_application::key::management::{KeyManagementRepository, ManagedKeyUse};
-    use identity_domain::key::KeyOid;
+    use identity_domain::key::{KeyOid, KeyRepository, KeyUse};
     use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase, Value};
     use uuid::Uuid;
 
-    use super::KeyManagementRepositoryImpl;
+    use super::PgKeyRepository;
     use crate::database::{entity::key_jwk, timestamp::ToDb};
 
     #[tokio::test]
@@ -512,6 +480,7 @@ mod tests {
                 ("rotated_at", Value::ChronoDateTimeUtc(None)),
                 ("revoked_at", Value::ChronoDateTimeUtc(None)),
                 ("created_at", Value::from(now.to_db())),
+                ("updated_at", Value::ChronoDateTimeUtc(None)),
                 ("algorithm", Value::from("aes256_gcm")),
                 ("has_certificate", Value::from(false)),
             ])]])
@@ -524,6 +493,7 @@ mod tests {
                 ("rotated_at", Value::ChronoDateTimeUtc(None)),
                 ("revoked_at", Value::ChronoDateTimeUtc(None)),
                 ("created_at", Value::from(now.to_db())),
+                ("updated_at", Value::ChronoDateTimeUtc(None)),
                 ("algorithm", Value::String(None)),
                 ("has_certificate", Value::from(true)),
             ])]])
@@ -537,16 +507,24 @@ mod tests {
                 updated_at: None,
             }]])
             .into_connection();
-        let repo = KeyManagementRepositoryImpl::new(db.clone());
+        let repo = PgKeyRepository::new(db.clone());
 
-        let sym = repo.find(KeyOid(sym_oid)).await.unwrap().unwrap();
-        let asym = repo.find(KeyOid(asym_oid)).await.unwrap().unwrap();
+        let sym = repo
+            .find(KeyOid::from_uuid(sym_oid))
+            .await
+            .unwrap()
+            .unwrap();
+        let asym = repo
+            .find(KeyOid::from_uuid(asym_oid))
+            .await
+            .unwrap()
+            .unwrap();
 
-        assert_eq!(sym.key_use, ManagedKeyUse::Encryption);
+        assert_eq!(sym.key_use, KeyUse::Encryption);
         assert_eq!(sym.algorithms, vec!["AES-256-GCM"]);
         assert!(!sym.has_certificate);
 
-        assert_eq!(asym.key_use, ManagedKeyUse::Signing);
+        assert_eq!(asym.key_use, KeyUse::Signing);
         assert_eq!(asym.algorithms, vec!["EdDSA"]);
         assert!(asym.has_certificate);
 

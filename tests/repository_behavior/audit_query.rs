@@ -12,8 +12,8 @@ use identity_domain::{
         AuditEventOrder, AuditEventOrderDirection, AuditEventOrderField, AuditField, AuditOutcome,
         AuditQueryRepository, AuditQueryRepositoryError, AuditRecord,
     },
-    data_protection::DataProtectionError,
     global_id::{encode, kind},
+    key::DataProtectionError,
 };
 use identity_infrastructure::database::{
     audit::{self, AuditRequestContext},

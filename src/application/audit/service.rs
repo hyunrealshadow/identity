@@ -231,7 +231,7 @@ mod tests {
     use jiff::SignedDuration;
     use uuid::Uuid;
 
-    use identity_domain::data_protection::DataProtectionError;
+    use identity_domain::key::DataProtectionError;
 
     use super::*;
     use crate::data_protection::DataProtector;

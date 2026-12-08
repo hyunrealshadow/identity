@@ -362,9 +362,7 @@ mod tests {
                 json_filter_fingerprint, validate_page_arguments,
             },
         },
-        domain::{
-            authentication::repository::SessionPageItem, data_protection::DataProtectionError,
-        },
+        domain::{authentication::repository::SessionPageItem, key::DataProtectionError},
     };
     use std::sync::{Arc, Mutex};
 

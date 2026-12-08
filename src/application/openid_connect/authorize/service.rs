@@ -36,7 +36,6 @@ pub struct AuthorizeServiceDependencies {
     pub login_repo: Arc<dyn LoginRepository>,
     pub user_repo: Arc<dyn UserRepository>,
     pub key_repo: Arc<dyn KeyRepository>,
-    pub key_jwk_repo: Arc<dyn KeyJwkRepository>,
     pub provider_service: Arc<OpenIdProviderService>,
     pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub data_protector: Arc<dyn DataProtector>,
@@ -53,12 +52,8 @@ impl AuthorizeService {
     }
 
     pub fn new(deps: AuthorizeServiceDependencies) -> Self {
-        let crypto = OidcTokenCrypto::new(
-            deps.key_repo,
-            deps.key_jwk_repo,
-            deps.signing_algorithm_detector,
-        )
-        .with_credential_repo(Arc::clone(&deps.credential_repo));
+        let crypto = OidcTokenCrypto::new(deps.key_repo, deps.signing_algorithm_detector)
+            .with_credential_repo(Arc::clone(&deps.credential_repo));
         Self {
             scope_catalog: deps.scope_catalog,
             client_repo: deps.client_repo,

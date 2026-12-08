@@ -30,7 +30,7 @@ use crate::openid_connect::{
     remote::test_remote_fetcher,
     tests::fixtures::{
         client::{test_client, test_metadata, test_platforms, test_scopes},
-        mocks::{MockKeyJwkRepository, MockKeyRepository, user_repo_with},
+        mocks::{MockKeyRepository, user_repo_with},
     },
 };
 
@@ -149,7 +149,7 @@ fn expected_hash_for_rs256(value: &str) -> String {
 
 fn hybrid_binding(key_oid: KeyOid, binding_oid: Uuid) -> KeyJwk {
     KeyJwk {
-        oid: KeyJwkOid::from(binding_oid),
+        oid: KeyJwkOid::from_uuid(binding_oid),
         key_oid,
         algorithm: "RS256".parse().unwrap(),
         jwk: PublicJwk::Rsa {
@@ -180,7 +180,6 @@ fn default_authorize_service_with_request_repo() -> AuthorizeServiceWithRequestR
         login_repo: Arc::new(mock_login_repo()),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
-        key_jwk_repo: Arc::new(MockKeyJwkRepository::new()),
         provider_service: provider_service(),
         signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
@@ -190,28 +189,32 @@ fn default_authorize_service_with_request_repo() -> AuthorizeServiceWithRequestR
     (service, state)
 }
 
-fn hybrid_key_repos(
-    private_key: &[u8],
-    key_oid: KeyOid,
-    binding_oid: Uuid,
-) -> (MockKeyRepository, MockKeyJwkRepository) {
-    let key = Key {
-        oid: key_oid,
-        r#type: KeyType::Asymmetric,
+fn hybrid_key_repo(private_key: &[u8], key_oid: KeyOid, binding_oid: Uuid) -> MockKeyRepository {
+    let key = KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: key_oid,
+            key_type: KeyType::Asymmetric,
+            key_use: KeyUse::Signing,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: false,
+            rotated_from: None,
+            created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
+            updated_at: None,
+        },
         data: KeyData::Asymmetric(AsymmetricKeyData {
             public_key: String::new(),
             private_key: str::from_utf8(private_key).unwrap().to_string(),
             certificate: None,
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     };
     let binding = hybrid_binding(key_oid, binding_oid);
 
     let mut key_repo = MockKeyRepository::new();
-    let k = key.clone();
+    let k = key;
     key_repo.expect_find_by_oid().returning(move |_| Ok(None));
     key_repo
         .expect_list_active_asymmetric()
@@ -220,14 +223,13 @@ fn hybrid_key_repos(
         .expect_list_decryptable_symmetric()
         .returning(|| Ok(vec![]));
 
-    let mut jwk_repo = MockKeyJwkRepository::new();
     let b = vec![binding];
     let b2 = b.clone();
-    jwk_repo
-        .expect_list_active()
+    key_repo
+        .expect_list_active_jwks()
         .returning(move || Ok(b.clone()));
-    jwk_repo
-        .expect_find_active_by_key_oid_and_algorithm()
+    key_repo
+        .expect_find_active_jwk_by_key_oid_and_algorithm()
         .returning(move |oid, alg| {
             Ok(b2
                 .iter()
@@ -235,7 +237,7 @@ fn hybrid_key_repos(
                 .cloned())
         });
 
-    (key_repo, jwk_repo)
+    key_repo
 }
 
 /// Approval by the session that [`own_sessions`] knows for `user_oid`.
@@ -925,10 +927,10 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
     )));
     let (private_key, public_key) = signing_keypair();
     let user_oid = Uuid::new_v4();
-    let key_oid = KeyOid::from(Uuid::new_v4());
+    let key_oid = KeyOid::from_uuid(Uuid::new_v4());
     let binding_oid = Uuid::new_v4();
     let service = {
-        let (key_repo, jwk_repo) = hybrid_key_repos(&private_key, key_oid, binding_oid);
+        let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
             scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
             session_repo: own_sessions(),
@@ -940,7 +942,6 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
             login_repo: Arc::new(mock_login_repo()),
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
-            key_jwk_repo: Arc::new(jwk_repo),
             provider_service: provider_service(),
             signing_algorithm_detector: test_signing_algorithm_detector(),
             data_protector: test_data_protector(),
@@ -998,10 +999,10 @@ async fn approve_implicit_flow_returns_session_state() {
     )));
     let (private_key, _public_key) = signing_keypair();
     let user_oid = Uuid::new_v4();
-    let key_oid = KeyOid::from(Uuid::new_v4());
+    let key_oid = KeyOid::from_uuid(Uuid::new_v4());
     let service = {
         let binding_oid = Uuid::new_v4();
-        let (key_repo, jwk_repo) = hybrid_key_repos(&private_key, key_oid, binding_oid);
+        let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
             scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
             session_repo: own_sessions(),
@@ -1013,7 +1014,6 @@ async fn approve_implicit_flow_returns_session_state() {
             login_repo: Arc::new(mock_login_repo()),
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
-            key_jwk_repo: Arc::new(jwk_repo),
             provider_service: provider_service(),
             signing_algorithm_detector: test_signing_algorithm_detector(),
             data_protector: test_data_protector(),
@@ -1051,10 +1051,10 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
     )));
     let (private_key, public_key) = signing_keypair();
     let user_oid = Uuid::new_v4();
-    let key_oid = KeyOid::from(Uuid::new_v4());
+    let key_oid = KeyOid::from_uuid(Uuid::new_v4());
     let service = {
         let binding_oid = Uuid::new_v4();
-        let (key_repo, jwk_repo) = hybrid_key_repos(&private_key, key_oid, binding_oid);
+        let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
             scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
             session_repo: own_sessions(),
@@ -1066,7 +1066,6 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
             login_repo: Arc::new(mock_login_repo()),
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
-            key_jwk_repo: Arc::new(jwk_repo),
             provider_service: provider_service(),
             signing_algorithm_detector: test_signing_algorithm_detector(),
             data_protector: test_data_protector(),
@@ -1127,10 +1126,10 @@ async fn approve_code_token_hybrid_returns_code_and_access_token_without_nonce()
     )));
     let (private_key, _public_key) = signing_keypair();
     let user_oid = Uuid::new_v4();
-    let key_oid = KeyOid::from(Uuid::new_v4());
+    let key_oid = KeyOid::from_uuid(Uuid::new_v4());
     let service = {
         let binding_oid = Uuid::new_v4();
-        let (key_repo, jwk_repo) = hybrid_key_repos(&private_key, key_oid, binding_oid);
+        let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
             scope_catalog: Arc::new(TestScopeCatalog(Vec::new())),
             session_repo: own_sessions(),
@@ -1142,7 +1141,6 @@ async fn approve_code_token_hybrid_returns_code_and_access_token_without_nonce()
             login_repo: Arc::new(mock_login_repo()),
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
-            key_jwk_repo: Arc::new(jwk_repo),
             provider_service: provider_service(),
             signing_algorithm_detector: test_signing_algorithm_detector(),
             data_protector: test_data_protector(),

@@ -231,9 +231,7 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
                 test_signing_algorithm_detector,
             },
         },
-        openid_connect::{
-            remote::test_remote_fetcher, tests::fixtures::mocks::MockKeyJwkRepository,
-        },
+        openid_connect::remote::test_remote_fetcher,
     };
     use identity_domain::client_authorization::{
         ClientAuthorization, ClientAuthorizationData, ClientAuthorizationType, SelectionSource,
@@ -252,7 +250,6 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
         login_repo: login_repo.clone(),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
-        key_jwk_repo: Arc::new(MockKeyJwkRepository::new()),
         provider_service: provider_service(),
         signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),

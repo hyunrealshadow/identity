@@ -23,7 +23,7 @@ use crate::{
         password_policy::BreachedPasswordChecker,
     },
     data_protection::DataProtector,
-    domain::data_protection::DataProtectionError,
+    domain::key::DataProtectionError,
     error::{AppError, kind::ErrorKind},
     setting::{EmailPolicySettings, PasswordSettings, Setting},
     user::{

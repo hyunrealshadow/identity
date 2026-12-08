@@ -1,7 +1,7 @@
 use identity_domain::{
     authentication::SessionOid,
     client_authorization::ClientAuthorization,
-    data_protection::DataProtectionError,
+    key::DataProtectionError,
     openid_connect::{ApiScope, ScopeSet},
 };
 use jiff::SignedDuration;
@@ -301,18 +301,26 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
     let repo = Arc::new(mock_client_auth_repo());
     let user_oid = Uuid::new_v4();
     let key = key_data_for_algorithm("ES256");
-    let signing_key = Key {
-        oid: KeyOid(Uuid::new_v4()),
-        r#type: KeyType::Asymmetric,
+    let signing_key = KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: KeyOid::generate(),
+            key_type: KeyType::Asymmetric,
+            key_use: KeyUse::Signing,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: true,
+            rotated_from: None,
+            created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
+            updated_at: None,
+        },
         data: KeyData::Asymmetric(AsymmetricKeyData {
             public_key: key.public_key.clone(),
             private_key: key.private_key.clone(),
             certificate: Some("ES256".to_owned()),
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     };
     let binding = key_jwk_binding(
         &signing_key,
@@ -325,8 +333,10 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo.clone(),
-        key_repo: Arc::new(key_repo_with_keys(vec![signing_key])),
-        key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
+        key_repo: Arc::new(key_repo_with_keys_and_bindings(
+            vec![signing_key],
+            vec![binding],
+        )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: User {
                 oid: UserOid::from_uuid(user_oid),
@@ -453,18 +463,26 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
     let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
     let public_key = rsa.public_key_to_pem().unwrap();
     let public_key_string = String::from_utf8(public_key.clone()).unwrap();
-    let signing_key = Key {
-        oid: KeyOid(Uuid::new_v4()),
-        r#type: KeyType::Asymmetric,
+    let signing_key = KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: KeyOid::generate(),
+            key_type: KeyType::Asymmetric,
+            key_use: KeyUse::Signing,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: false,
+            rotated_from: None,
+            created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
+            updated_at: None,
+        },
         data: KeyData::Asymmetric(AsymmetricKeyData {
             public_key: public_key_string,
             private_key,
             certificate: None,
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     };
     let binding = key_jwk_binding(
         &signing_key,
@@ -477,8 +495,10 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo: Arc::new(MockDeviceAuthorizationRepository::new()),
         client_authorization_repo: repo.clone(),
-        key_repo: Arc::new(key_repo_with_keys(vec![signing_key])),
-        key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
+        key_repo: Arc::new(key_repo_with_keys_and_bindings(
+            vec![signing_key],
+            vec![binding],
+        )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: User {
                 oid: UserOid::from_uuid(user_oid),

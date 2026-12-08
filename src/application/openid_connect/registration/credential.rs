@@ -6,6 +6,7 @@ use super::request::DynamicClientJwks;
 use crate::{
     application::error::{AppError, codes::registration},
     domain::{key::PublicJwk, openid_connect::OpenIdConnectCredentialData},
+    key::jwk_wire::PublicJwkWire,
     openid_connect::remote::{DEFAULT_REMOTE_DOCUMENT_MAX_BYTES, RemoteDocumentFetcher},
 };
 
@@ -22,7 +23,7 @@ pub(super) fn client_credentials_from_jwks(
         .map(|jwk| {
             public_jwk_to_pem(jwk).map(|public_key| OpenIdConnectCredentialData::ClientPublicKey {
                 public_key,
-                jwk: Some(jwk.clone()),
+                jwk: Some(PublicJwk::from(jwk.clone())),
             })
         })
         .collect()
@@ -50,7 +51,7 @@ pub(super) async fn client_credentials_from_jwks_uri(
         last_updated: now,
         expires_at: now + SignedDuration::from_hours(1),
         public_keys,
-        jwks: jwks.keys,
+        jwks: jwks.keys.into_iter().map(PublicJwk::from).collect(),
     }))
 }
 
@@ -77,6 +78,6 @@ async fn fetch_jwks(
         .map_err(registration::error::ClientCreateFailed::map_source())
 }
 
-fn public_jwk_to_pem(jwk: &PublicJwk) -> Result<String, AppError> {
+fn public_jwk_to_pem(jwk: &PublicJwkWire) -> Result<String, AppError> {
     to_string(jwk).map_err(registration::error::ClientCreateFailed::map_source())
 }

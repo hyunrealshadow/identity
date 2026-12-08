@@ -502,7 +502,12 @@ impl ClientManagementService {
                         expires_at: now + SignedDuration::from_hours(1),
                         public_keys: keys
                             .iter()
-                            .map(|jwk| serde_json::to_string(jwk).unwrap_or_default())
+                            .map(|jwk| {
+                                serde_json::to_string(&crate::key::jwk_wire::PublicJwkWire::from(
+                                    jwk,
+                                ))
+                                .unwrap_or_default()
+                            })
                             .collect(),
                         jwks: keys,
                     },
@@ -824,7 +829,8 @@ fn key_credential(material: PublicKeyMaterial) -> OpenIdConnectCredentialData {
             jwk: None,
         },
         PublicKeyMaterial::Jwk(jwk) => OpenIdConnectCredentialData::ClientPublicKey {
-            public_key: serde_json::to_string(&jwk).unwrap_or_default(),
+            public_key: serde_json::to_string(&crate::key::jwk_wire::PublicJwkWire::from(&jwk))
+                .unwrap_or_default(),
             jwk: Some(jwk),
         },
     }

@@ -7,7 +7,8 @@ use identity_application::{
     },
 };
 use identity_domain::key::{
-    AsymmetricKeyAlgorithm, AsymmetricKeyData, JwaSigningAlgorithm, Key, KeyData, SymmetricKeyData,
+    AsymmetricKeyAlgorithm, AsymmetricKeyData, JwaSigningAlgorithm, KeyData, KeyWithMaterial,
+    SymmetricKeyData,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 use josekit::{
@@ -27,7 +28,7 @@ use super::{
 pub struct KeyRotationMaterialGeneratorImpl;
 
 impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
-    fn generate(&self, previous: &Key) -> Result<RotationMaterial, AppError> {
+    fn generate(&self, previous: &KeyWithMaterial) -> Result<RotationMaterial, AppError> {
         match &previous.data {
             KeyData::Asymmetric(previous_data) => {
                 let (algorithm, mut next) = generate_same_algorithm(&previous_data.private_key)?;
@@ -107,8 +108,8 @@ fn certificate_domain(certificate: &str) -> Result<String, AppError> {
 mod tests {
     use identity_application::key::rotation::KeyRotationMaterialGenerator;
     use identity_domain::key::{
-        AsymmetricKeyAlgorithm, AsymmetricKeyData, Key, KeyData, KeyOid, KeyType,
-        SymmetricKeyAlgorithm, SymmetricKeyData,
+        AsymmetricKeyAlgorithm, AsymmetricKeyData, KeyData, KeyDescriptor, KeyOid, KeyType, KeyUse,
+        KeyWithMaterial, SymmetricKeyAlgorithm, SymmetricKeyData,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
     };
     use jiff::Timestamp;
@@ -117,7 +118,6 @@ mod tests {
         util::HashAlgorithm,
     };
     use openssl::x509::X509;
-    use uuid::Uuid;
 
     use super::{KeyRotationMaterialGeneratorImpl, generate_same_algorithm};
     use crate::crypto::{
@@ -143,14 +143,22 @@ mod tests {
             .unwrap(),
         );
         let previous_public = previous.public_key.clone();
-        let key = Key {
-            oid: KeyOid(Uuid::new_v4()),
-            r#type: KeyType::Asymmetric,
+        let key = KeyWithMaterial {
+            descriptor: KeyDescriptor {
+                oid: KeyOid::generate(),
+                key_type: KeyType::Asymmetric,
+                key_use: KeyUse::Signing,
+                algorithms: vec![],
+                key_ids: vec![],
+                has_certificate: true,
+                rotated_from: None,
+                created_at: Timestamp::now(),
+                expires_at: None,
+                rotated_at: None,
+                revoked_at: None,
+                updated_at: None,
+            },
             data: KeyData::Asymmetric(previous),
-            expires_at: None,
-            revoked_at: None,
-            created_at: Timestamp::now(),
-            updated_at: None,
         };
 
         let material = KeyRotationMaterialGeneratorImpl.generate(&key).unwrap();
@@ -198,18 +206,26 @@ mod tests {
                 &AsymmetricKeyAlgorithm::Rsa2048,
             )
             .unwrap();
-            let key = Key {
-                oid: KeyOid(Uuid::new_v4()),
-                r#type: KeyType::Asymmetric,
+            let key = KeyWithMaterial {
+                descriptor: KeyDescriptor {
+                    oid: KeyOid::generate(),
+                    key_type: KeyType::Asymmetric,
+                    key_use: KeyUse::Signing,
+                    algorithms: vec![],
+                    key_ids: vec![],
+                    has_certificate: true,
+                    rotated_from: None,
+                    created_at: Timestamp::now(),
+                    expires_at: None,
+                    rotated_at: None,
+                    revoked_at: None,
+                    updated_at: None,
+                },
                 data: KeyData::Asymmetric(AsymmetricKeyData {
                     private_key,
                     public_key: String::from_utf8(previous.to_pem_public_key()).unwrap(),
                     certificate: Some(certificate),
                 }),
-                expires_at: None,
-                revoked_at: None,
-                created_at: Timestamp::now(),
-                updated_at: None,
             };
             let rotated = KeyRotationMaterialGeneratorImpl.generate(&key).unwrap();
             let KeyData::Asymmetric(next) = rotated.data else {
@@ -225,14 +241,22 @@ mod tests {
             key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
             algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
         };
-        let key = Key {
-            oid: KeyOid(Uuid::new_v4()),
-            r#type: KeyType::Symmetric,
+        let key = KeyWithMaterial {
+            descriptor: KeyDescriptor {
+                oid: KeyOid::generate(),
+                key_type: KeyType::Symmetric,
+                key_use: KeyUse::Encryption,
+                algorithms: vec![],
+                key_ids: vec![],
+                has_certificate: false,
+                rotated_from: None,
+                created_at: Timestamp::now(),
+                expires_at: None,
+                rotated_at: None,
+                revoked_at: None,
+                updated_at: None,
+            },
             data: KeyData::Symmetric(previous_data.clone()),
-            expires_at: None,
-            revoked_at: None,
-            created_at: Timestamp::now(),
-            updated_at: None,
         };
 
         let material = KeyRotationMaterialGeneratorImpl.generate(&key).unwrap();

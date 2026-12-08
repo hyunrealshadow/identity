@@ -1,25 +1,16 @@
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
-
 use super::model::KeyType;
 
-fn default_symmetric_algorithm() -> SymmetricKeyAlgorithm {
-    SymmetricKeyAlgorithm::XChaCha20Poly1305
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SymmetricKeyAlgorithm {
     Aes256Gcm,
     XChaCha20Poly1305,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct SymmetricKeyData {
     pub key: String,
-    #[serde(default = "default_symmetric_algorithm")]
     pub algorithm: SymmetricKeyAlgorithm,
 }
 
@@ -33,8 +24,7 @@ impl fmt::Debug for SymmetricKeyData {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct AsymmetricKeyData {
     pub public_key: String,
     pub private_key: String,
@@ -52,8 +42,7 @@ impl fmt::Debug for AsymmetricKeyData {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum KeyData {
     Asymmetric(AsymmetricKeyData),
     Symmetric(SymmetricKeyData),

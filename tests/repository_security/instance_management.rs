@@ -7,9 +7,8 @@ use identity_application::{
     key::{
         asymmetric::KeyJwkGenerator,
         management::{
-            CreateKeyTransaction, KeyManagementRepository, KeyManagementRepositoryError,
-            ManagedKeyFilter, ManagedKeyQuery, ManagedKeyStatus, ManagedKeyUse,
-            RevokeKeyTransaction, RotateKeyTransaction,
+            CreateKeyTransaction, ManagedKeyFilter, ManagedKeyQuery, ManagedKeyStatus,
+            ManagedKeyUse, RevokeKeyTransaction, RotateKeyTransaction,
         },
         rotation::KeyRotationMaterialGenerator,
     },
@@ -28,7 +27,7 @@ use identity_domain::{
         AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KeyData, KeyOid, SymmetricKeyAlgorithm,
         SymmetricKeyData,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
-        repository::KeyRepository,
+        repository::{KeyRepository, KeyRepositoryError},
     },
 };
 use identity_infrastructure::{
@@ -37,10 +36,7 @@ use identity_infrastructure::{
         key_rotation::KeyRotationMaterialGeneratorImpl,
     },
     database::{
-        repository::{
-            instance_setting::InstanceSettingRepositoryImpl, key::KeyRepositoryImpl,
-            key_management::KeyManagementRepositoryImpl,
-        },
+        repository::{instance_setting::InstanceSettingRepositoryImpl, key::PgKeyRepository},
         seed,
     },
 };
@@ -287,7 +283,7 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
 }
 
 async fn symmetric_key(db: &DatabaseConnection) -> KeyOid {
-    KeyRepositoryImpl::new(db.clone())
+    PgKeyRepository::new(db.clone())
         .create(
             &KeyData::Symmetric(SymmetricKeyData {
                 key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
@@ -297,6 +293,7 @@ async fn symmetric_key(db: &DatabaseConnection) -> KeyOid {
         )
         .await
         .unwrap()
+        .descriptor
         .oid
 }
 
@@ -304,10 +301,9 @@ async fn rotate(
     db: &DatabaseConnection,
     authority: &ManagementAuthority,
     oid: KeyOid,
-) -> Result<identity_application::key::management::KeyRotationResult, KeyManagementRepositoryError>
-{
-    let repo = KeyManagementRepositoryImpl::new(db.clone());
-    let key = repo.find_material(oid).await.unwrap().unwrap();
+) -> Result<identity_application::key::management::KeyRotationResult, KeyRepositoryError> {
+    let repo = PgKeyRepository::new(db.clone());
+    let key = repo.find_by_oid(oid).await.unwrap().unwrap();
     let material = KeyRotationMaterialGeneratorImpl.generate(&key).unwrap();
     repo.rotate(RotateKeyTransaction {
         authority: authority.clone(),
@@ -333,7 +329,7 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
         owner(&db).await;
-        let repo = KeyManagementRepositoryImpl::new(db.clone());
+        let repo = PgKeyRepository::new(db.clone());
         let owner = administrator(
             &db,
             &[ManagementScope::KeysWrite, ManagementScope::KeysRevoke],
@@ -342,9 +338,12 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
         let original = symmetric_key(&db).await;
 
         // A key in use cannot be revoked; it must be replaced first.
-        let in_use = repo.revoke(revoke(&owner, original)).await.unwrap_err();
+        let in_use = repo
+            .revoke_managed(revoke(&owner, original))
+            .await
+            .unwrap_err();
         assert!(
-            matches!(in_use, KeyManagementRepositoryError::LastActiveKey),
+            matches!(in_use, KeyRepositoryError::LastActiveKey),
             "{in_use:?}"
         );
 
@@ -352,7 +351,7 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
         let robot = machine(&db, &[ManagementScope::KeysWrite]).await;
         let denied = rotate(&db, &robot, original).await.unwrap_err();
         assert!(
-            matches!(denied, KeyManagementRepositoryError::Authorization(_)),
+            matches!(denied, KeyRepositoryError::Authorization(_)),
             "{denied:?}"
         );
 
@@ -370,10 +369,7 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
 
         // A retired key is not rotated twice.
         let again = rotate(&db, &owner, original).await.unwrap_err();
-        assert!(
-            matches!(again, KeyManagementRepositoryError::NotActive),
-            "{again:?}"
-        );
+        assert!(matches!(again, KeyRepositoryError::NotActive), "{again:?}");
 
         let active = repo
             .list(ManagedKeyQuery {
@@ -400,15 +396,18 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
             [rotated.successor.oid]
         );
 
-        let revoked = repo.revoke(revoke(&owner, original)).await.unwrap();
+        let revoked = repo.revoke_managed(revoke(&owner, original)).await.unwrap();
         assert_eq!(revoked.status(Timestamp::now()), ManagedKeyStatus::Revoked);
         assert_eq!(
             audit_count(&db, AuditAction::KeyRevoke, Uuid::from(original)).await,
             1
         );
-        let twice = repo.revoke(revoke(&owner, original)).await.unwrap_err();
+        let twice = repo
+            .revoke_managed(revoke(&owner, original))
+            .await
+            .unwrap_err();
         assert!(
-            matches!(twice, KeyManagementRepositoryError::AlreadyRevoked),
+            matches!(twice, KeyRepositoryError::AlreadyRevoked),
             "{twice:?}"
         );
         assert_eq!(
@@ -419,7 +418,7 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
         // Rotate and revoke replaces the key in use and ends it at once.
         let current = rotated.successor.oid;
         let material = KeyRotationMaterialGeneratorImpl
-            .generate(&repo.find_material(current).await.unwrap().unwrap())
+            .generate(&repo.find_by_oid(current).await.unwrap().unwrap())
             .unwrap();
         let replaced = repo
             .rotate(RotateKeyTransaction {
@@ -464,13 +463,14 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
                 signing: None,
             })
             .unwrap();
-        let signing = KeyRepositoryImpl::new(db.clone())
+        let signing = PgKeyRepository::new(db.clone())
             .create(
                 &KeyData::Asymmetric(data),
                 Some(Timestamp::now() + SignedDuration::from_hours(24 * 90)),
             )
             .await
             .unwrap()
+            .descriptor
             .oid;
 
         let rotated = rotate(&db, &owner, signing).await.unwrap();
@@ -496,7 +496,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
             &[ManagementScope::KeysWrite, ManagementScope::KeysRevoke],
         )
         .await;
-        let repo = KeyManagementRepositoryImpl::new(db.clone());
+        let repo = PgKeyRepository::new(db.clone());
         let ed25519 = AsymmetricKeyGeneratorImpl
             .generate(&AsymmetricKeySpec {
                 algorithm: AsymmetricKeyAlgorithm::Ed25519,
@@ -507,7 +507,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
             .generate(&ed25519.private_key, "pending", None)
             .unwrap();
         let added = repo
-            .create(CreateKeyTransaction {
+            .create_managed(CreateKeyTransaction {
                 authority: creator.clone(),
                 data: KeyData::Asymmetric(ed25519),
                 jwks,
@@ -523,7 +523,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
         );
 
         let revoked = repo
-            .revoke(revoke(&creator, rotated.successor.oid))
+            .revoke_managed(revoke(&creator, rotated.successor.oid))
             .await
             .unwrap();
         assert_eq!(revoked.status(Timestamp::now()), ManagedKeyStatus::Revoked);
@@ -544,7 +544,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
             )
             .unwrap();
         let ps256 = repo
-            .create(CreateKeyTransaction {
+            .create_managed(CreateKeyTransaction {
                 authority: creator.clone(),
                 data: KeyData::Asymmetric(rsa),
                 jwks,
@@ -568,13 +568,15 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
 
         // The RSA successor remains, so the EdDSA key can go; the successor
         // is then the last active signing key and cannot.
-        repo.revoke(revoke(&creator, added.oid)).await.unwrap();
+        repo.revoke_managed(revoke(&creator, added.oid))
+            .await
+            .unwrap();
         let last = repo
-            .revoke(revoke(&creator, rotated_rsa.successor.oid))
+            .revoke_managed(revoke(&creator, rotated_rsa.successor.oid))
             .await
             .unwrap_err();
         assert!(
-            matches!(last, KeyManagementRepositoryError::LastActiveKey),
+            matches!(last, KeyRepositoryError::LastActiveKey),
             "{last:?}"
         );
     })

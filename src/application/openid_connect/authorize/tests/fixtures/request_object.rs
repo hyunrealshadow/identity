@@ -11,9 +11,7 @@ use crate::openid_connect::{
         ClientAuthorizationState, mock_client_auth_repo_with_state,
     },
     remote::test_remote_fetcher,
-    tests::fixtures::mocks::{
-        MockKeyJwkRepository, MockKeyRepository, MockOpenIdConnectCredentialRepository,
-    },
+    tests::fixtures::mocks::{MockKeyRepository, MockOpenIdConnectCredentialRepository},
 };
 
 use super::*;
@@ -61,7 +59,6 @@ pub(in crate::openid_connect) fn authorize_service_with_public_key(
         login_repo: Arc::new(mock_login_repo()),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
-        key_jwk_repo: Arc::new(MockKeyJwkRepository::new()),
         provider_service: provider_service(),
         signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
@@ -95,19 +92,27 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
         .expect_find_active_by_client_oid_and_type()
         .returning(move |_, _| Ok(creds.clone()));
 
-    let key_oid = KeyOid::from(Uuid::new_v4());
-    let key = Key {
-        oid: key_oid,
-        r#type: KeyType::Asymmetric,
+    let key_oid = KeyOid::generate();
+    let key = KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: key_oid,
+            key_type: KeyType::Asymmetric,
+            key_use: KeyUse::Signing,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: false,
+            rotated_from: None,
+            created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
+            updated_at: None,
+        },
         data: KeyData::Asymmetric(AsymmetricKeyData {
             public_key: String::from_utf8(encryption_public_key).unwrap(),
             private_key: String::from_utf8(encryption_private_key).unwrap(),
             certificate: None,
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     };
     let mut key_repo = MockKeyRepository::new();
     let found_key = key.clone();
@@ -123,7 +128,7 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
         .returning(|| Ok(vec![]));
 
     let kid = kid.to_owned();
-    let binding_oid = KeyJwkOid::from(Uuid::parse_str(&kid).unwrap());
+    let binding_oid = KeyJwkOid::from_uuid(Uuid::parse_str(&kid).unwrap());
     let public_jwk = if encryption_alg.starts_with("RSA") {
         PublicJwk::Rsa {
             key_use: Some("enc".to_owned()),
@@ -155,9 +160,8 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
         jwk: public_jwk,
         created_at: Timestamp::now(),
     };
-    let mut key_jwk_repo = MockKeyJwkRepository::new();
-    key_jwk_repo
-        .expect_list_active()
+    key_repo
+        .expect_list_active_jwks()
         .returning(move || Ok(vec![binding.clone()]));
 
     AuthorizeService::new(AuthorizeServiceDependencies {
@@ -173,7 +177,6 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
         login_repo: Arc::new(mock_login_repo()),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(key_repo),
-        key_jwk_repo: Arc::new(key_jwk_repo),
         provider_service: provider_service(),
         signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
@@ -199,7 +202,6 @@ pub(in crate::openid_connect) fn authorize_service_with_request_uri(
         login_repo: Arc::new(mock_login_repo()),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
-        key_jwk_repo: Arc::new(MockKeyJwkRepository::new()),
         provider_service: provider_service(),
         signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),

@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use identity_application::data_protection::DataProtector;
-use identity_domain::data_protection::DataProtectionError;
+use identity_domain::key::DataProtectionError;
 use identity_infrastructure::{database, email::EmailQueue, jobs};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 use std::{env, future::Future, panic, pin::Pin, sync::Arc};

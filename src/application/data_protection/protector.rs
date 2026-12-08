@@ -3,9 +3,8 @@ use std::{io::Error, sync::Arc};
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hkdf::Hkdf;
-use identity_domain::{
-    data_protection::{DataProtectionError, ProtectedPayload, Purpose},
-    key::{Key, KeyData, KeyOid},
+use identity_domain::key::{
+    DataProtectionError, KeyData, KeyOid, KeyWithMaterial, ProtectedPayload, Purpose,
 };
 use jiff::Timestamp;
 use sha2::Sha256;
@@ -77,7 +76,7 @@ impl DataProtectorImpl {
         let master_key = decode_master_key(key)?;
         let purpose = Purpose::new(purpose);
         Ok(ProtectionContext {
-            key_id: key.oid,
+            key_id: key.descriptor.oid,
             subkey: derive_subkey(&master_key, &purpose.hkdf_info()),
             purpose_hash: purpose.hash_prefix(),
         })
@@ -130,7 +129,7 @@ impl DataProtector for DataProtectorImpl {
             DataProtectionError::InvalidProtectedPayload
         })?;
 
-        if key.revoked_at.is_some() {
+        if key.descriptor.revoked_at.is_some() {
             warn!(key_id = %Uuid::from(payload.key_id), "key has been revoked");
             return Err(DataProtectionError::InvalidProtectedPayload);
         }
@@ -162,7 +161,9 @@ impl DataProtector for DataProtectorImpl {
     }
 }
 
-fn decode_master_key(key: &Key) -> Result<[u8; DATA_PROTECTION_KEY_SIZE], DataProtectionError> {
+fn decode_master_key(
+    key: &KeyWithMaterial,
+) -> Result<[u8; DATA_PROTECTION_KEY_SIZE], DataProtectionError> {
     let KeyData::Symmetric(sym_data) = &key.data else {
         return Err(DataProtectionError::Internal(Box::new(Error::other(
             "expected symmetric key",
@@ -202,12 +203,10 @@ mod tests {
 
     use async_trait::async_trait;
     use base64::{Engine, engine::general_purpose::STANDARD};
-    use identity_domain::{
-        data_protection::{DataProtectionError, KeyRing, ProtectedPayload},
-        key::{
-            Key, KeyData, KeyOid, KeyType,
-            material::{SymmetricKeyAlgorithm, SymmetricKeyData},
-        },
+    use identity_domain::key::{
+        DataProtectionError, DataProtectionKeyRing, KeyData, KeyDescriptor, KeyOid, KeyType,
+        KeyUse, KeyWithMaterial, ProtectedPayload,
+        material::{SymmetricKeyAlgorithm, SymmetricKeyData},
     };
     use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
@@ -268,9 +267,9 @@ mod tests {
     }
 
     impl MockKeyRingProvider {
-        fn new(keys: Vec<Key>) -> Self {
+        fn new(keys: Vec<KeyWithMaterial>) -> Self {
             Self {
-                value: Arc::new(RuntimeKeyRing::new(KeyRing::new(keys), None)),
+                value: Arc::new(RuntimeKeyRing::new(DataProtectionKeyRing::new(keys), None)),
             }
         }
     }
@@ -290,7 +289,7 @@ mod tests {
         created: Timestamp,
         expires: Option<Timestamp>,
         revoked: Option<Timestamp>,
-    ) -> Key {
+    ) -> KeyWithMaterial {
         make_symmetric_key_with_id(Uuid::new_v4(), created, expires, revoked)
     }
 
@@ -299,19 +298,27 @@ mod tests {
         created: Timestamp,
         expires: Option<Timestamp>,
         revoked: Option<Timestamp>,
-    ) -> Key {
+    ) -> KeyWithMaterial {
         let raw_key = STANDARD.encode([0x42u8; 32]);
-        Key {
-            oid: KeyOid::from(id),
-            r#type: KeyType::Symmetric,
+        KeyWithMaterial {
+            descriptor: KeyDescriptor {
+                oid: KeyOid::from_uuid(id),
+                key_type: KeyType::Symmetric,
+                key_use: KeyUse::Encryption,
+                algorithms: vec![],
+                key_ids: vec![],
+                has_certificate: false,
+                rotated_from: None,
+                created_at: created,
+                expires_at: expires,
+                rotated_at: None,
+                revoked_at: revoked,
+                updated_at: None,
+            },
             data: KeyData::Symmetric(SymmetricKeyData {
                 key: raw_key,
                 algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
             }),
-            expires_at: expires,
-            revoked_at: revoked,
-            created_at: created,
-            updated_at: None,
         }
     }
 
@@ -445,10 +452,8 @@ mod tests {
             unreachable!()
         };
         next_data.key = STANDARD.encode([0x24u8; 32]);
-        let previous = Key {
-            expires_at: Some(now - SignedDuration::from_secs(1)),
-            ..previous
-        };
+        let mut previous = previous;
+        previous.descriptor.expires_at = Some(now - SignedDuration::from_secs(1));
         let rotated = DataProtectorImpl::new(
             Arc::new(MockKeyRingProvider::new(vec![previous, successor.clone()])),
             test_cipher(),
@@ -457,7 +462,7 @@ mod tests {
         let new_token = rotated.protect("refresh-token", b"new").await.unwrap();
         assert_eq!(
             ProtectedPayload::decode(&new_token).unwrap().key_id,
-            successor.oid
+            successor.descriptor.oid
         );
         assert_eq!(
             rotated

@@ -165,12 +165,10 @@ async fn device_grant_uses_client_algorithm_for_access_token() {
         let requested_rsa_key = key_for_algorithm("RS256");
         let ec_binding = key_jwk_binding(&default_ec_key, "ES256", Uuid::new_v4());
         let rsa_binding = key_jwk_binding(&requested_rsa_key, "RS256", Uuid::new_v4());
-        service.crypto.key_repo =
-            Arc::new(key_repo_with_keys(vec![default_ec_key, requested_rsa_key]));
-        service.crypto.key_jwk_repo = Arc::new(jwk_repo_with_bindings(vec![
-            ec_binding,
-            rsa_binding.clone(),
-        ]));
+        service.crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(
+            vec![default_ec_key, requested_rsa_key],
+            vec![ec_binding, rsa_binding.clone()],
+        ));
 
         let response = service.exchange_device_code(params()).await.unwrap();
         assert_eq!(response.id_token.is_some(), scope.contains("openid"));

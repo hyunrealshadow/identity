@@ -84,10 +84,7 @@ use identity_infrastructure::{
             install::InstallRepositoryImpl,
             instance_overview::InstanceOverviewRepositoryImpl,
             instance_setting::InstanceSettingRepositoryImpl,
-            key::KeyRepositoryImpl,
-            key_jwk::KeyJwkRepositoryImpl,
-            key_management::KeyManagementRepositoryImpl,
-            key_rotation::KeyRotationRepositoryImpl,
+            key::PgKeyRepository,
             login_runtime::LoginRuntimeRepositoryImpl,
             oauth_resource::OAuthResourceRepositoryImpl,
             openid_connect::OpenIdConnectClientRepositoryImpl,
@@ -135,8 +132,7 @@ pub fn build_services(
         conformance_allows_invalid_certs(),
         conformance_mode_active(),
     )?);
-    let key_repo = Arc::new(KeyRepositoryImpl::new(db.clone()));
-    let key_jwk_repo = Arc::new(KeyJwkRepositoryImpl::new(db.clone()));
+    let key_repo = Arc::new(PgKeyRepository::new(db.clone()));
     let signing_algorithm_detector = Arc::new(SigningAlgorithmDetectorImpl);
     let key_jwk_generator = Arc::new(KeyJwkGeneratorImpl);
     let data_protector = Arc::new(DataProtectorImpl::new(
@@ -224,7 +220,6 @@ pub fn build_services(
             },
         )
         .with_key_repo(key_repo.clone())
-        .with_key_jwk_repo(key_jwk_repo.clone())
         .with_signing_algorithm_detector(signing_algorithm_detector.clone()),
     );
     let oidc_authorize = AuthorizeService::new(AuthorizeServiceDependencies {
@@ -234,7 +229,6 @@ pub fn build_services(
         login_repo: login_repo.clone(),
         user_repo: user_repo.clone(),
         key_repo: key_repo.clone(),
-        key_jwk_repo: key_jwk_repo.clone(),
         provider_service: Arc::clone(&oidc_provider),
         signing_algorithm_detector: signing_algorithm_detector.clone(),
         data_protector: data_protector.clone(),
@@ -259,7 +253,6 @@ pub fn build_services(
             key_repo.clone(),
             key_generator.clone(),
             key_jwk_generator.clone(),
-            Some(key_jwk_repo.clone()),
         )
         .with_runtime_key_ring(settings.key_ring()),
     );
@@ -312,12 +305,12 @@ pub fn build_services(
         mfa,
         key: key_service.clone(),
         key_rotation: KeyRotationService::new(
-            Arc::new(KeyRotationRepositoryImpl::new(db.clone())),
+            key_repo.clone(),
             rotation_material.clone(),
             settings.key_ring(),
         ),
         key_management: KeyManagementService::new(
-            Arc::new(KeyManagementRepositoryImpl::new(db.clone())),
+            key_repo.clone(),
             rotation_material.clone(),
             key_generator.clone(),
             key_jwk_generator.clone(),
@@ -416,7 +409,6 @@ pub fn build_services(
             client_authorization_repo: client_authorization_repo.clone(),
             device_repo: device_repo.clone(),
             key_repo: key_repo.clone(),
-            key_jwk_repo: key_jwk_repo.clone(),
             user_repo: user_repo.clone(),
             client_repo: oidc_client_repo.clone(),
             credential_repo: oidc_credential_repo.clone(),
@@ -434,7 +426,6 @@ pub fn build_services(
             client_repo: oidc_client_repo.clone(),
             provider_service: Arc::clone(&oidc_provider),
             key_repo: key_repo.clone(),
-            key_jwk_repo: key_jwk_repo.clone(),
             signing_algorithm_detector: signing_algorithm_detector.clone(),
             backchannel_sender,
             session_repo: session_repo.clone(),

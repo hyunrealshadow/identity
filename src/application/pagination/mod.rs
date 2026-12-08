@@ -33,7 +33,7 @@ mod tests {
         data_protection::DataProtector,
         error::codes::{graphql, rbac},
     };
-    use identity_domain::data_protection::DataProtectionError;
+    use identity_domain::key::DataProtectionError;
 
     struct PrefixProtector;
 

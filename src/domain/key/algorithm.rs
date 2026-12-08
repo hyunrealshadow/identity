@@ -4,36 +4,22 @@ use std::{
     str::FromStr,
 };
 
-use serde::{Deserialize, Serialize};
 use strum::{AsRefStr, Display, EnumIter, IntoEnumIterator, IntoStaticStr, VariantArray};
 
 /// Every key type this instance generates. A closed set: RSA comes in the
 /// three offered sizes only.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, EnumIter, VariantArray,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EnumIter, VariantArray)]
 pub enum AsymmetricKeyAlgorithm {
-    #[serde(rename = "RSA_2048")]
     Rsa2048,
-    #[serde(rename = "RSA_3072")]
     Rsa3072,
-    #[serde(rename = "RSA_4096")]
     Rsa4096,
-    #[serde(rename = "ECDSA_P256")]
     EcdsaP256,
-    #[serde(rename = "ECDSA_P384")]
     EcdsaP384,
-    #[serde(rename = "ECDSA_P521")]
     EcdsaP521,
-    #[serde(rename = "ECDSA_SECP256K1")]
     EcdsaSecp256k1,
-    #[serde(rename = "ED25519")]
     Ed25519,
-    #[serde(rename = "ED448")]
     Ed448,
-    #[serde(rename = "X25519")]
     X25519,
-    #[serde(rename = "X448")]
     X448,
 }
 
@@ -174,42 +160,29 @@ impl FromStr for AsymmetricKeyAlgorithm {
     IntoStaticStr,
     EnumIter,
     VariantArray,
-    Serialize,
-    Deserialize,
 )]
 pub enum JwaSigningAlgorithm {
     #[strum(serialize = "RS256")]
-    #[serde(rename = "RS256")]
     Rs256,
     #[strum(serialize = "RS384")]
-    #[serde(rename = "RS384")]
     Rs384,
     #[strum(serialize = "RS512")]
-    #[serde(rename = "RS512")]
     Rs512,
     #[strum(serialize = "PS256")]
-    #[serde(rename = "PS256")]
     Ps256,
     #[strum(serialize = "PS384")]
-    #[serde(rename = "PS384")]
     Ps384,
     #[strum(serialize = "PS512")]
-    #[serde(rename = "PS512")]
     Ps512,
     #[strum(serialize = "ES256")]
-    #[serde(rename = "ES256")]
     Es256,
     #[strum(serialize = "ES384")]
-    #[serde(rename = "ES384")]
     Es384,
     #[strum(serialize = "ES512")]
-    #[serde(rename = "ES512")]
     Es512,
     #[strum(serialize = "ES256K")]
-    #[serde(rename = "ES256K")]
     Es256k,
     #[strum(serialize = "EdDSA")]
-    #[serde(rename = "EdDSA")]
     EdDsa,
 }
 

@@ -243,7 +243,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
     use identity_domain::{
         authorization::{ActorContext, HumanAuthenticationContext, ManagementScope, RequestId},
         client::model::ClientOid,
-        data_protection::DataProtectionError,
+        key::DataProtectionError,
         user::UserOid,
     };
     use jiff::Timestamp;

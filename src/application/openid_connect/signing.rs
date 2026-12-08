@@ -7,8 +7,7 @@ use identity_domain::{
     authentication::AuthenticationContextClass,
     client_authorization::AccessTokenPrincipal,
     key::{
-        JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, Key, KeyData, KeyJwk, KeyJwkRepository,
-        KeyJwkRepositoryError,
+        JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyJwk, KeyWithMaterial,
         repository::{KeyRepository, KeyRepositoryError},
     },
     openid_connect::{
@@ -51,7 +50,6 @@ pub(crate) fn find_signing_binding_by_kid<'a>(
 #[derive(Clone)]
 pub(crate) struct OidcTokenCrypto {
     pub key_repo: Arc<dyn KeyRepository>,
-    pub key_jwk_repo: Arc<dyn KeyJwkRepository>,
     pub credential_repo: Option<Arc<dyn OpenIdConnectCredentialRepository>>,
     pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub runtime_key_ring: Option<Arc<dyn RuntimeKeyRingProvider>>,
@@ -61,12 +59,10 @@ impl OidcTokenCrypto {
     #[must_use]
     pub fn new(
         key_repo: Arc<dyn KeyRepository>,
-        key_jwk_repo: Arc<dyn KeyJwkRepository>,
         signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     ) -> Self {
         Self {
             key_repo,
-            key_jwk_repo,
             credential_repo: None,
             signing_algorithm_detector,
             runtime_key_ring: None,
@@ -156,8 +152,8 @@ impl OidcTokenCrypto {
             };
             for alg in candidates {
                 if let Some(binding) = self
-                    .key_jwk_repo
-                    .find_active_by_key_oid_and_algorithm(key.oid, alg)
+                    .key_repo
+                    .find_active_jwk_by_key_oid_and_algorithm(key.descriptor.oid, alg)
                     .await?
                 {
                     return Ok((format_key_id(binding.oid), data.private_key.clone(), alg));
@@ -204,8 +200,8 @@ impl OidcTokenCrypto {
         &self,
         kid: &str,
         alg: JwaSigningAlgorithm,
-    ) -> Result<Option<Key>, SigningKeyLookupError> {
-        let bindings = self.key_jwk_repo.list_active().await?;
+    ) -> Result<Option<KeyWithMaterial>, SigningKeyLookupError> {
+        let bindings = self.key_repo.list_active_jwks().await?;
         let Some(binding) = find_signing_binding_by_kid(&bindings, kid, alg) else {
             return Ok(None);
         };
@@ -247,8 +243,6 @@ impl OidcTokenCrypto {
 pub(super) enum SigningKeyLookupError {
     #[error(transparent)]
     KeyRepo(#[from] KeyRepositoryError),
-    #[error(transparent)]
-    JwkRepo(#[from] KeyJwkRepositoryError),
     #[error("no active signing key")]
     NoSigningKey,
 }

@@ -963,22 +963,20 @@ async fn existing_session_sign_in_is_audited_with_its_completion() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn scheduled_key_rotation_is_audited_as_the_system() {
-    use identity_application::key::rotation::{
-        KeyRotationMaterialGenerator, KeyRotationRepository,
-    };
-    use identity_domain::key::{KeyData, SymmetricKeyAlgorithm, SymmetricKeyData};
+    use identity_application::key::rotation::KeyRotationMaterialGenerator;
+    use identity_domain::key::KeyRepository;
     use identity_infrastructure::{
         crypto::key_rotation::KeyRotationMaterialGeneratorImpl,
-        database::repository::key_rotation::KeyRotationRepositoryImpl,
+        database::repository::key::PgKeyRepository,
     };
 
     common::isolated(|db| async move {
         let key = Uuid::new_v4();
-        let data = serde_json::to_string(&KeyData::Symmetric(SymmetricKeyData {
-            key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
-            algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
-        }))
-        .unwrap();
+        let data = serde_json::json!({
+            "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "algorithm": "x_cha_cha20_poly1305",
+        })
+        .to_string();
         sql(
             &db,
             &format!(
@@ -987,17 +985,17 @@ async fn scheduled_key_rotation_is_audited_as_the_system() {
             ),
         )
         .await;
-        let repo = KeyRotationRepositoryImpl::new(db.clone());
+        let repo = PgKeyRepository::new(db.clone());
         let now = Timestamp::now();
-        let due = repo.list_due(now).await.unwrap();
+        let due = repo.list_due_for_rotation(now).await.unwrap();
         let previous = due
             .iter()
-            .find(|candidate| Uuid::from(candidate.oid) == key)
+            .find(|candidate| candidate.descriptor.oid.as_uuid() == key)
             .unwrap();
         let material = KeyRotationMaterialGeneratorImpl.generate(previous).unwrap();
 
         assert!(
-            repo.rotate_if_due(previous.oid, material, now)
+            repo.rotate_if_due(previous.descriptor.oid, material, now)
                 .await
                 .unwrap()
         );

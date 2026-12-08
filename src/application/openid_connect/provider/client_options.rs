@@ -86,20 +86,20 @@ impl OpenIdProviderService {
         let supported = &self
             .capabilities
             .request_object_encryption_alg_values_supported;
-        let (Some(key_repo), Some(key_jwk_repo)) = (&self.key_repo, &self.key_jwk_repo) else {
+        let Some(key_repo) = &self.key_repo else {
             return Ok(supported.clone());
         };
         let keys = key_repo
             .list_active_asymmetric()
             .await
             .map_err(provider::error::KeyLookupFailed::map_source())?;
-        let bindings = key_jwk_repo
-            .list_active()
+        let bindings = key_repo
+            .list_active_jwks()
             .await
             .map_err(provider::error::KeyLookupFailed::map_source())?;
         let available = bindings
             .into_iter()
-            .filter(|binding| keys.iter().any(|key| key.oid == binding.key_oid))
+            .filter(|binding| keys.iter().any(|key| key.descriptor.oid == binding.key_oid))
             .filter_map(|binding| match binding.algorithm {
                 JwkAlgorithm::Encryption(algorithm) => Some(algorithm),
                 JwkAlgorithm::Signing(_) => None,

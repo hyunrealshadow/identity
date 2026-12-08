@@ -5,7 +5,7 @@ use http::StatusCode;
 use identity_application::error::{AppError, ErrorDiagnostics};
 use identity_domain::key::{AsymmetricKeyAlgorithm, JwaSigningAlgorithm};
 use salvo::{Depot, Request, Router, handler};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use tracing::{error, warn};
 
 use crate::{
@@ -34,8 +34,10 @@ struct InstallationStatusResponse {
 #[derive(Debug, Serialize)]
 struct SigningAlgorithmOption {
     /// Submitted as `signing_algorithm`.
+    #[serde(serialize_with = "serialize_jwa_signing_algorithm")]
     signing_algorithm: JwaSigningAlgorithm,
     /// Submitted as `key_algorithm`.
+    #[serde(serialize_with = "serialize_asymmetric_key_algorithm")]
     key_algorithm: AsymmetricKeyAlgorithm,
     /// The key as an operator reads it, such as `RSA 3072`.
     key_name: &'static str,
@@ -70,10 +72,77 @@ struct InstallRequest {
     /// localized "console URL required" error instead of a transport error.
     #[serde(default)]
     console_url: String,
+    #[serde(deserialize_with = "deserialize_jwa_signing_algorithm")]
     signing_algorithm: JwaSigningAlgorithm,
     /// Needed only where the algorithm offers several keys (EdDSA).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_asymmetric_key_algorithm")]
     key_algorithm: Option<AsymmetricKeyAlgorithm>,
+}
+
+fn serialize_jwa_signing_algorithm<S: Serializer>(
+    value: &JwaSigningAlgorithm,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(value.as_str())
+}
+
+fn deserialize_jwa_signing_algorithm<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<JwaSigningAlgorithm, D::Error> {
+    let raw = String::deserialize(deserializer)?;
+    raw.parse().map_err(D::Error::custom)
+}
+
+fn asymmetric_key_algorithm_wire(value: AsymmetricKeyAlgorithm) -> &'static str {
+    match value {
+        AsymmetricKeyAlgorithm::Rsa2048 => "RSA_2048",
+        AsymmetricKeyAlgorithm::Rsa3072 => "RSA_3072",
+        AsymmetricKeyAlgorithm::Rsa4096 => "RSA_4096",
+        AsymmetricKeyAlgorithm::EcdsaP256 => "ECDSA_P256",
+        AsymmetricKeyAlgorithm::EcdsaP384 => "ECDSA_P384",
+        AsymmetricKeyAlgorithm::EcdsaP521 => "ECDSA_P521",
+        AsymmetricKeyAlgorithm::EcdsaSecp256k1 => "ECDSA_SECP256K1",
+        AsymmetricKeyAlgorithm::Ed25519 => "ED25519",
+        AsymmetricKeyAlgorithm::Ed448 => "ED448",
+        AsymmetricKeyAlgorithm::X25519 => "X25519",
+        AsymmetricKeyAlgorithm::X448 => "X448",
+    }
+}
+
+fn parse_asymmetric_key_algorithm_wire(raw: &str) -> Option<AsymmetricKeyAlgorithm> {
+    match raw {
+        "RSA_2048" => Some(AsymmetricKeyAlgorithm::Rsa2048),
+        "RSA_3072" => Some(AsymmetricKeyAlgorithm::Rsa3072),
+        "RSA_4096" => Some(AsymmetricKeyAlgorithm::Rsa4096),
+        "ECDSA_P256" => Some(AsymmetricKeyAlgorithm::EcdsaP256),
+        "ECDSA_P384" => Some(AsymmetricKeyAlgorithm::EcdsaP384),
+        "ECDSA_P521" => Some(AsymmetricKeyAlgorithm::EcdsaP521),
+        "ECDSA_SECP256K1" => Some(AsymmetricKeyAlgorithm::EcdsaSecp256k1),
+        "ED25519" => Some(AsymmetricKeyAlgorithm::Ed25519),
+        "ED448" => Some(AsymmetricKeyAlgorithm::Ed448),
+        "X25519" => Some(AsymmetricKeyAlgorithm::X25519),
+        "X448" => Some(AsymmetricKeyAlgorithm::X448),
+        _ => None,
+    }
+}
+
+fn serialize_asymmetric_key_algorithm<S: Serializer>(
+    value: &AsymmetricKeyAlgorithm,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(asymmetric_key_algorithm_wire(*value))
+}
+
+fn deserialize_opt_asymmetric_key_algorithm<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<AsymmetricKeyAlgorithm>, D::Error> {
+    let raw = Option::<String>::deserialize(deserializer)?;
+    raw.map(|value| {
+        parse_asymmetric_key_algorithm_wire(&value).ok_or_else(|| {
+            D::Error::custom(format!("unsupported asymmetric key algorithm: {value}"))
+        })
+    })
+    .transpose()
 }
 
 #[derive(Debug, Serialize)]

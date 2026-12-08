@@ -10,7 +10,7 @@ use identity_domain::{
         AMR_EMAIL, AuthenticationChallenge, ChallengePurpose, DeliveryVerifier, Login,
         LoginFailureReason, LoginOid, LoginStatus,
     },
-    data_protection::DataProtectionError,
+    key::DataProtectionError,
     user::User,
 };
 use jiff::{SignedDuration, Timestamp};

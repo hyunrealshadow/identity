@@ -27,8 +27,8 @@ use crate::{
     domain::{
         client::model::{Client, ClientProtocol},
         key::{
-            AsymmetricKeyData, JwaSigningAlgorithm, Key, KeyData, KeyJwk, KeyJwkOid, KeyOid,
-            KeyType, PublicJwk,
+            AsymmetricKeyData, JwaSigningAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid,
+            KeyOid, KeyType, KeyUse, KeyWithMaterial, PublicJwk,
         },
         openid_connect::{
             OpenIdConnectClient, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
@@ -39,9 +39,7 @@ use crate::{
     observability::{BusinessEvent, EventSink},
     openid_connect::{
         provider::{OpenIdProviderSettings, SigningAlgorithmDetector},
-        tests::fixtures::mocks::{
-            MockKeyJwkRepository, MockKeyRepository, session::MockSessionRepository,
-        },
+        tests::fixtures::mocks::{MockKeyRepository, session::MockSessionRepository},
     },
     setting::{AppSettings, InstallationSettings, Setting},
 };
@@ -93,7 +91,7 @@ struct FakeClientRepository {
 
 #[derive(Clone)]
 struct SigningMaterial {
-    key: Key,
+    key: KeyWithMaterial,
     binding: KeyJwk,
     public_key: String,
 }
@@ -125,7 +123,7 @@ impl OpenIdConnectClientRepository for FakeClientRepository {
 }
 
 impl SigningAlgorithmDetector for TestSigningAlgorithmDetector {
-    fn detect(&self, _key: &Key) -> Vec<JwaSigningAlgorithm> {
+    fn detect(&self, _key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
         vec![JwaSigningAlgorithm::Rs256]
     }
 }
@@ -196,22 +194,30 @@ fn signing_material() -> SigningMaterial {
     let rsa = Rsa::generate(2048).unwrap();
     let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
     let public_key = String::from_utf8(rsa.public_key_to_pem().unwrap()).unwrap();
-    let key_oid = KeyOid(Uuid::new_v4());
-    let key = Key {
-        oid: key_oid,
-        r#type: KeyType::Asymmetric,
+    let key_oid = KeyOid::generate();
+    let key = KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: key_oid,
+            key_type: KeyType::Asymmetric,
+            key_use: KeyUse::Signing,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: false,
+            rotated_from: None,
+            created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
+            updated_at: None,
+        },
         data: KeyData::Asymmetric(AsymmetricKeyData {
             public_key: public_key.clone(),
             private_key,
             certificate: None,
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     };
     let binding = KeyJwk {
-        oid: KeyJwkOid(Uuid::new_v4()),
+        oid: KeyJwkOid::generate(),
         key_oid,
         algorithm: "RS256".parse().unwrap(),
         jwk: PublicJwk::Rsa {
@@ -295,7 +301,7 @@ fn service_with_clients_and_signing(
     let k = signing.key.clone();
     key_repo
         .expect_find_by_oid()
-        .returning(move |oid| Ok((oid == k.oid).then(|| k.clone())));
+        .returning(move |oid| Ok((oid == k.descriptor.oid).then(|| k.clone())));
     let k = signing.key.clone();
     key_repo
         .expect_list_active_asymmetric()
@@ -304,14 +310,13 @@ fn service_with_clients_and_signing(
         .expect_list_decryptable_symmetric()
         .returning(|| Ok(vec![]));
 
-    let mut jwk_repo = MockKeyJwkRepository::new();
     let b = vec![signing.binding.clone()];
     let b2 = b.clone();
-    jwk_repo
-        .expect_list_active()
+    key_repo
+        .expect_list_active_jwks()
         .returning(move || Ok(b.clone()));
-    jwk_repo
-        .expect_find_active_by_key_oid_and_algorithm()
+    key_repo
+        .expect_find_active_jwk_by_key_oid_and_algorithm()
         .returning(move |oid, alg| {
             Ok(b2
                 .iter()
@@ -343,7 +348,6 @@ fn service_with_clients_and_signing(
             ),
         ),
         key_repo: Arc::new(key_repo),
-        key_jwk_repo: Arc::new(jwk_repo),
         signing_algorithm_detector: Arc::new(TestSigningAlgorithmDetector),
         backchannel_sender: Arc::new(NoopBackChannelLogoutSender),
     });

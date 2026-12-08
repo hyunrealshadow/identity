@@ -19,7 +19,7 @@ use crate::{
             ClientAuthorizationType, DeviceAuthorizationRepository, DevicePollOutcome,
             DeviceRequestStatus, PreparedAuthorizationRecord, RefreshTokenData, device_code_digest,
         },
-        key::{JwsAlgorithm, KeyJwkRepository, repository::KeyRepository},
+        key::{JwsAlgorithm, repository::KeyRepository},
         openid_connect::{
             GrantType, OpenIdConnectClient, OpenIdConnectClientRepository,
             OpenIdConnectCredentialRepository, ScopeSet,

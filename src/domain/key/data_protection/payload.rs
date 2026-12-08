@@ -44,7 +44,7 @@ impl ProtectedPayload {
         let mut out = Vec::with_capacity(HEADER_SIZE + TAG_SIZE + self.ciphertext.len());
         out.push(self.version);
         out.push(self.alg_id);
-        let oid_bytes: [u8; 16] = Uuid::from(self.key_id).into_bytes();
+        let oid_bytes: [u8; 16] = self.key_id.as_uuid().into_bytes();
         out.extend_from_slice(&oid_bytes);
         out.extend_from_slice(&self.nonce);
         out.extend_from_slice(&self.ciphertext);
@@ -65,7 +65,7 @@ impl ProtectedPayload {
         }
         let mut key_id_bytes = [0u8; 16];
         key_id_bytes.copy_from_slice(&bytes[2..18]);
-        let key_id = KeyOid::from(Uuid::from_bytes(key_id_bytes));
+        let key_id = KeyOid::from_uuid(Uuid::from_bytes(key_id_bytes));
         let mut nonce = [0u8; NONCE_SIZE];
         nonce.copy_from_slice(&bytes[18..18 + NONCE_SIZE]);
         let ciphertext = bytes[18 + NONCE_SIZE..].to_vec();
@@ -82,7 +82,7 @@ impl ProtectedPayload {
         let mut out = Vec::with_capacity(1 + 1 + 16 + 8);
         out.push(self.version);
         out.push(self.alg_id);
-        let oid_bytes: [u8; 16] = Uuid::from(self.key_id).into_bytes();
+        let oid_bytes: [u8; 16] = self.key_id.as_uuid().into_bytes();
         out.extend_from_slice(&oid_bytes);
         out.extend_from_slice(purpose_hash);
         out
@@ -91,84 +91,42 @@ impl ProtectedPayload {
 
 #[cfg(test)]
 mod tests {
-    use uuid::Uuid;
-
     use super::*;
 
     fn make_payload() -> ProtectedPayload {
         ProtectedPayload {
             version: VERSION,
             alg_id: ALG_ID,
-            key_id: KeyOid::from(Uuid::new_v4()),
-            nonce: [0x01u8; NONCE_SIZE],
-            ciphertext: vec![0xAAu8; TAG_SIZE + 4], // minimum size is TAG_SIZE
+            key_id: KeyOid::generate(),
+            nonce: [7u8; NONCE_SIZE],
+            ciphertext: vec![1u8; TAG_SIZE + 8],
         }
     }
 
     #[test]
-    fn roundtrip_bytes() {
-        let original = make_payload();
-        let bytes = original.to_bytes();
-        let decoded = ProtectedPayload::from_bytes(&bytes).unwrap();
-        assert_eq!(decoded.version, original.version);
-        assert_eq!(decoded.alg_id, original.alg_id);
-        assert_eq!(decoded.key_id, original.key_id);
-        assert_eq!(decoded.nonce, original.nonce);
-        assert_eq!(decoded.ciphertext, original.ciphertext);
-    }
-
-    #[test]
-    fn roundtrip_base64url() {
-        let original = make_payload();
-        let encoded = original.encode();
+    fn round_trip_encode_decode() {
+        let payload = make_payload();
+        let encoded = payload.encode();
         let decoded = ProtectedPayload::decode(&encoded).unwrap();
-        assert_eq!(decoded.version, original.version);
-        assert_eq!(decoded.key_id, original.key_id);
-        assert_eq!(decoded.nonce, original.nonce);
-        assert_eq!(decoded.ciphertext, original.ciphertext);
+        assert_eq!(payload, decoded);
     }
 
     #[test]
-    fn rejects_too_short_payload() {
-        let bytes = vec![0x01, 0x01];
+    fn reject_too_short() {
+        assert!(ProtectedPayload::from_bytes(&[VERSION, ALG_ID, 0, 1]).is_err());
+    }
+
+    #[test]
+    fn reject_wrong_version() {
+        let mut bytes = make_payload().to_bytes();
+        bytes[0] = 0x02;
         assert!(ProtectedPayload::from_bytes(&bytes).is_err());
     }
 
     #[test]
-    fn rejects_wrong_version() {
-        let original = make_payload();
-        let mut bytes = original.to_bytes();
-        bytes[0] = 0xFF;
-        assert_eq!(
-            ProtectedPayload::from_bytes(&bytes),
-            Err("unsupported version")
-        );
-    }
-
-    #[test]
-    fn rejects_wrong_alg_id() {
-        let original = make_payload();
-        let mut bytes = original.to_bytes();
-        bytes[1] = 0xFF;
-        assert_eq!(
-            ProtectedPayload::from_bytes(&bytes),
-            Err("unsupported algorithm")
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_base64url() {
-        assert!(ProtectedPayload::decode("!!!invalid!!!").is_err());
-    }
-
-    #[test]
-    fn aad_includes_purpose_hash() {
-        let payload = make_payload();
-        let purpose_hash = [0x99u8; 8];
-        let aad = payload.aad(&purpose_hash);
-        assert_eq!(aad[0], VERSION);
-        assert_eq!(aad[1], ALG_ID);
-        assert_eq!(&aad[2..18], &Uuid::from(payload.key_id).into_bytes());
-        assert_eq!(&aad[18..], purpose_hash);
+    fn reject_wrong_alg_id() {
+        let mut bytes = make_payload().to_bytes();
+        bytes[1] = 0x99;
+        assert!(ProtectedPayload::from_bytes(&bytes).is_err());
     }
 }

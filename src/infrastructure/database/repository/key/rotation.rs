@@ -1,40 +1,38 @@
-use crate::database::timestamp::{DbTimestamp, ToDb};
-use std::error::Error;
-
-use async_trait::async_trait;
-use identity_application::{
-    error::{AppError, codes::common},
-    key::{
-        asymmetric::{GeneratedKeyJwk, KeyJwkGenerator},
-        rotation::{KEY_LIFETIME, KEY_ROTATION_AGE, KeyRotationRepository, RotationMaterial},
-    },
-};
+use identity_application::key::asymmetric::KeyJwkGenerator;
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
-    key::{JwaSigningAlgorithm, Key, KeyData, KeyOid, KeyType},
+    key::{
+        GeneratedKeyJwk, JwaSigningAlgorithm, KEY_LIFETIME, KEY_ROTATION_AGE, KeyData, KeyOid,
+        KeyType, KeyWithMaterial, RotationMaterial, repository::KeyRepositoryError,
+    },
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, QuerySelect, Set, TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
+    QueryFilter, QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
-use serde_json::to_value;
 use uuid::Uuid;
 
-use super::key::to_domain;
-use crate::crypto::key_jwk::KeyJwkGeneratorImpl;
-use crate::database::{
-    audit,
-    entity::{
-        key,
-        key::{Column as KeyColumn, Entity as KeyEntity},
-        key_jwk,
+use super::{
+    PgKeyRepository,
+    codec::{encode_key_data, encode_public_jwk, to_key_with_material},
+};
+use crate::{
+    crypto::key_jwk::KeyJwkGeneratorImpl,
+    database::{
+        audit,
+        entity::{
+            key,
+            key::{Column as KeyColumn, Entity as KeyEntity},
+            key_jwk,
+        },
+        query::advisory_transaction_lock,
+        timestamp::{DbTimestamp, ToDb},
     },
-    query::advisory_transaction_lock,
 };
 
 #[derive(FromQueryResult)]
-pub(crate) struct KeyLifecycleRow {
+pub(super) struct KeyLifecycleRow {
     pub id: i32,
     pub oid: Uuid,
     pub r#type: String,
@@ -44,7 +42,7 @@ pub(crate) struct KeyLifecycleRow {
     pub created_at: DbTimestamp,
 }
 
-pub(crate) fn select_key_lifecycle() -> sea_orm::Select<KeyEntity> {
+pub(super) fn select_key_lifecycle() -> sea_orm::Select<KeyEntity> {
     KeyEntity::find().select_only().columns([
         KeyColumn::Id,
         KeyColumn::Oid,
@@ -57,25 +55,17 @@ pub(crate) fn select_key_lifecycle() -> sea_orm::Select<KeyEntity> {
 }
 
 /// Advisory lock serializing every key rotation and revocation.
-pub(crate) const KEY_ROTATION_LOCK: i64 = 684395120247316902;
+pub(super) const KEY_ROTATION_LOCK: i64 = 684395120247316902;
 
-pub struct KeyRotationRepositoryImpl {
-    db: DatabaseConnection,
+fn storage(error: impl std::error::Error + Send + Sync + 'static) -> KeyRepositoryError {
+    KeyRepositoryError::Storage(Box::new(error))
 }
 
-impl KeyRotationRepositoryImpl {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
-    }
-}
-
-fn internal(error: impl Error + Send + Sync + 'static) -> AppError {
-    common::error::InternalError.with_source(error)
-}
-
-#[async_trait]
-impl KeyRotationRepository for KeyRotationRepositoryImpl {
-    async fn list_due(&self, now: Timestamp) -> Result<Vec<Key>, AppError> {
+impl PgKeyRepository {
+    pub(super) async fn list_due_for_rotation_impl(
+        &self,
+        now: Timestamp,
+    ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
         KeyEntity::find()
             .filter(KeyColumn::Type.is_in([
                 KeyType::Asymmetric.to_string(),
@@ -86,29 +76,29 @@ impl KeyRotationRepository for KeyRotationRepositoryImpl {
             .filter(KeyColumn::CreatedAt.lte((now - KEY_ROTATION_AGE).to_db()))
             .all(&self.db)
             .await
-            .map_err(internal)?
+            .map_err(storage)?
             .into_iter()
-            .map(|model| to_domain(model).map_err(internal))
+            .map(to_key_with_material)
             .collect()
     }
 
-    async fn rotate_if_due(
+    pub(super) async fn rotate_if_due_impl(
         &self,
         previous_oid: KeyOid,
         material: RotationMaterial,
         now: Timestamp,
-    ) -> Result<bool, AppError> {
-        let txn = self.db.begin().await.map_err(internal)?;
+    ) -> Result<bool, KeyRepositoryError> {
+        let txn = self.db.begin().await.map_err(storage)?;
         txn.execute(&advisory_transaction_lock(KEY_ROTATION_LOCK))
             .await
-            .map_err(internal)?;
+            .map_err(storage)?;
 
         let previous = select_key_lifecycle()
-            .filter(KeyColumn::Oid.eq(Uuid::from(previous_oid)))
+            .filter(KeyColumn::Oid.eq(previous_oid.as_uuid()))
             .into_model::<KeyLifecycleRow>()
             .one(&txn)
             .await
-            .map_err(internal)?;
+            .map_err(storage)?;
         let Some(previous) = previous else {
             return Ok(false);
         };
@@ -125,15 +115,15 @@ impl KeyRotationRepository for KeyRotationRepositoryImpl {
 
         insert_successor(&txn, &previous, material, now)
             .await
-            .map_err(internal)?;
+            .map_err(storage)?;
         // Scheduled rotation is Identity's own action, recorded like a manual one.
         audit::record(
             &txn,
             AuditRecord::success(AuditAction::KeyRotate, previous.oid).actor(AuditActor::system()),
         )
         .await
-        .map_err(internal)?;
-        txn.commit().await.map_err(internal)?;
+        .map_err(|e| KeyRepositoryError::AuditFailed(Box::new(e)))?;
+        txn.commit().await.map_err(storage)?;
         Ok(true)
     }
 }
@@ -141,7 +131,7 @@ impl KeyRotationRepository for KeyRotationRepositoryImpl {
 /// Store `material` as the successor of `previous` and retire `previous`, on
 /// the caller's transaction. The caller holds the rotation lock and has
 /// checked that `previous` is still in use.
-pub(crate) async fn insert_successor<C: ConnectionTrait>(
+pub(super) async fn insert_successor<C: ConnectionTrait>(
     txn: &C,
     previous: &KeyLifecycleRow,
     material: RotationMaterial,
@@ -192,7 +182,7 @@ pub(crate) async fn insert_successor<C: ConnectionTrait>(
 }
 
 /// Store one key and its JWK bindings, each binding with its own `kid`.
-pub(crate) async fn insert_key<C: ConnectionTrait>(
+pub(super) async fn insert_key<C: ConnectionTrait>(
     txn: &C,
     key_type: &str,
     data: KeyData,
@@ -201,7 +191,7 @@ pub(crate) async fn insert_key<C: ConnectionTrait>(
     now: Timestamp,
 ) -> Result<Uuid, DbErr> {
     let oid = Uuid::new_v4();
-    let data = to_value(data).map_err(|error| DbErr::Custom(error.to_string()))?;
+    let data = encode_key_data(&data).map_err(|error| DbErr::Custom(error.to_string()))?;
     key::ActiveModel {
         oid: Set(oid),
         r#type: Set(key_type.to_owned()),
@@ -222,7 +212,7 @@ pub(crate) async fn insert_key<C: ConnectionTrait>(
         jwk.set_key_id(identity_domain::openid_connect::identifier::key_id(
             binding_oid,
         ));
-        let jwk = to_value(jwk).map_err(|error| DbErr::Custom(error.to_string()))?;
+        let jwk = encode_public_jwk(&jwk).map_err(|error| DbErr::Custom(error.to_string()))?;
         key_jwk::ActiveModel {
             oid: Set(binding_oid),
             key_oid: Set(oid),

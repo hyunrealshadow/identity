@@ -1,6 +1,6 @@
 use std::fmt::{self, Write as _};
 
-use identity_domain::{data_protection::DataProtectionError, pagination::Cursor};
+use identity_domain::{key::DataProtectionError, pagination::Cursor};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 

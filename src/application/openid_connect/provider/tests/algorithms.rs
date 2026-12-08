@@ -1,41 +1,56 @@
 use identity_domain::key::{
-    Key, KeyData, KeyOid, KeyType,
+    KeyData, KeyDescriptor, KeyOid, KeyType, KeyUse, KeyWithMaterial,
     material::{AsymmetricKeyData, SymmetricKeyAlgorithm, SymmetricKeyData},
 };
 use jiff::Timestamp;
-use uuid::Uuid;
 
 use super::{TestSigningAlgorithmDetector, generate_ec_p256_pem, generate_rsa_pem};
 use crate::openid_connect::provider::signing::detect_id_token_signing_algorithms;
 
-fn make_asymmetric_key(private_key_pem: String) -> Key {
-    Key {
-        oid: KeyOid(Uuid::new_v4()),
-        r#type: KeyType::Asymmetric,
+fn make_asymmetric_key(private_key_pem: String) -> KeyWithMaterial {
+    KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: KeyOid::generate(),
+            key_type: KeyType::Asymmetric,
+            key_use: KeyUse::Signing,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: false,
+            rotated_from: None,
+            created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
+            updated_at: None,
+        },
         data: KeyData::Asymmetric(AsymmetricKeyData {
             public_key: String::new(),
             private_key: private_key_pem,
             certificate: None,
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }
 }
 
-fn make_symmetric_key() -> Key {
-    Key {
-        oid: KeyOid(Uuid::new_v4()),
-        r#type: KeyType::Symmetric,
+fn make_symmetric_key() -> KeyWithMaterial {
+    KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: KeyOid::generate(),
+            key_type: KeyType::Symmetric,
+            key_use: KeyUse::Encryption,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: false,
+            rotated_from: None,
+            created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
+            updated_at: None,
+        },
         data: KeyData::Symmetric(SymmetricKeyData {
             key: "dummy".to_owned(),
             algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     }
 }
 

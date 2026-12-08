@@ -1544,7 +1544,7 @@ fn jwks_credential(
     expires_at: Timestamp,
     kid: &str,
 ) -> OpenIdConnectCredentialData {
-    let jwk: PublicJwk = from_value(json!({
+    let jwk: PublicJwk = from_value::<crate::key::jwk_wire::PublicJwkWire>(json!({
         "kty": "RSA",
         "use": "sig",
         "alg": "RS256",
@@ -1552,7 +1552,8 @@ fn jwks_credential(
         "n": "test-modulus",
         "e": "AQAB"
     }))
-    .unwrap();
+    .unwrap()
+    .into();
     OpenIdConnectCredentialData::ClientJsonWebKeySet {
         jwks_uri: Url::parse(jwks_uri).unwrap(),
         last_updated,

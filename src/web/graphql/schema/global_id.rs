@@ -59,7 +59,7 @@ global_ids! {
     Client: ClientOid, ClientOid::from, Uuid::from => client_global_id, decode_client_oid;
     ClientCredential: OpenIdConnectCredentialOid, OpenIdConnectCredentialOid::from, Uuid::from
         => credential_global_id, decode_credential_oid;
-    Key: KeyOid, KeyOid, |oid: KeyOid| oid.0 => key_global_id, decode_key_oid;
+    Key: KeyOid, KeyOid::from_uuid, |oid: KeyOid| oid.as_uuid() => key_global_id, decode_key_oid;
     AuditEvent: AuditEventOid, AuditEventOid::from_uuid, |oid: AuditEventOid| oid.as_uuid()
         => audit_event_global_id, decode_audit_event_oid;
 }

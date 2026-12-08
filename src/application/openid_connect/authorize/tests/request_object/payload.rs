@@ -16,7 +16,7 @@ use crate::{
         remote::test_remote_fetcher,
         tests::fixtures::{
             client::{test_client, test_metadata, test_platforms, test_scopes},
-            mocks::{MockKeyJwkRepository, MockOpenIdConnectCredentialRepository},
+            mocks::MockOpenIdConnectCredentialRepository,
         },
     },
 };
@@ -112,7 +112,6 @@ async fn parse_unsecured_request_object_is_accepted() {
         login_repo: Arc::new(mock_login_repo()),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
-        key_jwk_repo: Arc::new(MockKeyJwkRepository::new()),
         provider_service: provider_service(),
         signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
@@ -394,7 +393,6 @@ async fn parse_rs256_request_object_extracts_payload() {
         login_repo: Arc::new(mock_login_repo()),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
-        key_jwk_repo: Arc::new(MockKeyJwkRepository::new()),
         provider_service: provider_service(),
         signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
@@ -460,7 +458,6 @@ async fn parse_request_object_uses_registered_signing_algorithm() {
         login_repo: Arc::new(mock_login_repo()),
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
-        key_jwk_repo: Arc::new(MockKeyJwkRepository::new()),
         provider_service: provider_service(),
         signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),

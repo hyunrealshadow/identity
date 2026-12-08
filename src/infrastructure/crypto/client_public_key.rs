@@ -9,6 +9,7 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
+use identity_application::key::jwk_wire::PublicJwkWire;
 use identity_application::{
     client::{
         MAX_PUBLIC_KEY_INPUT_LENGTH,
@@ -100,7 +101,9 @@ fn parse_jwk(input: &str) -> Result<PublicJwk, PublicKeyError> {
     {
         return Err(PublicKeyError::Private);
     }
-    let jwk: PublicJwk = serde_json::from_value(value).map_err(|_| PublicKeyError::Unusable)?;
+    let jwk: PublicJwk = serde_json::from_value::<PublicJwkWire>(value)
+        .map_err(|_| PublicKeyError::Unusable)?
+        .into();
     let usable = match jwk.algorithm() {
         Some(alg) => asymmetric_verifier_from_public_jwk(alg, &jwk).is_ok(),
         None => ASSERTION_ALGORITHMS

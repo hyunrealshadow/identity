@@ -1,15 +1,14 @@
 use std::time::{Duration, SystemTime};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use identity_domain::data_protection::DataProtectionError;
+use identity_domain::key::DataProtectionError;
 use jiff::{SignedDuration, Timestamp};
 use openssl::pkey::PKey;
 
 use crate::{
     data_protection::DataProtector,
     openid_connect::tests::fixtures::mocks::{
-        MockDeviceAuthorizationRepository, MockKeyJwkRepository, MockKeyRepository,
-        MockOpenIdConnectCredentialRepository,
+        MockDeviceAuthorizationRepository, MockKeyRepository, MockOpenIdConnectCredentialRepository,
     },
     setting::Setting,
 };
@@ -55,7 +54,7 @@ pub(super) fn signing_algorithm_detector() -> Arc<dyn SigningAlgorithmDetector> 
 struct InMemorySigningAlgorithmDetector;
 
 impl SigningAlgorithmDetector for InMemorySigningAlgorithmDetector {
-    fn detect(&self, key: &Key) -> Vec<JwaSigningAlgorithm> {
+    fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
         let KeyData::Asymmetric(data) = &key.data else {
             return vec![];
         };
@@ -186,26 +185,25 @@ pub(super) fn provider_service() -> Arc<OpenIdProviderService> {
     )
 }
 
-pub(super) fn key_repo_with_keys(keys: Vec<Key>) -> MockKeyRepository {
+pub(super) fn key_repo_with_keys_and_bindings(
+    keys: Vec<KeyWithMaterial>,
+    bindings: Vec<KeyJwk>,
+) -> MockKeyRepository {
     let mut mock = MockKeyRepository::new();
     let k = keys.clone();
     mock.expect_find_by_oid()
-        .returning(move |oid| Ok(k.iter().find(|key| key.oid == oid).cloned()));
+        .returning(move |oid| Ok(k.iter().find(|key| key.descriptor.oid == oid).cloned()));
     let k = keys.clone();
     mock.expect_list_active_asymmetric()
         .returning(move || Ok(k.clone()));
     let k = keys;
     mock.expect_list_decryptable_symmetric()
         .returning(move || Ok(k.clone()));
-    mock
-}
-
-pub(super) fn jwk_repo_with_bindings(bindings: Vec<KeyJwk>) -> MockKeyJwkRepository {
-    let mut mock = MockKeyJwkRepository::new();
     let b = bindings.clone();
-    mock.expect_list_active().returning(move || Ok(b.clone()));
+    mock.expect_list_active_jwks()
+        .returning(move || Ok(b.clone()));
     let b = bindings;
-    mock.expect_find_active_by_key_oid_and_algorithm()
+    mock.expect_find_active_jwk_by_key_oid_and_algorithm()
         .returning(move |oid, alg| {
             Ok(b.iter()
                 .find(|b| b.key_oid == oid && b.algorithm.as_str() == alg.as_str())
@@ -353,18 +351,26 @@ pub(super) fn build_token_service_with_device_repo(
     let rsa = Rsa::generate(2048).unwrap();
     let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
     let public_key = String::from_utf8(rsa.public_key_to_pem().unwrap()).unwrap();
-    let key = Key {
-        oid: KeyOid(Uuid::new_v4()),
-        r#type: KeyType::Asymmetric,
+    let key = KeyWithMaterial {
+        descriptor: KeyDescriptor {
+            oid: KeyOid::generate(),
+            key_type: KeyType::Asymmetric,
+            key_use: KeyUse::Signing,
+            algorithms: vec![],
+            key_ids: vec![],
+            has_certificate: false,
+            rotated_from: None,
+            created_at: Timestamp::now(),
+            expires_at: None,
+            rotated_at: None,
+            revoked_at: None,
+            updated_at: None,
+        },
         data: KeyData::Asymmetric(AsymmetricKeyData {
             public_key: public_key.clone(),
             private_key,
             certificate: None,
         }),
-        expires_at: None,
-        revoked_at: None,
-        created_at: Timestamp::now(),
-        updated_at: None,
     };
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
 
@@ -374,8 +380,10 @@ pub(super) fn build_token_service_with_device_repo(
         rbac_authorization_repo: TestRbacRepository::shared(Vec::new()),
         device_repo,
         client_authorization_repo: repo,
-        key_repo: Arc::new(key_repo_with_keys(vec![key.clone()])),
-        key_jwk_repo: Arc::new(jwk_repo_with_bindings(vec![binding])),
+        key_repo: Arc::new(key_repo_with_keys_and_bindings(
+            vec![key.clone()],
+            vec![binding],
+        )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: User {
                 oid: UserOid::from_uuid(user_oid),

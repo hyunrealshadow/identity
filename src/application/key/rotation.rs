@@ -1,49 +1,25 @@
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use identity_domain::key::{Key, KeyData, KeyOid};
-use jiff::{SignedDuration, Timestamp};
+pub use identity_domain::key::{KEY_LIFETIME, KEY_ROTATION_AGE, RotationMaterial};
+use identity_domain::key::{KeyRepository, KeyWithMaterial};
+use jiff::Timestamp;
 use tracing::{error, info};
-use uuid::Uuid;
 
-use super::asymmetric::GeneratedKeyJwk;
 use crate::{error::AppError, key::runtime::RuntimeKeyRingProvider};
 
-pub const KEY_LIFETIME: SignedDuration = SignedDuration::from_hours(24 * 90);
-pub const KEY_ROTATION_AGE: SignedDuration = SignedDuration::from_hours(24 * 60);
-
-pub struct RotationMaterial {
-    pub data: KeyData,
-    pub jwks: Vec<GeneratedKeyJwk>,
-}
-
 pub trait KeyRotationMaterialGenerator: Send + Sync {
-    fn generate(&self, previous: &Key) -> Result<RotationMaterial, AppError>;
-}
-
-#[async_trait]
-pub trait KeyRotationRepository: Send + Sync {
-    async fn list_due(&self, now: Timestamp) -> Result<Vec<Key>, AppError>;
-
-    /// Inserts the successor, its JWK bindings and marks the predecessor in
-    /// one transaction. A competing instance returns false after rechecking.
-    async fn rotate_if_due(
-        &self,
-        previous_oid: KeyOid,
-        material: RotationMaterial,
-        now: Timestamp,
-    ) -> Result<bool, AppError>;
+    fn generate(&self, previous: &KeyWithMaterial) -> Result<RotationMaterial, AppError>;
 }
 
 pub struct KeyRotationService {
-    repository: Arc<dyn KeyRotationRepository>,
+    repository: Arc<dyn KeyRepository>,
     generator: Arc<dyn KeyRotationMaterialGenerator>,
     runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
 }
 
 impl KeyRotationService {
     pub fn new(
-        repository: Arc<dyn KeyRotationRepository>,
+        repository: Arc<dyn KeyRepository>,
         generator: Arc<dyn KeyRotationMaterialGenerator>,
         runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
     ) -> Self {
@@ -58,24 +34,25 @@ impl KeyRotationService {
         let now = Timestamp::now();
         let mut rotated = 0;
         let mut first_error = None;
-        for previous in self.repository.list_due(now).await? {
+        for previous in self.repository.list_due_for_rotation(now).await? {
+            let previous_oid = previous.descriptor.oid;
             let result = match self.generator.generate(&previous) {
-                Ok(material) => {
-                    self.repository
-                        .rotate_if_due(previous.oid, material, now)
-                        .await
-                }
+                Ok(material) => self
+                    .repository
+                    .rotate_if_due(previous_oid, material, now)
+                    .await
+                    .map_err(AppError::from),
                 Err(error) => Err(error),
             };
             match result {
                 Ok(changed) => {
                     rotated += u64::from(changed);
                     if changed {
-                        info!(key_oid = %Uuid::from(previous.oid), "key rotated");
+                        info!(key_oid = %previous_oid.as_uuid(), "key rotated");
                     }
                 }
                 Err(error) => {
-                    error!(key_oid = %Uuid::from(previous.oid), error = %error, "key rotation failed");
+                    error!(key_oid = %previous_oid.as_uuid(), error = %error, "key rotation failed");
                     first_error.get_or_insert(error);
                 }
             }
