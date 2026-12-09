@@ -1516,7 +1516,7 @@ async fn required_password_change_keeps_active_interaction() {
                     (VALUES ('{kept_login}'::uuid,'{kept_request}'::uuid),('{other_login}'::uuid,'{other_request}'::uuid)) l(oid,request),
                     client_authorization a
                   WHERE c.oid='{client}' AND u.oid='{user}' AND s.oid='{kept_session}' AND a.oid=l.request;
-            "#, password_json("OLD-HASH"), data(kept_login), data(other_login))).await;
+            "#, password_json("OLD-PASSWORD"), data(kept_login), data(other_login))).await;
 
             let repo = PgUserCredentialRepository::new(db.clone());
             let revoked = repo
