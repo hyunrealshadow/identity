@@ -380,7 +380,9 @@ pub(super) async fn update(
 ) -> Result<OpenIdConnectClient, ClientRepositoryError> {
     let txn = begin(db, &command.authority, ManagementScope::ClientsWrite).await?;
     let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
-    let before = load_security_boundary(&txn, model.id).await?;
+    let before = load_security_boundary(&txn, model.id)
+        .await
+        .map_err(storage)?;
     let mut active: client::ActiveModel = model.clone().into();
     if let Some(name) = command.name {
         active.name = Set(name);
@@ -407,7 +409,9 @@ pub(super) async fn update(
             .ok_or(ClientRepositoryError::CorruptRecord)?;
         write_advanced(&txn, row, advanced).await?;
     }
-    let after = load_security_boundary(&txn, model.id).await?;
+    let after = load_security_boundary(&txn, model.id)
+        .await
+        .map_err(storage)?;
     let withdrawal = before.withdrawal_for(&after);
     finish(
         txn,

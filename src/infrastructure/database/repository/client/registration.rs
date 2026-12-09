@@ -186,11 +186,7 @@ pub(super) async fn persist_registration(
             };
             // Security settings before any of the update writes.
             let before = if let Some((client_model, _)) = &existing {
-                Some(
-                    load_security_boundary(txn, client_model.id)
-                        .await
-                        .map_err(|error| DbErr::Custom(error.to_string()))?,
-                )
+                Some(load_security_boundary(txn, client_model.id).await?)
             } else {
                 None
             };
@@ -478,9 +474,7 @@ pub(super) async fn persist_registration(
             }
 
             if let (Some(before), Some((target, _))) = (before, existing.as_ref()) {
-                let after = load_security_boundary(txn, target.id)
-                    .await
-                    .map_err(|error| DbErr::Custom(error.to_string()))?;
+                let after = load_security_boundary(txn, target.id).await?;
                 let withdrawal = before.withdrawal_for(&after);
                 crate::database::repository::oauth_grant::withdrawal::apply_client_withdrawal(
                     txn, target.id, withdrawal,

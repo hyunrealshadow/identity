@@ -582,7 +582,7 @@ impl StoredAuthorizationRequestWire {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AuthorizationCodeDataWire {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     resources: Vec<String>,
     scope: String,
     #[serde(default)]
@@ -599,7 +599,7 @@ struct AuthorizationCodeDataWire {
     acr: Option<String>,
     #[serde(default)]
     amr: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     acr_values: Vec<String>,
     redirect_uri: String,
     #[serde(default = "default_true")]
@@ -676,10 +676,10 @@ impl AuthorizationCodeDataWire {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AccessTokenDataWire {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     resources: Vec<String>,
     scope: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     user_oid: Option<String>,
     #[serde(default)]
     principal: AccessTokenPrincipalWire,
@@ -695,7 +695,7 @@ struct AccessTokenDataWire {
     device_authorization_oid: Option<String>,
     #[serde(default)]
     client_authentication_mode: Option<ClientAuthenticationModeWire>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     claims: Option<ClaimsRequestWire>,
 }
 
@@ -761,7 +761,7 @@ impl AccessTokenDataWire {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RefreshTokenDataWire {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     resources: Vec<String>,
     scope: String,
     user_oid: String,
@@ -775,7 +775,7 @@ struct RefreshTokenDataWire {
     acr: Option<String>,
     #[serde(default)]
     amr: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     acr_values: Vec<String>,
     #[serde(default)]
     rotated_from: Option<String>,
@@ -912,7 +912,7 @@ impl DeviceAuthorizationApprovalWire {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DeviceAuthorizationRequestDataWire {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     resources: Vec<String>,
     scope: String,
     device_code_digest: String,
@@ -991,7 +991,7 @@ impl DeviceAuthorizationRequestDataWire {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DeviceAuthorizationDataWire {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     resources: Vec<String>,
     scope: String,
     user_oid: String,

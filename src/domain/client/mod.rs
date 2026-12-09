@@ -32,5 +32,5 @@ pub use repository::{
     CreateClientSecretTransaction, CreateClientTransaction, IssuedClientSecret, NewClientSecret,
     OpenIdConnectClientRegistration, RevokeClientCredentialTransaction, UpdateClientTransaction,
 };
-pub use withdrawal::{ClientSecurityBoundary, ClientWithdrawal};
+pub use withdrawal::{ClientSecurityBoundary, ClientSecuritySettings, ClientWithdrawal};
 pub use workload::{BUILTIN_CLIENT_SECRET_LIFETIME, LoginRotationPolicy, LoginRuntimeConfig};

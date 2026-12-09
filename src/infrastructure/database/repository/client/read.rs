@@ -6,19 +6,22 @@ use identity_domain::{
     authentication::SessionOid,
     client::{
         ClientCredentialOid, ClientFilter, ClientOid, ClientOrder, ClientQuery,
-        ClientRepositoryError, ClientSecurityBoundary, OpenIdConnectClient,
+        ClientRepositoryError, ClientSecurityBoundary, ClientSecuritySettings, OpenIdConnectClient,
         OpenIdConnectClientPlatform,
     },
     pagination::{Page, PageItem, SortKey},
+    protocol::SubjectType,
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, ExprTrait},
 };
+use serde_json::Value;
+use url::Url;
 use uuid::Uuid;
 
-use super::codec::{to_client, to_metadata, to_platform};
+use super::codec::{decode_settings, to_client, to_metadata, to_platform};
 use crate::database::{
     entity::{
         client,
@@ -54,7 +57,7 @@ fn storage(error: impl std::error::Error + Send + Sync + 'static) -> ClientRepos
 }
 
 /// Build complete `OpenIdConnectClient` aggregates for client rows, loading
-/// their protocol, platform, CORS origin, and scope rows in one query per table.
+/// their protocol, platform, and CORS origin rows in one query per table.
 pub(super) async fn load_records<C: ConnectionTrait>(
     db: &C,
     models: Vec<client::Model>,
@@ -87,30 +90,13 @@ pub(super) async fn load_records<C: ConnectionTrait>(
     }
     let mut origins = HashMap::<i64, Vec<String>>::new();
     for row in CorsOriginEntity::find()
-        .filter(CorsOriginColumn::ClientId.is_in(ids.clone()))
+        .filter(CorsOriginColumn::ClientId.is_in(ids))
         .order_by_asc(CorsOriginColumn::Origin)
         .all(db)
         .await
         .map_err(storage)?
     {
         origins.entry(row.client_id).or_default().push(row.origin);
-    }
-    let scope_rows = ClientScopeEntity::find()
-        .inner_join(ScopeEntity)
-        .filter(ClientScopeColumn::ClientId.is_in(ids))
-        .select_only()
-        .column(ClientScopeColumn::ClientId)
-        .column(ScopeColumn::Code)
-        .into_tuple::<(i64, String)>()
-        .all(db)
-        .await
-        .map_err(storage)?;
-    let mut scopes_by_client = BTreeMap::<i64, Vec<String>>::new();
-    for (client_id, scope_name) in scope_rows {
-        scopes_by_client
-            .entry(client_id)
-            .or_default()
-            .push(scope_name);
     }
 
     models
@@ -125,7 +111,7 @@ pub(super) async fn load_records<C: ConnectionTrait>(
                 to_client(model)?,
                 to_metadata(row)?,
                 platforms.remove(&client_id).unwrap_or_default(),
-                scopes_by_client.remove(&client_id).unwrap_or_default(),
+                Vec::new(),
             )
             .map_err(ClientRepositoryError::InvalidClient)?
             .with_cors_origins(origins.remove(&client_id).unwrap_or_default());
@@ -138,18 +124,51 @@ pub(super) async fn find_enabled_by_oid(
     db: &DatabaseConnection,
     oid: ClientOid,
 ) -> Result<Option<OpenIdConnectClient>, ClientRepositoryError> {
-    let Some(model) = ClientEntity::find()
+    let row = ClientEntity::find()
         .filter(ClientColumn::Oid.eq(oid.as_uuid()))
         .filter(ClientColumn::Protocol.eq(PROTOCOL))
         // A disabled client does not exist for any protocol interaction.
         .filter(ClientColumn::Enabled.eq(true))
+        .find_also_related(OpenIdConnectEntity)
         .one(db)
         .await
-        .map_err(storage)?
-    else {
+        .map_err(storage)?;
+
+    let Some((client_model, metadata_model)) = row else {
         return Ok(None);
     };
-    Ok(load_records(db, vec![model]).await?.pop())
+    let Some(metadata_model) = metadata_model else {
+        return Err(ClientRepositoryError::MissingMetadata(oid));
+    };
+
+    let client_id = client_model.id;
+    let platforms = PlatformEntity::find()
+        .filter(PlatformColumn::ClientId.eq(client_id))
+        .all(db)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(to_platform)
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let assigned_scopes = ScopeEntity::find()
+        .inner_join(ClientScopeEntity)
+        .filter(ClientScopeColumn::ClientId.eq(client_id))
+        .select_only()
+        .column(ScopeColumn::Code)
+        .into_tuple::<String>()
+        .all(db)
+        .await
+        .map_err(storage)?;
+
+    OpenIdConnectClient::new(
+        to_client(client_model)?,
+        to_metadata(metadata_model)?,
+        platforms,
+        assigned_scopes,
+    )
+    .map(Some)
+    .map_err(ClientRepositoryError::InvalidClient)
 }
 
 pub(super) async fn find_logout_clients_by_session_oid(
@@ -180,7 +199,7 @@ pub(super) async fn find_logout_clients_by_session_oid(
         .filter(ClientColumn::Id.is_in(client_ids))
         .filter(ClientColumn::Protocol.eq(PROTOCOL))
         .filter(ClientColumn::Enabled.eq(true))
-        .inner_join(OpenIdConnectEntity)
+        .find_also_related(OpenIdConnectEntity)
         .filter(channel_filter)
         .all(db)
         .await
@@ -190,8 +209,61 @@ pub(super) async fn find_logout_clients_by_session_oid(
         return Ok(Vec::new());
     }
 
-    client_rows.sort_by_key(|client| client.id);
-    load_records(db, client_rows).await
+    client_rows.sort_by_key(|(client, _)| client.id);
+    let matched_client_ids = client_rows
+        .iter()
+        .map(|(client, _)| client.id)
+        .collect::<Vec<_>>();
+
+    let platform_models = PlatformEntity::find()
+        .filter(PlatformColumn::ClientId.is_in(matched_client_ids.clone()))
+        .all(db)
+        .await
+        .map_err(storage)?;
+    let mut platforms_by_client = BTreeMap::<i64, Vec<OpenIdConnectClientPlatform>>::new();
+    for platform_model in platform_models {
+        let client_id = platform_model.client_id;
+        platforms_by_client
+            .entry(client_id)
+            .or_default()
+            .push(to_platform(platform_model)?);
+    }
+
+    let scope_rows = ClientScopeEntity::find()
+        .inner_join(ScopeEntity)
+        .filter(ClientScopeColumn::ClientId.is_in(matched_client_ids))
+        .select_only()
+        .column(ClientScopeColumn::ClientId)
+        .column(ScopeColumn::Code)
+        .into_tuple::<(i64, String)>()
+        .all(db)
+        .await
+        .map_err(storage)?;
+    let mut scopes_by_client = BTreeMap::<i64, Vec<String>>::new();
+    for (client_id, scope_name) in scope_rows {
+        scopes_by_client
+            .entry(client_id)
+            .or_default()
+            .push(scope_name);
+    }
+
+    let mut clients = Vec::with_capacity(client_rows.len());
+    for (client_model, metadata_model) in client_rows {
+        let metadata_model = metadata_model.ok_or_else(|| {
+            ClientRepositoryError::MissingMetadata(ClientOid::from_uuid(client_model.oid))
+        })?;
+        let client_id = client_model.id;
+        clients.push(
+            OpenIdConnectClient::new(
+                to_client(client_model)?,
+                to_metadata(metadata_model)?,
+                platforms_by_client.remove(&client_id).unwrap_or_default(),
+                scopes_by_client.remove(&client_id).unwrap_or_default(),
+            )
+            .map_err(ClientRepositoryError::InvalidClient)?,
+        );
+    }
+    Ok(clients)
 }
 
 pub(super) async fn find_model<C: ConnectionTrait>(
@@ -305,28 +377,88 @@ pub(super) async fn list<C: ConnectionTrait>(
     Ok(bounds.into_page(items))
 }
 
+fn json_string_vec(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn json_optional_string_vec(value: Option<&Value>) -> Option<Vec<String>> {
+    value.and_then(Value::as_array).map(|items| {
+        items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect()
+    })
+}
+
 /// Load a client's security-relevant configuration, platform redirect URIs,
 /// and active credential OIDs for withdrawal classification.
+///
+/// Tolerantly ignores non-security presentation fields so legacy or partial
+/// rows never block updates or repairs.
 pub(super) async fn load_security_boundary<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
-) -> Result<ClientSecurityBoundary, ClientRepositoryError> {
-    let metadata = OpenIdConnectEntity::find()
+) -> Result<ClientSecurityBoundary, DbErr> {
+    let settings = OpenIdConnectEntity::find()
         .filter(OpenIdConnectColumn::ClientId.eq(client_id))
         .one(db)
-        .await
-        .map_err(storage)?
-        .map(to_metadata)
-        .transpose()?;
+        .await?
+        .map(|model| {
+            let subject_type = model
+                .subject_type
+                .as_deref()
+                .and_then(|raw| raw.parse::<SubjectType>().ok())
+                .unwrap_or_default();
+            let pairwise_sector_host = (subject_type == SubjectType::Pairwise)
+                .then_some(model.sector_identifier_uri.as_deref())
+                .flatten()
+                .and_then(|uri| Url::parse(uri).ok()?.host_str().map(str::to_owned));
+            let extra = decode_settings(model.settings).unwrap_or_default();
+            ClientSecuritySettings {
+                subject_type,
+                pairwise_sector_host,
+                token_endpoint_auth_methods: json_optional_string_vec(
+                    model.token_endpoint_auth_methods.as_ref(),
+                ),
+                token_endpoint_auth_signing_algs: json_string_vec(
+                    model.token_endpoint_auth_signing_algs.as_ref(),
+                ),
+                allow_public_client_flow: extra.allow_public_client_flow,
+                oauth_version: extra.oauth_version,
+                request_uris: json_string_vec(model.request_uris.as_ref()),
+                request_object_signing_algs: json_string_vec(
+                    model.request_object_signing_algs.as_ref(),
+                ),
+                request_object_encryption_algs: json_string_vec(
+                    model.request_object_encryption_algs.as_ref(),
+                ),
+                request_object_encryption_encs: json_string_vec(
+                    model.request_object_encryption_encs.as_ref(),
+                ),
+                response_types: json_string_vec(model.response_types.as_ref()),
+                grant_types: json_string_vec(model.grant_types.as_ref()),
+                default_max_age: model.default_max_age,
+                require_auth_time: model.require_auth_time.unwrap_or(false),
+                default_acr_values: json_string_vec(model.default_acr_values.as_ref()),
+                require_pushed_authorization_requests: extra.require_pushed_authorization_requests,
+                skip_consent: extra.skip_consent,
+            }
+        });
     let platforms = PlatformEntity::find()
         .filter(PlatformColumn::ClientId.eq(client_id))
-        .order_by_asc(PlatformColumn::Platform)
         .all(db)
-        .await
-        .map_err(storage)?
+        .await?
         .into_iter()
-        .map(to_platform)
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|row| (row.platform, json_string_vec(row.redirect_uris.as_ref())))
+        .collect();
     let active_credentials = CredentialEntity::find()
         .select_only()
         .column(CredentialColumn::Oid)
@@ -334,13 +466,12 @@ pub(super) async fn load_security_boundary<C: ConnectionTrait>(
         .filter(CredentialColumn::RevokedAt.is_null())
         .into_tuple::<Uuid>()
         .all(db)
-        .await
-        .map_err(storage)?
+        .await?
         .into_iter()
         .map(ClientCredentialOid::from_uuid)
         .collect();
     Ok(ClientSecurityBoundary {
-        metadata,
+        settings,
         platforms,
         active_credentials,
     })

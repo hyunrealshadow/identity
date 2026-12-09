@@ -60,7 +60,7 @@ struct ClientSettingsRowDto {
     skip_consent: bool,
     #[serde(default)]
     allow_public_client_flow: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     oauth_version: Option<OAuthProtocolVersionRowDto>,
     #[serde(default)]
     cors_enabled: bool,
@@ -537,6 +537,8 @@ mod tests {
     fn settings_jsonb_round_trips_legacy_empty_and_explicit_fields() {
         let legacy = decode_settings(json!({})).unwrap();
         assert_eq!(legacy, OpenIdConnectClientSettings::default());
+        let encoded_default = encode_settings(&OpenIdConnectClientSettings::default()).unwrap();
+        assert!(encoded_default.get("oauth_version").is_none());
 
         let configured = OpenIdConnectClientSettings {
             require_pushed_authorization_requests: true,

@@ -1,6 +1,5 @@
 //! Typed JSONB codecs for authentication rows and all challenge payloads.
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     authentication::{
         AuthenticationContextClass, ChallengeMethod, ChallengePayload, ChallengePurpose,
@@ -111,7 +110,7 @@ pub(super) fn decode_session(
 
 #[derive(Serialize, Deserialize)]
 struct PasskeyRegistrationRowDto {
-    ceremony_b64: String,
+    ceremony: Value,
     recovery_codes: Vec<RecoveryCodeEntryRowDto>,
 }
 
@@ -122,16 +121,16 @@ struct RecoveryCodeEntryRowDto {
 
 #[derive(Serialize, Deserialize)]
 struct PasskeyAuthenticationRowDto {
-    ceremony_b64: String,
+    ceremony: Value,
     credentials: Vec<PasskeyStoredCredentialRowDto>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct PasskeyStoredCredentialRowDto {
-    oid: Uuid,
+    id: Uuid,
     name: String,
     credential_id: String,
-    key_b64: String,
+    key: Value,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -294,29 +293,39 @@ pub(super) fn encode_challenge_payload(
     payload: &ChallengePayload,
 ) -> Result<Value, ChallengeRepositoryError> {
     match payload {
-        ChallengePayload::PasskeyRegistration(data) => to_value(PasskeyRegistrationRowDto {
-            ceremony_b64: URL_SAFE_NO_PAD.encode(&data.ceremony_state),
-            recovery_codes: data
-                .recovery_codes
-                .iter()
-                .map(|entry| RecoveryCodeEntryRowDto {
-                    secret: PasswordRowDto::from(&entry.secret),
-                })
-                .collect(),
-        }),
-        ChallengePayload::PasskeyAuthentication(data) => to_value(PasskeyAuthenticationRowDto {
-            ceremony_b64: URL_SAFE_NO_PAD.encode(&data.ceremony_state),
-            credentials: data
-                .credentials
-                .iter()
-                .map(|cred| PasskeyStoredCredentialRowDto {
-                    oid: cred.summary.oid.as_uuid(),
+        ChallengePayload::PasskeyRegistration(data) => {
+            let ceremony =
+                serde_json::from_slice(&data.ceremony_state).map_err(|e| corrupt(e.to_string()))?;
+            to_value(PasskeyRegistrationRowDto {
+                ceremony,
+                recovery_codes: data
+                    .recovery_codes
+                    .iter()
+                    .map(|entry| RecoveryCodeEntryRowDto {
+                        secret: PasswordRowDto::from(&entry.secret),
+                    })
+                    .collect(),
+            })
+        }
+        ChallengePayload::PasskeyAuthentication(data) => {
+            let ceremony =
+                serde_json::from_slice(&data.ceremony_state).map_err(|e| corrupt(e.to_string()))?;
+            let mut credentials = Vec::with_capacity(data.credentials.len());
+            for cred in &data.credentials {
+                let key = serde_json::from_slice(cred.key.as_bytes())
+                    .map_err(|e| corrupt(e.to_string()))?;
+                credentials.push(PasskeyStoredCredentialRowDto {
+                    id: cred.summary.oid.as_uuid(),
                     name: cred.summary.name.as_str().to_owned(),
                     credential_id: cred.summary.credential_id.as_str().to_owned(),
-                    key_b64: URL_SAFE_NO_PAD.encode(cred.key.as_bytes()),
-                })
-                .collect(),
-        }),
+                    key,
+                });
+            }
+            to_value(PasskeyAuthenticationRowDto {
+                ceremony,
+                credentials,
+            })
+        }
         ChallengePayload::TotpEnrollment(data) => to_value(TotpEnrollmentRowDto {
             enrollment_token: data.enrollment_token.clone(),
         }),
@@ -365,8 +374,7 @@ pub(super) fn decode_challenge_payload(
         (ChallengeMethod::Passkey, ChallengePurpose::CredentialRegistration) => {
             let dto: PasskeyRegistrationRowDto =
                 from_value(value).map_err(|error| corrupt(error.to_string()))?;
-            let ceremony_state = URL_SAFE_NO_PAD
-                .decode(&dto.ceremony_b64)
+            let ceremony_state = serde_json::to_vec(&dto.ceremony)
                 .map_err(|error| corrupt(error.to_string()))?
                 .into_boxed_slice();
             let recovery_codes = dto
@@ -386,8 +394,7 @@ pub(super) fn decode_challenge_payload(
         (ChallengeMethod::Passkey, ChallengePurpose::Authentication) => {
             let dto: PasskeyAuthenticationRowDto =
                 from_value(value).map_err(|error| corrupt(error.to_string()))?;
-            let ceremony_state = URL_SAFE_NO_PAD
-                .decode(&dto.ceremony_b64)
+            let ceremony_state = serde_json::to_vec(&dto.ceremony)
                 .map_err(|error| corrupt(error.to_string()))?
                 .into_boxed_slice();
             let mut credentials = Vec::with_capacity(dto.credentials.len());
@@ -398,12 +405,11 @@ pub(super) fn decode_challenge_payload(
                     PasskeyCredentialId::new(cred.credential_id).map_err(|error| {
                         corrupt(format!("invalid passkey credential id: {error:?}"))
                     })?;
-                let key = URL_SAFE_NO_PAD
-                    .decode(&cred.key_b64)
-                    .map_err(|error| corrupt(error.to_string()))?;
+                let key =
+                    serde_json::to_vec(&cred.key).map_err(|error| corrupt(error.to_string()))?;
                 credentials.push(PasskeyRecord {
                     summary: PasskeySummary {
-                        oid: PasskeyOid::from_uuid(cred.oid),
+                        oid: PasskeyOid::from_uuid(cred.id),
                         name,
                         credential_id,
                     },
@@ -604,7 +610,7 @@ mod tests {
 
         // 6. PasskeyRegistration
         let passkey_reg = ChallengePayload::PasskeyRegistration(PasskeyRegistrationPayload {
-            ceremony_state: vec![1, 2, 3, 4].into_boxed_slice(),
+            ceremony_state: br#"{"challenge":"reg-1"}"#.to_vec().into_boxed_slice(),
             recovery_codes: vec![RecoveryCodeCredentialData {
                 secret: Password::Argon2(Argon2Password {
                     hash: "hash".to_owned(),
@@ -620,6 +626,7 @@ mod tests {
             }],
         });
         let raw = encode_challenge_payload(&passkey_reg).unwrap();
+        assert_eq!(raw["ceremony"], json!({ "challenge": "reg-1" }));
         assert_eq!(
             decode_challenge_payload(
                 ChallengePurpose::CredentialRegistration,
@@ -633,17 +640,20 @@ mod tests {
         // 7. PasskeyAuthentication
         let cred_oid = PasskeyOid::generate();
         let passkey_auth = ChallengePayload::PasskeyAuthentication(PasskeyAuthenticationPayload {
-            ceremony_state: vec![5, 6, 7].into_boxed_slice(),
+            ceremony_state: br#"{"challenge":"auth-1"}"#.to_vec().into_boxed_slice(),
             credentials: vec![PasskeyRecord {
                 summary: PasskeySummary {
                     oid: cred_oid,
                     name: PasskeyName::new("YubiKey").unwrap(),
                     credential_id: PasskeyCredentialId::new("cred-1").unwrap(),
                 },
-                key: OpaquePasskeyKey::new(vec![8, 9, 10]),
+                key: OpaquePasskeyKey::new(br#"{"kty":"OKP"}"#.to_vec()),
             }],
         });
         let raw = encode_challenge_payload(&passkey_auth).unwrap();
+        assert_eq!(raw["ceremony"], json!({ "challenge": "auth-1" }));
+        assert_eq!(raw["credentials"][0]["id"], json!(cred_oid.as_uuid()));
+        assert_eq!(raw["credentials"][0]["key"], json!({ "kty": "OKP" }));
         assert_eq!(
             decode_challenge_payload(
                 ChallengePurpose::Authentication,

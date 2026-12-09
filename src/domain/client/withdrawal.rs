@@ -7,10 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use url::Url;
 
-use super::{
-    ClientCredentialOid, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
-    OpenIdConnectClientPlatformType,
-};
+use super::{ClientCredentialOid, OAuthProtocolVersion};
 use crate::protocol::SubjectType;
 
 /// Scope of authorization artifacts to permanently withdraw after a client
@@ -25,12 +22,35 @@ pub enum ClientWithdrawal {
     All,
 }
 
+/// Security-relevant configuration of a client that pending flows or issued
+/// credentials rely on.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ClientSecuritySettings {
+    pub subject_type: SubjectType,
+    pub pairwise_sector_host: Option<String>,
+    pub token_endpoint_auth_methods: Option<Vec<String>>,
+    pub token_endpoint_auth_signing_algs: Vec<String>,
+    pub allow_public_client_flow: bool,
+    pub oauth_version: Option<OAuthProtocolVersion>,
+    pub request_uris: Vec<String>,
+    pub request_object_signing_algs: Vec<String>,
+    pub request_object_encryption_algs: Vec<String>,
+    pub request_object_encryption_encs: Vec<String>,
+    pub response_types: Vec<String>,
+    pub grant_types: Vec<String>,
+    pub default_max_age: Option<i32>,
+    pub require_auth_time: bool,
+    pub default_acr_values: Vec<String>,
+    pub require_pushed_authorization_requests: bool,
+    pub skip_consent: bool,
+}
+
 /// Security-relevant snapshot of a client that pending flows or issued
 /// credentials rely on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientSecurityBoundary {
-    pub metadata: Option<OpenIdConnectClientMetadata>,
-    pub platforms: Vec<OpenIdConnectClientPlatform>,
+    pub settings: Option<ClientSecuritySettings>,
+    pub platforms: BTreeMap<String, Vec<String>>,
     pub active_credentials: BTreeSet<ClientCredentialOid>,
 }
 
@@ -43,18 +63,17 @@ impl ClientSecurityBoundary {
             return ClientWithdrawal::All;
         }
 
-        let settings_withdrawal = match (&self.metadata, &after.metadata) {
+        let settings_withdrawal = match (&self.settings, &after.settings) {
             (None, None) => ClientWithdrawal::None,
             (Some(_), None) | (None, Some(_)) => ClientWithdrawal::All,
-            (Some(before_meta), Some(after_meta)) => {
-                let withdrawal = metadata_withdrawal(before_meta, after_meta);
+            (Some(before_settings), Some(after_settings)) => {
+                let withdrawal = settings_withdrawal(before_settings, after_settings);
                 if withdrawal == ClientWithdrawal::All {
                     return ClientWithdrawal::All;
                 }
-                let after_subject = after_meta.subject_type.unwrap_or_default();
-                if after_subject == SubjectType::Pairwise
-                    && pairwise_sector_host(before_meta).is_none()
-                    && pairwise_sector_host(after_meta).is_none()
+                if after_settings.subject_type == SubjectType::Pairwise
+                    && pairwise_sector_host(before_settings).is_none()
+                    && pairwise_sector_host(after_settings).is_none()
                     && platform_redirect_hosts(&self.platforms)
                         != platform_redirect_hosts(&after.platforms)
                 {
@@ -64,14 +83,14 @@ impl ClientSecurityBoundary {
             }
         };
 
-        let before_platforms = platform_redirect_map(&self.platforms);
-        let after_platforms = platform_redirect_map(&after.platforms);
-        let platform_removed_uri = before_platforms.iter().any(|(platform, before_uris)| {
-            let after_uris = after_platforms.get(platform);
-            match after_uris {
-                Some(after_uris) => !before_uris.is_subset(after_uris),
-                None => !before_uris.is_empty(),
-            }
+        let platform_removed_uri = self.platforms.iter().any(|(platform, before_uris)| {
+            let before_set: BTreeSet<&str> = before_uris.iter().map(String::as_str).collect();
+            let after_set: BTreeSet<&str> = after
+                .platforms
+                .get(platform)
+                .map(|uris| uris.iter().map(String::as_str).collect())
+                .unwrap_or_default();
+            !before_set.is_subset(&after_set)
         });
         let platform_withdrawal = if platform_removed_uri {
             ClientWithdrawal::PendingFlows
@@ -83,108 +102,80 @@ impl ClientSecurityBoundary {
     }
 }
 
-fn pairwise_sector_host(metadata: &OpenIdConnectClientMetadata) -> Option<&str> {
-    if metadata.subject_type.unwrap_or_default() != SubjectType::Pairwise {
-        return None;
-    }
-    metadata
-        .sector_identifier_uri
-        .as_ref()
-        .and_then(|uri| uri.host_str())
+fn pairwise_sector_host(settings: &ClientSecuritySettings) -> Option<&str> {
+    (settings.subject_type == SubjectType::Pairwise)
+        .then_some(settings.pairwise_sector_host.as_deref())
+        .flatten()
 }
 
-fn platform_redirect_hosts(platforms: &[OpenIdConnectClientPlatform]) -> BTreeSet<String> {
+fn platform_redirect_hosts(platforms: &BTreeMap<String, Vec<String>>) -> BTreeSet<String> {
     platforms
-        .iter()
-        .flat_map(|platform| &platform.redirect_uris)
+        .values()
+        .flatten()
         .filter_map(|uri| Url::parse(uri).ok()?.host_str().map(str::to_owned))
         .collect()
 }
 
-fn platform_redirect_map(
-    platforms: &[OpenIdConnectClientPlatform],
-) -> BTreeMap<OpenIdConnectClientPlatformType, BTreeSet<&str>> {
-    let mut map: BTreeMap<OpenIdConnectClientPlatformType, BTreeSet<&str>> = BTreeMap::new();
-    for platform in platforms {
-        map.entry(platform.platform)
-            .or_default()
-            .extend(platform.redirect_uris.iter().map(String::as_str));
-    }
-    map
-}
-
-fn slice_allows<T: PartialEq>(
-    before: Option<&[T]>,
-    after: Option<&[T]>,
-    unrestricted_when_none: bool,
+fn is_superset_or_equal(
+    before: &[String],
+    after: &[String],
+    unrestricted_when_empty: bool,
 ) -> bool {
-    let before_non_empty = before.filter(|items| !items.is_empty());
-    let after_non_empty = after.filter(|items| !items.is_empty());
-    if unrestricted_when_none {
-        match (before_non_empty, after_non_empty) {
+    let before_set: Option<BTreeSet<&str>> =
+        (!before.is_empty()).then(|| before.iter().map(String::as_str).collect());
+    let after_set: Option<BTreeSet<&str>> =
+        (!after.is_empty()).then(|| after.iter().map(String::as_str).collect());
+    if unrestricted_when_empty {
+        match (before_set, after_set) {
             (_, None) => true,
             (None, Some(_)) => false,
-            (Some(b), Some(a)) => b.iter().all(|item| a.contains(item)),
+            (Some(b), Some(a)) => b.is_subset(&a),
         }
     } else {
-        let b = before_non_empty.unwrap_or(&[]);
-        let a = after_non_empty.unwrap_or(&[]);
-        b.iter().all(|item| a.contains(item))
+        let b = before_set.unwrap_or_default();
+        let a = after_set.unwrap_or_default();
+        b.is_subset(&a)
     }
 }
 
-fn metadata_withdrawal(
-    before: &OpenIdConnectClientMetadata,
-    after: &OpenIdConnectClientMetadata,
+fn settings_withdrawal(
+    before: &ClientSecuritySettings,
+    after: &ClientSecuritySettings,
 ) -> ClientWithdrawal {
-    if before.subject_type.unwrap_or_default() != after.subject_type.unwrap_or_default()
+    if before.subject_type != after.subject_type
         || pairwise_sector_host(before) != pairwise_sector_host(after)
         || before.token_endpoint_auth_methods != after.token_endpoint_auth_methods
-        || before
-            .token_endpoint_auth_signing_algs
-            .as_deref()
-            .unwrap_or(&[])
-            != after
-                .token_endpoint_auth_signing_algs
-                .as_deref()
-                .unwrap_or(&[])
-        || before.settings.allow_public_client_flow != after.settings.allow_public_client_flow
-        || before.settings.oauth_version != after.settings.oauth_version
+        || before.token_endpoint_auth_signing_algs != after.token_endpoint_auth_signing_algs
+        || before.allow_public_client_flow != after.allow_public_client_flow
+        || before.oauth_version != after.oauth_version
     {
         return ClientWithdrawal::All;
     }
 
-    let tightened_pending = !slice_allows(
-        before.request_uris.as_deref(),
-        after.request_uris.as_deref(),
-        true,
-    ) || !slice_allows(
-        before.request_object_signing_algs.as_deref(),
-        after.request_object_signing_algs.as_deref(),
-        true,
-    ) || !slice_allows(
-        before.request_object_encryption_algs.as_deref(),
-        after.request_object_encryption_algs.as_deref(),
-        true,
-    ) || !slice_allows(
-        before.request_object_encryption_encs.as_deref(),
-        after.request_object_encryption_encs.as_deref(),
-        true,
-    ) || !slice_allows(
-        before.response_types.as_deref(),
-        after.response_types.as_deref(),
-        false,
-    ) || !slice_allows(
-        before.grant_types.as_deref(),
-        after.grant_types.as_deref(),
-        false,
-    ) || before.default_max_age != after.default_max_age
-        || before.require_auth_time.unwrap_or(false) != after.require_auth_time.unwrap_or(false)
-        || before.default_acr_values.as_deref().unwrap_or(&[])
-            != after.default_acr_values.as_deref().unwrap_or(&[])
-        || before.settings.require_pushed_authorization_requests
-            != after.settings.require_pushed_authorization_requests
-        || before.settings.skip_consent != after.settings.skip_consent;
+    let tightened_pending = !is_superset_or_equal(&before.request_uris, &after.request_uris, true)
+        || !is_superset_or_equal(
+            &before.request_object_signing_algs,
+            &after.request_object_signing_algs,
+            true,
+        )
+        || !is_superset_or_equal(
+            &before.request_object_encryption_algs,
+            &after.request_object_encryption_algs,
+            true,
+        )
+        || !is_superset_or_equal(
+            &before.request_object_encryption_encs,
+            &after.request_object_encryption_encs,
+            true,
+        )
+        || !is_superset_or_equal(&before.response_types, &after.response_types, false)
+        || !is_superset_or_equal(&before.grant_types, &after.grant_types, false)
+        || before.default_max_age != after.default_max_age
+        || before.require_auth_time != after.require_auth_time
+        || before.default_acr_values != after.default_acr_values
+        || before.require_pushed_authorization_requests
+            != after.require_pushed_authorization_requests
+        || before.skip_consent != after.skip_consent;
 
     if tightened_pending {
         ClientWithdrawal::PendingFlows
@@ -196,17 +187,16 @@ fn metadata_withdrawal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        client::OpenIdConnectClientSettings, key::JwsAlgorithm, protocol::TokenEndpointAuthMethod,
-    };
 
-    fn base_metadata(
-        subject_type: Option<SubjectType>,
-        sector_identifier_uri: Option<&str>,
-    ) -> OpenIdConnectClientMetadata {
-        OpenIdConnectClientMetadata {
+    fn base_settings(
+        subject_type: SubjectType,
+        sector_host: Option<&str>,
+    ) -> ClientSecuritySettings {
+        ClientSecuritySettings {
             subject_type,
-            sector_identifier_uri: sector_identifier_uri.map(|raw| Url::parse(raw).unwrap()),
+            pairwise_sector_host: (subject_type == SubjectType::Pairwise)
+                .then(|| sector_host.map(str::to_owned))
+                .flatten(),
             ..Default::default()
         }
     }
@@ -214,19 +204,19 @@ mod tests {
     #[test]
     fn client_boundary_follows_the_pairwise_sector_host_only() {
         let pairwise_a = ClientSecurityBoundary {
-            metadata: Some(base_metadata(
-                Some(SubjectType::Pairwise),
-                Some("https://sector-a.example.com/list.json"),
+            settings: Some(base_settings(
+                SubjectType::Pairwise,
+                Some("sector-a.example.com"),
             )),
-            platforms: Vec::new(),
+            platforms: BTreeMap::new(),
             active_credentials: BTreeSet::new(),
         };
         let pairwise_b = ClientSecurityBoundary {
-            metadata: Some(base_metadata(
-                Some(SubjectType::Pairwise),
-                Some("https://sector-b.example.com/list.json"),
+            settings: Some(base_settings(
+                SubjectType::Pairwise,
+                Some("sector-b.example.com"),
             )),
-            platforms: Vec::new(),
+            platforms: BTreeMap::new(),
             active_credentials: BTreeSet::new(),
         };
         assert_eq!(
@@ -234,30 +224,33 @@ mod tests {
             ClientWithdrawal::All
         );
 
-        let moved = ClientSecurityBoundary {
-            metadata: Some(base_metadata(
-                Some(SubjectType::Pairwise),
-                Some("https://sector-a.example.com/v2/list.json"),
+        let moved_same_host = ClientSecurityBoundary {
+            settings: Some(base_settings(
+                SubjectType::Pairwise,
+                Some("sector-a.example.com"),
             )),
-            platforms: Vec::new(),
+            platforms: BTreeMap::new(),
             active_credentials: BTreeSet::new(),
         };
-        assert_eq!(pairwise_a.withdrawal_for(&moved), ClientWithdrawal::None);
+        assert_eq!(
+            pairwise_a.withdrawal_for(&moved_same_host),
+            ClientWithdrawal::None
+        );
 
         let public_a = ClientSecurityBoundary {
-            metadata: Some(base_metadata(
-                Some(SubjectType::Public),
-                Some("https://sector-a.example.com/list.json"),
+            settings: Some(base_settings(
+                SubjectType::Public,
+                Some("sector-a.example.com"),
             )),
-            platforms: Vec::new(),
+            platforms: BTreeMap::new(),
             active_credentials: BTreeSet::new(),
         };
         let public_b = ClientSecurityBoundary {
-            metadata: Some(base_metadata(
-                Some(SubjectType::Public),
-                Some("https://sector-b.example.com/list.json"),
+            settings: Some(base_settings(
+                SubjectType::Public,
+                Some("sector-b.example.com"),
             )),
-            platforms: Vec::new(),
+            platforms: BTreeMap::new(),
             active_credentials: BTreeSet::new(),
         };
         assert_eq!(public_a.withdrawal_for(&public_b), ClientWithdrawal::None);
@@ -265,51 +258,37 @@ mod tests {
 
     #[test]
     fn client_boundary_classifies_three_withdrawal_tiers() {
-        let base_meta = base_metadata(
-            Some(SubjectType::Public),
-            Some("https://sector.example.com/list.json"),
-        );
+        let base_settings = base_settings(SubjectType::Public, Some("sector.example.com"));
         let base = ClientSecurityBoundary {
-            metadata: Some(base_meta.clone()),
-            platforms: vec![OpenIdConnectClientPlatform {
-                platform: OpenIdConnectClientPlatformType::Web,
-                redirect_uris: vec!["https://app.example.com/callback".to_owned()],
-            }],
+            settings: Some(base_settings.clone()),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                vec!["https://app.example.com/callback".to_owned()],
+            )]),
             active_credentials: BTreeSet::new(),
         };
 
-        // Additive redirect URI and logout settings -> None.
-        let mut additive_meta = base_meta.clone();
-        additive_meta.post_logout_redirect_uris =
-            Some(vec![Url::parse("https://app.example.com/logout").unwrap()]);
-        additive_meta.backchannel_logout_uri =
-            Some(Url::parse("https://app.example.com/backchannel").unwrap());
-        additive_meta.settings = OpenIdConnectClientSettings {
-            cors_enabled: true,
-            include_scoped_claims_in_id_token: true,
-            include_scoped_claims_in_access_token: true,
-            ..Default::default()
-        };
+        // Additive redirect URI -> None.
         let additive = ClientSecurityBoundary {
-            metadata: Some(additive_meta),
-            platforms: vec![OpenIdConnectClientPlatform {
-                platform: OpenIdConnectClientPlatformType::Web,
-                redirect_uris: vec![
+            settings: Some(base_settings.clone()),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                vec![
                     "https://app.example.com/callback".to_owned(),
                     "https://app.example.com/callback-2".to_owned(),
                 ],
-            }],
+            )]),
             active_credentials: BTreeSet::new(),
         };
         assert_eq!(base.withdrawal_for(&additive), ClientWithdrawal::None);
 
         // Removing a redirect URI -> PendingFlows.
         let removed_redirect = ClientSecurityBoundary {
-            metadata: Some(base_meta.clone()),
-            platforms: vec![OpenIdConnectClientPlatform {
-                platform: OpenIdConnectClientPlatformType::Web,
-                redirect_uris: vec!["https://app.example.com/other".to_owned()],
-            }],
+            settings: Some(base_settings.clone()),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                vec!["https://app.example.com/other".to_owned()],
+            )]),
             active_credentials: BTreeSet::new(),
         };
         assert_eq!(
@@ -318,11 +297,10 @@ mod tests {
         );
 
         // Tightening request_object_signing_algs -> PendingFlows.
-        let mut tightened_alg_meta = base_meta.clone();
-        tightened_alg_meta.request_object_signing_algs =
-            Some(vec![JwsAlgorithm::Asymmetric("RS256".parse().unwrap())]);
+        let mut tightened_alg_settings = base_settings.clone();
+        tightened_alg_settings.request_object_signing_algs = vec!["RS256".to_owned()];
         let tightened_alg = ClientSecurityBoundary {
-            metadata: Some(tightened_alg_meta),
+            settings: Some(tightened_alg_settings),
             platforms: base.platforms.clone(),
             active_credentials: BTreeSet::new(),
         };
@@ -331,51 +309,40 @@ mod tests {
             ClientWithdrawal::PendingFlows
         );
 
-        // Changing token_endpoint_auth_methods or subject_type -> All.
-        let mut auth_changed_meta = base_meta.clone();
-        auth_changed_meta.token_endpoint_auth_methods =
-            Some(vec![TokenEndpointAuthMethod::PrivateKeyJwt]);
+        // Changing token_endpoint_auth_methods -> All.
+        let mut auth_changed_settings = base_settings;
+        auth_changed_settings.token_endpoint_auth_methods =
+            Some(vec!["private_key_jwt".to_owned()]);
         let auth_changed = ClientSecurityBoundary {
-            metadata: Some(auth_changed_meta),
+            settings: Some(auth_changed_settings),
             platforms: base.platforms.clone(),
             active_credentials: BTreeSet::new(),
         };
         assert_eq!(base.withdrawal_for(&auth_changed), ClientWithdrawal::All);
 
-        // Explicit defaults (None vs Some([]) / Some(false) / Some("public")) -> None.
-        let mut defaults_meta = base_meta;
-        defaults_meta.subject_type = None;
-        defaults_meta.require_auth_time = Some(false);
-        defaults_meta.request_uris = Some(Vec::new());
-        defaults_meta.request_object_signing_algs = Some(Vec::new());
-        defaults_meta.token_endpoint_auth_signing_algs = Some(Vec::new());
-        defaults_meta.default_acr_values = Some(Vec::new());
-        let defaults = ClientSecurityBoundary {
-            metadata: Some(defaults_meta),
-            platforms: base.platforms.clone(),
-            active_credentials: BTreeSet::new(),
-        };
-        assert_eq!(base.withdrawal_for(&defaults), ClientWithdrawal::None);
-
         // Pairwise without sector_identifier_uri derives sub from redirect hosts -> All on host change.
-        let pairwise_no_sector = base_metadata(Some(SubjectType::Pairwise), None);
+        let pairwise_no_sector = ClientSecuritySettings {
+            subject_type: SubjectType::Pairwise,
+            pairwise_sector_host: None,
+            ..Default::default()
+        };
         let pairwise_a = ClientSecurityBoundary {
-            metadata: Some(pairwise_no_sector.clone()),
-            platforms: vec![OpenIdConnectClientPlatform {
-                platform: OpenIdConnectClientPlatformType::Web,
-                redirect_uris: vec!["https://app-a.example.com/callback".to_owned()],
-            }],
+            settings: Some(pairwise_no_sector.clone()),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                vec!["https://app-a.example.com/callback".to_owned()],
+            )]),
             active_credentials: BTreeSet::new(),
         };
         let pairwise_b = ClientSecurityBoundary {
-            metadata: Some(pairwise_no_sector),
-            platforms: vec![OpenIdConnectClientPlatform {
-                platform: OpenIdConnectClientPlatformType::Web,
-                redirect_uris: vec![
+            settings: Some(pairwise_no_sector),
+            platforms: BTreeMap::from([(
+                "web".to_owned(),
+                vec![
                     "https://app-a.example.com/callback".to_owned(),
                     "https://app-b.example.com/callback".to_owned(),
                 ],
-            }],
+            )]),
             active_credentials: BTreeSet::new(),
         };
         assert_eq!(
@@ -388,20 +355,20 @@ mod tests {
     fn revoked_credential_or_missing_metadata_withdraws_all() {
         let cred = ClientCredentialOid::generate();
         let before = ClientSecurityBoundary {
-            metadata: Some(OpenIdConnectClientMetadata::default()),
-            platforms: Vec::new(),
+            settings: Some(ClientSecuritySettings::default()),
+            platforms: BTreeMap::new(),
             active_credentials: BTreeSet::from([cred]),
         };
         let after_revoked = ClientSecurityBoundary {
-            metadata: Some(OpenIdConnectClientMetadata::default()),
-            platforms: Vec::new(),
+            settings: Some(ClientSecuritySettings::default()),
+            platforms: BTreeMap::new(),
             active_credentials: BTreeSet::new(),
         };
         assert_eq!(before.withdrawal_for(&after_revoked), ClientWithdrawal::All);
 
         let after_no_meta = ClientSecurityBoundary {
-            metadata: None,
-            platforms: Vec::new(),
+            settings: None,
+            platforms: BTreeMap::new(),
             active_credentials: BTreeSet::from([cred]),
         };
         assert_eq!(before.withdrawal_for(&after_no_meta), ClientWithdrawal::All);
