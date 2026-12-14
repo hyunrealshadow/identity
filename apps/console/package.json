@@ -21,6 +21,7 @@
     "@identity/lucene-input": "workspace:*",
     "@identity/ui": "workspace:*",
     "@internationalized/date": "3.12.4",
+    "@noble/post-quantum": "^0.8.0",
     "@tanstack/react-query": "5.102.8",
     "@tanstack/react-router": "1.170.45",
     "graphql": "17.0.2",

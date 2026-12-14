@@ -234,7 +234,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .collect();
-        assert_eq!(defaults.len(), 49);
+        assert_eq!(defaults.len(), 50);
         for key in [
             "app.domain",
             "app.login_domain",

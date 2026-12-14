@@ -4,7 +4,7 @@ use identity_application::{
 };
 use identity_domain::{authorization::ManagementScope, pagination::cursor_kind};
 
-use super::types::{KeyFilter, KeyNode, SigningKeyAlgorithm};
+use super::types::{KeyFilter, KeyNode, SigningAlgorithm, SigningKeyAlgorithm};
 use crate::graphql::schema::{
     access::access,
     authorization::request_context,
@@ -29,6 +29,40 @@ impl KeyQuery {
             .into_iter()
             .map(SigningKeyAlgorithm::from)
             .collect()
+    }
+
+    /// The effective instance-wide default signing algorithm for clients
+    /// without an explicit override.
+    #[graphql(
+        guard = "ManagementGuard::new(ManagementScope::KeysRead, ManagementTarget::instance())",
+        directive = access::apply(ManagementGuard::policy(ManagementScope::KeysRead))
+    )]
+    async fn default_signing_algorithm(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Option<SigningAlgorithm>> {
+        let request = request_context(ctx)?;
+        Ok(request
+            .services()
+            .key_management()
+            .default_signing_algorithm()
+            .map(SigningAlgorithm::from))
+    }
+
+    /// Signing algorithms that currently have at least one active signing key.
+    #[graphql(
+        guard = "ManagementGuard::new(ManagementScope::KeysRead, ManagementTarget::instance())",
+        directive = access::apply(ManagementGuard::policy(ManagementScope::KeysRead))
+    )]
+    async fn active_signing_algorithms(&self, ctx: &Context<'_>) -> Result<Vec<SigningAlgorithm>> {
+        let request = request_context(ctx)?;
+        let algorithms = request
+            .services()
+            .key_management()
+            .active_signing_algorithms()
+            .await
+            .map_err(|error| app_error(ctx, error))?;
+        Ok(algorithms.into_iter().map(SigningAlgorithm::from).collect())
     }
 
     /// Signing and data encryption keys, newest first.

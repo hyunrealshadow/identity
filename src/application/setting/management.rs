@@ -439,8 +439,11 @@ impl InstanceSettingService {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
             let next = command.settings;
             next.validate()?;
-            let build =
-                move |_: &InstanceSettingsState| Ok(SettingChanges::default().set_section(&next)?);
+            let build = move |current: &InstanceSettingsState| {
+                let mut merged = next.clone();
+                merged.default_signing_algorithm = current.openid_connect.default_signing_algorithm;
+                Ok(SettingChanges::default().set_section(&merged)?)
+            };
             self.write(
                 authority,
                 EditableSettingGroup::Protocol,

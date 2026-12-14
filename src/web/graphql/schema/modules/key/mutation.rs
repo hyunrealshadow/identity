@@ -1,11 +1,16 @@
 use async_graphql::{Context, Object, Result};
 use identity_application::{
     authorization::ManagementTarget,
-    key::management::{CreateSigningKeyCommand, KeyLifecycleCommand},
+    key::management::{
+        CreateSigningKeyCommand, KeyLifecycleCommand, SetDefaultSigningAlgorithmCommand,
+    },
 };
 use identity_domain::authorization::ManagementScope;
 
-use super::types::{CreateSigningKeyInput, KeyLifecycleInput, KeyPayload, RotateKeyPayload};
+use super::types::{
+    CreateSigningKeyInput, KeyLifecycleInput, KeyPayload, RotateKeyPayload,
+    SetDefaultSigningAlgorithmInput, SetDefaultSigningAlgorithmPayload, SigningAlgorithm,
+};
 use crate::graphql::schema::{
     access::{AccessPolicy, access},
     authorization::{request_authority, request_context},
@@ -41,6 +46,7 @@ impl KeyMutation {
                 CreateSigningKeyCommand {
                     algorithm: input.algorithm.into(),
                     key_algorithm: input.key_algorithm.map(Into::into),
+                    set_as_default: input.set_as_default.unwrap_or(false),
                     client_mutation_id: input.client_mutation_id,
                 },
             )
@@ -103,6 +109,37 @@ impl KeyMutation {
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(KeyPayload::new(view, client_mutation_id))
+    }
+
+    /// Set the instance-wide default signing algorithm for clients without an
+    /// explicit override.
+    #[graphql(
+        guard = "ManagementGuard::new(ManagementScope::KeysWrite, ManagementTarget::instance())",
+        directive = access::apply(ManagementGuard::policy(ManagementScope::KeysWrite))
+    )]
+    async fn set_default_signing_algorithm(
+        &self,
+        ctx: &Context<'_>,
+        input: SetDefaultSigningAlgorithmInput,
+    ) -> Result<SetDefaultSigningAlgorithmPayload> {
+        let request = request_context(ctx)?;
+        let client_mutation_id = input.client_mutation_id.clone();
+        let algorithm = request
+            .services()
+            .key_management()
+            .set_default_signing_algorithm(
+                &request_authority(ctx)?,
+                SetDefaultSigningAlgorithmCommand {
+                    algorithm: input.algorithm.into(),
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
+        Ok(SetDefaultSigningAlgorithmPayload::new(
+            SigningAlgorithm::from(algorithm),
+            client_mutation_id,
+        ))
     }
 }
 

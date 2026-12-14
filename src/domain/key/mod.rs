@@ -9,7 +9,7 @@ pub mod repository;
 
 pub use algorithm::{
     ALL_ASYMMETRIC_KEY_ALGORITHMS, AsymmetricKeyAlgorithm, JwaAlgorithmParseError,
-    JwaSigningAlgorithm, JwsAlgorithm,
+    JwaSigningAlgorithm, JwsAlgorithm, TokenHashAlgorithm,
 };
 pub use data_protection::{DataProtectionError, DataProtectionKeyRing, ProtectedPayload, Purpose};
 pub use encryption_algorithm::{JwaEncryptionAlgorithm, JweContentEncryption};
@@ -22,5 +22,5 @@ pub use model::{
 pub use repository::{
     CreateKeyJwkInput, CreateKeyTransaction, KeyFilter, KeyPageData, KeyQuery, KeyRepository,
     KeyRepositoryError, KeyRotationResult, RevokeKeyTransaction, RotateKeyTransaction,
-    RotationMaterial,
+    RotationMaterial, SetDefaultSigningAlgorithmTransaction,
 };

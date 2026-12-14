@@ -4,7 +4,7 @@ use identity_application::{
     error::AppError,
     setting::{
         EmailDeliverySettings, EmailPolicySettings, EmailRuntimeSettings, EmailTemplatesSettings,
-        Setting, SettingSection,
+        OpenIdConnectSettings, Setting, SettingSection,
     },
 };
 use sea_orm::DatabaseConnection;
@@ -28,10 +28,12 @@ pub struct AppRuntimeSettings {
 impl AppRuntimeSettings {
     pub async fn from_db(db: DatabaseConnection) -> Result<Self, AppError> {
         let registry = Arc::new(application_setting_registry());
+        let store = Arc::new(SettingsStore::new(db.clone(), Arc::clone(&registry)).await?);
+        let oidc_settings = store.setting::<OpenIdConnectSettings>();
         Ok(Self {
-            store: Arc::new(SettingsStore::new(db.clone(), Arc::clone(&registry)).await?),
+            store,
             cors_origins: Arc::new(CachedCorsOrigins::new(db.clone()).await?),
-            key_ring: Arc::new(CachedRuntimeKeyRingProvider::new(db).await?),
+            key_ring: Arc::new(CachedRuntimeKeyRingProvider::new(db, oidc_settings).await?),
             registry,
         })
     }

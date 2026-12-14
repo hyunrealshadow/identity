@@ -17,3 +17,5 @@ E29014 = Enter an absolute HTTPS URL.
 E29015 = { $locale } is not a valid language tag.
 E29017 = { $locale } already has a translation.
 E29016 = The template must be at most { $max } characters.
+E29018 = No active signing key exists for { $algorithm }. Add a signing key for this algorithm first.
+E29019 = This is the last active signing key for the default algorithm ({ $algorithm }). Change the default signing algorithm or use rotate and revoke instead.

@@ -75,6 +75,12 @@ impl Default for OpenIdProviderCapabilities {
                 JwaSigningAlgorithm::Es256,
             )],
             id_token_encryption_alg_values_supported: vec![
+                JwaEncryptionAlgorithm::Hpke9,
+                JwaEncryptionAlgorithm::Hpke9Ke,
+                JwaEncryptionAlgorithm::Hpke12,
+                JwaEncryptionAlgorithm::Hpke12Ke,
+                JwaEncryptionAlgorithm::Hpke13,
+                JwaEncryptionAlgorithm::Hpke13Ke,
                 JwaEncryptionAlgorithm::RsaOaep,
                 JwaEncryptionAlgorithm::RsaOaep256,
                 JwaEncryptionAlgorithm::EcdhEs,
@@ -82,6 +88,7 @@ impl Default for OpenIdProviderCapabilities {
                 JwaEncryptionAlgorithm::EcdhEsA256Kw,
             ],
             id_token_encryption_enc_values_supported: vec![
+                JweContentEncryption::Int,
                 JweContentEncryption::A128CbcHs256,
                 JweContentEncryption::A256CbcHs512,
                 JweContentEncryption::A128Gcm,
@@ -89,6 +96,12 @@ impl Default for OpenIdProviderCapabilities {
             ],
             userinfo_signing_alg_values_supported: vec![],
             userinfo_encryption_alg_values_supported: vec![
+                JwaEncryptionAlgorithm::Hpke9,
+                JwaEncryptionAlgorithm::Hpke9Ke,
+                JwaEncryptionAlgorithm::Hpke12,
+                JwaEncryptionAlgorithm::Hpke12Ke,
+                JwaEncryptionAlgorithm::Hpke13,
+                JwaEncryptionAlgorithm::Hpke13Ke,
                 JwaEncryptionAlgorithm::RsaOaep,
                 JwaEncryptionAlgorithm::RsaOaep256,
                 JwaEncryptionAlgorithm::EcdhEs,
@@ -96,6 +109,7 @@ impl Default for OpenIdProviderCapabilities {
                 JwaEncryptionAlgorithm::EcdhEsA256Kw,
             ],
             userinfo_encryption_enc_values_supported: vec![
+                JweContentEncryption::Int,
                 JweContentEncryption::A128CbcHs256,
                 JweContentEncryption::A256CbcHs512,
                 JweContentEncryption::A128Gcm,

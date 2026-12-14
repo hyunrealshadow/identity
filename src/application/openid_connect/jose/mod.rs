@@ -1,3 +1,8 @@
+mod hpke;
+mod ml_dsa;
+
+pub use self::hpke::validate_encryption_public_jwk;
+
 use anyhow::anyhow;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use josekit::{
@@ -16,10 +21,18 @@ use josekit::{
 };
 use serde_json::to_vec;
 use sha2::{Digest, Sha256, Sha384, Sha512};
+use shake::{ExtendableOutput, Shake256, Update, XofReader};
 
-use crate::domain::key::{JwaSigningAlgorithm, PublicJwk};
+use self::ml_dsa::{MlDsaJwsSigner, MlDsaJwsVerifier};
+use crate::domain::key::{JwaSigningAlgorithm, PublicJwk, TokenHashAlgorithm};
 
 pub const REQUEST_OBJECT_ENCRYPTION_ALGORITHMS: &[&str] = &[
+    "HPKE-9",
+    "HPKE-9-KE",
+    "HPKE-12",
+    "HPKE-12-KE",
+    "HPKE-13",
+    "HPKE-13-KE",
     "RSA-OAEP",
     "RSA-OAEP-256",
     "ECDH-ES",
@@ -27,8 +40,13 @@ pub const REQUEST_OBJECT_ENCRYPTION_ALGORITHMS: &[&str] = &[
     "ECDH-ES+A256KW",
 ];
 
-pub const REQUEST_OBJECT_CONTENT_ENCRYPTION_ALGORITHMS: &[&str] =
-    &["A128CBC-HS256", "A256CBC-HS512", "A128GCM", "A256GCM"];
+pub const REQUEST_OBJECT_CONTENT_ENCRYPTION_ALGORITHMS: &[&str] = &[
+    "int",
+    "A128CBC-HS256",
+    "A256CBC-HS512",
+    "A128GCM",
+    "A256GCM",
+];
 
 pub fn request_object_encryption_algorithms() -> Vec<String> {
     REQUEST_OBJECT_ENCRYPTION_ALGORITHMS
@@ -52,6 +70,10 @@ pub fn asymmetric_verifier_from_pem(
         .parse()
         .map_err(|_| JoseError::InvalidJwsFormat(anyhow!("unsupported JWS alg: {alg}")))?;
     match jwa {
+        JwaSigningAlgorithm::MlDsa44
+        | JwaSigningAlgorithm::MlDsa65
+        | JwaSigningAlgorithm::MlDsa87 => MlDsaJwsVerifier::from_pem(jwa, public_key_pem)
+            .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
         JwaSigningAlgorithm::Rs256 => RS256
             .verifier_from_pem(public_key_pem)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
@@ -92,44 +114,52 @@ pub fn asymmetric_verifier_from_public_jwk(
     alg: &str,
     jwk: &PublicJwk,
 ) -> Result<Box<dyn JwsVerifier>, JoseError> {
+    let jwa: JwaSigningAlgorithm = alg
+        .parse()
+        .map_err(|_| JoseError::InvalidJwsFormat(anyhow!("unsupported JWS alg: {alg}")))?;
+    if jwa.is_post_quantum() {
+        return MlDsaJwsVerifier::from_public_jwk(jwa, jwk)
+            .map(|value| Box::new(value) as Box<dyn JwsVerifier>);
+    }
+
     let jwk = public_jwk_to_jose(jwk)?;
-    match alg {
-        "RS256" => RS256
+    match jwa {
+        JwaSigningAlgorithm::Rs256 => RS256
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "RS384" => RS384
+        JwaSigningAlgorithm::Rs384 => RS384
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "RS512" => RS512
+        JwaSigningAlgorithm::Rs512 => RS512
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "PS256" => PS256
+        JwaSigningAlgorithm::Ps256 => PS256
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "PS384" => PS384
+        JwaSigningAlgorithm::Ps384 => PS384
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "PS512" => PS512
+        JwaSigningAlgorithm::Ps512 => PS512
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "ES256" => ES256
+        JwaSigningAlgorithm::Es256 => ES256
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "ES384" => ES384
+        JwaSigningAlgorithm::Es384 => ES384
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "ES512" => ES512
+        JwaSigningAlgorithm::Es512 => ES512
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "ES256K" => ES256K
+        JwaSigningAlgorithm::Es256k => ES256K
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        "EdDSA" => EdDSA
+        JwaSigningAlgorithm::EdDsa => EdDSA
             .verifier_from_jwk(&jwk)
             .map(|value| Box::new(value) as Box<dyn JwsVerifier>),
-        _ => Err(JoseError::InvalidJwsFormat(anyhow!(
-            "unsupported JWS alg: {alg}"
-        ))),
+        JwaSigningAlgorithm::MlDsa44
+        | JwaSigningAlgorithm::MlDsa65
+        | JwaSigningAlgorithm::MlDsa87 => unreachable!("handled above"),
     }
 }
 
@@ -161,6 +191,10 @@ pub fn asymmetric_signer_from_pem(
         .parse()
         .map_err(|_| JoseError::InvalidJwsFormat(anyhow!("unsupported JWS alg: {alg}")))?;
     match jwa {
+        JwaSigningAlgorithm::MlDsa44
+        | JwaSigningAlgorithm::MlDsa65
+        | JwaSigningAlgorithm::MlDsa87 => MlDsaJwsSigner::from_pem(jwa, private_key_pem)
+            .map(|value| Box::new(value) as Box<dyn JwsSigner>),
         JwaSigningAlgorithm::Rs256 => RS256
             .signer_from_pem(private_key_pem)
             .map(|value| Box::new(value) as Box<dyn JwsSigner>),
@@ -218,6 +252,39 @@ pub fn encrypt_compact_with_public_jwk_with_content_type(
     content_enc: &str,
     content_type: Option<&str>,
 ) -> Result<String, JoseError> {
+    if let Some(suite) = hpke::HpkeSuite::from_alg(encryption_alg) {
+        if suite.is_integrated() {
+            return hpke::encrypt_hpke_integrated(
+                plaintext,
+                public_jwk,
+                suite,
+                content_enc,
+                content_type,
+            );
+        }
+        if content_enc == "int" {
+            return Err(JoseError::InvalidJweFormat(anyhow!(
+                "enc='int' is only valid for HPKE integrated encryption"
+            )));
+        }
+        let encrypter = hpke::HpkeKeyEncrypter::from_public_jwk(suite, public_jwk)?;
+        let mut header = JweHeader::new();
+        header.set_algorithm(encryption_alg);
+        header.set_content_encryption(content_enc);
+        if let Some(kid) = public_jwk.key_id() {
+            header.set_key_id(kid);
+        }
+        if let Some(content_type) = content_type {
+            header.set_content_type(content_type);
+        }
+        return serialize_compact(plaintext, &header, &encrypter);
+    }
+    if content_enc == "int" {
+        return Err(JoseError::InvalidJweFormat(anyhow!(
+            "enc='int' is only valid for HPKE integrated encryption"
+        )));
+    }
+
     let jwk = public_jwk_to_jose(public_jwk)?;
     let encrypter = jwe_encrypter_from_public_jwk(encryption_alg, &jwk)?;
     let mut header = JweHeader::new();
@@ -235,6 +302,13 @@ pub fn decrypt_compact_with_private_pem(
     private_key_pem: &[u8],
     encryption_alg: &str,
 ) -> Result<(Vec<u8>, JweHeader), JoseError> {
+    if let Some(suite) = hpke::HpkeSuite::from_alg(encryption_alg) {
+        if suite.is_integrated() {
+            return hpke::decrypt_hpke_integrated(compact, private_key_pem, suite);
+        }
+        let decrypter = hpke::HpkeKeyDecrypter::from_pem(suite, private_key_pem)?;
+        return deserialize_compact(compact, &decrypter);
+    }
     let decrypter = jwe_decrypter_from_private_pem(encryption_alg, private_key_pem)?;
     deserialize_compact(compact, &*decrypter)
 }
@@ -244,16 +318,24 @@ pub fn front_channel_hash(value: &str, alg: &str) -> Result<String, JoseError> {
         .parse()
         .map_err(|_| JoseError::InvalidJwsFormat(anyhow!("unsupported JWS alg: {alg}")))?;
 
-    Ok(match jwa.at_hash_bits() {
-        384 => {
+    Ok(match jwa.token_hash_algorithm() {
+        TokenHashAlgorithm::Sha384 => {
             let digest = Sha384::digest(value.as_bytes());
             URL_SAFE_NO_PAD.encode(&digest[..24])
         }
-        512 => {
+        TokenHashAlgorithm::Sha512 => {
             let digest = Sha512::digest(value.as_bytes());
             URL_SAFE_NO_PAD.encode(&digest[..32])
         }
-        _ => {
+        TokenHashAlgorithm::Shake256_64 => {
+            let mut hasher = Shake256::default();
+            hasher.update(value.as_bytes());
+            let mut reader = hasher.finalize_xof();
+            let mut digest = [0u8; 64];
+            reader.read(&mut digest);
+            URL_SAFE_NO_PAD.encode(&digest[..32])
+        }
+        TokenHashAlgorithm::Sha256 => {
             let digest = Sha256::digest(value.as_bytes());
             URL_SAFE_NO_PAD.encode(&digest[..16])
         }

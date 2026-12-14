@@ -6,7 +6,7 @@ use identity_application::{
     key::runtime::{RuntimeKeyRing, RuntimeKeyRingProvider, RuntimeSigningKey},
     observability::{BusinessEvent, EventValue, event_sink},
     openid_connect::provider::SigningAlgorithmDetector,
-    setting::runtime::RefreshableSetting,
+    setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
 };
 use identity_domain::key::{DataProtectionKeyRing, JwkAlgorithm, KeyData, KeyRepository};
 use sea_orm::DatabaseConnection;
@@ -20,14 +20,19 @@ use crate::{
 pub struct CachedRuntimeKeyRingProvider {
     key_repo: Arc<dyn KeyRepository>,
     signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
+    oidc_settings: Setting<OpenIdConnectSettings>,
     cache: ReloadableCache<RuntimeKeyRing>,
 }
 
 impl CachedRuntimeKeyRingProvider {
-    pub async fn new(db: DatabaseConnection) -> Result<Self, AppError> {
+    pub async fn new(
+        db: DatabaseConnection,
+        oidc_settings: Setting<OpenIdConnectSettings>,
+    ) -> Result<Self, AppError> {
         let provider = Self::from_repository(
             Arc::new(PgKeyRepository::new(db)),
             Arc::new(SigningAlgorithmDetectorImpl),
+            oidc_settings,
         );
         provider.refresh().await?;
         Ok(provider)
@@ -36,10 +41,12 @@ impl CachedRuntimeKeyRingProvider {
     fn from_repository(
         key_repo: Arc<dyn KeyRepository>,
         signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
+        oidc_settings: Setting<OpenIdConnectSettings>,
     ) -> Self {
         Self {
             key_repo,
             signing_algorithm_detector,
+            oidc_settings,
             cache: ReloadableCache::new(RuntimeKeyRing::new(
                 DataProtectionKeyRing::new(vec![]),
                 None,
@@ -63,7 +70,8 @@ impl CachedRuntimeKeyRingProvider {
                     .or_insert(binding);
             }
 
-            'outer: for key in asymmetric_keys {
+            let mut candidates = Vec::new();
+            for (index, key) in asymmetric_keys.into_iter().enumerate() {
                 let KeyData::Asymmetric(data) = &key.data else {
                     continue;
                 };
@@ -72,14 +80,46 @@ impl CachedRuntimeKeyRingProvider {
                     if let Some(binding) =
                         bindings.get(&(key.descriptor.oid, JwkAlgorithm::from(algorithm)))
                     {
-                        signing_key = Some(RuntimeSigningKey {
-                            key_id: identity_domain::protocol::identifier::key_id(binding.oid),
-                            private_key_pem: data.private_key.clone(),
+                        candidates.push((
+                            index,
+                            identity_domain::protocol::identifier::key_id(binding.oid),
+                            data.private_key.clone(),
                             algorithm,
-                        });
-                        break 'outer;
+                        ));
                     }
                 }
+            }
+
+            let preferred = self.oidc_settings.current().default_signing_algorithm;
+            let selected = if let Some(preferred_alg) = preferred {
+                if let Some(matched) = candidates
+                    .iter()
+                    .find(|(_, _, _, algorithm)| *algorithm == preferred_alg)
+                {
+                    Some(matched)
+                } else {
+                    if !candidates.is_empty() {
+                        tracing::warn!(
+                            algorithm = %preferred_alg,
+                            "configured default signing algorithm has no active signing key; falling back to recommended algorithm"
+                        );
+                    }
+                    candidates.iter().min_by_key(|(index, _, _, algorithm)| {
+                        (algorithm.recommended_rank(), *index)
+                    })
+                }
+            } else {
+                candidates
+                    .iter()
+                    .min_by_key(|(index, _, _, algorithm)| (algorithm.recommended_rank(), *index))
+            };
+
+            if let Some((_, key_id, private_key_pem, algorithm)) = selected {
+                signing_key = Some(RuntimeSigningKey {
+                    key_id: key_id.clone(),
+                    private_key_pem: private_key_pem.clone(),
+                    algorithm: *algorithm,
+                });
             }
         }
 
@@ -130,11 +170,15 @@ impl RefreshableSetting for CachedRuntimeKeyRingProvider {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+    use std::{
+        collections::HashMap,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
     };
 
+    use arc_swap::ArcSwap;
     use async_trait::async_trait;
     use identity_application::{
         key::runtime::RuntimeKeyRingProvider, openid_connect::provider::SigningAlgorithmDetector,
@@ -144,7 +188,7 @@ mod tests {
         JwkAlgorithm, KeyData, KeyDescriptor, KeyFilter, KeyJwk, KeyJwkOid, KeyOid, KeyPageData,
         KeyQuery, KeyRepository, KeyRepositoryError, KeyRotationResult, KeyType, KeyUse,
         KeyWithMaterial, PublicJwk, RevokeKeyTransaction, RotateKeyTransaction, RotationMaterial,
-        SymmetricKeyAlgorithm, SymmetricKeyData,
+        SetDefaultSigningAlgorithmTransaction, SymmetricKeyAlgorithm, SymmetricKeyData,
     };
     use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
@@ -262,6 +306,13 @@ mod tests {
             unreachable!()
         }
 
+        async fn set_default_signing_algorithm(
+            &self,
+            _transaction: SetDefaultSigningAlgorithmTransaction,
+        ) -> Result<JwaSigningAlgorithm, KeyRepositoryError> {
+            unreachable!()
+        }
+
         async fn list_due_for_rotation(
             &self,
             _now: Timestamp,
@@ -369,8 +420,16 @@ mod tests {
             list_calls: AtomicUsize::new(0),
         });
 
-        let provider =
-            CachedRuntimeKeyRingProvider::from_repository(key_repo.clone(), Arc::new(StubDetector));
+        let provider = CachedRuntimeKeyRingProvider::from_repository(
+            key_repo.clone(),
+            Arc::new(StubDetector),
+            identity_application::setting::Setting::fixed(
+                identity_application::setting::OpenIdConnectSettings {
+                    default_signing_algorithm: Some(JwaSigningAlgorithm::Rs256),
+                    ..Default::default()
+                },
+            ),
+        );
         provider.refresh().await.unwrap();
         let first_ring = provider.current_value();
         assert_eq!(key_repo.list_calls.load(Ordering::SeqCst), 1);
@@ -398,6 +457,80 @@ mod tests {
                 identity_domain::protocol::identifier::key_id(second_binding.oid.as_uuid())
                     .as_str()
             )
+        );
+    }
+
+    #[tokio::test]
+    async fn configured_default_algorithm_is_preserved_over_newer_keys_and_switches_on_update() {
+        let now = Timestamp::now();
+        let es256_newer = asymmetric_key(now);
+        let mldsa_older = asymmetric_key(now - SignedDuration::from_mins(5));
+        let es256_binding = jwk_binding(es256_newer.descriptor.oid, JwaSigningAlgorithm::Es256);
+        let mldsa_binding = jwk_binding(mldsa_older.descriptor.oid, JwaSigningAlgorithm::MlDsa65);
+
+        struct PerKeyDetector(HashMap<KeyOid, Vec<JwaSigningAlgorithm>>);
+        impl SigningAlgorithmDetector for PerKeyDetector {
+            fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
+                self.0.get(&key.descriptor.oid).cloned().unwrap_or_default()
+            }
+        }
+
+        let detector = Arc::new(PerKeyDetector(HashMap::from([
+            (es256_newer.descriptor.oid, vec![JwaSigningAlgorithm::Es256]),
+            (
+                mldsa_older.descriptor.oid,
+                vec![JwaSigningAlgorithm::MlDsa65],
+            ),
+        ])));
+        let key_repo = Arc::new(StubKeyRepository {
+            symmetric: vec![symmetric_key(now)],
+            asymmetric: vec![es256_newer.clone(), mldsa_older.clone()],
+            active: Mutex::new(vec![es256_binding.clone(), mldsa_binding.clone()]),
+            list_calls: AtomicUsize::new(0),
+        });
+        let slot = Arc::new(ArcSwap::from_pointee(
+            identity_application::setting::OpenIdConnectSettings {
+                default_signing_algorithm: Some(JwaSigningAlgorithm::MlDsa65),
+                ..Default::default()
+            },
+        ));
+        let oidc_settings = identity_application::setting::Setting::from_shared(Arc::clone(&slot));
+
+        let provider = CachedRuntimeKeyRingProvider::from_repository(
+            key_repo.clone(),
+            detector.clone(),
+            oidc_settings,
+        );
+        provider.refresh().await.unwrap();
+        assert_eq!(
+            provider.current_value().signing_key().map(|k| k.algorithm),
+            Some(JwaSigningAlgorithm::MlDsa65)
+        );
+
+        // Switching default_signing_algorithm and refreshing selects ES256.
+        slot.store(Arc::new(
+            identity_application::setting::OpenIdConnectSettings {
+                default_signing_algorithm: Some(JwaSigningAlgorithm::Es256),
+                ..Default::default()
+            },
+        ));
+        provider.refresh().await.unwrap();
+        assert_eq!(
+            provider.current_value().signing_key().map(|k| k.algorithm),
+            Some(JwaSigningAlgorithm::Es256)
+        );
+
+        // When unset (None), fallback picks recommended ML-DSA-65 over newer ES256.
+        slot.store(Arc::new(
+            identity_application::setting::OpenIdConnectSettings {
+                default_signing_algorithm: None,
+                ..Default::default()
+            },
+        ));
+        provider.refresh().await.unwrap();
+        assert_eq!(
+            provider.current_value().signing_key().map(|k| k.algorithm),
+            Some(JwaSigningAlgorithm::MlDsa65)
         );
     }
 }

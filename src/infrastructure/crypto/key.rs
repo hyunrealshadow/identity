@@ -70,6 +70,14 @@ pub struct AsymmetricKeyGeneratorImpl;
 impl AsymmetricKeyGenerator for AsymmetricKeyGeneratorImpl {
     fn generate(&self, spec: &AsymmetricKeySpec) -> Result<AsymmetricKeyData, KeyMaterialError> {
         match spec.algorithm {
+            AsymmetricKeyAlgorithm::MlDsa44
+            | AsymmetricKeyAlgorithm::MlDsa65
+            | AsymmetricKeyAlgorithm::MlDsa87 => super::ml_dsa::generate_ml_dsa_key(spec.algorithm),
+            AsymmetricKeyAlgorithm::MlKem768X25519
+            | AsymmetricKeyAlgorithm::MlKem768
+            | AsymmetricKeyAlgorithm::MlKem1024 => {
+                super::ml_kem::generate_ml_kem_key(spec.algorithm)
+            }
             AsymmetricKeyAlgorithm::Rsa2048
             | AsymmetricKeyAlgorithm::Rsa3072
             | AsymmetricKeyAlgorithm::Rsa4096 => {
@@ -189,6 +197,17 @@ fn build_key_data(jwk: &Jwk) -> Result<AsymmetricKeyData, KeyMaterialError> {
 pub fn infer_algorithm_from_private_key_pem(
     private_key_pem: &str,
 ) -> Result<AsymmetricKeyAlgorithm, KeyMaterialError> {
+    if let Some(algorithm) =
+        super::ml_dsa::infer_ml_dsa_algorithm_from_private_key_pem(private_key_pem)
+    {
+        return Ok(algorithm);
+    }
+    if let Some(algorithm) =
+        super::ml_kem::infer_ml_kem_algorithm_from_private_key_pem(private_key_pem)
+    {
+        return Ok(algorithm);
+    }
+
     if let Ok(private_key) = PKey::private_key_from_pem(private_key_pem.as_bytes())
         && let Ok(rsa) = private_key.rsa()
     {
@@ -228,6 +247,12 @@ pub fn infer_algorithm_from_private_key_pem(
 
 pub fn jwa_algorithm_can_sign(jwa: JwaSigningAlgorithm, private_key_pem: &[u8]) -> bool {
     match jwa {
+        JwaSigningAlgorithm::MlDsa44
+        | JwaSigningAlgorithm::MlDsa65
+        | JwaSigningAlgorithm::MlDsa87 => std::str::from_utf8(private_key_pem)
+            .ok()
+            .and_then(super::ml_dsa::infer_ml_dsa_algorithm_from_private_key_pem)
+            .is_some_and(|alg| JwaSigningAlgorithm::primary_for_key_type(&alg) == Some(jwa)),
         JwaSigningAlgorithm::Rs256 => RS256.signer_from_pem(private_key_pem).is_ok(),
         JwaSigningAlgorithm::Rs384 => RS384.signer_from_pem(private_key_pem).is_ok(),
         JwaSigningAlgorithm::Rs512 => RS512.signer_from_pem(private_key_pem).is_ok(),

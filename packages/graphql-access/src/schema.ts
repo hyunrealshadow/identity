@@ -4105,6 +4105,21 @@ export const schemaMetadata: SchemaMetadata = {
             }
           ]
         },
+        "setDefaultSigningAlgorithm": {
+          "name": "setDefaultSigningAlgorithm",
+          "returnType": "SetDefaultSigningAlgorithmPayload",
+          "policies": [
+            {
+              "scopes": [
+                "management.key.write"
+              ],
+              "authentication": "RECENT_AAL2",
+              "userOnly": true,
+              "runtime": true,
+              "maxAge": 300
+            }
+          ]
+        },
         "setGroupEnabled": {
           "name": "setGroupEnabled",
           "returnType": "GroupPayload",
@@ -4710,6 +4725,20 @@ export const schemaMetadata: SchemaMetadata = {
             }
           ]
         },
+        "activeSigningAlgorithms": {
+          "name": "activeSigningAlgorithms",
+          "returnType": "SigningAlgorithm",
+          "policies": [
+            {
+              "scopes": [
+                "management.key.read"
+              ],
+              "authentication": "AAL2",
+              "userOnly": false,
+              "runtime": true
+            }
+          ]
+        },
         "auditEvent": {
           "name": "auditEvent",
           "returnType": "AuditEvent",
@@ -4773,6 +4802,20 @@ export const schemaMetadata: SchemaMetadata = {
             {
               "scopes": [
                 "management.client.read"
+              ],
+              "authentication": "AAL2",
+              "userOnly": false,
+              "runtime": true
+            }
+          ]
+        },
+        "defaultSigningAlgorithm": {
+          "name": "defaultSigningAlgorithm",
+          "returnType": "SigningAlgorithm",
+          "policies": [
+            {
+              "scopes": [
+                "management.key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6077,6 +6120,32 @@ export const schemaMetadata: SchemaMetadata = {
           "name": "version",
           "returnType": "UUID",
           "policies": []
+        }
+      }
+    },
+    "SetDefaultSigningAlgorithmPayload": {
+      "kind": "OBJECT",
+      "interfaces": [],
+      "possibleTypes": [],
+      "fields": {
+        "clientMutationId": {
+          "name": "clientMutationId",
+          "returnType": "String",
+          "policies": []
+        },
+        "defaultSigningAlgorithm": {
+          "name": "defaultSigningAlgorithm",
+          "returnType": "SigningAlgorithm",
+          "policies": [
+            {
+              "scopes": [
+                "management.key.read"
+              ],
+              "authentication": "AAL2",
+              "userOnly": false,
+              "runtime": true
+            }
+          ]
         }
       }
     },

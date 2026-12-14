@@ -106,6 +106,16 @@ pub enum PublicJwk {
         x5t: Option<String>,
         x5t_s256: Option<String>,
     },
+    /// RFC 9964 Algorithm Key Pair (`kty: "AKP"`), used by ML-DSA.
+    Akp {
+        key_use: Option<String>,
+        alg: String,
+        kid: Option<String>,
+        pub_key: String,
+        x5c: Option<Vec<String>>,
+        x5t: Option<String>,
+        x5t_s256: Option<String>,
+    },
 }
 
 impl PublicJwk {
@@ -113,20 +123,27 @@ impl PublicJwk {
     pub fn algorithm(&self) -> Option<&str> {
         match self {
             Self::Rsa { alg, .. } | Self::Ec { alg, .. } | Self::Okp { alg, .. } => alg.as_deref(),
+            Self::Akp { alg, .. } => Some(alg.as_str()),
         }
     }
 
     #[must_use]
     pub fn key_id(&self) -> Option<&str> {
         match self {
-            Self::Rsa { kid, .. } | Self::Ec { kid, .. } | Self::Okp { kid, .. } => kid.as_deref(),
+            Self::Rsa { kid, .. }
+            | Self::Ec { kid, .. }
+            | Self::Okp { kid, .. }
+            | Self::Akp { kid, .. } => kid.as_deref(),
         }
     }
 
     pub fn set_key_id(&mut self, value: impl Into<String>) {
         let value = Some(value.into());
         match self {
-            Self::Rsa { kid, .. } | Self::Ec { kid, .. } | Self::Okp { kid, .. } => *kid = value,
+            Self::Rsa { kid, .. }
+            | Self::Ec { kid, .. }
+            | Self::Okp { kid, .. }
+            | Self::Akp { kid, .. } => *kid = value,
         }
     }
 }

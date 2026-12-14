@@ -11,9 +11,10 @@ use identity_domain::{
     audit::{AuditAction, AuditRecord},
     authorization::ManagementScope,
     key::{
-        CreateKeyTransaction, JwkAlgorithm, KeyDescriptor, KeyFilter, KeyOid, KeyPageData,
-        KeyQuery, KeyRotationResult, KeyStatus, KeyType, KeyUse, RevokeKeyTransaction,
-        RotateKeyTransaction, SymmetricKeyAlgorithm, repository::KeyRepositoryError,
+        CreateKeyTransaction, JwaSigningAlgorithm, JwkAlgorithm, KeyDescriptor, KeyFilter, KeyOid,
+        KeyPageData, KeyQuery, KeyRotationResult, KeyStatus, KeyType, KeyUse, RevokeKeyTransaction,
+        RotateKeyTransaction, SetDefaultSigningAlgorithmTransaction, SymmetricKeyAlgorithm,
+        repository::KeyRepositoryError,
     },
     pagination::{PageItem, TimestampOidKey},
 };
@@ -36,14 +37,18 @@ use crate::database::{
     entity::{
         key::{Column as KeyColumn, Entity as KeyEntity},
         key_jwk::{Column as KeyJwkColumn, Entity as KeyJwkEntity},
+        setting::{Column as SettingColumn, Entity as SettingEntity},
     },
     query::{advisory_transaction_lock, json_text},
     repository::{
         authorization::authority_guard::{append_guarded_audit, recheck_authority},
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
+        setting::write_settings,
     },
     timestamp::{DbTimestamp, ToDb},
 };
+
+const DEFAULT_SIGNING_ALGORITHM_KEY: &str = "openid_connect.default_signing_algorithm";
 
 fn storage(error: impl std::error::Error + Send + Sync + 'static) -> KeyRepositoryError {
     KeyRepositoryError::Storage(Box::new(error))
@@ -377,6 +382,7 @@ impl PgKeyRepository {
             authority,
             data,
             jwks,
+            set_as_default,
             now,
         } = transaction;
         let txn = self.db.begin().await.map_err(storage)?;
@@ -394,9 +400,69 @@ impl PgKeyRepository {
             AuditRecord::success(AuditAction::KeyCreate, oid),
         )
         .await?;
+        if let Some(algorithm) = set_as_default {
+            write_default_signing_algorithm(&txn, algorithm).await?;
+            append_guarded_audit(
+                &txn,
+                &authority,
+                AuditRecord::success(AuditAction::SettingProtocolUpdate, Uuid::nil()),
+            )
+            .await?;
+        }
         let record = find_record(&txn, oid).await?;
         txn.commit().await.map_err(storage)?;
         Ok(record)
+    }
+
+    #[tracing::instrument(skip_all, name = "db.transaction", fields(db.system = "postgresql", db.operation = "set_default_signing_algorithm"))]
+    pub(super) async fn set_default_signing_algorithm_impl(
+        &self,
+        transaction: SetDefaultSigningAlgorithmTransaction,
+    ) -> Result<JwaSigningAlgorithm, KeyRepositoryError> {
+        let SetDefaultSigningAlgorithmTransaction {
+            authority,
+            algorithm,
+            now,
+        } = transaction;
+        let txn = self.db.begin().await.map_err(storage)?;
+        recheck_authority(&txn, &authority, ManagementScope::KeysWrite, None).await?;
+        txn.execute(&advisory_transaction_lock(KEY_ROTATION_LOCK))
+            .await
+            .map_err(storage)?;
+
+        let active_oids: Vec<Uuid> = KeyEntity::find()
+            .select_only()
+            .column(KeyColumn::Oid)
+            .filter(KeyColumn::Type.eq(KeyType::Asymmetric.to_string()))
+            .filter(status_condition(KeyStatus::Active, now))
+            .into_tuple::<Uuid>()
+            .all(&txn)
+            .await
+            .map_err(storage)?;
+        let has_active_key = if active_oids.is_empty() {
+            false
+        } else {
+            KeyJwkEntity::find()
+                .filter(KeyJwkColumn::KeyOid.is_in(active_oids))
+                .filter(KeyJwkColumn::Algorithm.eq(algorithm.as_str()))
+                .count(&txn)
+                .await
+                .map_err(storage)?
+                > 0
+        };
+        if !has_active_key {
+            return Err(KeyRepositoryError::NoActiveKeyForAlgorithm(algorithm));
+        }
+
+        write_default_signing_algorithm(&txn, algorithm).await?;
+        append_guarded_audit(
+            &txn,
+            &authority,
+            AuditRecord::success(AuditAction::SettingProtocolUpdate, Uuid::nil()),
+        )
+        .await?;
+        txn.commit().await.map_err(storage)?;
+        Ok(algorithm)
     }
 
     #[tracing::instrument(skip_all, name = "db.transaction", fields(db.system = "postgresql", db.operation = "revoke_key"))]
@@ -418,20 +484,7 @@ impl PgKeyRepository {
         match lifecycle_status(&current, now) {
             KeyStatus::Revoked => return Err(KeyRepositoryError::AlreadyRevoked),
             // Every use keeps at least one active key.
-            KeyStatus::Active => {
-                let others = KeyEntity::find()
-                    .select_only()
-                    .column(KeyColumn::Id)
-                    .filter(KeyColumn::Type.eq(current.r#type.clone()))
-                    .filter(KeyColumn::Id.ne(current.id))
-                    .filter(status_condition(KeyStatus::Active, now))
-                    .count(&txn)
-                    .await
-                    .map_err(storage)?;
-                if others == 0 {
-                    return Err(KeyRepositoryError::LastActiveKey);
-                }
-            }
+            KeyStatus::Active => ensure_another_active_key_remains(&txn, &current, now).await?,
             KeyStatus::Retired | KeyStatus::Expired => {}
         }
         KeyEntity::update_many()
@@ -453,6 +506,106 @@ impl PgKeyRepository {
     }
 }
 
+async fn ensure_another_active_key_remains<C: ConnectionTrait>(
+    txn: &C,
+    current: &KeyLifecycleRow,
+    now: Timestamp,
+) -> Result<(), KeyRepositoryError> {
+    if current.r#type == KeyType::Asymmetric.to_string() {
+        let current_jwks = KeyJwkEntity::find()
+            .filter(KeyJwkColumn::KeyOid.eq(current.oid))
+            .all(txn)
+            .await
+            .map_err(storage)?;
+        let is_signing = current_jwks.iter().any(|row| {
+            matches!(
+                row.algorithm.parse::<JwkAlgorithm>(),
+                Ok(JwkAlgorithm::Signing(_))
+            )
+        });
+        if is_signing {
+            let other_oids: Vec<Uuid> = KeyEntity::find()
+                .select_only()
+                .column(KeyColumn::Oid)
+                .filter(KeyColumn::Type.eq(current.r#type.clone()))
+                .filter(KeyColumn::Id.ne(current.id))
+                .filter(status_condition(KeyStatus::Active, now))
+                .into_tuple::<Uuid>()
+                .all(txn)
+                .await
+                .map_err(storage)?;
+            let other_jwks = if other_oids.is_empty() {
+                Vec::new()
+            } else {
+                KeyJwkEntity::find()
+                    .filter(KeyJwkColumn::KeyOid.is_in(other_oids))
+                    .all(txn)
+                    .await
+                    .map_err(storage)?
+            };
+            let has_other_signing = other_jwks.iter().any(|row| {
+                matches!(
+                    row.algorithm.parse::<JwkAlgorithm>(),
+                    Ok(JwkAlgorithm::Signing(_))
+                )
+            });
+            if !has_other_signing {
+                return Err(KeyRepositoryError::LastActiveKey);
+            }
+            if let Some(setting_row) = SettingEntity::find()
+                .filter(SettingColumn::Key.eq(DEFAULT_SIGNING_ALGORITHM_KEY))
+                .one(txn)
+                .await
+                .map_err(storage)?
+                && let Some(default_alg) = setting_row
+                    .value
+                    .as_str()
+                    .and_then(|raw| raw.parse::<JwaSigningAlgorithm>().ok())
+                && current_jwks.iter().any(|row| {
+                    row.algorithm.parse::<JwkAlgorithm>() == Ok(JwkAlgorithm::Signing(default_alg))
+                })
+                && !other_jwks.iter().any(|row| {
+                    row.algorithm.parse::<JwkAlgorithm>() == Ok(JwkAlgorithm::Signing(default_alg))
+                })
+            {
+                return Err(KeyRepositoryError::DefaultSigningAlgorithmLastKey(
+                    default_alg,
+                ));
+            }
+        }
+    } else {
+        let others = KeyEntity::find()
+            .select_only()
+            .column(KeyColumn::Id)
+            .filter(KeyColumn::Type.eq(current.r#type.clone()))
+            .filter(KeyColumn::Id.ne(current.id))
+            .filter(status_condition(KeyStatus::Active, now))
+            .count(txn)
+            .await
+            .map_err(storage)?;
+        if others == 0 {
+            return Err(KeyRepositoryError::LastActiveKey);
+        }
+    }
+    Ok(())
+}
+
+async fn write_default_signing_algorithm<C: ConnectionTrait>(
+    txn: &C,
+    algorithm: JwaSigningAlgorithm,
+) -> Result<(), KeyRepositoryError> {
+    let changes = identity_application::setting::SettingChanges::default()
+        .set_section_field(
+            &identity_application::setting::OpenIdConnectSettings {
+                default_signing_algorithm: Some(algorithm),
+                ..Default::default()
+            },
+            "default_signing_algorithm",
+        )
+        .map_err(storage)?;
+    write_settings(txn, changes).await.map_err(storage)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -463,7 +616,10 @@ mod tests {
     use uuid::Uuid;
 
     use super::PgKeyRepository;
-    use crate::database::{entity::key_jwk, timestamp::ToDb};
+    use crate::database::{
+        entity::{key_jwk, setting},
+        timestamp::ToDb,
+    };
 
     #[tokio::test]
     async fn find_projects_key_metadata_without_fetching_raw_data_column() {
@@ -536,5 +692,193 @@ mod tests {
             assert!(!sql.contains(r#"\"key\".\"data\","#), "{sql}");
             assert!(!sql.contains(r#"AS \"data\""#), "{sql}");
         }
+    }
+
+    #[tokio::test]
+    async fn revoking_last_active_signing_key_is_rejected_even_when_active_kem_key_exists() {
+        use identity_domain::key::repository::KeyRepositoryError;
+        use jiff::SignedDuration;
+
+        use super::{KeyLifecycleRow, ensure_another_active_key_remains};
+
+        let now = Timestamp::now();
+        let signing_oid = Uuid::new_v4();
+        let kem_oid = Uuid::new_v4();
+        let current_signing = KeyLifecycleRow {
+            id: 10,
+            oid: signing_oid,
+            r#type: "asymmetric".to_owned(),
+            created_at: now.to_db(),
+            expires_at: (now + SignedDuration::from_hours(24)).to_db(),
+            rotated_at: None,
+            revoked_at: None,
+        };
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            // current_jwks for signing_oid
+            .append_query_results([[key_jwk::Model {
+                id: 1,
+                oid: Uuid::new_v4(),
+                key_oid: signing_oid,
+                algorithm: "ML-DSA-65".to_owned(),
+                jwk: serde_json::json!({}),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            // other active asymmetric key oids -> kem_oid
+            .append_query_results([[BTreeMap::from([("oid", Value::from(kem_oid))])]])
+            // jwks for kem_oid -> HPKE-12 (encryption only)
+            .append_query_results([[key_jwk::Model {
+                id: 2,
+                oid: Uuid::new_v4(),
+                key_oid: kem_oid,
+                algorithm: "HPKE-12".to_owned(),
+                jwk: serde_json::json!({}),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            .into_connection();
+
+        let err = ensure_another_active_key_remains(&db, &current_signing, now)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, KeyRepositoryError::LastActiveKey), "{err:?}");
+
+        // Revoking an active encryption-only KEM key is allowed even if it is the last encryption-only key.
+        let current_kem = KeyLifecycleRow {
+            id: 11,
+            oid: kem_oid,
+            r#type: "asymmetric".to_owned(),
+            created_at: now.to_db(),
+            expires_at: (now + SignedDuration::from_hours(24)).to_db(),
+            rotated_at: None,
+            revoked_at: None,
+        };
+        let db_kem = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[key_jwk::Model {
+                id: 2,
+                oid: Uuid::new_v4(),
+                key_oid: kem_oid,
+                algorithm: "HPKE-12".to_owned(),
+                jwk: serde_json::json!({}),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            .into_connection();
+
+        ensure_another_active_key_remains(&db_kem, &current_kem, now)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn revoking_last_active_key_for_default_algorithm_is_rejected_even_when_other_signing_keys_exist()
+     {
+        use identity_domain::key::{JwaSigningAlgorithm, repository::KeyRepositoryError};
+        use jiff::SignedDuration;
+
+        use super::{
+            DEFAULT_SIGNING_ALGORITHM_KEY, KeyLifecycleRow, ensure_another_active_key_remains,
+        };
+
+        let now = Timestamp::now();
+        let mldsa_oid = Uuid::new_v4();
+        let es256_oid = Uuid::new_v4();
+        let current_mldsa = KeyLifecycleRow {
+            id: 20,
+            oid: mldsa_oid,
+            r#type: "asymmetric".to_owned(),
+            created_at: now.to_db(),
+            expires_at: (now + SignedDuration::from_hours(24)).to_db(),
+            rotated_at: None,
+            revoked_at: None,
+        };
+        let db = MockDatabase::new(DatabaseBackend::Postgres)
+            // current_jwks for mldsa_oid
+            .append_query_results([[key_jwk::Model {
+                id: 1,
+                oid: Uuid::new_v4(),
+                key_oid: mldsa_oid,
+                algorithm: "ML-DSA-65".to_owned(),
+                jwk: serde_json::json!({}),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            // other active asymmetric key oids -> es256_oid
+            .append_query_results([[BTreeMap::from([("oid", Value::from(es256_oid))])]])
+            // other_jwks -> ES256
+            .append_query_results([[key_jwk::Model {
+                id: 2,
+                oid: Uuid::new_v4(),
+                key_oid: es256_oid,
+                algorithm: "ES256".to_owned(),
+                jwk: serde_json::json!({}),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            // SettingEntity default_signing_algorithm -> ML-DSA-65
+            .append_query_results([[setting::Model {
+                id: 1,
+                oid: Uuid::new_v4(),
+                key: DEFAULT_SIGNING_ALGORITHM_KEY.to_owned(),
+                value: serde_json::json!("ML-DSA-65"),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            .into_connection();
+
+        let err = ensure_another_active_key_remains(&db, &current_mldsa, now)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                KeyRepositoryError::DefaultSigningAlgorithmLastKey(JwaSigningAlgorithm::MlDsa65)
+            ),
+            "{err:?}"
+        );
+
+        // Revoking ES256 when default is ML-DSA-65 and ML-DSA-65 is active is allowed.
+        let current_es256 = KeyLifecycleRow {
+            id: 21,
+            oid: es256_oid,
+            r#type: "asymmetric".to_owned(),
+            created_at: now.to_db(),
+            expires_at: (now + SignedDuration::from_hours(24)).to_db(),
+            rotated_at: None,
+            revoked_at: None,
+        };
+        let db_ok = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([[key_jwk::Model {
+                id: 2,
+                oid: Uuid::new_v4(),
+                key_oid: es256_oid,
+                algorithm: "ES256".to_owned(),
+                jwk: serde_json::json!({}),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            .append_query_results([[BTreeMap::from([("oid", Value::from(mldsa_oid))])]])
+            .append_query_results([[key_jwk::Model {
+                id: 1,
+                oid: Uuid::new_v4(),
+                key_oid: mldsa_oid,
+                algorithm: "ML-DSA-65".to_owned(),
+                jwk: serde_json::json!({}),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            .append_query_results([[setting::Model {
+                id: 1,
+                oid: Uuid::new_v4(),
+                key: DEFAULT_SIGNING_ALGORITHM_KEY.to_owned(),
+                value: serde_json::json!("ML-DSA-65"),
+                created_at: now.into(),
+                updated_at: None,
+            }]])
+            .into_connection();
+
+        ensure_another_active_key_remains(&db_ok, &current_es256, now)
+            .await
+            .unwrap();
     }
 }

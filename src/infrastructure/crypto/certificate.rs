@@ -1,6 +1,7 @@
 use std::error::Error;
 
 use identity_domain::key::{generator::KeyMaterialError, model::AsymmetricKeyAlgorithm};
+use jiff::Timestamp;
 use josekit::{
     jwk::alg::rsapss::RsaPssKeyPair,
     jws::{PS256, PS384, PS512},
@@ -28,10 +29,31 @@ pub fn generate_self_signed_certificate(
     private_key_pem: &str,
     domain: &str,
     algorithm: &AsymmetricKeyAlgorithm,
+    not_before: Timestamp,
+    not_after: Timestamp,
 ) -> Result<String, KeyMaterialError> {
+    if not_after <= not_before {
+        return Err(KeyMaterialError::InvalidInput(
+            "certificate not_after must be after not_before".to_owned(),
+        ));
+    }
     let dns_name = certificate_dns_name(domain).ok_or_else(|| {
         KeyMaterialError::InvalidInput("certificate domain must contain a DNS hostname".to_owned())
     })?;
+    if algorithm.is_kem() {
+        return Err(KeyMaterialError::InvalidInput(format!(
+            "{algorithm} keys do not support X.509 certificates"
+        )));
+    }
+    if algorithm.is_post_quantum() {
+        return super::ml_dsa::generate_ml_dsa_self_signed_certificate(
+            private_key_pem,
+            &dns_name,
+            *algorithm,
+            not_before,
+            not_after,
+        );
+    }
     let pkey = PKey::private_key_from_pem(private_key_pem.as_bytes()).map_err(internal)?;
 
     let mut name = X509NameBuilder::new().map_err(internal)?;
@@ -44,8 +66,8 @@ pub fn generate_self_signed_certificate(
         .rand(128, MsbOption::MAYBE_ZERO, false)
         .map_err(internal)?;
     let serial = Asn1Integer::from_bn(&serial).map_err(internal)?;
-    let not_before = Asn1Time::days_from_now(0).map_err(internal)?;
-    let not_after = Asn1Time::days_from_now(3650).map_err(internal)?;
+    let not_before = Asn1Time::from_unix(not_before.as_second()).map_err(internal)?;
+    let not_after = Asn1Time::from_unix(not_after.as_second()).map_err(internal)?;
 
     let mut builder = X509::builder().map_err(internal)?;
     builder.set_version(2).map_err(internal)?;
@@ -67,6 +89,11 @@ pub fn generate_self_signed_certificate(
     let mut key_usage = KeyUsage::new();
     key_usage.critical();
     match algorithm {
+        AsymmetricKeyAlgorithm::MlDsa44
+        | AsymmetricKeyAlgorithm::MlDsa65
+        | AsymmetricKeyAlgorithm::MlDsa87 => {
+            key_usage.digital_signature();
+        }
         AsymmetricKeyAlgorithm::Rsa2048
         | AsymmetricKeyAlgorithm::Rsa3072
         | AsymmetricKeyAlgorithm::Rsa4096 => {
@@ -81,7 +108,11 @@ pub fn generate_self_signed_certificate(
         AsymmetricKeyAlgorithm::Ed25519 | AsymmetricKeyAlgorithm::Ed448 => {
             key_usage.digital_signature();
         }
-        AsymmetricKeyAlgorithm::X25519 | AsymmetricKeyAlgorithm::X448 => {
+        AsymmetricKeyAlgorithm::X25519
+        | AsymmetricKeyAlgorithm::X448
+        | AsymmetricKeyAlgorithm::MlKem768X25519
+        | AsymmetricKeyAlgorithm::MlKem768
+        | AsymmetricKeyAlgorithm::MlKem1024 => {
             key_usage.key_agreement();
         }
     }

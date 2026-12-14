@@ -435,6 +435,7 @@ impl UpdateProtocolSettingsInput {
                         .authorization_code_lifetime_seconds
                         .into(),
                 },
+                default_signing_algorithm: None,
             },
             expected_version: self.expected_version,
             client_mutation_id: self.client_mutation_id,

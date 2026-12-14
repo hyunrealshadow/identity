@@ -217,6 +217,12 @@ impl KeyPayload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 #[graphql(remote = "identity_domain::key::JwaSigningAlgorithm")]
 pub(crate) enum SigningAlgorithm {
+    #[graphql(name = "ML_DSA_65")]
+    MlDsa65,
+    #[graphql(name = "ML_DSA_44")]
+    MlDsa44,
+    #[graphql(name = "ML_DSA_87")]
+    MlDsa87,
     #[graphql(name = "RS256")]
     Rs256,
     #[graphql(name = "RS384")]
@@ -245,6 +251,18 @@ pub(crate) enum SigningAlgorithm {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 #[graphql(remote = "identity_domain::key::AsymmetricKeyAlgorithm")]
 pub(crate) enum KeyAlgorithm {
+    #[graphql(name = "ML_DSA_65")]
+    MlDsa65,
+    #[graphql(name = "ML_DSA_44")]
+    MlDsa44,
+    #[graphql(name = "ML_DSA_87")]
+    MlDsa87,
+    #[graphql(name = "ML_KEM_768_X25519")]
+    MlKem768X25519,
+    #[graphql(name = "ML_KEM_768")]
+    MlKem768,
+    #[graphql(name = "ML_KEM_1024")]
+    MlKem1024,
     #[graphql(name = "RSA_2048")]
     Rsa2048,
     #[graphql(name = "RSA_3072")]
@@ -275,8 +293,50 @@ pub(crate) struct CreateSigningKeyInput {
     /// A key the algorithm signs with, from `signingKeyAlgorithms`. Needed
     /// only where it offers several (EdDSA); omitted selects its default.
     pub key_algorithm: Option<KeyAlgorithm>,
+    /// Whether this key's algorithm becomes the instance-wide default signing
+    /// algorithm for clients without an explicit override.
+    pub set_as_default: Option<bool>,
     #[graphql(validator(chars_max_length = 255))]
     pub client_mutation_id: Option<String>,
+}
+
+#[derive(Clone, InputObject)]
+pub(crate) struct SetDefaultSigningAlgorithmInput {
+    pub algorithm: SigningAlgorithm,
+    #[graphql(validator(chars_max_length = 255))]
+    pub client_mutation_id: Option<String>,
+}
+
+pub(crate) struct SetDefaultSigningAlgorithmPayload {
+    default_signing_algorithm: SigningAlgorithm,
+    client_mutation_id: Option<String>,
+}
+
+impl SetDefaultSigningAlgorithmPayload {
+    pub(crate) fn new(
+        default_signing_algorithm: SigningAlgorithm,
+        client_mutation_id: Option<String>,
+    ) -> Self {
+        Self {
+            default_signing_algorithm,
+            client_mutation_id,
+        }
+    }
+}
+
+#[Object]
+impl SetDefaultSigningAlgorithmPayload {
+    #[graphql(
+        guard = "ManagementGuard::new(ManagementScope::KeysRead, ManagementTarget::instance())",
+        directive = access::apply(ManagementGuard::policy(ManagementScope::KeysRead))
+    )]
+    async fn default_signing_algorithm(&self) -> SigningAlgorithm {
+        self.default_signing_algorithm
+    }
+
+    async fn client_mutation_id(&self) -> Option<&str> {
+        self.client_mutation_id.as_deref()
+    }
 }
 
 /// An algorithm a new signing key can sign with, and one key it can use.

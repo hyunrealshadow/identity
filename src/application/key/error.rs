@@ -38,6 +38,12 @@ impl From<KeyRepositoryError> for AppError {
             KeyRepositoryError::CertificateRequiresAsymmetricKey => {
                 key::error::CertificateRequiresAsymmetricKey.into()
             }
+            KeyRepositoryError::NoActiveKeyForAlgorithm(algorithm) => {
+                instance::error::NoActiveSigningKeyForAlgorithm::new(algorithm.as_str()).into()
+            }
+            KeyRepositoryError::DefaultSigningAlgorithmLastKey(algorithm) => {
+                instance::error::DefaultSigningAlgorithmLastKey::new(algorithm.as_str()).into()
+            }
             other @ (KeyRepositoryError::InvalidPublicJwk(_)
             | KeyRepositoryError::UnsupportedAlgorithm(_)) => {
                 common::error::InternalError.with_source(other)

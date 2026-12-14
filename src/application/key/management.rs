@@ -17,7 +17,8 @@
 use std::sync::Arc;
 
 use identity_domain::key::{
-    AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KeyData, KeyOid, KeyRepository,
+    AsymmetricKeyAlgorithm, JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME, KeyData, KeyOid,
+    KeyRepository, SetDefaultSigningAlgorithmTransaction,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 pub use identity_domain::key::{
@@ -39,6 +40,7 @@ use crate::{
     error::{AppError, codes::instance},
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     pagination::{Cursor, Page, PageInput, cursor_kind, paginate},
+    setting::runtime::RefreshableSetting,
 };
 
 const KEY_ORDER_CREATED_AT_DESC: u8 = 1;
@@ -115,6 +117,13 @@ pub struct CreateSigningKeyCommand {
     /// Which key the algorithm signs with when it offers several (EdDSA);
     /// `None` selects its default.
     pub key_algorithm: Option<AsymmetricKeyAlgorithm>,
+    pub set_as_default: bool,
+    pub client_mutation_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetDefaultSigningAlgorithmCommand {
+    pub algorithm: JwaSigningAlgorithm,
     pub client_mutation_id: Option<String>,
 }
 
@@ -139,6 +148,7 @@ pub struct KeyManagementService {
     key_generator: Arc<dyn AsymmetricKeyGenerator>,
     jwk_generator: Arc<dyn KeyJwkGenerator>,
     runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
+    settings_refresher: Option<Arc<dyn RefreshableSetting>>,
     data_protector: Arc<dyn DataProtector>,
     events: Arc<dyn EventSink>,
 }
@@ -159,15 +169,51 @@ impl KeyManagementService {
             key_generator,
             jwk_generator,
             runtime_key_ring,
+            settings_refresher: None,
             data_protector,
             events: Arc::new(NoopEventSink),
         }
     }
 
     #[must_use]
+    pub fn with_settings_refresher(mut self, refresher: Arc<dyn RefreshableSetting>) -> Self {
+        self.settings_refresher = Some(refresher);
+        self
+    }
+
+    #[must_use]
     pub fn with_events(mut self, events: Arc<dyn EventSink>) -> Self {
         self.events = events;
         self
+    }
+
+    #[must_use]
+    pub fn default_signing_algorithm(&self) -> Option<JwaSigningAlgorithm> {
+        self.runtime_key_ring
+            .current_value()
+            .signing_key()
+            .map(|key| key.algorithm)
+    }
+
+    #[tracing::instrument(skip_all, name = "key.management.active_signing_algorithms")]
+    pub async fn active_signing_algorithms(&self) -> Result<Vec<JwaSigningAlgorithm>, AppError> {
+        let active_keys = self.repository.list_active_asymmetric().await?;
+        let bindings = self.repository.list_active_jwks().await?;
+        let mut algorithms: Vec<JwaSigningAlgorithm> = bindings
+            .into_iter()
+            .filter(|binding| {
+                active_keys
+                    .iter()
+                    .any(|key| key.descriptor.oid == binding.key_oid)
+            })
+            .filter_map(|binding| match binding.algorithm {
+                JwkAlgorithm::Signing(alg) => Some(alg),
+                JwkAlgorithm::Encryption(_) => None,
+            })
+            .collect();
+        algorithms.sort_by_key(|alg| (alg.recommended_rank(), alg.as_str()));
+        algorithms.dedup();
+        Ok(algorithms)
     }
 
     fn view(&self, record: ManagedKeyRecord, now: Timestamp) -> ManagedKeyView {
@@ -262,9 +308,13 @@ impl KeyManagementService {
                     authority: authority.clone(),
                     data: KeyData::Asymmetric(data),
                     jwks,
+                    set_as_default: command.set_as_default.then_some(algorithm),
                     now,
                 })
                 .await?;
+            if command.set_as_default {
+                self.refresh_settings().await;
+            }
             self.refresh().await;
             Ok(self.view(record, now))
         }
@@ -324,8 +374,10 @@ impl KeyManagementService {
                 .ok_or(instance::error::KeyNotFound)?;
             // Generation happens outside the transaction; the repository
             // re-checks that the key is still in use before storing it.
-            let material = self.generator.generate(&previous)?;
             let now = Timestamp::now();
+            let material = self
+                .generator
+                .generate(&previous, now, now + KEY_LIFETIME)?;
             let rotated = self
                 .repository
                 .rotate(RotateKeyTransaction {
@@ -375,6 +427,55 @@ impl KeyManagementService {
         .await;
         self.emit("key.revoke", command.key_oid, &result);
         result
+    }
+
+    #[tracing::instrument(skip_all, name = "key.management.set_default_signing_algorithm")]
+    pub async fn set_default_signing_algorithm(
+        &self,
+        authority: &ManagementAuthority,
+        command: SetDefaultSigningAlgorithmCommand,
+    ) -> Result<JwaSigningAlgorithm, AppError> {
+        let result = async {
+            validate_client_mutation_id(command.client_mutation_id.as_deref())?;
+            let now = Timestamp::now();
+            let algorithm = self
+                .repository
+                .set_default_signing_algorithm(SetDefaultSigningAlgorithmTransaction {
+                    authority: authority.clone(),
+                    algorithm: command.algorithm,
+                    now,
+                })
+                .await?;
+            self.refresh_settings().await;
+            self.refresh().await;
+            Ok(algorithm)
+        }
+        .await;
+        let mut event = BusinessEvent::business("key.default_signing_algorithm.update");
+        match &result {
+            Ok(algorithm) => {
+                event = event
+                    .outcome("success")
+                    .attribute("algorithm", EventValue::Text(algorithm.as_str().to_owned()));
+            }
+            Err(error) => {
+                let (outcome, reason) = error_outcome(error);
+                event = event
+                    .outcome(outcome)
+                    .reason(reason)
+                    .attribute("error_code", EventValue::Integer(i64::from(error.code())));
+            }
+        }
+        self.events.emit(event);
+        result
+    }
+
+    async fn refresh_settings(&self) {
+        if let Some(refresher) = &self.settings_refresher
+            && let Err(error) = refresher.refresh_value().await
+        {
+            tracing::warn!(error = %error, "failed to refresh settings after key default change");
+        }
     }
 
     /// Applies a committed key change on this instance; other instances pick

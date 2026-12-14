@@ -358,6 +358,8 @@ export const InstanceErrorCode = {
   UnsupportedEmailLocale: 29015,
   EmailTemplateTooLong: 29016,
   DuplicateEmailLocale: 29017,
+  NoActiveSigningKeyForAlgorithm: 29018,
+  DefaultSigningAlgorithmLastKey: 29019,
 } as const
 
 export const KeyErrorCode = {

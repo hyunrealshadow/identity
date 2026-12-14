@@ -92,7 +92,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        JwtTimeValidationError, audience_value_matches, validate_required_exp_and_optional_window,
+        JwtTimeValidationError, audience_value_matches, numeric_date,
+        validate_required_exp_and_optional_window,
     };
     use crate::domain::protocol::claim::JwtClaimNames;
 
@@ -156,26 +157,20 @@ mod tests {
 
     #[test]
     fn numeric_date_rejects_overflowing_values_and_accepts_fractional_dates() {
-        let mut payload = JwtPayload::new();
-        payload
-            .set_claim(JwtClaimNames::EXP, Some(json!(1e30)))
-            .unwrap();
-        assert_eq!(
-            validate_required_exp_and_optional_window(&payload, 100),
-            Err(JwtTimeValidationError::ExpMissing)
-        );
+        assert_eq!(numeric_date(&json!(1e30)), None);
+        assert_eq!(numeric_date(&json!(u64::MAX)), None);
+        assert_eq!(numeric_date(&json!(101.5)), Some(101));
 
-        payload
-            .set_claim(JwtClaimNames::EXP, Some(json!(u64::MAX)))
-            .unwrap();
-        assert_eq!(
-            validate_required_exp_and_optional_window(&payload, 100),
-            Err(JwtTimeValidationError::ExpMissing)
-        );
+        let payload_with_exp = |exp: serde_json::Value| {
+            let mut map = serde_json::Map::new();
+            map.insert(JwtClaimNames::EXP.to_owned(), exp);
+            JwtPayload::from_map(map)
+        };
 
-        payload
-            .set_claim(JwtClaimNames::EXP, Some(json!(101.5)))
-            .unwrap();
+        assert!(payload_with_exp(json!(1e30)).is_err());
+        assert!(payload_with_exp(json!(u64::MAX)).is_err());
+
+        let payload = payload_with_exp(json!(101.5)).unwrap();
         assert_eq!(
             validate_required_exp_and_optional_window(&payload, 100),
             Ok(())

@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   rotateAndRevoke: vi.fn(),
   revoke: vi.fn(),
   createSigning: vi.fn(),
+  setDefaultSigningAlgorithm: vi.fn(),
   refresh: vi.fn(),
   toastSuccess: vi.fn(),
 }))
@@ -91,6 +92,27 @@ vi.mock('#/lib/graphql/use-console-query', () => ({
         refetchResult: vi.fn(),
       }
     }
+    if (variables && !('filter' in variables)) {
+      return {
+        status: 'ready',
+        data: {
+          instanceMetadata: { jwksUri: 'https://identity.example.test/.well-known/keys' },
+          defaultSigningAlgorithm: 'ML_DSA_65',
+          activeSigningAlgorithms: ['ML_DSA_65', 'ES256'],
+          signingKeyAlgorithms: [
+            { algorithm: 'ML_DSA_65', keyAlgorithm: 'ML_DSA_65', keyName: 'ML-DSA-65' },
+            { algorithm: 'ES256', keyAlgorithm: 'ECDSA_P256', keyName: 'ECDSA P-256' },
+          ],
+        },
+        errors: [],
+        partial: false,
+        forbidden: false,
+        unauthorized: false,
+        refreshing: false,
+        refresh: vi.fn(),
+        refetchResult: vi.fn(),
+      }
+    }
     return {
       status: 'ready',
       data: { instanceMetadata: { jwksUri: 'https://identity.example.test/.well-known/keys' } },
@@ -108,6 +130,7 @@ vi.mock('#/lib/graphql/use-console-query', () => ({
 vi.mock('../hooks/key-mutations', () => ({
   useKeyMutations: () => ({
     createSigning: mocks.createSigning,
+    setDefaultSigningAlgorithm: mocks.setDefaultSigningAlgorithm,
     rotate: mocks.rotate,
     rotateAndRevoke: mocks.rotateAndRevoke,
     revoke: mocks.revoke,
@@ -129,6 +152,7 @@ beforeEach(() => {
   mocks.rotateAndRevoke.mockReset()
   mocks.revoke.mockReset()
   mocks.createSigning.mockReset()
+  mocks.setDefaultSigningAlgorithm.mockReset()
   mocks.refresh.mockReset()
   mocks.toastSuccess.mockReset()
 })
@@ -190,5 +214,48 @@ describe('keys confirmation dialog', () => {
     })
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
     expect(mocks.signIn).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('default signing algorithm and setAsDefault', () => {
+  it('switches the default signing algorithm from the selector', async () => {
+    mocks.setDefaultSigningAlgorithm.mockResolvedValueOnce({
+      data: { setDefaultSigningAlgorithm: { defaultSigningAlgorithm: 'ES256' } },
+      errors: [],
+      forbidden: false,
+    })
+
+    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    const trigger = await screen.findByRole('combobox', { name: 'Default signing algorithm' })
+    await userEvent.click(trigger)
+    const option = await screen.findByRole('option', { name: 'ES256' })
+    await userEvent.click(option)
+
+    await waitFor(() => {
+      expect(mocks.setDefaultSigningAlgorithm).toHaveBeenCalledWith('ES256')
+    })
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
+  })
+
+  it('passes setAsDefault when adding a signing key', async () => {
+    mocks.createSigning.mockResolvedValueOnce({
+      data: { createSigningKey: { key: { id: 'key-2' } } },
+      errors: [],
+      forbidden: false,
+    })
+
+    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add signing key' }))
+    const dialog = await screen.findByRole('dialog')
+    const checkbox = within(dialog).getByRole('checkbox', {
+      name: 'Set as default signing algorithm',
+    })
+    await userEvent.click(checkbox)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add key' }))
+
+    await waitFor(() => {
+      expect(mocks.createSigning).toHaveBeenCalledWith('ML_DSA_65', 'ML_DSA_65', true)
+    })
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
   })
 })

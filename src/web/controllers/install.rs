@@ -95,6 +95,12 @@ fn deserialize_jwa_signing_algorithm<'de, D: Deserializer<'de>>(
 
 fn asymmetric_key_algorithm_wire(value: AsymmetricKeyAlgorithm) -> &'static str {
     match value {
+        AsymmetricKeyAlgorithm::MlDsa44 => "ML_DSA_44",
+        AsymmetricKeyAlgorithm::MlDsa65 => "ML_DSA_65",
+        AsymmetricKeyAlgorithm::MlDsa87 => "ML_DSA_87",
+        AsymmetricKeyAlgorithm::MlKem768X25519 => "ML_KEM_768_X25519",
+        AsymmetricKeyAlgorithm::MlKem768 => "ML_KEM_768",
+        AsymmetricKeyAlgorithm::MlKem1024 => "ML_KEM_1024",
         AsymmetricKeyAlgorithm::Rsa2048 => "RSA_2048",
         AsymmetricKeyAlgorithm::Rsa3072 => "RSA_3072",
         AsymmetricKeyAlgorithm::Rsa4096 => "RSA_4096",
@@ -111,6 +117,12 @@ fn asymmetric_key_algorithm_wire(value: AsymmetricKeyAlgorithm) -> &'static str 
 
 fn parse_asymmetric_key_algorithm_wire(raw: &str) -> Option<AsymmetricKeyAlgorithm> {
     match raw {
+        "ML_DSA_44" => Some(AsymmetricKeyAlgorithm::MlDsa44),
+        "ML_DSA_65" => Some(AsymmetricKeyAlgorithm::MlDsa65),
+        "ML_DSA_87" => Some(AsymmetricKeyAlgorithm::MlDsa87),
+        "ML_KEM_768_X25519" => Some(AsymmetricKeyAlgorithm::MlKem768X25519),
+        "ML_KEM_768" => Some(AsymmetricKeyAlgorithm::MlKem768),
+        "ML_KEM_1024" => Some(AsymmetricKeyAlgorithm::MlKem1024),
         "RSA_2048" => Some(AsymmetricKeyAlgorithm::Rsa2048),
         "RSA_3072" => Some(AsymmetricKeyAlgorithm::Rsa3072),
         "RSA_4096" => Some(AsymmetricKeyAlgorithm::Rsa4096),

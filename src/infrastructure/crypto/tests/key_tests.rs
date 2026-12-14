@@ -33,10 +33,13 @@ use crate::crypto::{
 /// Generates a minimal RSA 2048 key PEM and a self-signed cert PEM for testing.
 fn test_rsa_key_and_cert() -> (String, String) {
     let data = generate_rsa_key(2048).unwrap();
+    let now = jiff::Timestamp::now();
     let cert = generate_self_signed_certificate(
         &data.private_key,
         "test.example.com",
         &AsymmetricKeyAlgorithm::Rsa2048,
+        now,
+        now + jiff::SignedDuration::from_hours(24 * 90),
     )
     .unwrap();
     (data.private_key, cert)
@@ -45,10 +48,13 @@ fn test_rsa_key_and_cert() -> (String, String) {
 #[test]
 fn certificate_subject_alt_name_uses_only_domain_hostname() {
     let data = generate_p256_key().unwrap();
+    let now = jiff::Timestamp::now();
     let certificate = generate_self_signed_certificate(
         &data.private_key,
         "https://id.unsvc.net:8443/",
         &AsymmetricKeyAlgorithm::EcdsaP256,
+        now,
+        now + jiff::SignedDuration::from_hours(24 * 90),
     )
     .unwrap();
     let certificate = X509::from_pem(certificate.as_bytes()).unwrap();
@@ -238,6 +244,12 @@ fn assert_roundtrip(private_key_pem: &str, public_key_pem: &str, alg_label: &str
         JwaSigningAlgorithm::Es512 => Box::new(ES512.signer_from_pem(pem).unwrap()),
         JwaSigningAlgorithm::Es256k => Box::new(ES256K.signer_from_pem(pem).unwrap()),
         JwaSigningAlgorithm::EdDsa => Box::new(EdDSA.signer_from_pem(pem).unwrap()),
+        JwaSigningAlgorithm::MlDsa44
+        | JwaSigningAlgorithm::MlDsa65
+        | JwaSigningAlgorithm::MlDsa87 => {
+            identity_application::openid_connect::jose::asymmetric_signer_from_pem(alg_label, pem)
+                .unwrap()
+        }
     };
 
     let mut header = JwsHeader::new();
@@ -293,6 +305,15 @@ fn assert_roundtrip(private_key_pem: &str, public_key_pem: &str, alg_label: &str
         JwaSigningAlgorithm::EdDsa => {
             let v = EdDSA.verifier_from_pem(public_pem).unwrap();
             jwt::decode_with_verifier(&token, &v).unwrap()
+        }
+        JwaSigningAlgorithm::MlDsa44
+        | JwaSigningAlgorithm::MlDsa65
+        | JwaSigningAlgorithm::MlDsa87 => {
+            let v = identity_application::openid_connect::jose::asymmetric_verifier_from_pem(
+                alg_label, public_pem,
+            )
+            .unwrap();
+            jwt::decode_with_verifier(&token, &*v).unwrap()
         }
     };
 
@@ -391,9 +412,10 @@ fn eddsa_roundtrip() {
 
 #[test]
 fn every_offered_signing_algorithm_creates_a_key_that_publishes_and_signs_only_with_it() {
+    use identity_application::key::asymmetric::KeyJwkGenerator;
     use identity_domain::key::generator::{AsymmetricKeyGenerator, AsymmetricKeySpec};
 
-    use crate::crypto::key::{AsymmetricKeyGeneratorImpl, generate_jwks_for_key};
+    use crate::crypto::{key::AsymmetricKeyGeneratorImpl, key_jwk::KeyJwkGeneratorImpl};
 
     // RSA 4096 is slow to generate; the 512 variants share their code path
     // with the 384 ones, so cover the cheaper sizes here.
@@ -415,21 +437,315 @@ fn every_offered_signing_algorithm_creates_a_key_that_publishes_and_signs_only_w
     {
         let spec = AsymmetricKeySpec::for_signing(algorithm, key);
         let data = AsymmetricKeyGeneratorImpl.generate(&spec).unwrap();
-        let certificate =
-            generate_self_signed_certificate(&data.private_key, "id.example.test", &spec.algorithm)
-                .unwrap_or_else(|error| {
-                    panic!("{algorithm} {}: certificate: {error}", spec.algorithm)
-                });
-        let jwks =
-            generate_jwks_for_key(&data.private_key, "kid", Some(&certificate), &[algorithm])
-                .unwrap_or_else(|error| {
-                    panic!("{algorithm} {}: bindings: {error}", spec.algorithm)
-                });
+        let now = jiff::Timestamp::now();
+        let certificate = generate_self_signed_certificate(
+            &data.private_key,
+            "id.example.test",
+            &spec.algorithm,
+            now,
+            now + jiff::SignedDuration::from_hours(24 * 90),
+        )
+        .unwrap_or_else(|error| panic!("{algorithm} {}: certificate: {error}", spec.algorithm));
+        let jwks = KeyJwkGeneratorImpl
+            .generate_for(&data.private_key, "kid", Some(&certificate), &[algorithm])
+            .unwrap_or_else(|error| panic!("{algorithm} {}: bindings: {error}", spec.algorithm));
         let signing = jwks
             .iter()
-            .map(|(name, _)| name.as_str())
+            .map(|generated| generated.algorithm.as_str())
             .filter(|name| name.parse::<JwaSigningAlgorithm>().is_ok())
             .collect::<Vec<_>>();
         assert_eq!(signing, [algorithm.as_str()], "{algorithm}");
+    }
+}
+
+#[test]
+fn ml_dsa_keys_sign_verify_and_emit_rfc9881_certs_and_akp_jwks() {
+    use identity_application::key::asymmetric::KeyJwkGenerator;
+    use identity_domain::key::{
+        PublicJwk,
+        generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
+    };
+
+    use crate::crypto::{
+        key::AsymmetricKeyGeneratorImpl,
+        key_jwk::KeyJwkGeneratorImpl,
+        ml_dsa::{extract_x509_cn, extract_x509_spki_and_not_after},
+    };
+
+    for (alg, jwa) in [
+        (
+            AsymmetricKeyAlgorithm::MlDsa44,
+            JwaSigningAlgorithm::MlDsa44,
+        ),
+        (
+            AsymmetricKeyAlgorithm::MlDsa65,
+            JwaSigningAlgorithm::MlDsa65,
+        ),
+        (
+            AsymmetricKeyAlgorithm::MlDsa87,
+            JwaSigningAlgorithm::MlDsa87,
+        ),
+    ] {
+        let data = AsymmetricKeyGeneratorImpl
+            .generate(&AsymmetricKeySpec::for_signing(jwa, alg))
+            .unwrap();
+        assert_roundtrip(&data.private_key, &data.public_key, jwa.as_str());
+
+        let now = jiff::Timestamp::now();
+        let cert = generate_self_signed_certificate(
+            &data.private_key,
+            "https://id.unsvc.net/",
+            &alg,
+            now,
+            now + jiff::SignedDuration::from_hours(24 * 90),
+        )
+        .unwrap();
+        assert_eq!(extract_x509_cn(&cert).unwrap(), "id.unsvc.net");
+        let (spki_pem, not_after) = extract_x509_spki_and_not_after(&cert).unwrap();
+        assert_eq!(spki_pem.trim(), data.public_key.trim());
+        assert!(not_after > jiff::Timestamp::now());
+
+        let bindings = KeyJwkGeneratorImpl
+            .generate_for(&data.private_key, "kid-pq", Some(&cert), &[jwa])
+            .unwrap();
+        assert_eq!(bindings.len(), 1);
+        match &bindings[0].jwk {
+            PublicJwk::Akp {
+                key_use,
+                alg: jwk_alg,
+                kid,
+                pub_key,
+                x5c,
+                x5t,
+                x5t_s256,
+            } => {
+                assert_eq!(key_use.as_deref(), Some("sig"));
+                assert_eq!(jwk_alg, jwa.as_str());
+                assert_eq!(kid.as_deref(), Some("kid-pq"));
+                assert!(!pub_key.is_empty());
+                assert_eq!(x5c.as_ref().map(Vec::len), Some(1));
+                assert!(x5t.is_some());
+                assert!(x5t_s256.is_some());
+            }
+            other => panic!("expected AKP JWK, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
+    use identity_application::{
+        client::public_key::ClientPublicKeyReader,
+        key::{
+            asymmetric::KeyJwkGenerator, jwk_wire::PublicJwkWire,
+            rotation::KeyRotationMaterialGenerator,
+        },
+        openid_connect::jose::{
+            decrypt_compact_with_private_pem, encrypt_compact_with_public_jwk_with_content_type,
+        },
+    };
+    use identity_domain::key::{
+        KeyData, KeyDescriptor, KeyOid, KeyType, KeyUse, KeyWithMaterial,
+        generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
+    };
+    use jiff::Timestamp;
+
+    use crate::crypto::{
+        certificate::generate_self_signed_certificate,
+        client_public_key::ClientPublicKeyReaderImpl, key::AsymmetricKeyGeneratorImpl,
+        key_jwk::KeyJwkGeneratorImpl, key_rotation::KeyRotationMaterialGeneratorImpl,
+    };
+
+    let suites = [
+        (
+            AsymmetricKeyAlgorithm::MlKem768X25519,
+            "HPKE-9",
+            "HPKE-9-KE",
+        ),
+        (AsymmetricKeyAlgorithm::MlKem768, "HPKE-12", "HPKE-12-KE"),
+        (AsymmetricKeyAlgorithm::MlKem1024, "HPKE-13", "HPKE-13-KE"),
+    ];
+
+    for (alg, integrated_alg, ke_alg) in suites {
+        let data = AsymmetricKeyGeneratorImpl
+            .generate(&AsymmetricKeySpec::new(alg))
+            .unwrap();
+        let now = Timestamp::now();
+        assert!(
+            generate_self_signed_certificate(
+                &data.private_key,
+                "id.unsvc.net",
+                &alg,
+                now,
+                now + jiff::SignedDuration::from_hours(24),
+            )
+            .is_err()
+        );
+
+        let jwks = KeyJwkGeneratorImpl
+            .generate(&data.private_key, "kid-kem", None)
+            .unwrap();
+        assert_eq!(jwks.len(), 2);
+        assert_eq!(jwks[0].algorithm.as_str(), integrated_alg);
+        assert_eq!(jwks[1].algorithm.as_str(), ke_alg);
+
+        // Client public key reader accepts AKP enc JWK.
+        let jwk_json = serde_json::to_string(&PublicJwkWire::from(jwks[0].jwk.clone())).unwrap();
+        let read = ClientPublicKeyReaderImpl.read(&jwk_json).unwrap();
+        assert_eq!(read.hint, "kid-kem");
+
+        // Integrated encryption requires enc="int" and produces empty IV and tag.
+        assert!(
+            encrypt_compact_with_public_jwk_with_content_type(
+                b"secret",
+                &jwks[0].jwk,
+                integrated_alg,
+                "A256GCM",
+                None,
+            )
+            .is_err()
+        );
+        let compact_int = encrypt_compact_with_public_jwk_with_content_type(
+            b"hello-pq-integrated",
+            &jwks[0].jwk,
+            integrated_alg,
+            "int",
+            Some("JWT"),
+        )
+        .unwrap();
+        let parts: Vec<&str> = compact_int.split('.').collect();
+        assert_eq!(parts.len(), 5);
+        assert!(parts[2].is_empty());
+        assert!(parts[4].is_empty());
+
+        let (pt_int, hdr_int) = decrypt_compact_with_private_pem(
+            &compact_int,
+            data.private_key.as_bytes(),
+            integrated_alg,
+        )
+        .unwrap();
+        assert_eq!(pt_int, b"hello-pq-integrated");
+        assert_eq!(hdr_int.algorithm(), Some(integrated_alg));
+        assert_eq!(hdr_int.content_encryption(), Some("int"));
+        assert_eq!(hdr_int.content_type(), Some("JWT"));
+
+        // Tampering AAD (protected header) must fail decryption.
+        let mut tampered_header = parts[0].to_owned();
+        let last = tampered_header.pop().unwrap();
+        tampered_header.push(if last == 'A' { 'B' } else { 'A' });
+        let tampered_compact = format!("{tampered_header}.{}..{}.", parts[1], parts[3]);
+        assert!(
+            decrypt_compact_with_private_pem(
+                &tampered_compact,
+                data.private_key.as_bytes(),
+                integrated_alg,
+            )
+            .is_err()
+        );
+
+        // Key encryption rejects enc="int" and round-trips A256GCM.
+        assert!(
+            encrypt_compact_with_public_jwk_with_content_type(
+                b"secret",
+                &jwks[1].jwk,
+                ke_alg,
+                "int",
+                None,
+            )
+            .is_err()
+        );
+        let compact_ke = encrypt_compact_with_public_jwk_with_content_type(
+            b"hello-pq-ke",
+            &jwks[1].jwk,
+            ke_alg,
+            "A256GCM",
+            Some("JWT"),
+        )
+        .unwrap();
+        let (pt_ke, hdr_ke) =
+            decrypt_compact_with_private_pem(&compact_ke, data.private_key.as_bytes(), ke_alg)
+                .unwrap();
+        assert_eq!(pt_ke, b"hello-pq-ke");
+        assert_eq!(hdr_ke.algorithm(), Some(ke_alg));
+        assert_eq!(hdr_ke.content_encryption(), Some("A256GCM"));
+        assert!(hdr_ke.claim("ek").is_some());
+
+        // Rotation preserves KEM algorithm and emits two new encryption JWKs.
+        let now = Timestamp::now();
+        let rotated = KeyRotationMaterialGeneratorImpl
+            .generate(
+                &KeyWithMaterial {
+                    descriptor: KeyDescriptor {
+                        oid: KeyOid::generate(),
+                        key_type: KeyType::Asymmetric,
+                        key_use: KeyUse::Signing,
+                        algorithms: vec![],
+                        key_ids: vec![],
+                        has_certificate: false,
+                        rotated_from: None,
+                        created_at: Timestamp::now(),
+                        expires_at: None,
+                        rotated_at: None,
+                        revoked_at: None,
+                        updated_at: None,
+                    },
+                    data: KeyData::Asymmetric(data.clone()),
+                },
+                now,
+                now + jiff::SignedDuration::from_hours(24 * 90),
+            )
+            .unwrap();
+        let KeyData::Asymmetric(next_data) = rotated.data else {
+            panic!("expected asymmetric key");
+        };
+        assert_ne!(next_data.public_key, data.public_key);
+        assert_eq!(rotated.jwks.len(), 2);
+        assert_eq!(rotated.jwks[0].algorithm.as_str(), integrated_alg);
+        assert_eq!(rotated.jwks[1].algorithm.as_str(), ke_alg);
+    }
+}
+
+#[test]
+fn self_signed_certificates_honor_caller_validity_bounds_and_reject_inverted_range() {
+    use identity_domain::key::generator::{AsymmetricKeyGenerator, AsymmetricKeySpec};
+    use jiff::{SignedDuration, Timestamp};
+
+    use crate::crypto::{
+        certificate::generate_self_signed_certificate, key::AsymmetricKeyGeneratorImpl,
+        ml_dsa::extract_x509_spki_and_not_after,
+    };
+
+    let not_before = Timestamp::from_second(1_760_000_000).unwrap();
+    let not_after = not_before + SignedDuration::from_hours(24 * 45);
+
+    for alg in [
+        AsymmetricKeyAlgorithm::EcdsaP256,
+        AsymmetricKeyAlgorithm::MlDsa65,
+    ] {
+        let data = AsymmetricKeyGeneratorImpl
+            .generate(&AsymmetricKeySpec::new(alg))
+            .unwrap();
+        let cert = generate_self_signed_certificate(
+            &data.private_key,
+            "id.unsvc.net",
+            &alg,
+            not_before,
+            not_after,
+        )
+        .unwrap();
+        let (_, parsed_not_after) = extract_x509_spki_and_not_after(&cert).unwrap();
+        assert_eq!(parsed_not_after, not_after, "{alg}");
+
+        assert!(
+            generate_self_signed_certificate(
+                &data.private_key,
+                "id.unsvc.net",
+                &alg,
+                not_before,
+                not_before,
+            )
+            .is_err(),
+            "{alg} must reject not_after <= not_before"
+        );
     }
 }

@@ -9,7 +9,7 @@ use identity_domain::key::{
     CreateKeyJwkInput, CreateKeyTransaction, JwaSigningAlgorithm, KeyData, KeyDescriptor,
     KeyFilter, KeyJwk, KeyOid, KeyPageData, KeyQuery, KeyRepository, KeyRepositoryError,
     KeyRotationResult, KeyWithMaterial, RevokeKeyTransaction, RotateKeyTransaction,
-    RotationMaterial,
+    RotationMaterial, SetDefaultSigningAlgorithmTransaction,
 };
 use jiff::Timestamp;
 use sea_orm::DatabaseConnection;
@@ -122,6 +122,13 @@ impl KeyRepository for PgKeyRepository {
         transaction: RevokeKeyTransaction,
     ) -> Result<KeyDescriptor, KeyRepositoryError> {
         self.revoke_managed_impl(transaction).await
+    }
+
+    async fn set_default_signing_algorithm(
+        &self,
+        transaction: SetDefaultSigningAlgorithmTransaction,
+    ) -> Result<JwaSigningAlgorithm, KeyRepositoryError> {
+        self.set_default_signing_algorithm_impl(transaction).await
     }
 
     async fn list_due_for_rotation(

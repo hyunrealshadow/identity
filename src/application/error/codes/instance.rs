@@ -25,5 +25,7 @@ define_error_codes! {
         UnsupportedEmailLocale = 29015 { kind: Validation, required: [locale] },
         EmailTemplateTooLong = 29016 { kind: Validation, required: [max] },
         DuplicateEmailLocale = 29017 { kind: Validation, required: [locale] },
+        NoActiveSigningKeyForAlgorithm = 29018 { kind: Conflict, required: [algorithm] },
+        DefaultSigningAlgorithmLastKey = 29019 { kind: Conflict, required: [algorithm] },
     }
 }

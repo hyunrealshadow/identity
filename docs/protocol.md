@@ -367,3 +367,15 @@ endpoint:
 | POST | `/internal/installation` | Initialize the installation |
 | GET | `/internal/workloads/self/runtime-configuration` | Login runtime configuration and current OAuth credential |
 | GET | `/internal/observability/metrics` | Optional observability pipeline metrics |
+
+## Post-Quantum JOSE and Algorithms
+
+Identity supports NIST FIPS 204 ML-DSA signing (`ML-DSA-44`, `ML-DSA-65` default, `ML-DSA-87`) alongside classical JWS algorithms (`ES256`, `ES384`, `ES512`, `ES256K`, `EdDSA`, `RS256`–`RS512`, `PS256`–`PS512`):
+
+- **Default signing algorithm (`openid_connect.default_signing_algorithm`)**: Clients without an explicit `id_token_signed_response_alg` / `userinfo_signed_response_alg` override sign with the newest active key matching `openid_connect.default_signing_algorithm` (initialized to the installer's chosen algorithm and configurable via Console/GraphQL). When unset, Identity falls back to the strongest active recommended algorithm (`ML-DSA-65`, `ML-DSA-87`, `ML-DSA-44`, `EdDSA`, `ES384`, `ES256`, …).
+- **JWKs (`kty: "AKP"`)**: ML-DSA and PQ KEM keys are published as RFC 9964 Algorithm Key Pair (`AKP`) JWKs carrying `alg`, `pub`, and (for signing keys) RFC 9881 self-signed X.509 certificate metadata (`x5c`, `x5t`, `x5t#S256`).
+- **OIDC Token Hashes (`at_hash` / `c_hash`)**: ML-DSA signed ID tokens compute `at_hash` and `c_hash` using `SHAKE256` with a 64-byte XOF output, taking the left-most 32 bytes base64url-encoded (unpadded).
+- **PQ JWE (`HPKE-9`, `HPKE-12`, `HPKE-13`)**: Request objects, ID tokens, and UserInfo support post-quantum and hybrid HPKE encryption (`draft-ietf-jose-hpke-encrypt` + `draft-ietf-jose-hpke-pq-pqt`, using `SHAKE256` one-stage KDF and `AES-256-GCM`) in both integrated mode (`HPKE-9`, `HPKE-12`, `HPKE-13` with `"enc": "int"`) and key-encryption mode (`HPKE-9-KE`, `HPKE-12-KE`, `HPKE-13-KE` with `"ek"`):
+  - `HPKE-9` / `HPKE-9-KE`: `MLKEM768-X25519` (X-Wing)
+  - `HPKE-12` / `HPKE-12-KE`: `ML-KEM-768`
+  - `HPKE-13` / `HPKE-13-KE`: `ML-KEM-1024`

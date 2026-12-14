@@ -26,7 +26,7 @@ use crate::{
             codes::{common, install},
         },
         install::{InstallRepository, InstallationData},
-        key::rotation::KEY_LIFETIME,
+        key::{asymmetric::KeyJwkGenerator, rotation::KEY_LIFETIME},
         setting::InstallationSettings,
         user::CredentialType,
     },
@@ -43,7 +43,7 @@ use crate::{
         protocol::{API_RESOURCE, SubjectType, TokenEndpointAuthMethod},
     },
     infrastructure::{
-        crypto::key::generate_jwks_for_key,
+        crypto::key_jwk::KeyJwkGeneratorImpl,
         database::{
             entity::{
                 client, client_openid_connect, client_openid_connect_credential,
@@ -346,20 +346,24 @@ impl InstallRepository for PgInstallRepository {
         .map_err(AppError::internal)?;
 
         // The first key signs with the chosen algorithm only.
-        let jwks = generate_jwks_for_key(
-            &data.key_data.private_key,
-            &key_oid.to_string(),
-            data.key_data.certificate.as_deref(),
-            &[data.signing_algorithm],
-        )
-        .map_err(AppError::internal)?;
+        let jwks = KeyJwkGeneratorImpl
+            .generate_for(
+                &data.key_data.private_key,
+                &key_oid.to_string(),
+                data.key_data.certificate.as_deref(),
+                &[data.signing_algorithm],
+            )
+            .map_err(AppError::internal)?;
         let jwk_models = jwks
             .into_iter()
-            .map(|(algorithm, jwk)| {
-                to_value(jwk).map(|jwk| key_jwk::ActiveModel {
+            .map(|generated| {
+                to_value(crate::application::key::jwk_wire::PublicJwkWire::from(
+                    &generated.jwk,
+                ))
+                .map(|jwk| key_jwk::ActiveModel {
                     oid: Set(Uuid::new_v4()),
                     key_oid: Set(key_oid),
-                    algorithm: Set(algorithm),
+                    algorithm: Set(generated.algorithm.as_str().to_owned()),
                     jwk: Set(jwk),
                     created_at: Set(now.into()),
                     ..Default::default()

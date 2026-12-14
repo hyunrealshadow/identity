@@ -1151,6 +1151,11 @@ input CreateSigningKeyInput {
 	only where it offers several (EdDSA); omitted selects its default.
 	"""
 	keyAlgorithm: KeyAlgorithm
+	"""
+	Whether this key's algorithm becomes the instance-wide default signing
+	algorithm for clients without an explicit override.
+	"""
+	setAsDefault: Boolean
 	clientMutationId: String
 }
 
@@ -1962,6 +1967,12 @@ type Key {
 A key type this instance generates.
 """
 enum KeyAlgorithm {
+	ML_DSA_65
+	ML_DSA_44
+	ML_DSA_87
+	ML_KEM_768_X25519
+	ML_KEM_768
+	ML_KEM_1024
 	RSA_2048
 	RSA_3072
 	RSA_4096
@@ -2261,6 +2272,11 @@ type MutationRoot {
 	ends the sessions and tokens it protected.
 	"""
 	revokeKey(input: KeyLifecycleInput!): KeyPayload! @access(policy: {scopes: ["management.key.revoke"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	"""
+	Set the instance-wide default signing algorithm for clients without an
+	explicit override.
+	"""
+	setDefaultSigningAlgorithm(input: SetDefaultSigningAlgorithmInput!): SetDefaultSigningAlgorithmPayload! @access(policy: {scopes: ["management.key.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 }
 
 """
@@ -2449,6 +2465,15 @@ type QueryRoot {
 	generates.
 	"""
 	signingKeyAlgorithms: [SigningKeyAlgorithm!]! @access(policy: {scopes: ["management.key.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
+	"""
+	The effective instance-wide default signing algorithm for clients
+	without an explicit override.
+	"""
+	defaultSigningAlgorithm: SigningAlgorithm @access(policy: {scopes: ["management.key.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
+	"""
+	Signing algorithms that currently have at least one active signing key.
+	"""
+	activeSigningAlgorithms: [SigningAlgorithm!]! @access(policy: {scopes: ["management.key.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
 	"""
 	Signing and data encryption keys, newest first.
 	"""
@@ -2965,6 +2990,16 @@ input SetClientScopesInput {
 	clientMutationId: String
 }
 
+input SetDefaultSigningAlgorithmInput {
+	algorithm: SigningAlgorithm!
+	clientMutationId: String
+}
+
+type SetDefaultSigningAlgorithmPayload {
+	defaultSigningAlgorithm: SigningAlgorithm! @access(policy: {scopes: ["management.key.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
+	clientMutationId: String
+}
+
 input SetGroupEnabledInput {
 	id: ID!
 	enabled: Boolean!
@@ -2993,6 +3028,9 @@ input SetRolePermissionsInput {
 A JWA algorithm a signing key signs with.
 """
 enum SigningAlgorithm {
+	ML_DSA_65
+	ML_DSA_44
+	ML_DSA_87
 	RS256
 	RS384
 	RS512

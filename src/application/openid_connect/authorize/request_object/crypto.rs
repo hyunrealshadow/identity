@@ -128,6 +128,14 @@ impl AuthorizeService {
         {
             return Err(authorize::error::RequestObjectEncryptionUnsupported.into_error());
         }
+        let is_hpke_integrated = algorithm
+            .parse::<identity_domain::key::JwaEncryptionAlgorithm>()
+            .is_ok_and(|alg| alg.is_hpke_integrated());
+        if (is_hpke_integrated && content_encryption != "int")
+            || (!is_hpke_integrated && content_encryption == "int")
+        {
+            return Err(authorize::error::RequestObjectEncryptionUnsupported.into_error());
+        }
         if client
             .metadata()
             .request_object_encryption_algs

@@ -15,7 +15,10 @@ use identity_application::{
         MAX_PUBLIC_KEY_INPUT_LENGTH,
         public_key::{ClientPublicKeyReader, PublicKeyError, PublicKeyMaterial, ReadPublicKey},
     },
-    openid_connect::jose::{asymmetric_verifier_from_pem, asymmetric_verifier_from_public_jwk},
+    openid_connect::jose::{
+        asymmetric_verifier_from_pem, asymmetric_verifier_from_public_jwk,
+        validate_encryption_public_jwk,
+    },
 };
 use identity_domain::key::PublicJwk;
 use jiff::Timestamp;
@@ -27,12 +30,22 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// Signing algorithms tried when deciding whether a key is usable at all.
-const ASSERTION_ALGORITHMS: [&str; 8] = [
-    "RS256", "PS256", "ES256", "ES384", "ES512", "ES256K", "EdDSA", "RS512",
+const ASSERTION_ALGORITHMS: [&str; 11] = [
+    "ML-DSA-65",
+    "ML-DSA-44",
+    "ML-DSA-87",
+    "RS256",
+    "PS256",
+    "ES256",
+    "ES384",
+    "ES512",
+    "ES256K",
+    "EdDSA",
+    "RS512",
 ];
 
 /// JWK members that only a private or symmetric key carries.
-const PRIVATE_JWK_MEMBERS: [&str; 8] = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
+const PRIVATE_JWK_MEMBERS: [&str; 9] = ["d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"];
 
 pub struct ClientPublicKeyReaderImpl;
 
@@ -64,18 +77,23 @@ fn read_public_key(input: &str) -> Result<ReadPublicKey, PublicKeyError> {
 
     let (pem, certificate_expiry) = if input.contains("-----BEGIN CERTIFICATE-----") {
         // josekit verifies with bare keys only, so take the certificate's key.
-        let certificate = X509::from_pem(input.as_bytes()).map_err(|_| PublicKeyError::Unusable)?;
-        let expiry = asn1_to_utc(certificate.not_after())?;
+        let (pem, expiry) = if let Ok(certificate) = X509::from_pem(input.as_bytes()) {
+            let expiry = asn1_to_utc(certificate.not_after())?;
+            let pem = certificate
+                .public_key()
+                .and_then(|key| key.public_key_to_pem())
+                .ok()
+                .and_then(|pem| String::from_utf8(pem).ok())
+                .ok_or(PublicKeyError::Unusable)?;
+            (pem.trim().to_owned(), expiry)
+        } else {
+            super::ml_dsa::extract_x509_spki_and_not_after(input)
+                .map_err(|_| PublicKeyError::Unusable)?
+        };
         if expiry <= Timestamp::now() {
             return Err(PublicKeyError::CertificateExpired);
         }
-        let pem = certificate
-            .public_key()
-            .and_then(|key| key.public_key_to_pem())
-            .ok()
-            .and_then(|pem| String::from_utf8(pem).ok())
-            .ok_or(PublicKeyError::Unusable)?;
-        (pem.trim().to_owned(), Some(expiry))
+        (pem, Some(expiry))
     } else {
         (input.to_owned(), None)
     };
@@ -105,7 +123,10 @@ fn parse_jwk(input: &str) -> Result<PublicJwk, PublicKeyError> {
         .map_err(|_| PublicKeyError::Unusable)?
         .into();
     let usable = match jwk.algorithm() {
-        Some(alg) => asymmetric_verifier_from_public_jwk(alg, &jwk).is_ok(),
+        Some(alg) => {
+            asymmetric_verifier_from_public_jwk(alg, &jwk).is_ok()
+                || validate_encryption_public_jwk(alg, &jwk).is_ok()
+        }
         None => ASSERTION_ALGORITHMS
             .iter()
             .any(|alg| asymmetric_verifier_from_public_jwk(alg, &jwk).is_ok()),
@@ -116,12 +137,15 @@ fn parse_jwk(input: &str) -> Result<PublicJwk, PublicKeyError> {
     Ok(jwk)
 }
 
-/// RFC 7638: SHA-256 over the required members in lexicographic order.
+/// RFC 7638 / RFC 9964: SHA-256 over the required members in lexicographic order.
 fn jwk_thumbprint(jwk: &PublicJwk) -> String {
     let members = match jwk {
         PublicJwk::Rsa { n, e, .. } => json!({ "e": e, "kty": "RSA", "n": n }),
         PublicJwk::Ec { crv, x, y, .. } => json!({ "crv": crv, "kty": "EC", "x": x, "y": y }),
         PublicJwk::Okp { crv, x, .. } => json!({ "crv": crv, "kty": "OKP", "x": x }),
+        PublicJwk::Akp { alg, pub_key, .. } => {
+            json!({ "alg": alg, "kty": "AKP", "pub": pub_key })
+        }
     };
     // `serde_json` keeps object keys sorted, which RFC 7638 requires.
     URL_SAFE_NO_PAD.encode(Sha256::digest(members.to_string().as_bytes()))
@@ -277,6 +301,71 @@ mod tests {
         assert_eq!(
             parse_public_key("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----"),
             Err(PublicKeyError::Unusable)
+        );
+    }
+
+    #[test]
+    fn ml_dsa_akp_jwk_spki_pem_and_rfc9881_certificate_are_accepted() {
+        use identity_domain::key::{
+            AsymmetricKeyAlgorithm, JwaSigningAlgorithm,
+            generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
+        };
+
+        use crate::crypto::{
+            certificate::generate_self_signed_certificate, key::AsymmetricKeyGeneratorImpl,
+        };
+
+        let data = AsymmetricKeyGeneratorImpl
+            .generate(&AsymmetricKeySpec::for_signing(
+                JwaSigningAlgorithm::MlDsa65,
+                AsymmetricKeyAlgorithm::MlDsa65,
+            ))
+            .unwrap();
+        let now = Timestamp::now();
+        let cert = generate_self_signed_certificate(
+            &data.private_key,
+            "client.example",
+            &AsymmetricKeyAlgorithm::MlDsa65,
+            now,
+            now + jiff::SignedDuration::from_hours(24 * 30),
+        )
+        .unwrap();
+
+        let bare = parse_public_key(&data.public_key).unwrap();
+        let from_cert = parse_public_key(&cert).unwrap();
+        assert_eq!(bare.material, from_cert.material);
+        assert_eq!(bare.hint, from_cert.hint);
+        assert!(from_cert.certificate_expiry.is_some());
+
+        use identity_application::key::{asymmetric::KeyJwkGenerator, jwk_wire::PublicJwkWire};
+        let mut jwk_val = serde_json::to_value(PublicJwkWire::from(
+            crate::crypto::key_jwk::KeyJwkGeneratorImpl
+                .generate_for(
+                    &data.private_key,
+                    "kid-ml",
+                    None,
+                    &[JwaSigningAlgorithm::MlDsa65],
+                )
+                .unwrap()
+                .pop()
+                .unwrap()
+                .jwk,
+        ))
+        .unwrap();
+        let with_kid = parse_public_key(&jwk_val.to_string()).unwrap();
+        assert_eq!(with_kid.hint, "kid-ml");
+
+        jwk_val.as_object_mut().unwrap().remove("kid");
+        let without_kid = parse_public_key(&jwk_val.to_string()).unwrap();
+        assert_eq!(without_kid.hint.len(), 43);
+
+        jwk_val.as_object_mut().unwrap().insert(
+            "priv".to_owned(),
+            json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+        );
+        assert_eq!(
+            parse_public_key(&jwk_val.to_string()),
+            Err(PublicKeyError::Private)
         );
     }
 }

@@ -8,7 +8,12 @@ use tracing::{error, info};
 use crate::{error::AppError, key::runtime::RuntimeKeyRingProvider};
 
 pub trait KeyRotationMaterialGenerator: Send + Sync {
-    fn generate(&self, previous: &KeyWithMaterial) -> Result<RotationMaterial, AppError>;
+    fn generate(
+        &self,
+        previous: &KeyWithMaterial,
+        not_before: Timestamp,
+        not_after: Timestamp,
+    ) -> Result<RotationMaterial, AppError>;
 }
 
 pub struct KeyRotationService {
@@ -36,7 +41,7 @@ impl KeyRotationService {
         let mut first_error = None;
         for previous in self.repository.list_due_for_rotation(now).await? {
             let previous_oid = previous.descriptor.oid;
-            let result = match self.generator.generate(&previous) {
+            let result = match self.generator.generate(&previous, now, now + KEY_LIFETIME) {
                 Ok(material) => self
                     .repository
                     .rotate_if_due(previous_oid, material, now)

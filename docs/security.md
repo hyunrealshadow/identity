@@ -17,6 +17,7 @@ permissions, delegation, and credential authority, lives in the
 - [API authorization](#api-authorization)
 - [Security auditing](#security-auditing)
 - [Authentication browser windows](#authentication-browser-windows)
+- [Post-quantum cryptography](#post-quantum-cryptography)
 
 ## Password policy
 
@@ -293,3 +294,11 @@ UUID expected version in subject-and-issuer-scoped draft storage. Successful
 reauthentication restores that confirmation without submitting it. The user
 must explicitly retry; concurrent changes still produce the normal version
 conflict rather than silently replacing the expected version.
+
+## Post-quantum cryptography
+
+Identity defaults new installations and Console-created signing keys to **ML-DSA-65** (NIST FIPS 204) with pure-Rust RFC 9881 self-signed X.509 v3 certificates (`x5c`/`x5t`/`x5t#S256`), while keeping classical algorithms (`ES256`, `RS256`, `PS256`, `EdDSA`) available for relying-party compatibility.
+
+- **Transport (TLS 1.3)**: Server and outbound `rustls` connections unconditionally initialize the `aws-lc-rs` crypto provider preferring hybrid `X25519MLKEM768` key exchange.
+- **JOSE Encryption (JWE)**: Supports `HPKE-9` / `HPKE-9-KE` (`MLKEM768-X25519`), `HPKE-12` / `HPKE-12-KE` (`ML-KEM-768`), and `HPKE-13` / `HPKE-13-KE` (`ML-KEM-1024`) with `SHAKE256` + `AES-256-GCM`.
+- **Token and header sizing**: Browser session cookies store only encrypted opaque `SessionOid` UUIDs and are unaffected by post-quantum signature sizes. However, `ML-DSA-65` signed JWTs are ~4.6 KB (`ML-DSA-87` ~6.5 KB). Reverse proxies in front of Identity or relying parties should configure header and request-line buffers of at least 16 KB (for example, `large_client_header_buffers` in Nginx) to accommodate `Authorization: Bearer` headers and RP-initiated logout `id_token_hint` URLs.

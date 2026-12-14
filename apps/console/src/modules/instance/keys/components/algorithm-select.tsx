@@ -17,10 +17,14 @@ export function optionId(option: Pick<SigningKeyOption, 'algorithm' | 'keyAlgori
   return `${option.algorithm}:${option.keyAlgorithm}`
 }
 
+export function formatSigningAlgorithm(algorithm: string): string {
+  return algorithm.replace(/_/g, '-')
+}
+
 function AlgorithmText({ option }: { option: SigningKeyOption }) {
   return (
     <span className="flex min-w-0 items-baseline gap-2">
-      <span className="font-medium">{option.algorithm}</span>
+      <span className="font-medium">{formatSigningAlgorithm(option.algorithm)}</span>
       <span className="truncate text-xs text-muted-foreground">{option.keyName}</span>
     </span>
   )
@@ -54,7 +58,7 @@ export function AlgorithmSelect({
         }}
         items={options.map((option) => ({
           value: optionId(option),
-          label: `${option.algorithm} ${option.keyName}`,
+          label: `${formatSigningAlgorithm(option.algorithm)} ${option.keyName}`,
         }))}
         disabled={isDisabled}
       >

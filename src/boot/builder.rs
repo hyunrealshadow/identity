@@ -45,6 +45,7 @@ pub struct AppBuilder {
 impl AppBuilder {
     /// Load configuration from `config/{env}.yaml` and determine the environment.
     pub fn from_config() -> AppResult<Self> {
+        super::server::ensure_rustls_crypto_provider();
         let (config, environment) = AppConfig::load()?;
         Ok(Self {
             config,

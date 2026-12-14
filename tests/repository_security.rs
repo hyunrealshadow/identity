@@ -1005,7 +1005,9 @@ async fn scheduled_key_rotation_is_audited_as_the_system() {
             .iter()
             .find(|candidate| candidate.descriptor.oid.as_uuid() == key)
             .unwrap();
-        let material = KeyRotationMaterialGeneratorImpl.generate(previous).unwrap();
+        let material = KeyRotationMaterialGeneratorImpl
+            .generate(previous, now, now + identity_domain::key::KEY_LIFETIME)
+            .unwrap();
 
         assert!(
             repo.rotate_if_due(previous.descriptor.oid, material, now)

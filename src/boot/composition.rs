@@ -295,6 +295,7 @@ pub fn build_services(
             settings.key_ring(),
             data_protector.clone(),
         )
+        .with_settings_refresher(settings.store())
         .with_events(Arc::clone(&events)),
         instance_setting: InstanceSettingService::new(
             Arc::new(PgInstanceSettingRepository::new(

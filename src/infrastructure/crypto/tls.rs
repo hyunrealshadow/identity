@@ -1,6 +1,7 @@
 use std::{error::Error as StdError, fs, io, path::Path};
 
 use identity_domain::key::{generator::KeyMaterialError, model::AsymmetricKeyAlgorithm};
+use jiff::{SignedDuration, Timestamp};
 use openssl::{pkey::PKey, rsa::Rsa};
 use thiserror::Error;
 
@@ -14,6 +15,8 @@ where
     KeyMaterialError::Internal(Box::new(error))
 }
 
+const SELF_SIGNED_TLS_CERT_LIFETIME: SignedDuration = SignedDuration::from_hours(24 * 365);
+
 /// Generate a self-signed TLS certificate and private key for the given domain.
 ///
 /// Returns `(cert_pem, key_pem)`.
@@ -23,8 +26,14 @@ pub fn generate_self_signed_tls_cert(domain: &str) -> Result<(String, String), K
     let key_pem =
         String::from_utf8(pkey.private_key_to_pem_pkcs8().map_err(internal)?).map_err(internal)?;
 
-    let cert_pem =
-        generate_self_signed_certificate(&key_pem, domain, &AsymmetricKeyAlgorithm::Rsa2048)?;
+    let now = Timestamp::now();
+    let cert_pem = generate_self_signed_certificate(
+        &key_pem,
+        domain,
+        &AsymmetricKeyAlgorithm::Rsa2048,
+        now,
+        now + SELF_SIGNED_TLS_CERT_LIFETIME,
+    )?;
 
     Ok((cert_pem, key_pem))
 }

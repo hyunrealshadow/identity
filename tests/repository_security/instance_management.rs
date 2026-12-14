@@ -304,13 +304,16 @@ async fn rotate(
 ) -> Result<identity_application::key::management::KeyRotationResult, KeyRepositoryError> {
     let repo = PgKeyRepository::new(db.clone());
     let key = repo.find_by_oid(oid).await.unwrap().unwrap();
-    let material = KeyRotationMaterialGeneratorImpl.generate(&key).unwrap();
+    let now = Timestamp::now();
+    let material = KeyRotationMaterialGeneratorImpl
+        .generate(&key, now, now + identity_domain::key::KEY_LIFETIME)
+        .unwrap();
     repo.rotate(RotateKeyTransaction {
         authority: authority.clone(),
         key_oid: oid,
         material,
         revoke_previous: false,
-        now: Timestamp::now(),
+        now,
     })
     .await
 }
@@ -417,8 +420,13 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
 
         // Rotate and revoke replaces the key in use and ends it at once.
         let current = rotated.successor.oid;
+        let now = Timestamp::now();
         let material = KeyRotationMaterialGeneratorImpl
-            .generate(&repo.find_by_oid(current).await.unwrap().unwrap())
+            .generate(
+                &repo.find_by_oid(current).await.unwrap().unwrap(),
+                now,
+                now + identity_domain::key::KEY_LIFETIME,
+            )
             .unwrap();
         let replaced = repo
             .rotate(RotateKeyTransaction {
@@ -426,7 +434,7 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
                 key_oid: current,
                 material,
                 revoke_previous: true,
-                now: Timestamp::now(),
+                now,
             })
             .await
             .unwrap();
@@ -511,6 +519,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
                 authority: creator.clone(),
                 data: KeyData::Asymmetric(ed25519),
                 jwks,
+                set_as_default: None,
                 now: Timestamp::now(),
             })
             .await
@@ -548,6 +557,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
                 authority: creator.clone(),
                 data: KeyData::Asymmetric(rsa),
                 jwks,
+                set_as_default: None,
                 now: Timestamp::now(),
             })
             .await

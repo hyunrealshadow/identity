@@ -44,6 +44,7 @@ pub struct CreateKeyTransaction {
     pub authority: ManagementAuthority,
     pub data: KeyData,
     pub jwks: Vec<GeneratedKeyJwk>,
+    pub set_as_default: Option<JwaSigningAlgorithm>,
     pub now: Timestamp,
 }
 
@@ -60,6 +61,12 @@ pub struct RotateKeyTransaction {
 pub struct RevokeKeyTransaction {
     pub authority: ManagementAuthority,
     pub key_oid: KeyOid,
+    pub now: Timestamp,
+}
+
+pub struct SetDefaultSigningAlgorithmTransaction {
+    pub authority: ManagementAuthority,
+    pub algorithm: JwaSigningAlgorithm,
     pub now: Timestamp,
 }
 
@@ -107,6 +114,12 @@ pub enum KeyRepositoryError {
 
     #[error("unsupported JWK signing algorithm: {0}")]
     UnsupportedAlgorithm(String),
+
+    #[error("no active signing key exists for {0}")]
+    NoActiveKeyForAlgorithm(JwaSigningAlgorithm),
+
+    #[error("last active signing key for default signing algorithm {0} cannot be revoked")]
+    DefaultSigningAlgorithmLastKey(JwaSigningAlgorithm),
 }
 
 #[async_trait]
@@ -174,6 +187,11 @@ pub trait KeyRepository: Send + Sync {
         &self,
         transaction: RevokeKeyTransaction,
     ) -> Result<KeyDescriptor, KeyRepositoryError>;
+
+    async fn set_default_signing_algorithm(
+        &self,
+        transaction: SetDefaultSigningAlgorithmTransaction,
+    ) -> Result<JwaSigningAlgorithm, KeyRepositoryError>;
 
     async fn list_due_for_rotation(
         &self,

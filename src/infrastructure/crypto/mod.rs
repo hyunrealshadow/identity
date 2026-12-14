@@ -5,6 +5,8 @@ pub mod data_protection;
 pub mod key;
 pub mod key_jwk;
 pub mod key_rotation;
+pub mod ml_dsa;
+pub mod ml_kem;
 pub mod signing_algorithm;
 pub mod tls;
 pub mod xchacha20;

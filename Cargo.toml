@@ -17,9 +17,12 @@ apalis-postgres = { version = "1.2.0" }
 anyhow = { version = "1.0.104" }
 arc-swap = "1.9.2"
 async-trait = { version = "0.1.92" }
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 async-graphql = { version = "7.2.1", default-features = false, features = ["graphiql", "url", "uuid"] }
 base64 = { version = "0.23.1" }
 chacha20poly1305 = { version = "0.11.0" }
+const-oid = "0.10.2"
+der = { version = "0.8.3", features = ["alloc", "oid", "std"] }
 http = "1.5.0"
 idna = { version = "1.1.0" }
 ipnet = { version = "2.12.2", features = ["serde"] }
@@ -29,7 +32,7 @@ jiff = { version = "1.0.3", default-features = false, features = [
   "perf-inline",
 ] }
 jiff-tzdb = "1.0.0"
-josekit = { version = "0.10.3" }
+josekit = { version = "0.11.1", default-features = false, features = ["aws-lc-rs"] }
 lettre = { version = "0.11.24", default-features = false, features = [
   "builder",
   "smtp-transport",
@@ -40,6 +43,7 @@ lettre = { version = "0.11.24", default-features = false, features = [
 ] }
 migration = { path = "migration" }
 openssl = { version = "0.10.81" }
+pem-rfc7468 = { version = "1.0.0", features = ["std"] }
 rand = { version = "0.10.3" }
 regex = { version = "1.13.1" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "form"] }
@@ -64,7 +68,10 @@ opentelemetry-otlp = { version = "0.33.0", default-features = false, features = 
   "trace",
 ] }
 opentelemetry_sdk = "0.33.0"
+sha1 = "0.11.0"
 sha2 = { version = "0.11.0" }
+sha3 = "0.12.0"
+shake = "0.1.0"
 subtle = { version = "2.6.1" }
 tera = { version = "2.4.0", features = ["glob_fs"] }
 thiserror = { version = "2.0.21" }

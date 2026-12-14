@@ -2,7 +2,7 @@ use identity_domain::key::{
     CreateKeyJwkInput, CreateKeyTransaction, JwaSigningAlgorithm, KeyData, KeyDescriptor,
     KeyFilter, KeyJwk, KeyOid, KeyPageData, KeyQuery, KeyRepository, KeyRepositoryError,
     KeyRotationResult, KeyWithMaterial, RevokeKeyTransaction, RotateKeyTransaction,
-    RotationMaterial,
+    RotationMaterial, SetDefaultSigningAlgorithmTransaction,
 };
 use jiff::Timestamp;
 use mockall::mock;
@@ -39,6 +39,8 @@ mock! {
             -> Result<KeyRotationResult, KeyRepositoryError>;
         async fn revoke_managed(&self, transaction: RevokeKeyTransaction)
             -> Result<KeyDescriptor, KeyRepositoryError>;
+        async fn set_default_signing_algorithm(&self, transaction: SetDefaultSigningAlgorithmTransaction)
+            -> Result<JwaSigningAlgorithm, KeyRepositoryError>;
         async fn list_due_for_rotation(&self, now: Timestamp)
             -> Result<Vec<KeyWithMaterial>, KeyRepositoryError>;
         async fn rotate_if_due(

@@ -9,9 +9,12 @@ use crate::{
             jwk_wire::PublicJwkWire,
         },
     },
-    domain::key::JwaSigningAlgorithm,
-    domain::key::generator::KeyMaterialError,
-    infrastructure::crypto::key::{generate_all_jwks_for_key, generate_jwks_for_key},
+    domain::key::{JwaSigningAlgorithm, JwkAlgorithm, generator::KeyMaterialError},
+    infrastructure::crypto::{
+        key::{generate_all_jwks_for_key, generate_jwks_for_key},
+        ml_dsa::ml_dsa_public_jwk,
+        ml_kem::ml_kem_public_jwks,
+    },
 };
 
 pub struct KeyJwkGeneratorImpl;
@@ -43,6 +46,19 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
         key_id: &str,
         certificate_pem: Option<&str>,
     ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
+        if let Some((alg, jwk)) = ml_dsa_public_jwk(private_key_pem, key_id, certificate_pem)
+            .map_err(key::error::JwkGenerationFailed::map_source())?
+        {
+            return Ok(vec![GeneratedKeyJwk {
+                algorithm: JwkAlgorithm::Signing(alg),
+                jwk,
+            }]);
+        }
+        if let Some(jwks) = ml_kem_public_jwks(private_key_pem, key_id)
+            .map_err(key::error::JwkGenerationFailed::map_source())?
+        {
+            return Ok(jwks);
+        }
         bindings(generate_all_jwks_for_key(
             private_key_pem,
             key_id,
@@ -57,6 +73,30 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
         certificate_pem: Option<&str>,
         signing: &[JwaSigningAlgorithm],
     ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
+        if let Some((alg, jwk)) = ml_dsa_public_jwk(private_key_pem, key_id, certificate_pem)
+            .map_err(key::error::JwkGenerationFailed::map_source())?
+        {
+            if !signing.contains(&alg) {
+                return Err(key::error::JwkGenerationFailed.with_source(
+                    KeyMaterialError::InvalidInput(format!(
+                        "the key cannot sign with {}",
+                        signing.first().map_or("none", |item| item.as_str())
+                    )),
+                ));
+            }
+            return Ok(vec![GeneratedKeyJwk {
+                algorithm: JwkAlgorithm::Signing(alg),
+                jwk,
+            }]);
+        }
+        if ml_kem_public_jwks(private_key_pem, key_id)
+            .map_err(key::error::JwkGenerationFailed::map_source())?
+            .is_some()
+        {
+            return Err(key::error::JwkGenerationFailed.with_source(
+                KeyMaterialError::InvalidInput("KEM keys cannot sign".to_owned()),
+            ));
+        }
         bindings(generate_jwks_for_key(
             private_key_pem,
             key_id,

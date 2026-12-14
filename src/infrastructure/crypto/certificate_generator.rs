@@ -3,6 +3,7 @@ use crate::{
     application::{error::AppError, install::CertificateGenerator},
     domain::key::AsymmetricKeyAlgorithm,
 };
+use jiff::Timestamp;
 
 pub struct CertificateGeneratorImpl;
 
@@ -12,8 +13,10 @@ impl CertificateGenerator for CertificateGeneratorImpl {
         private_key_pem: &str,
         domain: &str,
         algorithm: &AsymmetricKeyAlgorithm,
+        not_before: Timestamp,
+        not_after: Timestamp,
     ) -> Result<String, AppError> {
-        generate_self_signed_certificate(private_key_pem, domain, algorithm)
+        generate_self_signed_certificate(private_key_pem, domain, algorithm, not_before, not_after)
             .map_err(AppError::internal)
     }
 }

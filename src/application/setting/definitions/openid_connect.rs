@@ -1,4 +1,4 @@
-use identity_domain::client::OAuthProtocolVersion;
+use identity_domain::{client::OAuthProtocolVersion, key::JwaSigningAlgorithm};
 use serde::{Deserialize, Serialize};
 
 use crate::setting::{SettingRange, SettingSection, SettingValidationError};
@@ -90,6 +90,29 @@ mod oauth_version_wire {
     }
 }
 
+mod default_signing_algorithm_wire {
+    use identity_domain::key::JwaSigningAlgorithm;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+
+    pub(super) fn serialize<S: Serializer>(
+        value: &Option<JwaSigningAlgorithm>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(alg) => serializer.serialize_some(alg.as_str()),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<JwaSigningAlgorithm>, D::Error> {
+        let raw = Option::<String>::deserialize(deserializer)?;
+        raw.map(|value| value.parse().map_err(D::Error::custom))
+            .transpose()
+    }
+}
+
 /// Every `openid_connect.*` setting, bound as one section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -101,6 +124,9 @@ pub struct OpenIdConnectSettings {
     pub dynamic_registration: DynamicRegistrationSettings,
     pub device_authorization: DeviceAuthorizationSettings,
     pub tokens: TokenLifetimeSettings,
+    /// Instance-wide default signing algorithm for clients without an an explicit override.
+    #[serde(with = "default_signing_algorithm_wire")]
+    pub default_signing_algorithm: Option<JwaSigningAlgorithm>,
 }
 
 impl SettingSection for OpenIdConnectSettings {
@@ -141,7 +167,7 @@ impl SettingSection for OpenIdConnectSettings {
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::client::OAuthProtocolVersion;
+    use identity_domain::{client::OAuthProtocolVersion, key::JwaSigningAlgorithm};
     use serde_json::json;
 
     use super::{
@@ -169,6 +195,7 @@ mod tests {
                 refresh_token_lifetime_days: 14,
                 authorization_code_lifetime_seconds: 300,
             },
+            default_signing_algorithm: Some(JwaSigningAlgorithm::MlDsa65),
         };
 
         let snapshot = SettingsSnapshot::default().with_section(&settings);
@@ -193,6 +220,10 @@ mod tests {
             (
                 "openid_connect.tokens.refresh_token_lifetime_days",
                 json!(14),
+            ),
+            (
+                "openid_connect.default_signing_algorithm",
+                json!("ML-DSA-65"),
             ),
         ] {
             assert!(changes.contains(&(key.to_owned(), value)), "{key}");

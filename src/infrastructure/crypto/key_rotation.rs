@@ -11,6 +11,7 @@ use identity_domain::key::{
     SymmetricKeyData,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
+use jiff::Timestamp;
 use josekit::{
     jwk::alg::rsapss::RsaPssKeyPair,
     jws::{PS256, PS384, PS512},
@@ -28,15 +29,26 @@ use super::{
 pub struct KeyRotationMaterialGeneratorImpl;
 
 impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
-    fn generate(&self, previous: &KeyWithMaterial) -> Result<RotationMaterial, AppError> {
+    fn generate(
+        &self,
+        previous: &KeyWithMaterial,
+        not_before: Timestamp,
+        not_after: Timestamp,
+    ) -> Result<RotationMaterial, AppError> {
         match &previous.data {
             KeyData::Asymmetric(previous_data) => {
                 let (algorithm, mut next) = generate_same_algorithm(&previous_data.private_key)?;
                 if let Some(certificate) = &previous_data.certificate {
                     let domain = certificate_domain(certificate)?;
                     next.certificate = Some(
-                        generate_self_signed_certificate(&next.private_key, &domain, &algorithm)
-                            .map_err(AppError::internal)?,
+                        generate_self_signed_certificate(
+                            &next.private_key,
+                            &domain,
+                            &algorithm,
+                            not_before,
+                            not_after,
+                        )
+                        .map_err(AppError::internal)?,
                     );
                 }
                 let jwks = KeyJwkGeneratorImpl.generate(
@@ -96,12 +108,15 @@ fn generate_same_algorithm(
 }
 
 fn certificate_domain(certificate: &str) -> Result<String, AppError> {
-    let cert = X509::from_pem(certificate.as_bytes()).map_err(AppError::internal)?;
-    cert.subject_name()
-        .entries_by_nid(Nid::COMMONNAME)
-        .next()
-        .and_then(|entry| entry.data().to_string().ok())
-        .ok_or_else(|| common::error::InternalError.into_error())
+    if let Ok(cert) = X509::from_pem(certificate.as_bytes()) {
+        return cert
+            .subject_name()
+            .entries_by_nid(Nid::COMMONNAME)
+            .next()
+            .and_then(|entry| entry.data().to_string().ok())
+            .ok_or_else(|| common::error::InternalError.into_error());
+    }
+    super::ml_dsa::extract_x509_cn(certificate).map_err(AppError::internal)
 }
 
 #[cfg(test)]
@@ -134,11 +149,14 @@ mod tests {
                 signing: None,
             })
             .unwrap();
+        let now = Timestamp::now();
         previous.certificate = Some(
             generate_self_signed_certificate(
                 &previous.private_key,
                 "https://id.unsvc.net/",
                 &algorithm,
+                now,
+                now + jiff::SignedDuration::from_hours(24 * 90),
             )
             .unwrap(),
         );
@@ -161,7 +179,9 @@ mod tests {
             data: KeyData::Asymmetric(previous),
         };
 
-        let material = KeyRotationMaterialGeneratorImpl.generate(&key).unwrap();
+        let material = KeyRotationMaterialGeneratorImpl
+            .generate(&key, now, now + jiff::SignedDuration::from_hours(24 * 90))
+            .unwrap();
         let KeyData::Asymmetric(next) = material.data else {
             panic!("asymmetric key expected")
         };
@@ -200,10 +220,13 @@ mod tests {
         for (hash, salt_length) in [(HashAlgorithm::Sha384, 48), (HashAlgorithm::Sha512, 64)] {
             let previous = RsaPssKeyPair::generate(2048, hash, hash, salt_length).unwrap();
             let private_key = String::from_utf8(previous.to_pem_private_key()).unwrap();
+            let now = Timestamp::now();
             let certificate = generate_self_signed_certificate(
                 &private_key,
                 "id.unsvc.net",
                 &AsymmetricKeyAlgorithm::Rsa2048,
+                now,
+                now + jiff::SignedDuration::from_hours(24 * 90),
             )
             .unwrap();
             let key = KeyWithMaterial {
@@ -227,7 +250,9 @@ mod tests {
                     certificate: Some(certificate),
                 }),
             };
-            let rotated = KeyRotationMaterialGeneratorImpl.generate(&key).unwrap();
+            let rotated = KeyRotationMaterialGeneratorImpl
+                .generate(&key, now, now + jiff::SignedDuration::from_hours(24 * 90))
+                .unwrap();
             let KeyData::Asymmetric(next) = rotated.data else {
                 panic!("asymmetric key expected")
             };
@@ -259,12 +284,69 @@ mod tests {
             data: KeyData::Symmetric(previous_data.clone()),
         };
 
-        let material = KeyRotationMaterialGeneratorImpl.generate(&key).unwrap();
+        let now = Timestamp::now();
+        let material = KeyRotationMaterialGeneratorImpl
+            .generate(&key, now, now + jiff::SignedDuration::from_hours(24 * 90))
+            .unwrap();
         let KeyData::Symmetric(next) = material.data else {
             panic!("symmetric key expected")
         };
         assert_eq!(next.algorithm, previous_data.algorithm);
         assert_ne!(next.key, previous_data.key);
         assert!(material.jwks.is_empty());
+    }
+
+    #[test]
+    fn rotation_keeps_ml_dsa_65_and_reissues_rfc9881_certificate() {
+        let algorithm = AsymmetricKeyAlgorithm::MlDsa65;
+        let mut previous = AsymmetricKeyGeneratorImpl
+            .generate(&AsymmetricKeySpec {
+                algorithm,
+                signing: None,
+            })
+            .unwrap();
+        let now = Timestamp::now();
+        previous.certificate = Some(
+            generate_self_signed_certificate(
+                &previous.private_key,
+                "https://id.unsvc.net/",
+                &algorithm,
+                now,
+                now + jiff::SignedDuration::from_hours(24 * 90),
+            )
+            .unwrap(),
+        );
+        let previous_public = previous.public_key.clone();
+        let key = KeyWithMaterial {
+            descriptor: KeyDescriptor {
+                oid: KeyOid::generate(),
+                key_type: KeyType::Asymmetric,
+                key_use: KeyUse::Signing,
+                algorithms: vec![],
+                key_ids: vec![],
+                has_certificate: true,
+                rotated_from: None,
+                created_at: Timestamp::now(),
+                expires_at: None,
+                rotated_at: None,
+                revoked_at: None,
+                updated_at: None,
+            },
+            data: KeyData::Asymmetric(previous),
+        };
+
+        let material = KeyRotationMaterialGeneratorImpl
+            .generate(&key, now, now + jiff::SignedDuration::from_hours(24 * 90))
+            .unwrap();
+        let KeyData::Asymmetric(next) = material.data else {
+            panic!("asymmetric key expected")
+        };
+        assert_ne!(next.public_key, previous_public);
+        assert_eq!(material.jwks[0].algorithm.as_str(), "ML-DSA-65");
+        let cert = next.certificate.unwrap();
+        assert_eq!(
+            crate::crypto::ml_dsa::extract_x509_cn(&cert).unwrap(),
+            "id.unsvc.net"
+        );
     }
 }

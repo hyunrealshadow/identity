@@ -93,3 +93,15 @@ query ConsoleSigningKeyAlgorithms {
     keyName
   }
 }
+
+query ConsoleSigningKeyDefaults {
+  defaultSigningAlgorithm
+  activeSigningAlgorithms
+}
+
+mutation ConsoleSetDefaultSigningAlgorithm($input: SetDefaultSigningAlgorithmInput!) {
+  setDefaultSigningAlgorithm(input: $input) {
+    clientMutationId
+    defaultSigningAlgorithm
+  }
+}

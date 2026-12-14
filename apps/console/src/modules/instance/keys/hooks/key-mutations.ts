@@ -6,6 +6,8 @@ import {
   ConsoleRevokeKeyDocument,
   ConsoleRotateAndRevokeKeyDocument,
   ConsoleRotateKeyDocument,
+  ConsoleSetDefaultSigningAlgorithmDocument,
+  ConsoleSigningKeyDefaultsDocument,
   type ConsoleCreateSigningKeyMutation,
   type ConsoleCreateSigningKeyMutationVariables,
   type ConsoleRevokeKeyMutation,
@@ -14,6 +16,8 @@ import {
   type ConsoleRotateAndRevokeKeyMutationVariables,
   type ConsoleRotateKeyMutation,
   type ConsoleRotateKeyMutationVariables,
+  type ConsoleSetDefaultSigningAlgorithmMutation,
+  type ConsoleSetDefaultSigningAlgorithmMutationVariables,
   type KeyAlgorithm,
   type SigningAlgorithm,
 } from '#/generated/graphql'
@@ -24,14 +28,40 @@ export function useKeyMutations() {
   const request = useGraphQLMutation()
   return useMemo(
     () => ({
-      createSigning(algorithm: SigningAlgorithm, keyAlgorithm: KeyAlgorithm) {
+      createSigning(
+        algorithm: SigningAlgorithm,
+        keyAlgorithm: KeyAlgorithm,
+        setAsDefault = false,
+      ) {
         return request<
           ConsoleCreateSigningKeyMutation,
           ConsoleCreateSigningKeyMutationVariables
         >(
           ConsoleCreateSigningKeyDocument,
-          { input: { algorithm, keyAlgorithm, clientMutationId: nextClientMutationId() } },
-          [ConsoleKeysDocument],
+          {
+            input: {
+              algorithm,
+              keyAlgorithm,
+              setAsDefault,
+              clientMutationId: nextClientMutationId(),
+            },
+          },
+          [ConsoleKeysDocument, ConsoleSigningKeyDefaultsDocument],
+        )
+      },
+      setDefaultSigningAlgorithm(algorithm: SigningAlgorithm) {
+        return request<
+          ConsoleSetDefaultSigningAlgorithmMutation,
+          ConsoleSetDefaultSigningAlgorithmMutationVariables
+        >(
+          ConsoleSetDefaultSigningAlgorithmDocument,
+          {
+            input: {
+              algorithm,
+              clientMutationId: nextClientMutationId(),
+            },
+          },
+          [ConsoleKeysDocument, ConsoleSigningKeyDefaultsDocument],
         )
       },
       rotate(id: string) {

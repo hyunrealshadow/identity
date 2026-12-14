@@ -267,7 +267,7 @@ async fn build_https_listener(
         .await?)
 }
 
-fn ensure_rustls_crypto_provider() {
+pub(crate) fn ensure_rustls_crypto_provider() {
     if CryptoProvider::get_default().is_none() {
         let _ = aws_lc_rs::default_provider().install_default();
     }
@@ -346,6 +346,16 @@ mod tests {
         let config = app_config(TlsTermination::Direct);
 
         assert!(matches!(listener_mode(&config), ListenerMode::DirectTls));
+    }
+
+    #[test]
+    fn rustls_default_provider_prefers_post_quantum_x25519mlkem768() {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let first_kx = provider
+            .kx_groups
+            .first()
+            .expect("aws_lc_rs default provider must configure key exchange groups");
+        assert_eq!(first_kx.name(), rustls::NamedGroup::X25519MLKEM768);
     }
 
     fn app_config(termination: TlsTermination) -> AppConfig {

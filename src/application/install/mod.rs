@@ -26,10 +26,16 @@ use crate::{
         password_policy,
         password_policy::BreachedPasswordChecker,
     },
-    domain::key::{AsymmetricKeyAlgorithm, JwaSigningAlgorithm, generator::AsymmetricKeyGenerator},
+    domain::key::{
+        AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KEY_LIFETIME,
+        generator::AsymmetricKeyGenerator,
+    },
     key::runtime::RuntimeKeyRingProvider,
     observability::{BusinessEvent, EventValue, error_outcome, event_sink},
-    setting::{AppSettings, InstallationSettings, PasswordSettings, Setting, SettingChanges},
+    setting::{
+        AppSettings, InstallationSettings, OpenIdConnectSettings, PasswordSettings, Setting,
+        SettingChanges,
+    },
     user::Password,
 };
 
@@ -86,6 +92,8 @@ pub trait CertificateGenerator: Send + Sync {
         private_key_pem: &str,
         domain: &str,
         algorithm: &AsymmetricKeyAlgorithm,
+        not_before: Timestamp,
+        not_after: Timestamp,
     ) -> Result<String, AppError>;
 }
 
@@ -198,10 +206,13 @@ impl InstallService {
         let spec = AsymmetricKeySpec::for_signing(input.signing_algorithm, input.key_algorithm);
         let key_algorithm = spec.algorithm;
         let mut key_data = self.key_generator.generate(&spec)?;
+        let now = Timestamp::now();
         let certificate = self.certificate_generator.generate_self_signed(
             &key_data.private_key,
             &input.domain,
             &key_algorithm,
+            now,
+            now + KEY_LIFETIME,
         )?;
         key_data.certificate = Some(certificate);
         let client_id = Uuid::new_v4();
@@ -222,8 +233,15 @@ impl InstallService {
             })?
             .set_section(&InstallationSettings {
                 initialized: true,
-                initialized_at: Some(Timestamp::now()),
-            })?;
+                initialized_at: Some(now),
+            })?
+            .set_section_field(
+                &OpenIdConnectSettings {
+                    default_signing_algorithm: Some(input.signing_algorithm),
+                    ..Default::default()
+                },
+                "default_signing_algorithm",
+            )?;
 
         self.repository
             .create_installation(InstallationData {

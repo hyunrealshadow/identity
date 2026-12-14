@@ -288,3 +288,215 @@ describe('authorization error responses', () => {
     ).rejects.toMatchObject({ code: 'state_mismatch' })
   })
 })
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  return Buffer.from(bytes)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '')
+}
+
+describe('ML-DSA browser fallback verification', () => {
+  it('verifies a valid ML-DSA-65 ID token via @noble/post-quantum when WebCrypto fails', async () => {
+    const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js')
+    const seed = new Uint8Array(ml_dsa65.lengths.seed!).fill(7)
+    const { publicKey, secretKey } = ml_dsa65.keygen(seed)
+
+    const header = encodeBase64Url(
+      new TextEncoder().encode(JSON.stringify({ alg: 'ML-DSA-65', kid: 'pq-1', typ: 'JWT' })),
+    )
+    const claims = tokenClaims('user-pq')
+    const payload = encodeBase64Url(new TextEncoder().encode(JSON.stringify(claims)))
+    const signingInput = `${header}.${payload}`
+    const sig = ml_dsa65.sign(new TextEncoder().encode(signingInput), secretKey)
+    const idToken = `${signingInput}.${encodeBase64Url(sig)}`
+
+    mocks.validateApplicationLevelSignature.mockRejectedValueOnce(
+      new Error('WebCrypto ML-DSA-65 unsupported'),
+    )
+    mocks.processAuthorizationCodeResponse.mockResolvedValueOnce({
+      token_type: 'bearer',
+      access_token: 'access-pq',
+      id_token: idToken,
+      expires_in: 300,
+    })
+    mocks.getValidatedIdTokenClaims.mockReturnValueOnce(claims)
+
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/.well-known/keys')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              keys: [
+                {
+                  kty: 'AKP',
+                  use: 'sig',
+                  alg: 'ML-DSA-65',
+                  kid: 'pq-1',
+                  pub: encodeBase64Url(publicKey),
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            issuer: config.issuer,
+            authorization_endpoint: `${config.issuer}/authorize`,
+            token_endpoint: `${config.issuer}/token`,
+            jwks_uri: `${config.issuer}/.well-known/keys`,
+            end_session_endpoint: `${config.issuer}/logout`,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+    })
+
+    const session = await completeAuthorization({
+      config,
+      callbackUrl: callbackUrl(),
+      transaction: transaction(),
+      fetchImpl,
+    })
+    expect(session.claims.sub).toBe('user-pq')
+    expect(session.idToken).toBe(idToken)
+  })
+
+  it('rejects a tampered ML-DSA-65 signature with claims_invalid', async () => {
+    const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js')
+    const seed = new Uint8Array(ml_dsa65.lengths.seed!).fill(9)
+    const { publicKey, secretKey } = ml_dsa65.keygen(seed)
+
+    const header = encodeBase64Url(
+      new TextEncoder().encode(JSON.stringify({ alg: 'ML-DSA-65', kid: 'pq-1', typ: 'JWT' })),
+    )
+    const claims = tokenClaims('user-pq')
+    const payload = encodeBase64Url(new TextEncoder().encode(JSON.stringify(claims)))
+    const sig = ml_dsa65.sign(new TextEncoder().encode(`${header}.${payload}`), secretKey)
+    sig[0] ^= 0xff
+    const idToken = `${header}.${payload}.${encodeBase64Url(sig)}`
+
+    mocks.validateApplicationLevelSignature.mockRejectedValueOnce(
+      new Error('WebCrypto ML-DSA-65 unsupported'),
+    )
+    mocks.processAuthorizationCodeResponse.mockResolvedValueOnce({
+      token_type: 'bearer',
+      access_token: 'access-pq',
+      id_token: idToken,
+      expires_in: 300,
+    })
+
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/.well-known/keys')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              keys: [
+                {
+                  kty: 'AKP',
+                  use: 'sig',
+                  alg: 'ML-DSA-65',
+                  kid: 'pq-1',
+                  pub: encodeBase64Url(publicKey),
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            issuer: config.issuer,
+            authorization_endpoint: `${config.issuer}/authorize`,
+            token_endpoint: `${config.issuer}/token`,
+            jwks_uri: `${config.issuer}/.well-known/keys`,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+    })
+
+    await expect(
+      completeAuthorization({
+        config,
+        callbackUrl: callbackUrl(),
+        transaction: transaction(),
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ code: 'claims_invalid' })
+  })
+
+  it('rejects ML-DSA-65 when JWKS has no matching kid', async () => {
+    const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js')
+    const seed = new Uint8Array(ml_dsa65.lengths.seed!).fill(11)
+    const { publicKey, secretKey } = ml_dsa65.keygen(seed)
+
+    const header = encodeBase64Url(
+      new TextEncoder().encode(JSON.stringify({ alg: 'ML-DSA-65', kid: 'pq-missing', typ: 'JWT' })),
+    )
+    const claims = tokenClaims('user-pq')
+    const payload = encodeBase64Url(new TextEncoder().encode(JSON.stringify(claims)))
+    const sig = ml_dsa65.sign(new TextEncoder().encode(`${header}.${payload}`), secretKey)
+    const idToken = `${header}.${payload}.${encodeBase64Url(sig)}`
+
+    mocks.validateApplicationLevelSignature.mockRejectedValueOnce(
+      new Error('WebCrypto ML-DSA-65 unsupported'),
+    )
+    mocks.processAuthorizationCodeResponse.mockResolvedValueOnce({
+      token_type: 'bearer',
+      access_token: 'access-pq',
+      id_token: idToken,
+      expires_in: 300,
+    })
+
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('/.well-known/keys')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              keys: [
+                {
+                  kty: 'AKP',
+                  use: 'sig',
+                  alg: 'ML-DSA-65',
+                  kid: 'pq-other',
+                  pub: encodeBase64Url(publicKey),
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            issuer: config.issuer,
+            authorization_endpoint: `${config.issuer}/authorize`,
+            token_endpoint: `${config.issuer}/token`,
+            jwks_uri: `${config.issuer}/.well-known/keys`,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+    })
+
+    await expect(
+      completeAuthorization({
+        config,
+        callbackUrl: callbackUrl(),
+        transaction: transaction(),
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ code: 'claims_invalid' })
+  })
+})

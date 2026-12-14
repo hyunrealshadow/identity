@@ -255,6 +255,98 @@ function normalizeClaims(
   return result
 }
 
+const ML_DSA_ALGS = new Set(['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'] as const)
+type MlDsaAlg = 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87'
+
+function decodeBase64Url(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/')
+  const padLen = (4 - (base64.length % 4)) % 4
+  const padded = base64 + '='.repeat(padLen)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes
+}
+
+function parseMlDsaHeader(
+  idToken: string,
+): { alg: MlDsaAlg; kid?: string; protectedHeader: string; payload: string; signature: string } | null {
+  const parts = idToken.split('.')
+  if (parts.length !== 3) return null
+  const [protectedHeader, payload, signature] = parts
+  if (!protectedHeader || !payload || !signature) return null
+  try {
+    const header = JSON.parse(new TextDecoder().decode(decodeBase64Url(protectedHeader))) as {
+      alg?: unknown
+      kid?: unknown
+    }
+    if (typeof header.alg !== 'string' || !ML_DSA_ALGS.has(header.alg as MlDsaAlg)) {
+      return null
+    }
+    return {
+      alg: header.alg as MlDsaAlg,
+      kid: typeof header.kid === 'string' ? header.kid : undefined,
+      protectedHeader,
+      payload,
+      signature,
+    }
+  } catch {
+    return null
+  }
+}
+
+async function verifyMlDsaIdTokenSignature(
+  discovery: oauth.AuthorizationServer,
+  idToken: string,
+  fetchImpl?: typeof fetch,
+): Promise<void> {
+  const parsed = parseMlDsaHeader(idToken)
+  if (!parsed) throw new AuthError('claims_invalid')
+  if (!discovery.jwks_uri) throw new AuthError('claims_invalid')
+
+  const doFetch = fetchImpl ?? fetch
+  const jwksResponse = await doFetch(discovery.jwks_uri)
+  if (!jwksResponse.ok) throw new AuthError('claims_invalid')
+
+  const jwksBody = (await jwksResponse.json()) as { keys?: Array<Record<string, unknown>> }
+  const keys = Array.isArray(jwksBody.keys) ? jwksBody.keys : []
+  const candidates = keys.filter(
+    (jwk) =>
+      jwk.kty === 'AKP' &&
+      jwk.alg === parsed.alg &&
+      (jwk.use === undefined || jwk.use === 'sig') &&
+      (parsed.kid === undefined || jwk.kid === parsed.kid) &&
+      typeof jwk.pub === 'string',
+  )
+  if (candidates.length === 0) throw new AuthError('claims_invalid')
+
+  const { ml_dsa44, ml_dsa65, ml_dsa87 } = await import('@noble/post-quantum/ml-dsa.js')
+  const dsa =
+    parsed.alg === 'ML-DSA-44'
+      ? ml_dsa44
+      : parsed.alg === 'ML-DSA-65'
+        ? ml_dsa65
+        : ml_dsa87
+
+  const message = new TextEncoder().encode(`${parsed.protectedHeader}.${parsed.payload}`)
+  const signature = decodeBase64Url(parsed.signature)
+
+  for (const candidate of candidates) {
+    try {
+      const publicKey = decodeBase64Url(candidate.pub as string)
+      if (dsa.verify(signature, message, publicKey)) {
+        return
+      }
+    } catch {
+      // Try next candidate key
+    }
+  }
+
+  throw new AuthError('claims_invalid')
+}
+
 export async function completeAuthorization(input: {
   config: RuntimeConfig
   callbackUrl: string
@@ -339,9 +431,17 @@ export async function completeAuthorization(input: {
   }
 
   try {
-    await oauth.validateApplicationLevelSignature(discovery, response)
+    await oauth.validateApplicationLevelSignature(
+      discovery,
+      response,
+      fetchOptions(input.fetchImpl),
+    )
   } catch (error) {
-    throw new AuthError('claims_invalid', { cause: error })
+    if (tokens.id_token && parseMlDsaHeader(tokens.id_token)) {
+      await verifyMlDsaIdTokenSignature(discovery, tokens.id_token, input.fetchImpl)
+    } else {
+      throw new AuthError('claims_invalid', { cause: error })
+    }
   }
 
   const claims = oauth.getValidatedIdTokenClaims(tokens)

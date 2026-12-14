@@ -288,7 +288,12 @@ const messages = {
   keysAddSigning: 'Add signing key',
   keysAddSigningTitle: 'Add signing key',
   keysAddSigningDescription:
-    'The new key becomes the default for clients that ask for no particular algorithm. Existing keys keep signing for clients that ask for theirs.',
+    'The new key serves clients that ask for its algorithm. Existing keys and the default signing algorithm stay unchanged unless you set it as default.',
+  keysAddSigningSetAsDefault: 'Set as default signing algorithm',
+  keysDefaultSigningAlgorithm: 'Default signing algorithm',
+  keysDefaultSigningAlgorithmHint:
+    'Used for clients that do not request a specific algorithm.',
+  keysDefaultSigningAlgorithmUpdatedToast: 'Default signing algorithm updated',
   keysAddedToast: 'Signing key added',
   keysStatusInUse: 'Currently used',
   keysStatusActive: 'Active',

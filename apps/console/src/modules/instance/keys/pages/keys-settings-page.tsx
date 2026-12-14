@@ -1,4 +1,5 @@
 import { Button } from '@identity/ui/components/button'
+import { Checkbox } from '@identity/ui/components/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -7,6 +8,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@identity/ui/components/dialog'
+import { Field, FieldLabel } from '@identity/ui/components/field'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@identity/ui/components/select'
 import { Skeleton } from '@identity/ui/components/skeleton'
 import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
 import { useNavigate } from '@tanstack/react-router'
@@ -23,13 +32,17 @@ import {
   ConsoleJwksUriDocument,
   ConsoleKeysDocument,
   ConsoleSigningKeyAlgorithmsDocument,
+  ConsoleSigningKeyDefaultsDocument,
   type ConsoleJwksUriQuery,
   type ConsoleJwksUriQueryVariables,
   type ConsoleKeysQuery,
   type ConsoleKeysQueryVariables,
   type ConsoleSigningKeyAlgorithmsQuery,
   type ConsoleSigningKeyAlgorithmsQueryVariables,
+  type ConsoleSigningKeyDefaultsQuery,
+  type ConsoleSigningKeyDefaultsQueryVariables,
   type KeyUse,
+  type SigningAlgorithm,
 } from '#/generated/graphql'
 import { useAuth } from '#/lib/auth/context'
 import { formatDateTime } from '#/lib/format'
@@ -46,13 +59,17 @@ import { useInstanceSettings } from '../../settings/components/instance-settings
 import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
 import { KeyStatusChip } from '../components/key-status'
 import { useKeyMutations } from '../hooks/key-mutations'
-import { AlgorithmSelect, optionId } from '../components/algorithm-select'
+import {
+  AlgorithmSelect,
+  formatSigningAlgorithm,
+  optionId,
+} from '../components/algorithm-select'
 import { KEYS_PAGE_SIZE, keysQueryVariables, type KeysSearch } from '../lib/keys-search'
 
 const noVariables = {}
 
-/** Compact keys that every client library verifies. */
-const DEFAULT_SIGNING_KEY_OPTION = 'ES256:ECDSA_P256'
+/** Offered first: NIST FIPS 204 post-quantum signing key (ML-DSA-65). */
+const DEFAULT_SIGNING_KEY_OPTION = 'ML-DSA-65:ML_DSA_65'
 
 type ManagedKey = NonNullable<ConsoleKeysQuery['keys']>['edges'][number]['node']
 type Action = 'rotate' | 'rotateAndRevoke' | 'revoke'
@@ -140,7 +157,19 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
     signing,
     'missing_instance_metadata',
   )
+  const defaults = useConsoleQuery<
+    ConsoleSigningKeyDefaultsQuery,
+    ConsoleSigningKeyDefaultsQueryVariables
+  >(
+    ConsoleSigningKeyDefaultsDocument,
+    signing ? {} : null,
+    signing,
+    'missing_signing_key_defaults',
+  )
   const jwksUri = jwks.data?.instanceMetadata.jwksUri
+  const defaultAlgorithm = defaults.data?.defaultSigningAlgorithm ?? null
+  const activeAlgorithms = defaults.data?.activeSigningAlgorithms ?? []
+  const [defaultPending, setDefaultPending] = useState(false)
   const connection = list.data?.keys
   const pager = useCursorPagination({
     search,
@@ -154,6 +183,28 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
 
   function refresh() {
     void list.refresh()
+    if (signing) {
+      void defaults.refresh()
+    }
+  }
+
+  async function updateDefaultAlgorithm(next: SigningAlgorithm) {
+    if (defaultPending || next === defaultAlgorithm) return
+    setDefaultPending(true)
+    setFeedback(null)
+    try {
+      const result = await mutations.setDefaultSigningAlgorithm(next)
+      if (!result.data?.setDefaultSigningAlgorithm) {
+        setFeedback(mutationFeedback(result, 'missing_set_default_signing_algorithm_payload'))
+        return
+      }
+      refresh()
+      toast.success(t('keysDefaultSigningAlgorithmUpdatedToast'))
+    } catch {
+      setFeedback(networkFeedback('set_default_signing_algorithm_request_failed'))
+    } finally {
+      setDefaultPending(false)
+    }
   }
 
   function ask(action: Action, key: ManagedKey) {
@@ -369,6 +420,46 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
               )}
             </div>
           ) : null}
+          {signing ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border bg-card/50 px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium text-foreground">
+                  {t('keysDefaultSigningAlgorithm')}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {t('keysDefaultSigningAlgorithmHint')}
+                </p>
+              </div>
+              <div className="w-48">
+                <Select
+                  value={defaultAlgorithm ?? ''}
+                  onValueChange={(next: string | null) => {
+                    if (next) void updateDefaultAlgorithm(next as SigningAlgorithm)
+                  }}
+                  items={activeAlgorithms.map((algorithm) => ({
+                    value: algorithm,
+                    label: formatSigningAlgorithm(algorithm),
+                  }))}
+                  disabled={!scope.create || defaultPending || activeAlgorithms.length <= 1}
+                >
+                  <SelectTrigger aria-label={t('keysDefaultSigningAlgorithm')} className="w-full">
+                    <SelectValue>
+                      {(selected: string | null) =>
+                        selected ? formatSigningAlgorithm(selected) : null
+                      }
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {activeAlgorithms.map((algorithm) => (
+                      <SelectItem key={algorithm} value={algorithm}>
+                        {formatSigningAlgorithm(algorithm)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          ) : null}
         </div>
         <ResourceTable
           id={`keys-${use.toLowerCase()}`}
@@ -502,6 +593,7 @@ function AddSigningKeyDialog({
   >(ConsoleSigningKeyAlgorithmsDocument, noVariables, true, 'missing_signing_key_algorithms')
   const options = algorithms.data?.signingKeyAlgorithms ?? []
   const [choice, setChoice] = useState(DEFAULT_SIGNING_KEY_OPTION)
+  const [setAsDefault, setSetAsDefault] = useState(false)
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState<RbacFeedbackState | null>(null)
   const selected =
@@ -512,11 +604,16 @@ function AddSigningKeyDialog({
     setPending(true)
     setFeedback(null)
     try {
-      const result = await mutations.createSigning(selected.algorithm, selected.keyAlgorithm)
+      const result = await mutations.createSigning(
+        selected.algorithm,
+        selected.keyAlgorithm,
+        setAsDefault,
+      )
       if (!result.data?.createSigningKey) {
         setFeedback(mutationFeedback(result, 'missing_create_signing_key_payload'))
         return
       }
+      setSetAsDefault(false)
       state.close()
       onCreated()
     } catch {
@@ -555,6 +652,17 @@ function AddSigningKeyDialog({
             isDisabled={pending || options.length === 0}
             options={options}
           />
+          <Field orientation="horizontal">
+            <Checkbox
+              id="set-as-default-signing-algorithm"
+              checked={setAsDefault}
+              disabled={pending}
+              onCheckedChange={(checked) => setSetAsDefault(Boolean(checked))}
+            />
+            <FieldLabel htmlFor="set-as-default-signing-algorithm">
+              {t('keysAddSigningSetAsDefault')}
+            </FieldLabel>
+          </Field>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={pending} onClick={() => state.close()}>
               {t('tableCancel')}

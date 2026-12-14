@@ -5089,6 +5089,30 @@
     "module": "instance"
   },
   {
+    "code": 29018,
+    "group": "InstanceErrorCode",
+    "name": "NoActiveSigningKeyForAlgorithm",
+    "kind": "conflict",
+    "fluentKey": "E29018",
+    "requiredParams": [
+      "algorithm"
+    ],
+    "optionalParams": [],
+    "module": "instance"
+  },
+  {
+    "code": 29019,
+    "group": "InstanceErrorCode",
+    "name": "DefaultSigningAlgorithmLastKey",
+    "kind": "conflict",
+    "fluentKey": "E29019",
+    "requiredParams": [
+      "algorithm"
+    ],
+    "optionalParams": [],
+    "module": "instance"
+  },
+  {
     "code": 30000,
     "group": "AuditErrorCode",
     "name": "InvalidCursor",
