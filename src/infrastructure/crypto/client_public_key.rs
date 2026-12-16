@@ -77,18 +77,24 @@ fn read_public_key(input: &str) -> Result<ReadPublicKey, PublicKeyError> {
 
     let (pem, certificate_expiry) = if input.contains("-----BEGIN CERTIFICATE-----") {
         // josekit verifies with bare keys only, so take the certificate's key.
-        let (pem, expiry) = if let Ok(certificate) = X509::from_pem(input.as_bytes()) {
-            let expiry = asn1_to_utc(certificate.not_after())?;
-            let pem = certificate
-                .public_key()
-                .and_then(|key| key.public_key_to_pem())
-                .ok()
-                .and_then(|pem| String::from_utf8(pem).ok())
-                .ok_or(PublicKeyError::Unusable)?;
-            (pem.trim().to_owned(), expiry)
-        } else {
-            super::ml_dsa::extract_x509_spki_and_not_after(input)
-                .map_err(|_| PublicKeyError::Unusable)?
+        // An OpenSSL without ML-DSA (3.0, say) still parses the certificate but
+        // cannot load its key, so read the key from the DER whenever OpenSSL can't.
+        let read_by_openssl = X509::from_pem(input.as_bytes())
+            .ok()
+            .and_then(|certificate| {
+                let pem = certificate
+                    .public_key()
+                    .and_then(|key| key.public_key_to_pem())
+                    .ok()
+                    .and_then(|pem| String::from_utf8(pem).ok())?;
+                Some((certificate, pem))
+            });
+        let (pem, expiry) = match read_by_openssl {
+            Some((certificate, pem)) => {
+                (pem.trim().to_owned(), asn1_to_utc(certificate.not_after())?)
+            }
+            None => super::ml_dsa::extract_x509_spki_and_not_after(input)
+                .map_err(|_| PublicKeyError::Unusable)?,
         };
         if expiry <= Timestamp::now() {
             return Err(PublicKeyError::CertificateExpired);
