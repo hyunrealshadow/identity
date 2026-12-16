@@ -147,6 +147,11 @@ standard user claims covered by the granted `profile`, `email`, `phone`, and
 have no user claims. UserInfo remains available independently; implicit-flow
 ID Token claim handling follows its own flow rules.
 
+Every signed token (access token, ID Token, signed UserInfo response, and
+back-channel logout token) carries `iat` and `exp` as whole-second integers.
+RFC 7519 permits fractional NumericDates, but many relying-party JWT libraries
+reject them; `auth_time` and `updated_at` are integers as well.
+
 ### Browser access and CORS
 
 The internal per-client setting `cors_enabled` defaults to `false`. When enabled,

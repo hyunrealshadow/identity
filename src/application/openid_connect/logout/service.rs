@@ -1,7 +1,4 @@
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime},
-};
+use std::{sync::Arc, time::Duration};
 
 use identity_domain::{authentication::SessionOid, protocol::identifier};
 use josekit::{
@@ -528,14 +525,16 @@ impl LogoutService {
         header.set_token_type("logout+jwt");
         header.set_key_id(key_id);
 
-        let now = SystemTime::now();
         let mut payload = JwtPayload::new();
         payload.set_issuer(issuer.as_str());
         payload.set_audience(vec![identity_domain::protocol::identifier::client_id(
             audience,
         )]);
-        payload.set_issued_at(&now);
-        payload.set_expires_at(&(now + Self::LOGOUT_TOKEN_LIFETIME));
+        crate::openid_connect::signing::set_token_times(
+            &mut payload,
+            Some(Self::LOGOUT_TOKEN_LIFETIME),
+        )
+        .map_err(AppError::internal)?;
         payload.set_jwt_id(identity_domain::protocol::identifier::logout_token_id(
             identity_domain::oauth_grant::LogoutTokenOid::generate(),
         ));

@@ -845,6 +845,16 @@ async fn exchange_authorization_code_signs_and_validates_supported_default_algs(
 
         let access_payload = decode_jwt_with_alg(&result.access_token, &public_key, alg);
         let id_payload = decode_jwt_with_alg(result.id_token.as_ref().unwrap(), &public_key, alg);
+        // NumericDates are whole seconds, which every relying-party library accepts.
+        for payload in [&access_payload, &id_payload] {
+            for claim in [JwtClaimNames::IAT, JwtClaimNames::EXP] {
+                assert!(
+                    payload.claim(claim).is_some_and(Value::is_u64),
+                    "{alg} {claim} must be an integer, got {:?}",
+                    payload.claim(claim)
+                );
+            }
+        }
         assert_eq!(
             access_payload.subject().unwrap(),
             identity_domain::protocol::identifier::user_subject(user_oid)

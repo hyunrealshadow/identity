@@ -18,6 +18,10 @@ pub(in crate::openid_connect) struct AssignedScopesClientRepository {
 pub(in crate::openid_connect) struct IdTokenAlgorithmClientRepository {
     pub(in crate::openid_connect) algorithm: JwaSigningAlgorithm,
 }
+/// A client that asks for signed userinfo responses with one algorithm.
+pub(in crate::openid_connect) struct UserInfoAlgorithmClientRepository {
+    pub(in crate::openid_connect) algorithm: JwaSigningAlgorithm,
+}
 pub(in crate::openid_connect) struct ScopedClaimsClientRepository;
 pub(in crate::openid_connect) struct AccessClaimsClientRepository;
 pub(in crate::openid_connect) struct RestrictedGrantClientRepository {
@@ -64,6 +68,15 @@ impl_lookup_client_repository!(AssignedScopesClientRepository, |self, oid| {
 impl_lookup_client_repository!(IdTokenAlgorithmClientRepository, |self, oid| {
     let mut metadata = test_metadata(None, Some("client_secret_basic"));
     metadata.id_token_signed_response_algs = Some(vec![JwsAlgorithm::Asymmetric(self.algorithm)]);
+    Ok(Some(
+        OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
+            .unwrap(),
+    ))
+});
+
+impl_lookup_client_repository!(UserInfoAlgorithmClientRepository, |self, oid| {
+    let mut metadata = test_metadata(None, Some("client_secret_basic"));
+    metadata.userinfo_signed_response_algs = Some(vec![JwsAlgorithm::Asymmetric(self.algorithm)]);
     Ok(Some(
         OpenIdConnectClient::new(test_client(oid), metadata, test_platforms(), test_scopes())
             .unwrap(),

@@ -32,6 +32,7 @@ pub(super) use clients::{
     IdTokenAlgorithmClientRepository, InMemoryClientRepository, MachineAlgorithmClientRepository,
     MachineClientRepository, MixedClientRepository, RegisteredPublicClientRepository,
     RestrictedGrantClientRepository, ScopedClaimsClientRepository,
+    UserInfoAlgorithmClientRepository,
 };
 
 pub(super) const CLIENT_SECRET_JWT_SECRET: &str =

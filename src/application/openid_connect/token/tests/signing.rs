@@ -1,12 +1,13 @@
-use serde_json::{from_value, json, to_value};
+use serde_json::{Value, from_value, json, to_value};
 
 use super::*;
 use crate::error::code::AppErrorCode;
 use crate::key::jwk_wire::PublicJwkWire;
+use crate::openid_connect::UserInfoClaims;
 use crate::openid_connect::token::tests::fixtures::{
     AssignedScopesClientRepository, TestAuthorityQueryRepository,
-    TestManagementAuthorityRepository, key_repo_with_keys_and_bindings, mock_grant_artifact_repo,
-    sessions_of, sessions_with,
+    TestManagementAuthorityRepository, UserInfoAlgorithmClientRepository,
+    key_repo_with_keys_and_bindings, mock_grant_artifact_repo, sessions_of, sessions_with,
 };
 
 pub(super) fn expected_at_hash(access_token: &str) -> String {
@@ -436,6 +437,44 @@ pub(super) async fn require_auth_time_never_invents_an_authentication_timestamp(
     );
 }
 
+#[tokio::test]
+pub(super) async fn signed_user_info_stamps_iat_in_whole_seconds() {
+    let key = key_for_algorithm("RS256");
+    let public_key = match &key.data {
+        KeyData::Asymmetric(data) => data.public_key.clone(),
+        KeyData::Symmetric(_) => unreachable!("test signing key must be asymmetric"),
+    };
+    let user_oid = Uuid::new_v4();
+    let service = user_info_service_with_client_repo(
+        Arc::new(mock_grant_artifact_repo()),
+        key,
+        user_oid,
+        provider_service(),
+        Arc::new(UserInfoAlgorithmClientRepository {
+            algorithm: JwaSigningAlgorithm::Rs256,
+        }),
+    );
+
+    let token = service
+        .sign_user_info(
+            Uuid::new_v4(),
+            &UserInfoClaims::new(identity_domain::protocol::identifier::user_subject(
+                user_oid,
+            )),
+        )
+        .await
+        .unwrap()
+        .expect("the client asked for a signed response");
+    let payload = decode_jwt_with_alg(&token, &public_key, "RS256");
+
+    // RFC 7519 allows fractional NumericDates, but many RP libraries reject them.
+    assert!(
+        payload.claim("iat").is_some_and(Value::is_u64),
+        "{:?}",
+        payload.claim("iat")
+    );
+}
+
 pub(super) fn key_data_algorithm(key: &KeyWithMaterial) -> String {
     match &key.data {
         KeyData::Asymmetric(data) => data
@@ -452,6 +491,22 @@ pub(super) fn user_info_service_with_provider(
     user_oid: Uuid,
     provider: Arc<OpenIdProviderService>,
 ) -> UserInfoService {
+    user_info_service_with_client_repo(
+        repo,
+        key,
+        user_oid,
+        provider,
+        Arc::new(InMemoryClientRepository),
+    )
+}
+
+pub(super) fn user_info_service_with_client_repo(
+    repo: Arc<MockGrantArtifactRepository>,
+    key: KeyWithMaterial,
+    user_oid: Uuid,
+    provider: Arc<OpenIdProviderService>,
+    client_repo: Arc<dyn ClientRepository>,
+) -> UserInfoService {
     let binding = key_jwk_binding(
         &key,
         &key_data_algorithm(&key),
@@ -461,7 +516,7 @@ pub(super) fn user_info_service_with_provider(
         user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
         }),
-        client_repo: Arc::new(InMemoryClientRepository),
+        client_repo,
         credential_repo: Arc::new(cred_repo_with(vec![])),
         grant_artifact_repo: repo,
         key_service: Arc::new(AsymmetricKeyService::new(

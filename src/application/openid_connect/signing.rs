@@ -308,6 +308,27 @@ fn set_claim(payload: &mut JwtPayload, name: &str, value: Value) -> Result<(), J
     payload.set_claim(name, Some(value)).map_err(Into::into)
 }
 
+/// Stamps `iat` and, given a lifetime, `exp` as whole-second NumericDates.
+///
+/// RFC 7519 allows fractional seconds, but josekit's own time setters always
+/// write floats (`1797407298.4` or `1797407298.0`), which many relying-party
+/// JWT libraries reject. Every token this provider signs goes through here.
+pub(crate) fn set_token_times(
+    payload: &mut JwtPayload,
+    lifetime: Option<Duration>,
+) -> Result<(), josekit::JoseError> {
+    let issued_at = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    payload.set_claim(JwtClaimNames::IAT, Some(json!(issued_at)))?;
+    if let Some(lifetime) = lifetime {
+        let expires_at = issued_at.saturating_add(lifetime.as_secs());
+        payload.set_claim(JwtClaimNames::EXP, Some(json!(expires_at)))?;
+    }
+    Ok(())
+}
+
 fn base_jwt(
     typ: &str,
     key_id: &str,
@@ -315,19 +336,17 @@ fn base_jwt(
     subject: &str,
     audience: Vec<&str>,
     ttl_seconds: u64,
-) -> (JwsHeader, JwtPayload) {
+) -> Result<(JwsHeader, JwtPayload), JwtSigningError> {
     let mut header = JwsHeader::new();
     header.set_token_type(typ);
     header.set_key_id(key_id);
 
     let mut payload = JwtPayload::new();
-    let now = SystemTime::now();
     payload.set_issuer(issuer.as_str());
     payload.set_subject(subject);
     payload.set_audience(audience);
-    payload.set_issued_at(&now);
-    payload.set_expires_at(&(now + Duration::from_secs(ttl_seconds.max(1))));
-    (header, payload)
+    set_token_times(&mut payload, Some(Duration::from_secs(ttl_seconds.max(1))))?;
+    Ok((header, payload))
 }
 
 fn apply_auth_claims(
@@ -374,7 +393,7 @@ pub(super) async fn sign_access_token_jwt(
         input.subject,
         audience,
         ttl_seconds,
-    );
+    )?;
     payload.set_jwt_id(access_token_id(input.token_oid));
     set_claim(
         &mut payload,
@@ -425,7 +444,7 @@ pub(super) async fn sign_id_token_jwt(
         &subject,
         vec![input.audience],
         ttl_seconds,
-    );
+    )?;
     set_claim(&mut payload, JwtClaimNames::AZP, json!(input.audience))?;
     set_claim(&mut payload, JwtClaimNames::AMR, json!(input.amr))?;
     if let Some(nonce) = input.nonce {

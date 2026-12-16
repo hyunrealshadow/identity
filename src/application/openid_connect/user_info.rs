@@ -162,12 +162,11 @@ impl UserInfoService {
 
         let mut payload = user_info_payload(claims)?;
         let issuer = self.provider_service.issuer()?;
-        let now = SystemTime::now();
         payload.set_issuer(issuer.as_str());
         payload.set_audience(vec![identity_domain::protocol::identifier::client_id(
             client.client().oid.as_uuid(),
         )]);
-        payload.set_issued_at(&now);
+        super::signing::set_token_times(&mut payload, None).map_err(AppError::internal)?;
 
         let token = super::signing::encode_asymmetric_jwt(payload, header, &private_key, alg)
             .await
