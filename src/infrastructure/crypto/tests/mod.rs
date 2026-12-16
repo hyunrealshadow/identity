@@ -1,1 +1,1 @@
-mod key_tests;
+pub(crate) mod key_tests;

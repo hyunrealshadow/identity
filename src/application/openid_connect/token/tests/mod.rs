@@ -25,7 +25,6 @@ use josekit::{
     jwt::JwtPayload,
     util::{SHA_256, SHA_384, SHA_512},
 };
-use openssl::rsa::Rsa;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use uuid::Uuid;
 

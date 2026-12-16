@@ -357,9 +357,9 @@ async fn parse_encrypted_request_object_rejects_unknown_kid() {
 
 #[tokio::test]
 async fn parse_rs256_request_object_extracts_payload() {
-    let rsa = Rsa::generate(2048).unwrap();
-    let private_key = rsa.private_key_to_pem().unwrap();
-    let public_key = rsa.public_key_to_pem().unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
+    let private_key = rsa.to_traditional_pem_private_key();
+    let public_key = rsa.to_pem_public_key();
 
     let creds = vec![ClientCredentialRecord {
         summary: ClientCredentialSummary {
@@ -426,9 +426,9 @@ async fn parse_rs256_request_object_extracts_payload() {
 
 #[tokio::test]
 async fn parse_request_object_uses_registered_signing_algorithm() {
-    let rsa = Rsa::generate(2048).unwrap();
-    let private_key = rsa.private_key_to_pem().unwrap();
-    let public_key = rsa.public_key_to_pem().unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
+    let private_key = rsa.to_traditional_pem_private_key();
+    let public_key = rsa.to_pem_public_key();
 
     let creds = vec![ClientCredentialRecord {
         summary: ClientCredentialSummary {

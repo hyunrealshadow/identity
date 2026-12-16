@@ -43,6 +43,5 @@ oidc-conformance = ["allow-none-alg"]
 
 [dev-dependencies]
 mockall = { version = "0.15.0" }
-openssl = { workspace = true }
 regex = { workspace = true }
 rstest = { version = "0.27.0" }

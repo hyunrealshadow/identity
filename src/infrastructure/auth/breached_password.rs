@@ -4,8 +4,8 @@ use identity_application::{
     auth::password_policy::BreachedPasswordChecker,
     error::{AppError, codes::auth},
 };
-use openssl::sha;
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
+use sha1::{Digest, Sha1};
 use std::{env, error::Error, io::Error as IoError, str, time::Duration};
 use tokio::sync::Semaphore;
 
@@ -62,7 +62,7 @@ impl BreachedPasswordChecker for PwnedPasswordChecker {
     async fn is_breached(&self, password: &str) -> Result<bool, AppError> {
         let _permit = self.requests.try_acquire().map_err(|_| unavailable())?;
         // SHA-1 is used only for range lookup, never for password storage.
-        let digest = sha::sha1(password.as_bytes());
+        let digest = Sha1::digest(password.as_bytes());
         let hash: String = digest.iter().map(|byte| format!("{byte:02X}")).collect();
         let url = self.endpoint.join(&hash[..5]).map_err(|_| unavailable())?;
         let mut response = self

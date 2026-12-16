@@ -454,9 +454,9 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
 async fn refresh_token_preserves_auth_time_from_original_authentication() {
     let repo = Arc::new(mock_grant_artifact_repo());
     let user_oid = Uuid::new_v4();
-    let rsa = Rsa::generate(2048).unwrap();
-    let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
-    let public_key = rsa.public_key_to_pem().unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
+    let private_key = String::from_utf8(rsa.to_traditional_pem_private_key()).unwrap();
+    let public_key = rsa.to_pem_public_key();
     let public_key_string = String::from_utf8(public_key.clone()).unwrap();
     let signing_key = KeyWithMaterial {
         descriptor: KeyDescriptor {

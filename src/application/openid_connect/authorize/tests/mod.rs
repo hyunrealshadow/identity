@@ -16,6 +16,7 @@ use identity_domain::{
     user::{User, UserOid},
 };
 use jiff::Timestamp;
+use josekit::jwk::alg::rsa::RsaKeyPair;
 use josekit::{
     jwe::{ECDH_ES, JweHeader, RSA_OAEP, serialize_compact},
     jwk::{
@@ -26,7 +27,6 @@ use josekit::{
     jwt,
     jwt::JwtPayload,
 };
-use openssl::rsa::Rsa;
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;

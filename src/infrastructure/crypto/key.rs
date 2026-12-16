@@ -1,5 +1,9 @@
 use std::error::Error;
 
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use identity_domain::key::{
     JwaSigningAlgorithm,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec, KeyMaterialError},
@@ -20,13 +24,9 @@ use josekit::{
     jws::{ES256, ES256K, ES384, ES512, EdDSA, PS256, PS384, PS512, RS256, RS384, RS512},
     util::HashAlgorithm,
 };
-use openssl::{
-    base64::encode_block,
-    hash::{MessageDigest, hash},
-    pkey::PKey,
-    x509::X509,
-};
 use serde_json::json;
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
 
 fn internal<E>(error: E) -> KeyMaterialError
 where
@@ -37,30 +37,27 @@ where
 
 /// Encodes bytes as base64url (RFC 4648 §5): URL-safe alphabet, no padding.
 pub(super) fn base64url_encode(bytes: &[u8]) -> String {
-    encode_block(bytes)
-        .replace('+', "-")
-        .replace('/', "_")
-        .replace('=', "")
+    URL_SAFE_NO_PAD.encode(bytes)
 }
 
 fn apply_certificate_params(jwk: &mut Jwk, cert_pem: &str) -> Result<(), KeyMaterialError> {
-    let x509 = X509::from_pem(cert_pem.as_bytes()).map_err(internal)?;
-    let der = x509.to_der().map_err(internal)?;
+    let der = super::x509::certificate_der(cert_pem)?;
 
     // x5c: base64-standard-encoded DER, wrapped in a JSON array (single cert)
-    let x5c_value = encode_block(&der);
+    let x5c_value = STANDARD.encode(&der);
     jwk.set_parameter("x5c", Some(json!([x5c_value])))
         .map_err(internal)?;
 
     // x5t: SHA-1 thumbprint, base64url-encoded
-    let sha1_digest = hash(MessageDigest::sha1(), &der).map_err(internal)?;
-    jwk.set_parameter("x5t", Some(json!(base64url_encode(&sha1_digest))))
+    jwk.set_parameter("x5t", Some(json!(base64url_encode(&Sha1::digest(&der)))))
         .map_err(internal)?;
 
     // x5t#S256: SHA-256 thumbprint, base64url-encoded
-    let sha256_digest = hash(MessageDigest::sha256(), &der).map_err(internal)?;
-    jwk.set_parameter("x5t#S256", Some(json!(base64url_encode(&sha256_digest))))
-        .map_err(internal)?;
+    jwk.set_parameter(
+        "x5t#S256",
+        Some(json!(base64url_encode(&Sha256::digest(&der)))),
+    )
+    .map_err(internal)?;
 
     Ok(())
 }
@@ -208,10 +205,15 @@ pub fn infer_algorithm_from_private_key_pem(
         return Ok(algorithm);
     }
 
-    if let Ok(private_key) = PKey::private_key_from_pem(private_key_pem.as_bytes())
-        && let Ok(rsa) = private_key.rsa()
-    {
-        let bits = (rsa.size() as usize) * 8;
+    // RSASSA-PSS keys are RSA keys too: size them alike.
+    let rsa_bytes = RsaKeyPair::from_pem(private_key_pem)
+        .map(|key_pair| key_pair.key_len())
+        .or_else(|_| {
+            RsaPssKeyPair::from_pem(private_key_pem, None, None, None)
+                .map(|key_pair| key_pair.key_len())
+        });
+    if let Ok(bytes) = rsa_bytes {
+        let bits = bytes as usize * 8;
         return AsymmetricKeyAlgorithm::from_rsa_bits(bits).ok_or_else(|| {
             KeyMaterialError::InvalidInput(format!("unsupported rsa key size: {bits}"))
         });

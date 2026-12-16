@@ -6,12 +6,12 @@ use std::{
 
 use identity_domain::authentication::AuthenticationContextClass;
 use jiff::{SignedDuration, Timestamp};
+use josekit::jwk::{KeyPair, alg::rsa::RsaKeyPair};
 use josekit::{
     jws::{JwsHeader, RS256},
     jwt,
     jwt::JwtPayload,
 };
-use openssl::rsa::Rsa;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use url::Url;
 use uuid::Uuid;
@@ -382,9 +382,9 @@ fn sign_assertion_with_audience(private_key: &str, client_id: Uuid, audience: &s
 }
 
 fn key_pair() -> (String, String) {
-    let rsa = Rsa::generate(2048).unwrap();
-    let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
-    let public_key = String::from_utf8(rsa.public_key_to_pem().unwrap()).unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
+    let private_key = String::from_utf8(rsa.to_traditional_pem_private_key()).unwrap();
+    let public_key = String::from_utf8(rsa.to_pem_public_key()).unwrap();
 
     (private_key, public_key)
 }

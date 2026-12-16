@@ -1,3 +1,5 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use der::{Decode, Encode, Reader, SliceReader, asn1::UintRef};
 use identity_domain::key::{JwaSigningAlgorithm, model::AsymmetricKeyAlgorithm};
 use josekit::{
     jwk::{
@@ -15,12 +17,10 @@ use josekit::{
     jwt::JwtPayload,
     util::{SHA_256, SHA_384, SHA_512},
 };
-use openssl::{
-    base64::encode_block,
-    hash::{MessageDigest, hash},
-    x509::X509,
-};
 use serde_json::json;
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+use x509_cert::{Certificate, ext::pkix::name::GeneralName};
 
 use crate::crypto::{
     certificate::generate_self_signed_certificate,
@@ -28,6 +28,7 @@ use crate::crypto::{
         base64url_encode, generate_all_jwks_for_key, generate_ed25519_key, generate_p256_key,
         generate_rsa_key, public_jwk_from_private_key_pem,
     },
+    x509::certificate_der,
 };
 
 /// Generates a minimal RSA 2048 key PEM and a self-signed cert PEM for testing.
@@ -45,6 +46,131 @@ fn test_rsa_key_and_cert() -> (String, String) {
     (data.private_key, cert)
 }
 
+/// Parses a PEM certificate strictly, as DER.
+fn parse_certificate(pem: &str) -> Certificate {
+    Certificate::from_der(&certificate_der(pem).unwrap()).unwrap()
+}
+
+/// The certificate's dNSName subject alternative names.
+pub(crate) fn subject_alt_names(pem: &str) -> Vec<String> {
+    let certificate = parse_certificate(pem);
+    let (_, san) = certificate
+        .tbs_certificate()
+        .get_extension::<x509_cert::ext::pkix::SubjectAltName>()
+        .unwrap()
+        .unwrap();
+    san.0
+        .iter()
+        .filter_map(|name| match name {
+            GeneralName::DnsName(name) => Some(name.as_str().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `r || s` from a DER `Ecdsa-Sig-Value`, each padded to `width` bytes.
+fn ecdsa_raw_signature(der: &[u8], width: usize) -> Vec<u8> {
+    let mut outer = SliceReader::new(der).unwrap();
+    outer
+        .sequence(|seq| {
+            let mut raw = Vec::new();
+            for _ in 0..2 {
+                let int: UintRef<'_> = seq.decode()?;
+                let bytes = int.as_bytes();
+                raw.extend(std::iter::repeat_n(0, width - bytes.len()));
+                raw.extend(bytes);
+            }
+            Ok::<_, der::Error>(raw)
+        })
+        .unwrap()
+}
+
+/// Checks a self-signed certificate's signature with the verifiers the
+/// application itself uses, keyed by the JWS algorithm of its signature.
+fn assert_self_signed(pem: &str, jws_alg: &str) {
+    let certificate = parse_certificate(pem);
+    let tbs = certificate.tbs_certificate().to_der().unwrap();
+    let spki = certificate
+        .tbs_certificate()
+        .subject_public_key_info()
+        .to_der()
+        .unwrap();
+    let public_pem =
+        pem_rfc7468::encode_string("PUBLIC KEY", pem_rfc7468::LineEnding::LF, &spki).unwrap();
+    let signature = certificate.signature().raw_bytes();
+    let signature = match jws_alg {
+        "ES256" | "ES256K" => ecdsa_raw_signature(signature, 32),
+        "ES384" => ecdsa_raw_signature(signature, 48),
+        "ES512" => ecdsa_raw_signature(signature, 66),
+        _ => signature.to_vec(),
+    };
+    let verifier = identity_application::openid_connect::jose::asymmetric_verifier_from_pem(
+        jws_alg,
+        public_pem.as_bytes(),
+    )
+    .unwrap();
+    verifier
+        .verify(&tbs, &signature)
+        .unwrap_or_else(|error| panic!("{jws_alg} certificate signature: {error}"));
+}
+
+#[test]
+fn certificates_are_well_formed_and_self_signed_for_every_signing_algorithm() {
+    use identity_domain::key::generator::{AsymmetricKeyGenerator, AsymmetricKeySpec};
+
+    use crate::crypto::key::AsymmetricKeyGeneratorImpl;
+
+    for (algorithm, signing, jws_alg) in [
+        (AsymmetricKeyAlgorithm::Rsa2048, None, "RS256"),
+        (AsymmetricKeyAlgorithm::Rsa4096, None, "RS512"),
+        (
+            AsymmetricKeyAlgorithm::Rsa2048,
+            Some(JwaSigningAlgorithm::Ps256),
+            "PS256",
+        ),
+        (
+            AsymmetricKeyAlgorithm::Rsa3072,
+            Some(JwaSigningAlgorithm::Ps384),
+            "PS384",
+        ),
+        (
+            AsymmetricKeyAlgorithm::Rsa2048,
+            Some(JwaSigningAlgorithm::Ps512),
+            "PS512",
+        ),
+        (AsymmetricKeyAlgorithm::EcdsaP256, None, "ES256"),
+        (AsymmetricKeyAlgorithm::EcdsaP384, None, "ES384"),
+        (AsymmetricKeyAlgorithm::EcdsaP521, None, "ES512"),
+        (AsymmetricKeyAlgorithm::EcdsaSecp256k1, None, "ES256K"),
+        (AsymmetricKeyAlgorithm::Ed25519, None, "EdDSA"),
+        (AsymmetricKeyAlgorithm::Ed448, None, "EdDSA"),
+        (AsymmetricKeyAlgorithm::MlDsa44, None, "ML-DSA-44"),
+        (AsymmetricKeyAlgorithm::MlDsa65, None, "ML-DSA-65"),
+        (AsymmetricKeyAlgorithm::MlDsa87, None, "ML-DSA-87"),
+    ] {
+        let key = AsymmetricKeyGeneratorImpl
+            .generate(&AsymmetricKeySpec { algorithm, signing })
+            .unwrap();
+        let now = jiff::Timestamp::now();
+        let pem = generate_self_signed_certificate(
+            &key.private_key,
+            "id.example.com",
+            &algorithm,
+            now,
+            now + jiff::SignedDuration::from_hours(24 * 90),
+        )
+        .unwrap_or_else(|error| panic!("{algorithm} ({jws_alg}): {error}"));
+        assert_self_signed(&pem, jws_alg);
+        assert_eq!(subject_alt_names(&pem), ["id.example.com"]);
+        let certificate = parse_certificate(&pem);
+        assert_eq!(
+            certificate.tbs_certificate().subject(),
+            certificate.tbs_certificate().issuer(),
+            "{algorithm}"
+        );
+    }
+}
+
 #[test]
 fn certificate_subject_alt_name_uses_only_domain_hostname() {
     let data = generate_p256_key().unwrap();
@@ -57,10 +183,7 @@ fn certificate_subject_alt_name_uses_only_domain_hostname() {
         now + jiff::SignedDuration::from_hours(24 * 90),
     )
     .unwrap();
-    let certificate = X509::from_pem(certificate.as_bytes()).unwrap();
-    let alt_names = certificate.subject_alt_names().unwrap();
-    assert_eq!(alt_names.len(), 1);
-    assert_eq!(alt_names.get(0).unwrap().dnsname(), Some("id.unsvc.net"));
+    assert_eq!(subject_alt_names(&certificate), ["id.unsvc.net"]);
 }
 
 #[test]
@@ -78,10 +201,8 @@ fn x5t_s256_matches_sha256_of_der() {
     let jwk = public_jwk_from_private_key_pem(&private_key, None, Some(&cert_pem)).unwrap();
 
     // Independently compute expected x5t#S256
-    let x509 = X509::from_pem(cert_pem.as_bytes()).unwrap();
-    let der = x509.to_der().unwrap();
-    let digest = hash(MessageDigest::sha256(), &der).unwrap();
-    let expected = base64url_encode(&digest);
+    let der = certificate_der(&cert_pem).unwrap();
+    let expected = base64url_encode(&Sha256::digest(&der));
 
     let actual = jwk
         .parameter("x5t#S256")
@@ -97,10 +218,8 @@ fn x5t_matches_sha1_of_der() {
     let (private_key, cert_pem) = test_rsa_key_and_cert();
     let jwk = public_jwk_from_private_key_pem(&private_key, None, Some(&cert_pem)).unwrap();
 
-    let x509 = X509::from_pem(cert_pem.as_bytes()).unwrap();
-    let der = x509.to_der().unwrap();
-    let digest = hash(MessageDigest::sha1(), &der).unwrap();
-    let expected = base64url_encode(&digest);
+    let der = certificate_der(&cert_pem).unwrap();
+    let expected = base64url_encode(&Sha1::digest(&der));
 
     let actual = jwk.parameter("x5t").unwrap().as_str().unwrap().to_owned();
     assert_eq!(actual, expected);
@@ -111,9 +230,8 @@ fn x5c_matches_base64_standard_of_der() {
     let (private_key, cert_pem) = test_rsa_key_and_cert();
     let jwk = public_jwk_from_private_key_pem(&private_key, None, Some(&cert_pem)).unwrap();
 
-    let x509 = X509::from_pem(cert_pem.as_bytes()).unwrap();
-    let der = x509.to_der().unwrap();
-    let expected = encode_block(&der);
+    let der = certificate_der(&cert_pem).unwrap();
+    let expected = STANDARD.encode(&der);
 
     let actual = jwk.parameter("x5c").unwrap().as_array().unwrap()[0]
         .as_str()
@@ -469,7 +587,7 @@ fn ml_dsa_keys_sign_verify_and_emit_rfc9881_certs_and_akp_jwks() {
     use crate::crypto::{
         key::AsymmetricKeyGeneratorImpl,
         key_jwk::KeyJwkGeneratorImpl,
-        ml_dsa::{extract_x509_cn, extract_x509_spki_and_not_after},
+        x509::{extract_x509_cn, extract_x509_spki_and_not_after},
     };
 
     for (alg, jwa) in [
@@ -712,7 +830,7 @@ fn self_signed_certificates_honor_caller_validity_bounds_and_reject_inverted_ran
 
     use crate::crypto::{
         certificate::generate_self_signed_certificate, key::AsymmetricKeyGeneratorImpl,
-        ml_dsa::extract_x509_spki_and_not_after,
+        x509::extract_x509_spki_and_not_after,
     };
 
     let not_before = Timestamp::from_second(1_760_000_000).unwrap();

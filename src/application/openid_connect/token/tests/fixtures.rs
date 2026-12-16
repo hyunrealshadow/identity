@@ -3,7 +3,6 @@ use std::time::{Duration, SystemTime};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use identity_domain::key::DataProtectionError;
 use jiff::{SignedDuration, Timestamp};
-use openssl::pkey::PKey;
 
 use crate::{
     data_protection::DataProtector,
@@ -104,13 +103,13 @@ impl SigningAlgorithmDetector for InMemorySigningAlgorithmDetector {
 }
 
 fn preferred_rsa_algorithm(pem: &[u8]) -> JwaSigningAlgorithm {
-    let Ok(key) = PKey::private_key_from_pem(pem) else {
+    let key_len = josekit::jwk::alg::rsa::RsaKeyPair::from_pem(pem)
+        .map(|key| key.key_len())
+        .or_else(|_| RsaPssKeyPair::from_pem(pem, None, None, None).map(|key| key.key_len()));
+    let Ok(key_len) = key_len else {
         return JwaSigningAlgorithm::Rs256;
     };
-    let Ok(rsa) = key.rsa() else {
-        return JwaSigningAlgorithm::Rs256;
-    };
-    let bits = rsa.size() * 8;
+    let bits = key_len * 8;
     if bits >= 4096 {
         JwaSigningAlgorithm::Rs512
     } else if bits >= 3072 {
@@ -333,9 +332,9 @@ pub(super) fn build_token_service_with_client_repo(
     user_oid: Uuid,
     client_repo: Arc<dyn ClientRepository>,
 ) -> TokenService {
-    let rsa = Rsa::generate(2048).unwrap();
-    let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
-    let public_key = String::from_utf8(rsa.public_key_to_pem().unwrap()).unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
+    let private_key = String::from_utf8(rsa.to_traditional_pem_private_key()).unwrap();
+    let public_key = String::from_utf8(rsa.to_pem_public_key()).unwrap();
     let key = KeyWithMaterial {
         descriptor: KeyDescriptor {
             oid: KeyOid::generate(),

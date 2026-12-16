@@ -22,10 +22,6 @@ use identity_application::{
 };
 use identity_domain::key::PublicJwk;
 use jiff::Timestamp;
-use openssl::{
-    asn1::{Asn1Time, Asn1TimeRef},
-    x509::X509,
-};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -77,25 +73,8 @@ fn read_public_key(input: &str) -> Result<ReadPublicKey, PublicKeyError> {
 
     let (pem, certificate_expiry) = if input.contains("-----BEGIN CERTIFICATE-----") {
         // josekit verifies with bare keys only, so take the certificate's key.
-        // An OpenSSL without ML-DSA (3.0, say) still parses the certificate but
-        // cannot load its key, so read the key from the DER whenever OpenSSL can't.
-        let read_by_openssl = X509::from_pem(input.as_bytes())
-            .ok()
-            .and_then(|certificate| {
-                let pem = certificate
-                    .public_key()
-                    .and_then(|key| key.public_key_to_pem())
-                    .ok()
-                    .and_then(|pem| String::from_utf8(pem).ok())?;
-                Some((certificate, pem))
-            });
-        let (pem, expiry) = match read_by_openssl {
-            Some((certificate, pem)) => {
-                (pem.trim().to_owned(), asn1_to_utc(certificate.not_after())?)
-            }
-            None => super::ml_dsa::extract_x509_spki_and_not_after(input)
-                .map_err(|_| PublicKeyError::Unusable)?,
-        };
+        let (pem, expiry) = super::x509::extract_x509_spki_and_not_after(input)
+            .map_err(|_| PublicKeyError::Unusable)?;
         if expiry <= Timestamp::now() {
             return Err(PublicKeyError::CertificateExpired);
         }
@@ -170,68 +149,86 @@ fn pem_fingerprint(pem: &str) -> Result<String, PublicKeyError> {
     Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(der)))
 }
 
-fn asn1_to_utc(time: &Asn1TimeRef) -> Result<Timestamp, PublicKeyError> {
-    let epoch = Asn1Time::from_unix(0).map_err(|_| PublicKeyError::Unusable)?;
-    let diff = epoch.diff(time).map_err(|_| PublicKeyError::Unusable)?;
-    let seconds = i64::from(diff.days) * 86_400 + i64::from(diff.secs);
-    // A certificate without a defined expiry ends at 9999-12-31T23:59:59Z, past
-    // what `Timestamp` represents.
-    Ok(Timestamp::from_second(seconds).unwrap_or(Timestamp::MAX))
-}
-
 #[cfg(test)]
 mod tests {
-    use openssl::{
-        asn1::Asn1Time,
-        ec::{EcGroup, EcKey},
-        hash::MessageDigest,
-        nid::Nid,
-        pkey::{PKey, Private},
-        rsa::Rsa,
-        x509::{X509, X509NameBuilder},
+    use identity_domain::key::AsymmetricKeyAlgorithm;
+    use josekit::jwk::{
+        KeyPair,
+        alg::{
+            ec::{EcCurve, EcKeyPair},
+            rsa::RsaKeyPair,
+        },
     };
     use serde_json::json;
 
     use identity_application::client::public_key::{PublicKeyError, PublicKeyMaterial};
 
-    use jiff::Timestamp;
+    use jiff::{SignedDuration, Timestamp};
 
     use super::read_public_key as parse_public_key;
+    use crate::crypto::certificate::generate_self_signed_certificate;
 
-    fn rsa_key(bits: u32) -> PKey<Private> {
-        PKey::from_rsa(Rsa::generate(bits).unwrap()).unwrap()
+    fn rsa_key(bits: u32) -> RsaKeyPair {
+        RsaKeyPair::generate(bits).unwrap()
     }
 
-    fn public_pem(key: &PKey<Private>) -> String {
-        String::from_utf8(key.public_key_to_pem().unwrap()).unwrap()
+    fn public_pem(key: &impl KeyPair) -> String {
+        String::from_utf8(key.to_pem_public_key()).unwrap()
     }
 
-    fn certificate(key: &PKey<Private>, not_after_days: u32) -> String {
-        certificate_until(key, &Asn1Time::days_from_now(not_after_days).unwrap())
+    fn private_pem(key: &impl KeyPair) -> String {
+        String::from_utf8(key.to_pem_private_key()).unwrap()
     }
 
-    fn certificate_until(key: &PKey<Private>, not_after: &Asn1Time) -> String {
-        let mut name = X509NameBuilder::new().unwrap();
-        name.append_entry_by_text("CN", "client.example").unwrap();
-        let name = name.build();
-        let mut builder = X509::builder().unwrap();
-        builder.set_version(2).unwrap();
-        builder.set_subject_name(&name).unwrap();
-        builder.set_issuer_name(&name).unwrap();
-        builder.set_pubkey(key).unwrap();
-        builder
-            .set_not_before(&Asn1Time::days_from_now(0).unwrap())
-            .unwrap();
-        builder.set_not_after(not_after).unwrap();
-        builder.sign(key, MessageDigest::sha256()).unwrap();
-        String::from_utf8(builder.build().to_pem().unwrap()).unwrap()
+    fn certificate_between(
+        key: &RsaKeyPair,
+        not_before: Timestamp,
+        not_after: Timestamp,
+    ) -> String {
+        generate_self_signed_certificate(
+            &private_pem(key),
+            "client.example",
+            &AsymmetricKeyAlgorithm::Rsa2048,
+            not_before,
+            not_after,
+        )
+        .unwrap()
+    }
+
+    fn certificate(key: &RsaKeyPair, not_after_days: i64) -> String {
+        let now = Timestamp::now();
+        certificate_between(
+            key,
+            now,
+            now + SignedDuration::from_hours(24 * not_after_days),
+        )
+    }
+
+    fn expired_certificate(key: &RsaKeyPair) -> String {
+        let now = Timestamp::now();
+        certificate_between(
+            key,
+            now - SignedDuration::from_hours(48),
+            now - SignedDuration::from_hours(24),
+        )
     }
 
     #[test]
     fn a_certificate_without_a_defined_expiry_is_accepted() {
-        let key = rsa_key(2048);
-        let until = Asn1Time::from_str_x509("99991231235959Z").unwrap();
-        let certificate = parse_public_key(&certificate_until(&key, &until)).unwrap();
+        // RFC 5280 §4.1.2.5: no defined expiry is 99991231235959Z, past what
+        // `Timestamp` represents. Certify until the latest representable time,
+        // then write that GeneralizedTime (same length); parsing does not check
+        // the signature.
+        let latest = certificate_between(&rsa_key(2048), Timestamp::now(), Timestamp::MAX);
+        let mut der = crate::crypto::x509::certificate_der(&latest).unwrap();
+        let at = der
+            .windows(15)
+            .position(|window| window == b"99991230220000Z")
+            .unwrap();
+        der[at..at + 15].copy_from_slice(b"99991231235959Z");
+        let undefined =
+            pem_rfc7468::encode_string("CERTIFICATE", pem_rfc7468::LineEnding::LF, &der).unwrap();
+        let certificate = parse_public_key(&undefined).unwrap();
         assert_eq!(certificate.certificate_expiry, Some(Timestamp::MAX));
     }
 
@@ -271,19 +268,22 @@ mod tests {
 
     #[test]
     fn ec_and_pkcs1_pem_keys_are_accepted() {
-        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
-        let ec = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+        let ec = EcKeyPair::generate(EcCurve::P256).unwrap();
         assert!(parse_public_key(&public_pem(&ec)).is_ok());
 
-        let rsa = Rsa::generate(2048).unwrap();
-        let pkcs1 = String::from_utf8(rsa.public_key_to_pem_pkcs1().unwrap()).unwrap();
+        let pkcs1 = pem_rfc7468::encode_string(
+            "RSA PUBLIC KEY",
+            pem_rfc7468::LineEnding::LF,
+            &rsa_key(2048).to_raw_public_key(),
+        )
+        .unwrap();
         assert!(parse_public_key(&pkcs1).is_ok());
     }
 
     #[test]
     fn private_weak_expired_and_malformed_keys_are_rejected() {
         let key = rsa_key(2048);
-        let private = String::from_utf8(key.private_key_to_pem_pkcs8().unwrap()).unwrap();
+        let private = private_pem(&key);
         assert_eq!(parse_public_key(&private), Err(PublicKeyError::Private));
         assert_eq!(
             parse_public_key(&json!({"kty": "oct", "k": "c2VjcmV0"}).to_string()),
@@ -300,7 +300,7 @@ mod tests {
             Err(PublicKeyError::Unusable)
         );
         assert_eq!(
-            parse_public_key(&certificate(&key, 0)).err(),
+            parse_public_key(&expired_certificate(&key)).err(),
             Some(PublicKeyError::CertificateExpired)
         );
         assert_eq!(parse_public_key("   "), Err(PublicKeyError::Length));

@@ -271,9 +271,9 @@ async fn authenticate_client_secret_jwt_rejects_unregistered_signing_algorithm()
 
 #[tokio::test]
 async fn authenticate_private_key_jwt_accepts_signed_assertion() {
-    let rsa = Rsa::generate(2048).unwrap();
-    let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
-    let public_key = String::from_utf8(rsa.public_key_to_pem().unwrap()).unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
+    let private_key = String::from_utf8(rsa.to_traditional_pem_private_key()).unwrap();
+    let public_key = String::from_utf8(rsa.to_pem_public_key()).unwrap();
     let service = authenticator(
         Arc::new(InMemoryClientRepository),
         vec![public_key_credential(public_key)],
@@ -308,9 +308,9 @@ async fn authenticate_private_key_jwt_rejects_none_algorithm() {
 
 #[tokio::test]
 async fn authenticate_private_key_jwt_rejects_wrong_subject() {
-    let rsa = Rsa::generate(2048).unwrap();
-    let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
-    let public_key = String::from_utf8(rsa.public_key_to_pem().unwrap()).unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
+    let private_key = String::from_utf8(rsa.to_traditional_pem_private_key()).unwrap();
+    let public_key = String::from_utf8(rsa.to_pem_public_key()).unwrap();
     let service = authenticator(
         Arc::new(InMemoryClientRepository),
         vec![public_key_credential(public_key)],
@@ -326,9 +326,9 @@ async fn authenticate_private_key_jwt_rejects_wrong_subject() {
 
 #[tokio::test]
 async fn authenticate_private_key_jwt_rejects_missing_exp() {
-    let rsa = Rsa::generate(2048).unwrap();
-    let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
-    let public_key = String::from_utf8(rsa.public_key_to_pem().unwrap()).unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
+    let private_key = String::from_utf8(rsa.to_traditional_pem_private_key()).unwrap();
+    let public_key = String::from_utf8(rsa.to_pem_public_key()).unwrap();
     let service = authenticator(
         Arc::new(InMemoryClientRepository),
         vec![public_key_credential(public_key)],

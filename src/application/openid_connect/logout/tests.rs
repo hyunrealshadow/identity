@@ -8,12 +8,12 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::authentication::{SessionOid, SessionStatus, model::Session};
 use jiff::Timestamp;
+use josekit::jwk::{KeyPair, alg::rsa::RsaKeyPair};
 use josekit::{
     jws::{JwsHeader, RS256},
     jwt,
     jwt::JwtPayload,
 };
-use openssl::rsa::Rsa;
 use serde_json::{Map, json};
 use url::Url;
 use uuid::Uuid;
@@ -296,9 +296,9 @@ fn test_client(
 }
 
 fn signing_material() -> SigningMaterial {
-    let rsa = Rsa::generate(2048).unwrap();
-    let private_key = String::from_utf8(rsa.private_key_to_pem().unwrap()).unwrap();
-    let public_key = String::from_utf8(rsa.public_key_to_pem().unwrap()).unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
+    let private_key = String::from_utf8(rsa.to_traditional_pem_private_key()).unwrap();
+    let public_key = String::from_utf8(rsa.to_pem_public_key()).unwrap();
     let key_oid = KeyOid::generate();
     let key = KeyWithMaterial {
         descriptor: KeyDescriptor {

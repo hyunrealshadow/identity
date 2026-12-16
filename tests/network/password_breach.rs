@@ -2,13 +2,12 @@ use identity_application::authentication::password_policy::BreachedPasswordCheck
 use identity_infrastructure::{
     auth::breached_password::PwnedPasswordChecker, crypto::tls::generate_self_signed_tls_cert,
 };
-use openssl::{
-    pkey::PKey,
-    sha,
-    ssl::{SslAcceptor, SslMethod},
-    x509::X509,
-};
 use reqwest::{Certificate, Client, redirect::Policy};
+use rustls::{
+    ServerConfig, ServerConnection, StreamOwned,
+    pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+};
+use sha1::{Digest, Sha1};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -20,18 +19,21 @@ use std::{
 #[tokio::test]
 async fn sends_only_the_range_prefix_and_fails_closed_on_http_errors() {
     let password = "a unique password for transport test";
-    let hash: String = sha::sha1(password.as_bytes())
+    let hash: String = Sha1::digest(password.as_bytes())
         .iter()
         .map(|b| format!("{b:02X}"))
         .collect();
     let (cert, key) = generate_self_signed_tls_cert("localhost").unwrap();
-    let mut tls = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
-    tls.set_certificate(&X509::from_pem(cert.as_bytes()).unwrap())
-        .unwrap();
-    tls.set_private_key(&PKey::private_key_from_pem(key.as_bytes()).unwrap())
-        .unwrap();
-    tls.check_private_key().unwrap();
-    let tls = Arc::new(tls.build());
+    identity_boot::server::ensure_rustls_crypto_provider();
+    let tls = Arc::new(
+        ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from_pem_slice(cert.as_bytes()).unwrap()],
+                PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap(),
+            )
+            .unwrap(),
+    );
     for status in [200, 503] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -45,7 +47,7 @@ async fn sends_only_the_range_prefix_and_fails_closed_on_http_errors() {
             socket
                 .set_write_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
-            let mut socket = tls.accept(socket).unwrap();
+            let mut socket = StreamOwned::new(ServerConnection::new(tls).unwrap(), socket);
             let mut request = Vec::new();
             while !request.ends_with(b"\r\n\r\n") {
                 let mut byte = [0];
@@ -64,6 +66,8 @@ async fn sends_only_the_range_prefix_and_fails_closed_on_http_errors() {
                 body.len()
             )
             .unwrap();
+            socket.conn.send_close_notify();
+            socket.flush().unwrap();
         });
         let client = Client::builder()
             .https_only(true)

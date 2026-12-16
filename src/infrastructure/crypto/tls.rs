@@ -2,7 +2,7 @@ use std::{error::Error as StdError, fs, io, path::Path};
 
 use identity_domain::key::{generator::KeyMaterialError, model::AsymmetricKeyAlgorithm};
 use jiff::{SignedDuration, Timestamp};
-use openssl::{pkey::PKey, rsa::Rsa};
+use josekit::jwk::{KeyPair, alg::rsa::RsaKeyPair};
 use thiserror::Error;
 
 use super::certificate::generate_self_signed_certificate;
@@ -21,10 +21,9 @@ const SELF_SIGNED_TLS_CERT_LIFETIME: SignedDuration = SignedDuration::from_hours
 ///
 /// Returns `(cert_pem, key_pem)`.
 pub fn generate_self_signed_tls_cert(domain: &str) -> Result<(String, String), KeyMaterialError> {
-    let rsa = Rsa::generate(2048).map_err(internal)?;
-    let pkey = PKey::from_rsa(rsa).map_err(internal)?;
-    let key_pem =
-        String::from_utf8(pkey.private_key_to_pem_pkcs8().map_err(internal)?).map_err(internal)?;
+    let key_pair = RsaKeyPair::generate(2048).map_err(internal)?;
+    // PKCS #8 "PRIVATE KEY" PEM.
+    let key_pem = String::from_utf8(key_pair.to_pem_private_key()).map_err(internal)?;
 
     let now = Timestamp::now();
     let cert_pem = generate_self_signed_certificate(

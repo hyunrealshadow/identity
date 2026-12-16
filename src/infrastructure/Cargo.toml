@@ -41,7 +41,6 @@ opentelemetry = { workspace = true }
 opentelemetry-appender-tracing = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 opentelemetry_sdk = { workspace = true }
-openssl = { workspace = true }
 pem-rfc7468 = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }
@@ -74,6 +73,7 @@ test-support = ["sea-orm/mock"]
 
 [dev-dependencies]
 p256 = { workspace = true }
+x509-cert = { workspace = true }
 sea-orm = { workspace = true, features = ["mock"] }
 tokio = { workspace = true, features = ["test-util"] }
 migration = { workspace = true }

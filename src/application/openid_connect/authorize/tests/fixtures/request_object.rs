@@ -16,10 +16,10 @@ use crate::openid_connect::{
 use super::*;
 
 pub(in crate::openid_connect) fn signing_keypair() -> (Vec<u8>, Vec<u8>) {
-    let rsa = Rsa::generate(2048).unwrap();
+    let rsa = RsaKeyPair::generate(2048).unwrap();
     (
-        rsa.private_key_to_pem().unwrap(),
-        rsa.public_key_to_pem().unwrap(),
+        rsa.to_traditional_pem_private_key(),
+        rsa.to_pem_public_key(),
     )
 }
 

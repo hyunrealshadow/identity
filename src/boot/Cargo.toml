@@ -17,7 +17,7 @@ identity-application = { workspace = true }
 identity-domain = { workspace = true }
 identity-infrastructure = { workspace = true }
 identity-web = { workspace = true }
-rustls = { version = "0.23.45" }
+rustls = { workspace = true }
 salvo = { workspace = true }
 sea-orm = { workspace = true }
 tera = { workspace = true }

@@ -267,7 +267,10 @@ async fn build_https_listener(
         .await?)
 }
 
-pub(crate) fn ensure_rustls_crypto_provider() {
+/// Installs the process-wide rustls crypto provider unless one is already set.
+/// Anything that builds a rustls config outside the server, tests included,
+/// calls this so the provider is chosen in one place.
+pub fn ensure_rustls_crypto_provider() {
     if CryptoProvider::get_default().is_none() {
         let _ = aws_lc_rs::default_provider().install_default();
     }

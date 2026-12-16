@@ -16,7 +16,6 @@ use josekit::{
     jwk::alg::rsapss::RsaPssKeyPair,
     jws::{PS256, PS384, PS512},
 };
-use openssl::{nid::Nid, x509::X509};
 use rand::{RngExt, rng};
 use uuid::Uuid;
 
@@ -108,15 +107,7 @@ fn generate_same_algorithm(
 }
 
 fn certificate_domain(certificate: &str) -> Result<String, AppError> {
-    if let Ok(cert) = X509::from_pem(certificate.as_bytes()) {
-        return cert
-            .subject_name()
-            .entries_by_nid(Nid::COMMONNAME)
-            .next()
-            .and_then(|entry| entry.data().to_string().ok())
-            .ok_or_else(|| common::error::InternalError.into_error());
-    }
-    super::ml_dsa::extract_x509_cn(certificate).map_err(AppError::internal)
+    super::x509::extract_x509_cn(certificate).map_err(AppError::internal)
 }
 
 #[cfg(test)]
@@ -132,7 +123,6 @@ mod tests {
         jwk::{KeyPair, alg::rsapss::RsaPssKeyPair},
         util::HashAlgorithm,
     };
-    use openssl::x509::X509;
 
     use super::{KeyRotationMaterialGeneratorImpl, generate_same_algorithm};
     use crate::crypto::{
@@ -187,15 +177,9 @@ mod tests {
         };
         assert_ne!(next.public_key, previous_public);
         assert_eq!(material.jwks[0].algorithm.as_str(), "ES256");
-        let certificate = X509::from_pem(next.certificate.unwrap().as_bytes()).unwrap();
         assert_eq!(
-            certificate
-                .subject_alt_names()
-                .unwrap()
-                .get(0)
-                .unwrap()
-                .dnsname(),
-            Some("id.unsvc.net")
+            crate::crypto::tests::key_tests::subject_alt_names(&next.certificate.unwrap()),
+            ["id.unsvc.net"]
         );
     }
 
@@ -345,7 +329,7 @@ mod tests {
         assert_eq!(material.jwks[0].algorithm.as_str(), "ML-DSA-65");
         let cert = next.certificate.unwrap();
         assert_eq!(
-            crate::crypto::ml_dsa::extract_x509_cn(&cert).unwrap(),
+            crate::crypto::x509::extract_x509_cn(&cert).unwrap(),
             "id.unsvc.net"
         );
     }
