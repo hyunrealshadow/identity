@@ -1,4 +1,4 @@
-import { Outlet, createFileRoute, useLocation } from '@tanstack/react-router'
+import { Outlet, createFileRoute, useChildMatches, useLocation } from '@tanstack/react-router'
 
 import { UserDetailLayout as SharedUserDetailLayout } from '#/modules/user-management/users/components/user-detail-layout'
 
@@ -16,7 +16,12 @@ export const Route = createFileRoute('/_app/(user-management)/users/$userId')({
 function UserDetailLayout() {
   const { userId } = Route.useParams()
   const pathname = useLocation({ select: (location) => location.pathname })
-  if (pathname.endsWith('/edit')) return <Outlet />
+  // Follow the child the Outlet renders, not the pathname: during a transition the
+  // location changes first, and the outgoing tab page still needs the detail context.
+  const editing = useChildMatches({
+    select: (matches) => matches[0]?.routeId === '/_app/(user-management)/users/$userId/edit',
+  })
+  if (editing) return <Outlet />
   const tab = pathname.endsWith('/groups')
     ? '/users/$userId/groups'
     : pathname.endsWith('/roles')
