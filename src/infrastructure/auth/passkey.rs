@@ -71,7 +71,6 @@ impl PasskeyAuthenticator for WebAuthnAuthenticator {
             .map(|id| {
                 URL_SAFE_NO_PAD
                     .decode(id.as_str().as_bytes())
-                    .map(CredentialID::from)
                     .map_err(AppError::internal)
             })
             .collect::<Result<_, _>>()?;

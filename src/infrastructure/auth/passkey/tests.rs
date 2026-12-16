@@ -312,26 +312,18 @@ impl ChallengeRepository for MemoryRepo {
 use super::WebAuthnAuthenticator;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_application::setting::{AppSettings, Setting};
-use openssl::{
-    bn::BigNumContext,
-    ec::{EcGroup, EcKey, PointConversionForm},
-    hash::MessageDigest,
-    nid::Nid,
-    pkey::{PKey, Private},
-    sign::Signer,
-};
+use p256::ecdsa::{DerSignature, SigningKey, signature::Signer};
 use sha2::{Digest, Sha256};
 // A software ES256 authenticator produces genuine attestation and assertion bytes.
 // Production verification always runs through webauthn-rs, including origin and UV.
 pub(crate) struct Authenticator {
-    key: PKey<Private>,
+    key: SigningKey,
     id: Vec<u8>,
 }
 impl Authenticator {
     pub(crate) fn new() -> Self {
-        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
         Self {
-            key: PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap(),
+            key: SigningKey::from_slice(&rand::random::<[u8; 32]>()).unwrap(),
             id: Uuid::new_v4().as_bytes().to_vec(),
         }
     }
@@ -346,15 +338,9 @@ impl Authenticator {
         bytes
     }
     pub(crate) fn registration(&self, options: &PasskeyChallengeOptions) -> WebAuthnClientResponse {
-        let ec = self.key.ec_key().unwrap();
-        let point = ec
-            .public_key()
-            .to_bytes(
-                ec.group(),
-                PointConversionForm::UNCOMPRESSED,
-                &mut BigNumContext::new().unwrap(),
-            )
-            .unwrap();
+        // Uncompressed SEC1 point: 0x04 || x || y.
+        let point = self.key.verifying_key().to_sec1_point(false);
+        let point = point.as_bytes();
         let mut cose = vec![0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21];
         cbor_bytes(&mut cose, &point[1..33]);
         cose.push(0x22);
@@ -384,10 +370,10 @@ impl Authenticator {
     ) -> String {
         let client = Self::client_data(options, "webauthn.get", origin);
         let auth = self.authenticator_data(if uv { 0x05 } else { 0x01 }, counter);
-        let mut signer = Signer::new(MessageDigest::sha256(), &self.key).unwrap();
-        signer.update(&auth).unwrap();
-        signer.update(&Sha256::digest(&client)).unwrap();
-        let signature = signer.sign_to_vec().unwrap();
+        let mut signed = auth.clone();
+        signed.extend(Sha256::digest(&client));
+        let signature: DerSignature = self.key.sign(&signed);
+        let signature = signature.as_bytes().to_vec();
         json!({"challenge_id": options.challenge_id.encode(), "credential": {"id": URL_SAFE_NO_PAD.encode(&self.id), "rawId": URL_SAFE_NO_PAD.encode(&self.id), "type": "public-key", "clientExtensionResults": {}, "response": {"clientDataJSON": URL_SAFE_NO_PAD.encode(client), "authenticatorData": URL_SAFE_NO_PAD.encode(auth), "signature": URL_SAFE_NO_PAD.encode(signature), "userHandle": null}}}).to_string()
     }
 }
