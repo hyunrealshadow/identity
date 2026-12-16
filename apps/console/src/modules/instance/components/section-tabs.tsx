@@ -68,7 +68,7 @@ export function SectionTabs<Tab extends SectionTab>({
                 <Link
                   to={tab.to}
                   className={
-                    '-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ' +
+                    '-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ' +
                     (active
                       ? 'border-primary font-semibold text-foreground'
                       : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground')

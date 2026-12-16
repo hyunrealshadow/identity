@@ -99,7 +99,8 @@ export function AppBreadcrumbs({ items }: { items: readonly Breadcrumb[] }) {
   const t = useTranslator()
   return (
     <BreadcrumbRoot aria-label={t('breadcrumbLabel')} className="hidden min-w-0 md:block">
-      <BreadcrumbList className="flex-nowrap gap-1.5 overflow-hidden text-xs sm:gap-1.5">
+      {/* overflow-hidden truncates long trails; -m-1 p-1 keeps room for link focus rings. */}
+      <BreadcrumbList className="-m-1 flex-nowrap gap-1.5 overflow-hidden p-1 text-xs sm:gap-1.5">
         {items.map((item, index) => {
           const current = index === items.length - 1
           return (
