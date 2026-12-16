@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { accountInitials } from '@identity/ui/components/account-avatar'
+import { accountInitials } from '@unrealshadow/ui-kit/components/account-avatar'
 
 describe('accountInitials', () => {
   it('uses two uppercase initials across account surfaces', () => {

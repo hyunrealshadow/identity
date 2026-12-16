@@ -1,4 +1,4 @@
-import { Skeleton } from '@identity/ui/components/skeleton'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { AsyncState } from '#/components/async-state'
 import { CopyableValue } from '#/components/copy-button'
 import { useLocale, useTranslator } from '#/lib/i18n'

@@ -4,7 +4,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@identity/ui/components/select'
+} from '@unrealshadow/ui-kit/components/select'
 
 import { useTranslator } from '#/lib/i18n'
 import { PAGE_SIZE_OPTIONS } from '#/lib/page-size'

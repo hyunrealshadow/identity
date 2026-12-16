@@ -1,7 +1,7 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useMemo, useState } from 'react'
 
 import { AsyncState } from '#/components/async-state'
@@ -246,7 +246,7 @@ export function ClientsListPage({ search }: { search: ClientsSearch }) {
                       <Link
                         to="/clients/$clientId"
                         params={{ clientId: client.id }}
-                        className="font-medium text-link"
+                        className="font-medium link-underline"
                       >
                         {resolveLocalizedText(client.names, locale) ?? client.name}
                       </Link>

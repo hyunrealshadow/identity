@@ -1,12 +1,12 @@
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { Button, buttonVariants } from '@identity/ui/components/button'
-import { Field, FieldLabel } from '@identity/ui/components/field'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { Button, buttonVariants } from '@unrealshadow/ui-kit/components/button'
+import { Field, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
-} from '@identity/ui/components/input-group'
+} from '@unrealshadow/ui-kit/components/input-group'
 import { useNavigate } from '@tanstack/react-router'
 import { Check, Copy, ExternalLink, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'

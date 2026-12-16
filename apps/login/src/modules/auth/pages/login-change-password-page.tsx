@@ -1,6 +1,6 @@
 import { CircleAlert, KeyRound } from 'lucide-react'
 
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { AuthShell } from '#/components/auth-shell'
 import { ErrorAlert } from '#/components/form-alert'
 import { ProgressiveForm } from '#/components/progressive-form'

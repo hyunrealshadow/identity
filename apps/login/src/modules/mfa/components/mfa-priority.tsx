@@ -1,6 +1,6 @@
-import { Button } from '@identity/ui/components/button'
-import { Field, FieldLabel, FieldLegend, FieldSet } from '@identity/ui/components/field'
-import { RadioGroup, RadioGroupItem } from '@identity/ui/components/radio-group'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Field, FieldLabel, FieldLegend, FieldSet } from '@unrealshadow/ui-kit/components/field'
+import { RadioGroup, RadioGroupItem } from '@unrealshadow/ui-kit/components/radio-group'
 import { useEffect, useState } from 'react'
 
 import { AccountActionForm } from '#/modules/account/components/account-action-form'

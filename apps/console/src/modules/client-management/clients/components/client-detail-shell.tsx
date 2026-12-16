@@ -1,5 +1,5 @@
-import { Button } from '@identity/ui/components/button'
-import { Skeleton } from '@identity/ui/components/skeleton'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import {
   Link,
   Outlet,

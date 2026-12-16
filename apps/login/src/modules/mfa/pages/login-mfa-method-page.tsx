@@ -1,5 +1,5 @@
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
-import { Badge } from '@identity/ui/components/badge'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { ArrowLeft, ChevronRight, CircleAlert, Fingerprint, Smartphone } from 'lucide-react'
 
 import { AuthShell } from '#/components/auth-shell'

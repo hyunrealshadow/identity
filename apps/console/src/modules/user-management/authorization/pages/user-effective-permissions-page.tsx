@@ -1,8 +1,8 @@
 import {
   Alert,
   AlertDescription,
-} from '@identity/ui/components/alert'
-import { Badge } from '@identity/ui/components/badge'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { TriangleAlert } from 'lucide-react'
 import { useMemo } from 'react'
@@ -336,7 +336,7 @@ export function UserEffectivePermissionsPage({
                               resourceId: row.resourceId,
                               permissionId: row.id,
                             }}
-                            className="text-link"
+                            className="link-underline"
                           >
                             {row.code}
                           </Link>
@@ -373,7 +373,7 @@ export function UserEffectivePermissionsPage({
                           <Link
                             to="/roles/$roleId"
                             params={{ roleId: source.roleId }}
-                            className="text-link"
+                            className="link-underline"
                           >
                             {roleName(source.roleId)}
                           </Link>
@@ -391,7 +391,7 @@ export function UserEffectivePermissionsPage({
                           <Link
                             to="/groups/$groupId"
                             params={{ groupId: source.groupId }}
-                            className="text-link"
+                            className="link-underline"
                           >
                             {groupName(source.groupId)}
                           </Link>
@@ -403,7 +403,7 @@ export function UserEffectivePermissionsPage({
                           <Link
                             to="/roles/$roleId"
                             params={{ roleId: source.roleId }}
-                            className="text-link"
+                            className="link-underline"
                           >
                             {roleName(source.roleId)}
                           </Link>

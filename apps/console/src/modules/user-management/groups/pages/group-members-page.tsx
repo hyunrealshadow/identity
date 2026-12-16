@@ -4,13 +4,13 @@ import {
   RemoveMemberDialog,
 } from '../components/membership-dialogs'
 
-import { DataTable } from '@identity/ui/data-table'
+import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
 import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Badge } from '@identity/ui/components/badge'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Info, TriangleAlert } from 'lucide-react'
 
@@ -327,7 +327,7 @@ export function GroupMembersPage({
         ]}
       >
         <DataTable.Body
-          renderEmptyState={() => (
+          emptyState={ (
             <AsyncState
               kind="empty"
               compact
@@ -345,7 +345,7 @@ export function GroupMembersPage({
           )}
         >
           {edges.map((edge) => (
-            <DataTable.Row key={edge.node.id} id={edge.node.id}>
+            <DataTable.Row key={edge.node.id}>
               <DataTable.Cell>{renderMemberIdentity(edge)}</DataTable.Cell>
               <DataTable.Cell>
                 {edge.enabled && !edge.revokedAt ? (
@@ -405,7 +405,7 @@ export function GroupMembersPage({
         <Link
           to="/users/$userId"
           params={{ userId: user.id }}
-          className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring text-link"
+          className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
         >
           {user.username}
         </Link>

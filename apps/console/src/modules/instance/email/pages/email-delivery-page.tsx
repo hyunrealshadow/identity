@@ -1,6 +1,6 @@
-import { Button } from '@identity/ui/components/button'
-import { Input } from '@identity/ui/components/input'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Input } from '@unrealshadow/ui-kit/components/input'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { Send } from 'lucide-react'
 import { useId, useState } from 'react'
 

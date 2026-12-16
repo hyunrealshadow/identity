@@ -189,7 +189,7 @@ function AuthenticationSettingsForm({ settings }: { settings: AuthenticationSett
                     ? 'settingsEmailSignInDeliveryOff'
                     : 'settingsEmailSignInNeedsDelivery',
                 )}{' '}
-                <Link to="/email" className="text-link">
+                <Link to="/email" className="link-underline">
                   {t('settingsEmailSignInConfigureDelivery')}
                 </Link>
               </p>
@@ -220,7 +220,7 @@ function AuthenticationSettingsForm({ settings }: { settings: AuthenticationSett
                     ? 'settingsPasswordResetDeliveryOff'
                     : 'settingsPasswordResetNeedsDelivery',
                 )}{' '}
-                <Link to="/email" className="text-link">
+                <Link to="/email" className="link-underline">
                   {t('settingsEmailSignInConfigureDelivery')}
                 </Link>
               </p>
@@ -251,7 +251,7 @@ function AuthenticationSettingsForm({ settings }: { settings: AuthenticationSett
                     ? 'settingsRegistrationDeliveryOff'
                     : 'settingsRegistrationNeedsDelivery',
                 )}{' '}
-                <Link to="/email" className="text-link">
+                <Link to="/email" className="link-underline">
                   {t('settingsEmailSignInConfigureDelivery')}
                 </Link>
               </p>

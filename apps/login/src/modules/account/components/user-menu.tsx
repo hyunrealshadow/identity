@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -6,13 +6,13 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '@identity/ui/components/dropdown-menu'
+} from '@unrealshadow/ui-kit/components/dropdown-menu'
 import { useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 import { ArrowLeftRight, ChevronDown, ExternalLink, LogOut } from 'lucide-react'
 import { useState } from 'react'
 
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { runAccountAction } from '#/modules/account/lib/account-actions'
 
 export interface AccountMenuUser {

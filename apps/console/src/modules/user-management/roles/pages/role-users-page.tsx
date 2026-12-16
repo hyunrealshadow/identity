@@ -4,9 +4,9 @@ import { RelationPagination } from '../../components/relation-picker'
 
 import { RevokeRoleFromUserDialog } from '../components/revoke-user-role-dialog'
 
-import { DataTable } from '@identity/ui/data-table'
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { Skeleton } from '@identity/ui/components/skeleton'
+import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { TriangleAlert } from 'lucide-react'
 
@@ -346,7 +346,7 @@ export function RoleUsersPage({
           ]}
         >
           <DataTable.Body
-            renderEmptyState={() => (
+            emptyState={ (
               <AsyncState
                 kind="empty"
                 compact
@@ -362,13 +362,13 @@ export function RoleUsersPage({
             {edges.map((edge) => {
               const user = edge.node
               return (
-                <DataTable.Row key={user.id} id={user.id}>
+                <DataTable.Row key={user.id}>
                   <DataTable.Cell>
                     <div className="min-w-48">
                       <Link
                         to="/users/$userId"
                         params={{ userId: user.id }}
-                        className="font-medium text-foreground text-link"
+                        className="font-medium text-foreground link-underline"
                       >
                         {user.username}
                       </Link>

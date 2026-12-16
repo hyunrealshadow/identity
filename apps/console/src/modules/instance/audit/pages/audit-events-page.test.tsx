@@ -176,7 +176,7 @@ describe('AuditEventsPage', () => {
     expect(rowButton.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByText('1 change')).toBeTruthy()
 
-    const expandedRow = document.querySelector('tr[data-slot="expanded-row"]') as HTMLElement | null
+    const expandedRow = document.querySelector('tr[data-slot="data-table-expanded-row"]') as HTMLElement | null
     expect(expandedRow).not.toBeNull()
     const detailScope = within(expandedRow!)
     expect(detailScope.getByText('alice@example.test')).toBeTruthy()

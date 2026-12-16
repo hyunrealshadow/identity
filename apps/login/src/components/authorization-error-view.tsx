@@ -1,5 +1,5 @@
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { buttonVariants } from '@identity/ui/components/button'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { buttonVariants } from '@unrealshadow/ui-kit/components/button'
 import { Link } from '@tanstack/react-router'
 import { CircleAlert } from 'lucide-react'
 

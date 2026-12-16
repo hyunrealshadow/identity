@@ -11,7 +11,6 @@
     "build:console": "pnpm --filter console build",
     "typecheck:console": "pnpm --filter console typecheck",
     "typecheck:login": "pnpm --filter login typecheck",
-    "typecheck:ui": "pnpm --filter @identity/ui typecheck",
     "test:console": "pnpm --filter console test",
     "graphql:schema": "node scripts/export-graphql-schema.mjs && node packages/graphql-access/generator.mjs",
     "graphql:check": "node scripts/export-graphql-schema.mjs --check && node packages/graphql-access/generator.mjs --check",
@@ -26,6 +25,7 @@
   "devDependencies": {
     "@fontsource-variable/inter": "5.3.0",
     "@tailwindcss/cli": "4.3.3",
+    "@unrealshadow/ui-kit": "^0.1.0",
     "tailwindcss": "4.3.3"
   },
   "packageManager": "pnpm@12.9.1"

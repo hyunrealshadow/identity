@@ -1,4 +1,4 @@
-import { Card, CardContent } from '@identity/ui/components/card'
+import { Card, CardContent } from '@unrealshadow/ui-kit/components/card'
 import { CircleAlert, LogOut } from 'lucide-react'
 import type { ReactNode } from 'react'
 

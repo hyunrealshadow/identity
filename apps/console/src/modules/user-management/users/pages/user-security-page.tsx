@@ -1,16 +1,16 @@
-import { Alert, AlertDescription } from '@identity/ui/components/alert'
-import { Badge } from '@identity/ui/components/badge'
-import { Button, buttonVariants } from '@identity/ui/components/button'
+import { Alert, AlertDescription } from '@unrealshadow/ui-kit/components/alert'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button, buttonVariants } from '@unrealshadow/ui-kit/components/button'
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
-import { Skeleton } from '@identity/ui/components/skeleton'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
-import { DataTable, type DataTableColumn } from '@identity/ui/data-table'
+} from '@unrealshadow/ui-kit/components/dialog'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
+import { DataTable, type DataTableColumn } from '@unrealshadow/ui-kit/components/data-table'
 import { ExternalLink, KeyRound, LogOut, Mail, ShieldOff, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -562,14 +562,14 @@ export function UserSecurityPage() {
             columns={columns}
           >
             <DataTable.Body
-              renderEmptyState={() => (
+              emptyState={ (
                 <AsyncState kind="empty" compact title={t('usersSessionsEmpty')} />
               )}
             >
               {sessions.map((session) => {
                 const device = sessionDevice(session)
                 return (
-                  <DataTable.Row key={session.id} id={session.id}>
+                  <DataTable.Row key={session.id}>
                     <DataTable.Cell>
                       <span className="text-sm">{device || t('usersSessionsUnknownDevice')}</span>
                     </DataTable.Cell>

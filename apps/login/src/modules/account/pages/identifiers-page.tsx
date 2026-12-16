@@ -1,5 +1,5 @@
-import { Button } from '@identity/ui/components/button'
-import { Separator } from '@identity/ui/components/separator'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Separator } from '@unrealshadow/ui-kit/components/separator'
 
 import { useDialogState } from '#/components/use-dialog-state'
 import { translate, type Locale } from '#/lib/i18n'

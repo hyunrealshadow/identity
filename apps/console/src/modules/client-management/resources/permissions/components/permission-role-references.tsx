@@ -1,5 +1,5 @@
-import { DataTable } from '@identity/ui/data-table'
-import { Button } from '@identity/ui/components/button'
+import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 
@@ -105,7 +105,7 @@ export function PermissionRoleReferences({
               ]}
             >
               <DataTable.Body
-                renderEmptyState={() => (
+                emptyState={ (
                   <AsyncState
                     kind="empty"
                     compact
@@ -114,12 +114,12 @@ export function PermissionRoleReferences({
                 )}
               >
                 {connection.edges.map(({ node }) => (
-                  <DataTable.Row key={node.id} id={node.id}>
+                  <DataTable.Row key={node.id}>
                     <DataTable.Cell>
                       <Link
                         to="/roles/$roleId"
                         params={{ roleId: node.id }}
-                        className="font-medium text-link"
+                        className="font-medium link-underline"
                       >
                         {(resolveLocalizedText(node.names, locale) ?? node.name) ??
                           node.name ??

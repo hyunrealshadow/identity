@@ -9,13 +9,13 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Badge } from '@identity/ui/components/badge'
-import { Button } from '@identity/ui/components/button'
-import { Checkbox } from '@identity/ui/components/checkbox'
-import { Skeleton } from '@identity/ui/components/skeleton'
-import { Spinner } from '@identity/ui/components/spinner'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Checkbox } from '@unrealshadow/ui-kit/components/checkbox'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { Spinner } from '@unrealshadow/ui-kit/components/spinner'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { Pencil, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 

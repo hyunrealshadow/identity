@@ -1,6 +1,6 @@
-import { Button } from '@identity/ui/components/button'
-import { Card, CardContent } from '@identity/ui/components/card'
-import { Skeleton } from '@identity/ui/components/skeleton'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Card, CardContent } from '@unrealshadow/ui-kit/components/card'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import type { ReactNode } from 'react'
 
 import { UserSelectField } from '#/components/form-fields'

@@ -1,5 +1,5 @@
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Link, Outlet } from '@tanstack/react-router'
 import { AtSign, CircleAlert, CircleCheck, KeyRound, Laptop, UserRound, X } from 'lucide-react'
 import { useEffect, useState } from 'react'

@@ -353,6 +353,7 @@ const zhCN = {
   enhancedNavigationError: '增强导航暂时不可用。你可以刷新页面，或禁用 JavaScript 后继续提交',
   temporaryError: '请求暂时无法完成，请稍后重试',
   close: '关闭',
+  loading: '加载中…',
 } satisfies Record<keyof typeof enUS, string>
 
 export default zhCN

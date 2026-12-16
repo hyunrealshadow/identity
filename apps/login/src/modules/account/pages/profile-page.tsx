@@ -1,13 +1,13 @@
-import { Button } from '@identity/ui/components/button'
-import { DatePickerField } from '@identity/ui/components/date-picker'
-import { Field, FieldLabel } from '@identity/ui/components/field'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { DatePickerField } from '@unrealshadow/ui-kit/components/date-picker'
+import { Field, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@identity/ui/components/select'
+} from '@unrealshadow/ui-kit/components/select'
 
 import { TimeZoneSelect } from '#/components/time-zone-select'
 import type { ThemePreference } from '#/lib/appearance'

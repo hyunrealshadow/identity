@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 
 import { AsyncState } from '#/components/async-state'
 import { useAuth } from '#/lib/auth/context'

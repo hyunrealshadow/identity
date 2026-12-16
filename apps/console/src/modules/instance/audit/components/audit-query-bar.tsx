@@ -5,8 +5,8 @@ import {
   type LuceneField,
   type LuceneInputHandle,
 } from '@identity/lucene-input'
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { CircleAlert, Search, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 

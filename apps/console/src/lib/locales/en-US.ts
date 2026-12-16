@@ -34,6 +34,8 @@ const shared = {
   tableActionRevoke: 'Revoke',
   tableRefresh: 'Refresh table',
   tableLoading: 'Loading table data',
+  tableEmpty: 'No results',
+  tableSortBy: 'Sort by {column}',
   tableGoToPage: 'Go to page {page}',
   tablePageSummary: '{total} items',
   paginationPageCount: '{count} items on this page',

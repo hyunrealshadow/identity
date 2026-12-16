@@ -1,7 +1,7 @@
-import { DataTable } from '@identity/ui/data-table'
-import { Button } from '@identity/ui/components/button'
-import { Checkbox } from '@identity/ui/components/checkbox'
-import { Popover, PopoverContent, PopoverTrigger } from '@identity/ui/components/popover'
+import { DataTable, type DataTableColumn } from '@unrealshadow/ui-kit/components/data-table'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Checkbox } from '@unrealshadow/ui-kit/components/checkbox'
+import { Popover, PopoverContent, PopoverTrigger } from '@unrealshadow/ui-kit/components/popover'
 import { RefreshCw, Settings2 } from 'lucide-react'
 import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 
@@ -142,9 +142,9 @@ export function ResourceTable<T extends { id: string }>({
   const sorted = columns.find(
     (column) => column.sort && order?.startsWith(`${column.sort}_`),
   )
-  const sortDescriptor = sorted
+  const sort = sorted?.sort
     ? {
-        column: sorted.id,
+        column: sorted.sort,
         direction: order?.endsWith('_ASC')
           ? ('ascending' as const)
           : ('descending' as const),
@@ -267,29 +267,25 @@ export function ResourceTable<T extends { id: string }>({
         loadingRows={items.length}
         columns={visible.map((column) => ({
           ...column,
-          allowsSorting: Boolean(column.sort),
+          sortable: Boolean(column.sort),
+          sortKey: column.sort,
         }))}
         density={density ?? (preferences.compact ? 'compact' : 'comfortable')}
         maxHeight={maxHeight}
         wrap={preferences.wrap}
-        sortDescriptor={sortDescriptor}
-        onSortChange={(descriptor) => {
-          const column = columns.find(
-            (candidate) => candidate.id === descriptor.column,
+        sort={sort}
+        clearableSort
+        onSortChange={(next) =>
+          onOrderChange(
+            next
+              ? `${next.column}_${next.direction === 'ascending' ? 'ASC' : 'DESC'}`
+              : undefined,
           )
-          if (column?.sort)
-            onOrderChange(
-              sorted?.id === column.id &&
-                sortDescriptor?.direction === 'descending'
-                ? undefined
-                : `${column.sort}_${descriptor.direction === 'ascending' ? 'ASC' : 'DESC'}`,
-            )
-        }}
+        }
       >
         <DataTable.Body
           items={items}
-          dependencies={[visible, expandedIds]}
-          renderEmptyState={() => (
+          emptyState={ (
             <div className="resource-table-empty">{emptyState}</div>
           )}
         >
@@ -298,8 +294,6 @@ export function ResourceTable<T extends { id: string }>({
             return (
               <Fragment key={item.id}>
                 <DataTable.Row
-                  id={item.id}
-                  columns={visible}
                   expanded={isExpanded}
                   className={onRowClick ? 'cursor-pointer' : undefined}
                   onClick={
@@ -312,8 +306,8 @@ export function ResourceTable<T extends { id: string }>({
                       : undefined
                   }
                 >
-                  {(column: ResourceColumn<T>) => (
-                    <DataTable.Cell key={column.id}>{column.render(item)}</DataTable.Cell>
+                  {(column: DataTableColumn<T>) => (
+                    <DataTable.Cell key={column.id}>{column.render?.(item)}</DataTable.Cell>
                   )}
                 </DataTable.Row>
                 {isExpanded ? (

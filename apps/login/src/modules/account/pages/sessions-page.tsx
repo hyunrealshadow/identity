@@ -1,6 +1,6 @@
-import { Badge } from '@identity/ui/components/badge'
-import { Button, buttonVariants } from '@identity/ui/components/button'
-import { Card } from '@identity/ui/components/card'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button, buttonVariants } from '@unrealshadow/ui-kit/components/button'
+import { Card } from '@unrealshadow/ui-kit/components/card'
 import { Link } from '@tanstack/react-router'
 import { Globe2, Laptop, Smartphone, Tablet } from 'lucide-react'
 

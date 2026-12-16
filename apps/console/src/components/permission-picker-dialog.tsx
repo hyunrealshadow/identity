@@ -1,16 +1,16 @@
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { Badge } from '@identity/ui/components/badge'
-import { Button } from '@identity/ui/components/button'
-import { Checkbox } from '@identity/ui/components/checkbox'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Checkbox } from '@unrealshadow/ui-kit/components/checkbox'
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
-import { Skeleton } from '@identity/ui/components/skeleton'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+} from '@unrealshadow/ui-kit/components/dialog'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { ChevronLeft, ChevronRight, Plus, Search, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 

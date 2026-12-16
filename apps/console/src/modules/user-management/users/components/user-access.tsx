@@ -1,5 +1,5 @@
-import { Button } from '@identity/ui/components/button'
-import { Card, CardContent } from '@identity/ui/components/card'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Card, CardContent } from '@unrealshadow/ui-kit/components/card'
 import { Lock, Plus } from 'lucide-react'
 
 import type { UserManagementScope } from '#/modules/user-management/users/lib/user-scope'

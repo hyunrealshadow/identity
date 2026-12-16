@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, Plus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'

@@ -1,7 +1,7 @@
 import { TableRowActions } from '#/components/table-row-actions'
-import { DataTable } from '@identity/ui/data-table'
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
+import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, RotateCcw, Search, TriangleAlert } from 'lucide-react'
 import { useCallback, useMemo, type ReactNode } from 'react'
@@ -498,20 +498,20 @@ function RoleGroupsTable({
         },
       ]}
     >
-      <DataTable.Body renderEmptyState={() => emptyState}>
+      <DataTable.Body emptyState={ emptyState}>
         {edges.map(({ node }) => {
           const name =
             resolveLocalizedText(node.names, locale) ?? node.name ?? node.id
           const description =
             resolveLocalizedText(node.descriptions, locale) ?? node.description
           return (
-            <DataTable.Row key={node.id} id={node.id}>
+            <DataTable.Row key={node.id}>
               <DataTable.Cell>
                 <div className="min-w-52">
                   <Link
                     to="/groups/$groupId"
                     params={{ groupId: node.id }}
-                    className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring text-link"
+                    className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
                   >
                     {name}
                   </Link>

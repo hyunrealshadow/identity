@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 
 import type { PopupReauthenticationPrompt } from '#/lib/auth/popup-reauthentication'
 import { authErrorKey } from '#/lib/auth/messages'

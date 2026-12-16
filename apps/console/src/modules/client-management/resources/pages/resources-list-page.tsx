@@ -1,7 +1,7 @@
 import { TableRowActions, copyIdAction } from '#/components/table-row-actions'
 import { CopyableValue } from '#/components/copy-button'
-import { Badge } from '@identity/ui/components/badge'
-import { Button } from '@identity/ui/components/button'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { AsyncState } from '#/components/async-state'
@@ -226,7 +226,7 @@ export function ResourcesListPage({ search }: { search: ResourcesSearch }) {
                     <Link
                       to="/resources/$resourceId"
                       params={{ resourceId: resource.id }}
-                      className="font-medium text-link"
+                      className="font-medium link-underline"
                     >
                       {resource.name}
                     </Link>

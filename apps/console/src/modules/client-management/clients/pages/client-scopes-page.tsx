@@ -2,10 +2,10 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
-import { Switch } from '@identity/ui/components/switch'
-import { DataTable } from '@identity/ui/data-table'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Switch } from '@unrealshadow/ui-kit/components/switch'
+import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
 import { useNavigate } from '@tanstack/react-router'
 import { Info, Save } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -354,14 +354,14 @@ export function ClientScopesPage() {
           ]}
         >
           <DataTable.Body
-            renderEmptyState={() => (
+            emptyState={ (
               <AsyncState kind="empty" compact title={t('clientsScopesEmpty')} />
             )}
           >
             {pagedApiRows.map((row) => {
               const invalid = rejected.has(row.code)
               return (
-                <DataTable.Row key={row.id} id={row.id}>
+                <DataTable.Row key={row.id}>
                   <DataTable.Cell>
                     <div className="min-w-48">
                       <p className="font-medium">

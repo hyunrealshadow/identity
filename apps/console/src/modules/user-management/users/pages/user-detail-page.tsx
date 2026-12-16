@@ -1,5 +1,5 @@
-import { Badge } from '@identity/ui/components/badge'
-import { Card, CardContent } from '@identity/ui/components/card'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Card, CardContent } from '@unrealshadow/ui-kit/components/card'
 import type { ReactNode } from 'react'
 
 import { formatDate, formatDateTime } from '#/lib/format'

@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Dialog,
   DialogContent,
@@ -6,10 +6,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
-import { Field, FieldError, FieldLabel } from '@identity/ui/components/field'
-import { Input } from '@identity/ui/components/input'
-import type { OverlayState } from '@identity/ui/hooks/use-overlay-state'
+} from '@unrealshadow/ui-kit/components/dialog'
+import { Field, FieldError, FieldLabel } from '@unrealshadow/ui-kit/components/field'
+import { Input } from '@unrealshadow/ui-kit/components/input'
+import type { OverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { Send } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 

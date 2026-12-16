@@ -1,5 +1,5 @@
 import { TableRowActions, copyIdAction } from '#/components/table-row-actions'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { toast } from '#/lib/toast'
 import {
   GroupDeleteDialog,
@@ -17,9 +17,9 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
-import { Skeleton } from '@identity/ui/components/skeleton'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Plus, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -114,7 +114,7 @@ function GroupsTable({
                     <Link
                       to="/groups/$groupId"
                       params={{ groupId: node.id }}
-                      className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring text-link"
+                      className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
                     >
                       {name}
                     </Link>

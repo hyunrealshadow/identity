@@ -1,6 +1,6 @@
 import { CodeEditor, type CodeEditorProps } from '@identity/codemirror'
 import { html } from '@identity/codemirror/lang-html'
-import { cn } from '@identity/ui/lib/utils'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 
 import { templateHighlighting } from '../lib/template-highlighting'
 

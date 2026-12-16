@@ -2,9 +2,9 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
-import { Skeleton } from '@identity/ui/components/skeleton'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { useNavigate } from '@tanstack/react-router'
 import {
   ArrowLeft,
@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { useBreadcrumbLabel } from '#/components/app-breadcrumbs'
 import { AsyncState } from '#/components/async-state'
 import { CopyableValue } from '#/components/copy-button'

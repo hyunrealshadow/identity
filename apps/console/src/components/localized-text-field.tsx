@@ -1,14 +1,14 @@
-import { Button } from '@identity/ui/components/button'
-import { Field, FieldDescription, FieldError, FieldLabel } from '@identity/ui/components/field'
-import { Input } from '@identity/ui/components/input'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Field, FieldDescription, FieldError, FieldLabel } from '@unrealshadow/ui-kit/components/field'
+import { Input } from '@unrealshadow/ui-kit/components/input'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@identity/ui/components/select'
-import { Textarea } from '@identity/ui/components/textarea'
+} from '@unrealshadow/ui-kit/components/select'
+import { Textarea } from '@unrealshadow/ui-kit/components/textarea'
 import { Plus, Undo2, X } from 'lucide-react'
 import {
   useCallback,

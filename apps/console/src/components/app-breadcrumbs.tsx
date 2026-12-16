@@ -6,7 +6,7 @@ import {
   BreadcrumbList,
   BreadcrumbPage,
   BreadcrumbSeparator,
-} from '@identity/ui/components/breadcrumb'
+} from '@unrealshadow/ui-kit/components/breadcrumb'
 import {
   Fragment,
   createContext,

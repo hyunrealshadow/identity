@@ -1,4 +1,4 @@
-@import "@identity/ui/globals.css";
+@import "@unrealshadow/ui-kit/styles.css";
 
 @layer components {
   .consent-permissions-list {

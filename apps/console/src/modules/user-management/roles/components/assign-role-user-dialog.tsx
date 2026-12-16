@@ -6,9 +6,9 @@ import {
 import { RelationDialog } from '../../components/relation-dialog'
 import { useRelationMutation } from '../../lib/relation-mutation'
 
-import { Badge } from '@identity/ui/components/badge'
-import { Button } from '@identity/ui/components/button'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 
 import { UserPlus } from 'lucide-react'
 import { useMemo, useState } from 'react'

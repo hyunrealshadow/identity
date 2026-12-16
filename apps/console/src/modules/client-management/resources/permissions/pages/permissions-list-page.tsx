@@ -1,5 +1,5 @@
-import { Badge } from '@identity/ui/components/badge'
-import { Button } from '@identity/ui/components/button'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { AsyncState } from '#/components/async-state'
@@ -271,7 +271,7 @@ export function PermissionsListPage({
                         <Link
                           to="/resources/$resourceId/permissions/$permissionId"
                           params={{ resourceId, permissionId: permission.id }}
-                          className="text-link"
+                          className="link-underline"
                         >
                           {permission.code}
                         </Link>

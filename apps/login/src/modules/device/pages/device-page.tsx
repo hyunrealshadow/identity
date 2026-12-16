@@ -1,4 +1,4 @@
-import { Field, FieldError, FieldLabel } from '@identity/ui/components/field'
+import { Field, FieldError, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import { ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
 

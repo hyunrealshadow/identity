@@ -4,8 +4,8 @@ import {
   FieldDescription,
   FieldLabel,
   FieldTitle,
-} from '@identity/ui/components/field'
-import { RadioGroup, RadioGroupItem } from '@identity/ui/components/radio-group'
+} from '@unrealshadow/ui-kit/components/field'
+import { RadioGroup, RadioGroupItem } from '@unrealshadow/ui-kit/components/radio-group'
 import { AppWindow, Globe, Server, Smartphone, type LucideIcon } from 'lucide-react'
 
 import { useTranslator, type MessageKey } from '#/lib/i18n'

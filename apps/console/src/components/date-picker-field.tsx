@@ -1,7 +1,7 @@
 import {
   DatePickerField as SharedDatePickerField,
   type DatePickerFieldProps,
-} from '@identity/ui/date-picker-field'
+} from '@unrealshadow/ui-kit/components/date-picker'
 import { useLocale, useTranslator } from '#/lib/i18n'
 
 export function DatePickerField(

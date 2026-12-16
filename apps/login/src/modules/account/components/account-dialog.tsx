@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Dialog,
   DialogClose,
@@ -6,8 +6,8 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
-import { cn } from '@identity/ui/lib/utils'
+} from '@unrealshadow/ui-kit/components/dialog'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import { XIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 

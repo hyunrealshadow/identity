@@ -4,13 +4,13 @@ import {
   RemoveGroupMembershipDialog,
 } from '../../groups/components/membership-dialogs'
 
-import { DataTable } from '@identity/ui/data-table'
+import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
 import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Search, TriangleAlert, UserPlus } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -453,7 +453,7 @@ export function UserGroupsPage({
           ]}
         >
           <DataTable.Body
-            renderEmptyState={() => (
+            emptyState={ (
               <AsyncState
                 kind="empty"
                 compact
@@ -471,7 +471,7 @@ export function UserGroupsPage({
             )}
           >
             {edges.map(({ node }) => (
-              <DataTable.Row key={node.id} id={node.id}>
+              <DataTable.Row key={node.id}>
                 <DataTable.Cell>{renderGroupIdentity(node)}</DataTable.Cell>
                 <DataTable.Cell>
                   <GroupKindChip builtIn={node.builtIn} />
@@ -518,7 +518,7 @@ export function UserGroupsPage({
         <Link
           to="/groups/$groupId"
           params={{ groupId: node.id }}
-          className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring text-link"
+          className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
         >
           {name}
         </Link>

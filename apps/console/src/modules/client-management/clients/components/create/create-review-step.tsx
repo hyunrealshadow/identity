@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Pencil } from 'lucide-react'
 import type { ReactNode } from 'react'
 

@@ -1,4 +1,4 @@
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { translate, type Locale } from '#/lib/i18n'
 import type { ConsentAccount as ConsentAccountData } from '#/lib/identity-types'
 

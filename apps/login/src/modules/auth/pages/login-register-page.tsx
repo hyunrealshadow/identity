@@ -205,7 +205,7 @@ export function RegisterPageView({
       {!restartRequired && data.loginId ? (
         <a
           href={signInPage}
-          className="text-link mx-auto mt-6 flex w-fit items-center gap-1.5 text-sm font-semibold"
+          className="link-underline mx-auto mt-6 flex w-fit items-center gap-1.5 text-sm font-semibold"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
           {t('registrationBack')}

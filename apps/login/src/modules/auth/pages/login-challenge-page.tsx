@@ -1,8 +1,8 @@
-import { Field, FieldError, FieldLabel } from '@identity/ui/components/field'
+import { Field, FieldError, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import { ArrowLeft, CircleAlert, CircleCheck, MailCheck } from 'lucide-react'
 import { useState } from 'react'
 
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { AuthShell } from '#/components/auth-shell'
 import { ErrorAlert } from '#/components/form-alert'
 import { ProgressiveForm } from '#/components/progressive-form'
@@ -282,7 +282,7 @@ export function ChallengePageView({
                   loginId,
                   data.uiLocales || undefined,
                 )}
-                className="text-link font-medium"
+                className="link-underline font-medium"
               >
                 {t('forgotPassword')}
               </a>

@@ -1,10 +1,10 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
-} from '@identity/ui/components/input-group'
+} from '@unrealshadow/ui-kit/components/input-group'
 import { Check, Copy, Download, Printer } from 'lucide-react'
 import { useState } from 'react'
 

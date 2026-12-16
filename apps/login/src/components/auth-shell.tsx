@@ -1,5 +1,5 @@
-import { Card, CardContent, CardDescription, CardHeader } from '@identity/ui/components/card'
-import { cn } from '@identity/ui/lib/utils'
+import { Card, CardContent, CardDescription, CardHeader } from '@unrealshadow/ui-kit/components/card'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import type { ReactNode } from 'react'
 
 import { AppearanceControls } from '#/components/appearance-controls'

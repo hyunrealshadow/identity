@@ -2,17 +2,17 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
-import { Card, CardContent } from '@identity/ui/components/card'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Card, CardContent } from '@unrealshadow/ui-kit/components/card'
 import {
   Field,
   FieldContent,
   FieldDescription,
   FieldLabel,
   FieldTitle,
-} from '@identity/ui/components/field'
-import { RadioGroup, RadioGroupItem } from '@identity/ui/components/radio-group'
+} from '@unrealshadow/ui-kit/components/field'
+import { RadioGroup, RadioGroupItem } from '@unrealshadow/ui-kit/components/radio-group'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ChevronDown, KeyRound, Mail, Plus, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'

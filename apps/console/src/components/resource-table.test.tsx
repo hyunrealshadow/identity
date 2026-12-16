@@ -112,7 +112,7 @@ describe('resource table interactions', () => {
     )
     await user.click(within(dialog).getByRole('button', { name: 'Apply' }))
     expect(screen.queryByRole('columnheader', { name: 'Updated' })).toBeNull()
-    expect(screen.getByRole('grid').getAttribute('data-density')).toBe(
+    expect(screen.getByRole('table').getAttribute('data-density')).toBe(
       'compact',
     )
     first.unmount()

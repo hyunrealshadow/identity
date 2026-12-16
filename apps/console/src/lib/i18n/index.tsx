@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { IntlProvider, createIntl, createIntlCache, useIntl } from 'react-intl'
+import { UiLabelsProvider, type UiLabels } from '@unrealshadow/ui-kit/lib/labels'
 
 import enUS from '#/lib/locales/en-US'
 import zhCN from '#/lib/locales/zh-CN'
@@ -215,6 +216,20 @@ export function LocaleProvider({
     [applyAccountLocale, applyAccountTimeZone, setLocale, state.locale, state.preference, t, timeZone],
   )
 
+  // Text the shared components show on their own (close buttons, table states).
+  const uiLabels = useMemo<Partial<UiLabels>>(
+    () => ({
+      close: t('close'),
+      loading: t('loading'),
+      breadcrumb: t('breadcrumbLabel'),
+      sidebarToggle: t('openNavigation'),
+      tableEmpty: t('tableEmpty'),
+      tableLoading: t('tableLoading'),
+      sortBy: (column) => t('tableSortBy', { column }),
+    }),
+    [t],
+  )
+
   return (
     <LocaleContext.Provider value={value}>
         <IntlProvider
@@ -223,7 +238,7 @@ export function LocaleProvider({
           defaultLocale={defaultLocale}
           messages={messages[state.locale]}
         >
-          {children}
+          <UiLabelsProvider labels={uiLabels}>{children}</UiLabelsProvider>
         </IntlProvider>
     </LocaleContext.Provider>
   )

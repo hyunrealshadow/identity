@@ -1,12 +1,12 @@
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@identity/ui/components/card'
+} from '@unrealshadow/ui-kit/components/card'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, Plus, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'

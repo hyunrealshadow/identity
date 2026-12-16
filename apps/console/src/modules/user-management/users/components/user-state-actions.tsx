@@ -1,19 +1,19 @@
-import { Alert, AlertDescription } from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
+import { Alert, AlertDescription } from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
+} from '@unrealshadow/ui-kit/components/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from '@identity/ui/components/dropdown-menu'
-import { useOverlayState, type OverlayState } from '@identity/ui/hooks/use-overlay-state'
+} from '@unrealshadow/ui-kit/components/dropdown-menu'
+import { useOverlayState, type OverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { Ellipsis, LockOpen, Power, PowerOff, Trash2, TriangleAlert } from 'lucide-react'
 import { useRef, useState } from 'react'
 

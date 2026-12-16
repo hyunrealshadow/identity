@@ -1,18 +1,18 @@
-import { Field, FieldDescription, FieldError, FieldLabel } from '@identity/ui/components/field'
-import { Input } from '@identity/ui/components/input'
-import { cn } from '@identity/ui/lib/utils'
+import { Field, FieldDescription, FieldError, FieldLabel } from '@unrealshadow/ui-kit/components/field'
+import { Input } from '@unrealshadow/ui-kit/components/input'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
-} from '@identity/ui/components/input-group'
+} from '@unrealshadow/ui-kit/components/input-group'
 import { Eye, EyeOff } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 
 import { useFieldValidationError } from '#/components/progressive-form'
 
-type NativeInputProps = Omit<ComponentProps<'input'>, 'id' | 'name' | 'children'>
+type NativeInputProps = Omit<ComponentProps<'input'>, 'id' | 'name' | 'children' | 'size'>
 
 interface TextFieldProps extends NativeInputProps {
   name: string

@@ -1,5 +1,5 @@
 import { withUiLocales } from '#/lib/ui-locale'
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { createServerFn } from '@tanstack/react-start'
 import { Fingerprint } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'

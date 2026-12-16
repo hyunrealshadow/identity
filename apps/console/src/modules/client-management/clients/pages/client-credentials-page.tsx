@@ -1,18 +1,18 @@
 import {
   Alert,
   AlertDescription,
-} from '@identity/ui/components/alert'
-import { Badge } from '@identity/ui/components/badge'
-import { Button } from '@identity/ui/components/button'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
-import { DataTable, type DataTableColumn } from '@identity/ui/data-table'
+} from '@unrealshadow/ui-kit/components/dialog'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
+import { DataTable, type DataTableColumn } from '@unrealshadow/ui-kit/components/data-table'
 import { Plus, TriangleAlert } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 
@@ -381,7 +381,7 @@ export function ClientCredentialsPage() {
         columns={columns}
       >
         <DataTable.Body
-          renderEmptyState={() => (
+          emptyState={ (
             <AsyncState kind="empty" compact title={t(current.empty)} />
           )}
         >
@@ -389,7 +389,7 @@ export function ClientCredentialsPage() {
             const actions = rowActions(credential)
             const label = credentialLabel(credential)
             return (
-              <DataTable.Row key={credential.id} id={credential.id}>
+              <DataTable.Row key={credential.id}>
                 <DataTable.Cell>
                   {credential.type === 'CLIENT_SECRET' ? (
                     <code className="min-w-0 break-all font-mono text-xs">{label}</code>
@@ -769,8 +769,8 @@ function AddPublicKeyDialog({
             setExpiry(value)
             add.reset()
           }}
-          isRequired
-          isDisabled={add.pending}
+          required
+          disabled={add.pending}
           error={add.fieldErrors.expiresAt}
         />
       )}

@@ -47,9 +47,9 @@
 
 - `apps/login` owns sign-in, consent, installation, and account self-service; `apps/console` is a static instance-management frontend that links to the account center rather than reimplementing personal account management.
 - Use TanStack file/folder routes and functional module folders so route files compose module behavior.
-- Share shadcn components (Base UI, preset `bIkeymG`) from `packages/ui` (`@identity/ui/components/*`, `@identity/ui/globals.css`); add new components with the shadcn CLI from `apps/login` so they land in `packages/ui`. Follow global theme and radius tokens.
+- Use shadcn components (Base UI) from the external `@unrealshadow/ui-kit` package (`@unrealshadow/ui-kit/components/*`, `@unrealshadow/ui-kit/styles.css`); add or change shared components in the ui-kit repository and publish a new version instead of vendoring them here. Feed the kit's built-in texts through `UiLabelsProvider` from the app's locale catalogs. Follow global theme and radius tokens.
 - Login's sign-in flow (identifier, password, OTP, recovery code, consent, device, sign-out, appearance) must work without JavaScript, except passkeys (the installer may use JS). Keep native `<form method="post">` and native inputs as the submission source.
-- Reuse shared `packages/ui` date field, base table, and action dropdown with application locale/time-zone adapters; keep row actions, authorization checks, and confirmation dialogs in functional modules with dialog state mounted outside dropdown menus.
+- Reuse the ui-kit date picker, data table, and action dropdown with application locale/time-zone adapters; keep row actions, authorization checks, and confirmation dialogs in functional modules with dialog state mounted outside dropdown menus.
 - Use layout-matched skeletons for page/tab loading and row-only skeletons when refreshing tables (keeping headers, controls, counts, and pagination mounted and disabling duplicate requests until completion). Keep empty states concise without placeholder filler labels.
 
 ## Localization, Errors, and Observability

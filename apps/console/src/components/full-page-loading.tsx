@@ -1,4 +1,4 @@
-import { Spinner } from '@identity/ui/components/spinner'
+import { Spinner } from '@unrealshadow/ui-kit/components/spinner'
 
 /**
  * Whole-page wait outside the workspace shell: startup, sign-in redirects and

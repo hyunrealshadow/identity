@@ -1,12 +1,12 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-} from '@identity/ui/components/dropdown-menu'
-import { Separator } from '@identity/ui/components/separator'
+} from '@unrealshadow/ui-kit/components/dropdown-menu'
+import { Separator } from '@unrealshadow/ui-kit/components/separator'
 import { useRouterState } from '@tanstack/react-router'
 import { Check, ChevronDown, Monitor, Moon, Sun } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'

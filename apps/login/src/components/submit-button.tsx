@@ -1,5 +1,5 @@
-import { Button } from '@identity/ui/components/button'
-import { cn } from '@identity/ui/lib/utils'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import {
   createContext,
   useContext,

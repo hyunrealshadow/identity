@@ -1,5 +1,7 @@
-import { buttonVariants } from '@identity/ui/components/button'
-import { TooltipProvider } from '@identity/ui/components/tooltip'
+import { buttonVariants } from '@unrealshadow/ui-kit/components/button'
+import { TooltipProvider } from '@unrealshadow/ui-kit/components/tooltip'
+import { UiLabelsProvider, type UiLabels } from '@unrealshadow/ui-kit/lib/labels'
+import { useMemo } from 'react'
 import { resolveLocale, translate } from '#/lib/i18n'
 import {
   HeadContent,
@@ -157,6 +159,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       return undefined
     },
   })
+  // Text the shared components show on their own (close buttons, spinners).
+  const uiLabels = useMemo<Partial<UiLabels>>(() => {
+    const resolved = resolveLocale({ uiLocales: [locale] })
+    return { close: translate(resolved, 'close'), loading: translate(resolved, 'loading') }
+  }, [locale])
   const serverTheme = themePreference === 'light' || themePreference === 'dark'
     ? themePreference
     : undefined
@@ -173,7 +180,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <TooltipProvider>{children}</TooltipProvider>
+        <UiLabelsProvider labels={uiLabels}>
+          <TooltipProvider>{children}</TooltipProvider>
+        </UiLabelsProvider>
         <Scripts />
       </body>
     </html>

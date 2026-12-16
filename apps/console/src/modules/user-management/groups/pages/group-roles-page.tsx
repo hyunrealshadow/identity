@@ -1,13 +1,13 @@
 import { EditRolesDialog } from '../components/edit-group-roles-dialog'
 import { RelationPagination } from '../../components/relation-picker'
 
-import { DataTable } from '@identity/ui/data-table'
+import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
 import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Badge } from '@identity/ui/components/badge'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { TableRowActions } from '#/components/table-row-actions'
 import { Info, TriangleAlert } from 'lucide-react'
@@ -317,7 +317,7 @@ export function GroupRolesPage({
               ]}
             >
               <DataTable.Body
-                renderEmptyState={() =>
+                emptyState={
                   readyGroup.roles.edges.length === 0 ? (
                     <AsyncState
                       kind="empty"
@@ -348,14 +348,14 @@ export function GroupRolesPage({
                   const name =
                     resolveLocalizedText(role.names, locale) ?? role.name
                   return (
-                    <DataTable.Row key={role.id} id={role.id}>
+                    <DataTable.Row key={role.id}>
                       <DataTable.Cell>
                         <div className="min-w-56">
                           <div className="flex flex-wrap items-center gap-2">
                             <Link
                               to="/roles/$roleId"
                               params={{ roleId: role.id }}
-                              className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring text-link"
+                              className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
                             >
                               {name}
                             </Link>

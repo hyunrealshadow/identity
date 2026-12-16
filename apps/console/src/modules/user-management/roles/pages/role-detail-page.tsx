@@ -1,14 +1,14 @@
 import { useRoleDetailContext } from '../components/role-detail-context'
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+} from '@unrealshadow/ui-kit/components/dialog'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useNavigate } from '@tanstack/react-router'
 import { Save, Power, PowerOff, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'

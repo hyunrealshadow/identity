@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Dialog,
   DialogContent,
@@ -6,8 +6,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+} from '@unrealshadow/ui-kit/components/dialog'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import type { ReactNode } from 'react'
 
 import { useTranslator } from '#/lib/i18n'

@@ -1,4 +1,4 @@
-import { Badge } from '@identity/ui/components/badge'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Fragment } from 'react'
 
 import type { AuditEventFieldsFragment } from '#/generated/graphql'

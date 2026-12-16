@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { RefreshCw } from 'lucide-react'
 import { useMemo } from 'react'
 

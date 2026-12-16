@@ -1,4 +1,4 @@
-import type { OverlayState } from '@identity/ui/hooks/use-overlay-state'
+import type { OverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useEffect, useState } from 'react'
 
 import { ConfirmationDialog } from '#/components/confirmation-dialog'

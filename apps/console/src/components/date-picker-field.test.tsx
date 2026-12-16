@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { DatePickerField } from '#/components/date-picker-field'
-import { DatePickerField as SharedDatePickerField } from '@identity/ui/date-picker-field'
+import { DatePickerField as SharedDatePickerField } from '@unrealshadow/ui-kit/components/date-picker'
 import { renderWithLocale } from '#/test/render'
 
 function Fixture({

@@ -1,12 +1,12 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@identity/ui/components/card'
-import { Skeleton } from '@identity/ui/components/skeleton'
+} from '@unrealshadow/ui-kit/components/card'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import {
   AppWindow,
   Boxes,

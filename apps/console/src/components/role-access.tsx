@@ -1,5 +1,5 @@
-import { Button } from '@identity/ui/components/button'
-import { Card, CardContent } from '@identity/ui/components/card'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Card, CardContent } from '@unrealshadow/ui-kit/components/card'
 import { Lock } from 'lucide-react'
 
 import { useTranslator, type MessageKey } from '#/lib/i18n'

@@ -1,5 +1,5 @@
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { cn } from '@identity/ui/lib/utils'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import { CircleAlert } from 'lucide-react'
 
 /** Request-level failure shown above or below a form */

@@ -1,7 +1,7 @@
-import { Badge } from '@identity/ui/components/badge'
-import { Button } from '@identity/ui/components/button'
-import { Skeleton } from '@identity/ui/components/skeleton'
-import { cn } from '@identity/ui/lib/utils'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import { Link } from '@tanstack/react-router'
 import {
   AppWindow,
@@ -57,7 +57,7 @@ const ACTOR_ICONS: Record<AuditActorKind, LucideIcon> = {
   ANONYMOUS: ShieldQuestion,
 }
 
-const linkClass = 'text-link'
+const linkClass = 'link-underline'
 
 export function auditChangeCount(
   changes: AuditEventDetail['changes'],

@@ -1,11 +1,11 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
-} from '@identity/ui/components/sheet'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+} from '@unrealshadow/ui-kit/components/sheet'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { Link } from '@tanstack/react-router'
 import {
   AppWindow,

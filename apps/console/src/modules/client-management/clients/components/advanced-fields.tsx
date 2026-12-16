@@ -14,9 +14,9 @@ import {
   ComboboxSeparator,
   ComboboxValue,
   useComboboxAnchor,
-} from '@identity/ui/components/combobox'
-import { Skeleton } from '@identity/ui/components/skeleton'
-import { cn } from '@identity/ui/lib/utils'
+} from '@unrealshadow/ui-kit/components/combobox'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import { Link } from '@tanstack/react-router'
 import { GripVertical } from 'lucide-react'
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
@@ -310,7 +310,7 @@ function ChoiceRow({
         : missingKey?.manage === 'client-credentials'
           ? Boolean(clientId) && fieldAffordance(permissions, 'mutation', 'addClientPublicKey')
           : false
-  const linkClass = 'font-medium text-link'
+  const linkClass = 'font-medium link-underline'
   const manageLink =
     missingKey?.manage === 'client-credentials' && clientId ? (
       <Link to="/clients/$clientId/credentials" params={{ clientId }} className={linkClass}>

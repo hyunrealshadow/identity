@@ -3,16 +3,16 @@ import {
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
-} from '@identity/ui/components/input-group'
+} from '@unrealshadow/ui-kit/components/input-group'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@identity/ui/components/select'
-import { Skeleton } from '@identity/ui/components/skeleton'
-import { Switch } from '@identity/ui/components/switch'
+} from '@unrealshadow/ui-kit/components/select'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { Switch } from '@unrealshadow/ui-kit/components/switch'
 import { Children, createContext, useContext, useId, type ReactNode } from 'react'
 
 /** Row padding inside a {@link SettingsGroup}; compact matches table cells. */

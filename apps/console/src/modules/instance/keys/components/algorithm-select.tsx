@@ -1,11 +1,11 @@
-import { Field, FieldLabel } from '@identity/ui/components/field'
+import { Field, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@identity/ui/components/select'
+} from '@unrealshadow/ui-kit/components/select'
 import { useId } from 'react'
 
 import type { ConsoleSigningKeyAlgorithmsQuery } from '#/generated/graphql'

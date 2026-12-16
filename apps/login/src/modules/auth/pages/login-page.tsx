@@ -1,8 +1,8 @@
-import { buttonVariants } from '@identity/ui/components/button'
+import { buttonVariants } from '@unrealshadow/ui-kit/components/button'
 import { ChevronRight, Plus } from 'lucide-react'
 import { useState } from 'react'
 
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { AuthShell } from '#/components/auth-shell'
 import { ErrorAlert } from '#/components/form-alert'
 import { ProgressiveForm } from '#/components/progressive-form'
@@ -160,7 +160,7 @@ export function LoginPageView({
           {t('createAccountPrompt')}{' '}
           <a
             href={loginRegisterDestination(loginId, data.uiLocales || undefined)}
-            className="text-link font-semibold text-foreground"
+            className="link-underline font-semibold text-foreground"
           >
             {t('createAccount')}
           </a>

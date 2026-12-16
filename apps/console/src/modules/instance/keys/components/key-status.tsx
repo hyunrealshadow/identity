@@ -1,4 +1,4 @@
-import { Badge } from '@identity/ui/components/badge'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
 
 import type { KeyStatus, KeyUse } from '#/generated/graphql'
 import { useTranslator, type MessageKey } from '#/lib/i18n'

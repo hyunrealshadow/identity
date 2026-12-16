@@ -1,4 +1,4 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@identity/ui/components/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@unrealshadow/ui-kit/components/card'
 
 import { TextField } from '#/components/text-field'
 

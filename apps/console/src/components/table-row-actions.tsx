@@ -1,11 +1,11 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '@identity/ui/components/dropdown-menu'
+} from '@unrealshadow/ui-kit/components/dropdown-menu'
 import { Ellipsis } from 'lucide-react'
 import { Fragment, useRef, useState } from 'react'
 

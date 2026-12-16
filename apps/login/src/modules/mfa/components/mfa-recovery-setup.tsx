@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { RecoveryCodeList, RecoveryCodeTools } from '#/modules/mfa/components/recovery-code-tools'
 import type { translate } from '#/lib/i18n'
 

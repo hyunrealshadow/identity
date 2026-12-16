@@ -1,4 +1,4 @@
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useNavigate } from '@tanstack/react-router'
 
 import { TableRowActions, type TableRowAction } from '#/components/table-row-actions'

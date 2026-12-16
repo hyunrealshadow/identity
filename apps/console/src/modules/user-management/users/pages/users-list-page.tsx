@@ -1,6 +1,6 @@
 import { AuthenticationContextClass } from '@identity/graphql-access'
 import { TableRowActions, copyIdAction } from '#/components/table-row-actions'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useAuth } from '#/lib/auth/context'
 import {
   UserStateDialog,
@@ -15,14 +15,14 @@ import {
   ResourceTable,
   type ResourceTableControls,
 } from '#/components/resource-table'
-import { Badge } from '@identity/ui/components/badge'
-import { Button } from '@identity/ui/components/button'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Skeleton } from '@identity/ui/components/skeleton'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronDown, Plus, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -116,7 +116,7 @@ function UsersTable({
                       to="/users/$userId"
                       params={{ userId: user.id }}
                       title={user.username}
-                      className="block truncate font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring text-link"
+                      className="block truncate font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
                     >
                       {user.username}
                     </Link>

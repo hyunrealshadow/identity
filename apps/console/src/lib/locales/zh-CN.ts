@@ -35,6 +35,8 @@ const shared = {
   tableActionRevoke: '撤销',
   tableRefresh: '刷新表格',
   tableLoading: '正在加载表格数据',
+  tableEmpty: '暂无数据',
+  tableSortBy: '按{column}排序',
   tableGoToPage: '第 {page} 页',
   tablePageSummary: '总共 {total} 条',
   paginationPageCount: '本页 {count} 项',

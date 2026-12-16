@@ -1,4 +1,4 @@
-import { cn } from '@identity/ui/lib/utils'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import { Minus } from 'lucide-react'
 import { Fragment, type InputHTMLAttributes } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'

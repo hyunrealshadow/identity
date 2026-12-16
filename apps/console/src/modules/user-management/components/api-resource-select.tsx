@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Combobox,
   ComboboxContent,
@@ -6,8 +6,8 @@ import {
   ComboboxInput,
   ComboboxItem,
   ComboboxList,
-} from '@identity/ui/components/combobox'
-import { Field, FieldLabel } from '@identity/ui/components/field'
+} from '@unrealshadow/ui-kit/components/combobox'
+import { Field, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import {

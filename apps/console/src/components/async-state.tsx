@@ -1,6 +1,6 @@
-import { Alert, AlertDescription, AlertTitle } from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
-import { Spinner } from '@identity/ui/components/spinner'
+import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Spinner } from '@unrealshadow/ui-kit/components/spinner'
 import { CircleAlert, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 
@@ -84,6 +84,7 @@ export function AsyncState({
   if (kind === 'empty') {
     return (
       <div
+        data-slot="async-state"
         className={
           compact
             ? 'py-6 text-center'

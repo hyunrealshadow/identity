@@ -3,14 +3,14 @@ import {
   FieldDescription,
   FieldError,
   FieldLabel,
-} from '@identity/ui/components/field'
+} from '@unrealshadow/ui-kit/components/field'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@identity/ui/components/select'
+} from '@unrealshadow/ui-kit/components/select'
 import { useId, useState } from 'react'
 
 import { useFieldValidationError } from '#/components/progressive-form'

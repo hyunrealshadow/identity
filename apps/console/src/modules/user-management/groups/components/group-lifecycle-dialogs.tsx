@@ -1,12 +1,12 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
-import type { OverlayState } from '@identity/ui/hooks/use-overlay-state'
+} from '@unrealshadow/ui-kit/components/dialog'
+import type { OverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useRef, useState } from 'react'
 
 import type { GroupStateInput, SetGroupEnabledInput } from '#/generated/graphql'

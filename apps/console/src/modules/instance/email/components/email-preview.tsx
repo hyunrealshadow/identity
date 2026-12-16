@@ -1,5 +1,5 @@
-import { Skeleton } from '@identity/ui/components/skeleton'
-import { Spinner } from '@identity/ui/components/spinner'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { Spinner } from '@unrealshadow/ui-kit/components/spinner'
 import { CircleAlert } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 

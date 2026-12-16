@@ -1,5 +1,5 @@
-import { Button } from '@identity/ui/components/button'
-import { Checkbox } from '@identity/ui/components/checkbox'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Checkbox } from '@unrealshadow/ui-kit/components/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -7,17 +7,17 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@identity/ui/components/dialog'
-import { Field, FieldLabel } from '@identity/ui/components/field'
+} from '@unrealshadow/ui-kit/components/dialog'
+import { Field, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@identity/ui/components/select'
-import { Skeleton } from '@identity/ui/components/skeleton'
-import { useOverlayState } from '@identity/ui/hooks/use-overlay-state'
+} from '@unrealshadow/ui-kit/components/select'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useNavigate } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'

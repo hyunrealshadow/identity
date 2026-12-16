@@ -1,16 +1,16 @@
-import { buttonVariants } from '@identity/ui/components/button'
-import { Field, FieldError, FieldLabel } from '@identity/ui/components/field'
+import { buttonVariants } from '@unrealshadow/ui-kit/components/button'
+import { Field, FieldError, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
-} from '@identity/ui/components/input-group'
+} from '@unrealshadow/ui-kit/components/input-group'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Check, ChevronDown, CircleAlert, Copy, ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { EnrollmentMethodSwitch } from '#/modules/mfa/components/enrollment-method-switch'
 import { AuthShell } from '#/components/auth-shell'
 import { ErrorAlert } from '#/components/form-alert'

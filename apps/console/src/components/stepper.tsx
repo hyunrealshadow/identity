@@ -1,4 +1,4 @@
-import { cn } from '@identity/ui/lib/utils'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import { Check } from 'lucide-react'
 
 export interface StepperStep<T extends string> {

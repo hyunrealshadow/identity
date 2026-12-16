@@ -1,4 +1,4 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react'
 import { Fragment } from 'react'
 

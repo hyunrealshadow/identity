@@ -1,5 +1,5 @@
-import { Button } from '@identity/ui/components/button'
-import { cn } from '@identity/ui/lib/utils'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import { Check, Copy } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslator } from '#/lib/i18n'

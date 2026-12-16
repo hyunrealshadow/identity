@@ -1,6 +1,6 @@
 import { GroupDetailContext } from './group-detail-context'
-import { Button } from '@identity/ui/components/button'
-import { Skeleton } from '@identity/ui/components/skeleton'
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
 import { useBreadcrumbLabel } from '#/components/app-breadcrumbs'

@@ -3,13 +3,13 @@ import { RelationPagination } from '../../components/relation-picker'
 
 import { RevokeUserRoleDialog } from '../../roles/components/revoke-user-role-dialog'
 
-import { DataTable } from '@identity/ui/data-table'
-import { Badge } from '@identity/ui/components/badge'
+import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
+} from '@unrealshadow/ui-kit/components/alert'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ShieldPlus, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -443,7 +443,7 @@ export function UserRolesPage({
           ]}
         >
           <DataTable.Body
-            renderEmptyState={() => (
+            emptyState={ (
               <AsyncState
                 kind="empty"
                 compact
@@ -461,7 +461,7 @@ export function UserRolesPage({
               const roleName =
                 resolveLocalizedText(role.names, locale) ?? role.name
               return (
-                <DataTable.Row key={edge.cursor} id={edge.cursor}>
+                <DataTable.Row key={edge.cursor}>
                   <DataTable.Cell>
                     <div className="min-w-48">
                       <p className="font-medium">{roleName}</p>
@@ -479,7 +479,7 @@ export function UserRolesPage({
                           <Link
                             to="/groups/$groupId"
                             params={{ groupId: edge.groupId }}
-                            className="text-link"
+                            className="link-underline"
                           >
                             {groupName(edge.groupId)}
                           </Link>

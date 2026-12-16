@@ -1,12 +1,12 @@
-import { Button } from '@identity/ui/components/button'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '@identity/ui/components/dropdown-menu'
-import { Toaster } from '@identity/ui/components/sonner'
+} from '@unrealshadow/ui-kit/components/dropdown-menu'
+import { Toaster } from '@unrealshadow/ui-kit/components/sonner'
 import { Outlet, useNavigate } from '@tanstack/react-router'
 import { ArrowLeftRight, ChevronDown, ExternalLink, LogOut } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -17,7 +17,7 @@ import {
   NavigationLinks,
   SidebarCollapseButton,
 } from '#/components/app-navigation'
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { useAuth } from '#/lib/auth/context'
 import { currentReturnTo } from '#/lib/auth/return-to'
 import type { IdTokenClaims } from '#/lib/auth/session'

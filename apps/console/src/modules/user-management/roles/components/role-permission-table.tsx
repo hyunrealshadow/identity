@@ -1,9 +1,9 @@
-import { cn } from '@identity/ui/lib/utils'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import { NumberedPagination } from '#/components/numbered-pagination'
 import { TableRowActions } from '#/components/table-row-actions'
 import { CopyableValue } from '#/components/copy-button'
-import { DataTable } from '@identity/ui/data-table'
-import { Badge } from '@identity/ui/components/badge'
+import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
+import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { useEffect, useState } from 'react'
 
 import { AsyncState } from '#/components/async-state'
@@ -153,7 +153,7 @@ export function RolePermissionTable({
         ]}
       >
         <DataTable.Body
-          renderEmptyState={() => (
+          emptyState={ (
             <AsyncState
               kind="empty"
               compact
@@ -165,7 +165,7 @@ export function RolePermissionTable({
           {pageRows.map((row) => {
             const removed = row.status === 'removed'
             return (
-              <DataTable.Row key={row.id} id={row.id} className="h-14">
+              <DataTable.Row key={row.id} className="h-14">
                 <DataTable.Cell className="py-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span

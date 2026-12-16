@@ -1,4 +1,4 @@
-@import "@identity/ui/globals.css";
+@import "@unrealshadow/ui-kit/styles.css";
 @import "@identity/codemirror/styles.css";
 @import "@identity/lucene-input/styles.css";
 
@@ -74,6 +74,11 @@ body {
 .resource-collection {
   min-width: 0;
   container-type: inline-size;
+}
+
+/* A table's empty row holding an AsyncState: the state brings its own spacing. */
+[data-slot="data-table"] td:has([data-slot="async-state"]) {
+  padding-block: 0;
 }
 
 .resource-table-empty {

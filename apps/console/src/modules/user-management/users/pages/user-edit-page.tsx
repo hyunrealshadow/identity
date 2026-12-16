@@ -2,15 +2,15 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from '@identity/ui/components/alert'
-import { Button } from '@identity/ui/components/button'
+} from '@unrealshadow/ui-kit/components/alert'
+import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Field,
   FieldContent,
   FieldDescription,
   FieldLabel,
-} from '@identity/ui/components/field'
-import { Switch } from '@identity/ui/components/switch'
+} from '@unrealshadow/ui-kit/components/field'
+import { Switch } from '@unrealshadow/ui-kit/components/switch'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, Save, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'

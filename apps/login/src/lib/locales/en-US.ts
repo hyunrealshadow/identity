@@ -351,6 +351,7 @@ const enUS = {
   enhancedNavigationError: 'Enhanced navigation is temporarily unavailable. Refresh the page, or submit again with JavaScript disabled.',
   temporaryError: 'The request cannot be completed right now. Try again later.',
   close: 'Close',
+  loading: 'Loading…',
 } as const
 
 export default enUS

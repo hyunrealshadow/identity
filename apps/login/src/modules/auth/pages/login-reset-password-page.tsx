@@ -1,6 +1,6 @@
 import { ArrowLeft, CircleAlert, MailCheck } from 'lucide-react'
 
-import { AccountAvatar } from '@identity/ui/components/account-avatar'
+import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { AuthShell } from '#/components/auth-shell'
 import { ErrorAlert } from '#/components/form-alert'
 import { ProgressiveForm } from '#/components/progressive-form'
@@ -198,7 +198,7 @@ export function PasswordResetPageView({
       {!restartRequired && data.loginId ? (
         <a
           href={passwordPage}
-          className="text-link mx-auto mt-6 flex w-fit items-center gap-1.5 text-sm font-semibold"
+          className="link-underline mx-auto mt-6 flex w-fit items-center gap-1.5 text-sm font-semibold"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
           {t('passwordResetBack')}
