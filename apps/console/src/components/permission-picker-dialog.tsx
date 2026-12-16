@@ -4,6 +4,7 @@ import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Checkbox } from '@unrealshadow/ui-kit/components/checkbox'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -344,7 +345,7 @@ export function PermissionPickerDialog({
           <DialogHeader>
             <DialogTitle>{t('rolePermissionsAddTitle')}</DialogTitle>
           </DialogHeader>
-          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
+          <DialogBody className="flex min-h-0 flex-col gap-3">
             <p className="text-sm leading-5 text-muted-foreground">
               {t('rolePermissionsPickerDescription', {
                 role: subjectName,
@@ -676,7 +677,7 @@ export function PermissionPickerDialog({
                   </Button>
                 </div>
               </nav>            ) : null}
-          </div>
+          </DialogBody>
           <DialogFooter>
             <span className="me-auto text-xs text-muted-foreground">
               {t('rolePermissionsPickerSelectedCount', {

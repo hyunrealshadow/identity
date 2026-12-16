@@ -2,11 +2,13 @@ import type { OverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@unrealshadow/ui-kit/components/dialog'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import type { ReactNode } from 'react'
 
 import { useTranslator, type MessageKey } from '#/lib/i18n'
@@ -72,14 +74,9 @@ export function RelationDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <div
-          className={[
-            bodyClassName,
-            'max-h-[calc(100dvh-12rem)] overflow-y-auto',
-          ]
-            .filter(Boolean)
-            .join(' ')}
-        >
+        {/* DialogBody scrolls with room around its content, so focus rings of
+            controls at its edges are not clipped. */}
+        <DialogBody className={cn('block', bodyClassName)}>
           {children}
           {error ? (
             <p role="alert" className="mt-3 text-xs text-destructive">
@@ -100,7 +97,7 @@ export function RelationDialog({
               />
             </div>
           ) : null}
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button
             type="button"
