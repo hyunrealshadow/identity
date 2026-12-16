@@ -274,7 +274,7 @@ fn kem_encap(kem: HpkeKem, pk: &[u8]) -> Result<(Vec<u8>, [u8; 32]), JoseError> 
 
             let ss = agreement::agree_ephemeral(
                 ek_x,
-                &peer_pk_x,
+                peer_pk_x,
                 jwe_err("X25519 agreement failed"),
                 |ss_x| {
                     let mut hasher = Sha3_256::new();
@@ -340,7 +340,7 @@ fn kem_decap(kem: HpkeKem, sk: &[u8], ct: &[u8]) -> Result<[u8; 32], JoseError> 
 
             agreement::agree(
                 &priv_x,
-                &peer_ct_x,
+                peer_ct_x,
                 jwe_err("X25519 agreement failed"),
                 |ss_x| {
                     let mut hasher = Sha3_256::new();
