@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::SystemTime};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 use identity_domain::{authentication::SessionOid, protocol::identifier};
 use josekit::{
@@ -508,6 +511,10 @@ impl LogoutService {
         .await;
     }
 
+    /// Lifetime of a logout token. Back-Channel Logout 1.0 §2.4 requires `exp`
+    /// and recommends it be no more than two minutes after `iat`.
+    const LOGOUT_TOKEN_LIFETIME: Duration = Duration::from_secs(120);
+
     fn sign_logout_token(
         key_id: &str,
         private_key_pem: &str,
@@ -528,6 +535,7 @@ impl LogoutService {
             audience,
         )]);
         payload.set_issued_at(&now);
+        payload.set_expires_at(&(now + Self::LOGOUT_TOKEN_LIFETIME));
         payload.set_jwt_id(identity_domain::protocol::identifier::logout_token_id(
             identity_domain::oauth_grant::LogoutTokenOid::generate(),
         ));

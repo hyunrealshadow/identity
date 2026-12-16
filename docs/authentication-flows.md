@@ -556,7 +556,10 @@ rules.
   `client_id` when a `post_logout_redirect_uri` is supplied, and accepts only a
   redirect URI registered for that client. `state` is appended to the redirect.
 - Back-channel logout notifications are sent for clients configured with a
-  back-channel URI; front-channel notifications are rendered as a page of
+  back-channel URI. Each logout token is signed with the default signing key,
+  typed `logout+jwt`, and carries `iss`, `aud`, `iat`, `exp` (two minutes after
+  `iat`), `jti`, the back-channel logout `events` member, and `sid` and/or
+  `sub`; front-channel notifications are rendered as a page of
   iframes whose Content-Security-Policy admits only the registered origins.
 - Ending a session makes pending code exchanges fail and stops that session's
   refresh tokens. Access tokens already issued remain valid until they expire,

@@ -784,7 +784,16 @@ async fn builds_backchannel_logout_token_with_sid_and_subject() {
         payload.subject(),
         Some(identity_domain::protocol::identifier::user_subject(user_oid).as_str())
     );
-    assert!(payload.claim("iat").is_some());
+    // Back-Channel Logout 1.0 §2.4: `exp` is required, at most two minutes out.
+    let issued_at = payload
+        .claim("iat")
+        .and_then(|value| value.as_f64())
+        .unwrap();
+    let expires_at = payload
+        .claim("exp")
+        .and_then(|value| value.as_f64())
+        .unwrap();
+    assert!((expires_at - issued_at - 120.0).abs() < 1e-3);
     assert!(payload.claim("jti").is_some());
     assert!(payload.claim("nonce").is_none());
     assert_eq!(
