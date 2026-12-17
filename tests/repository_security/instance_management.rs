@@ -19,8 +19,8 @@ use identity_application::{
         runtime::{RuntimeKeyRing, RuntimeKeyRingProvider},
     },
     setting::{
-        AppSettings, EmailDeliverySettings, EmailSecret, Setting, SettingChanges, SignInSettings,
-        SmtpAuthentication,
+        AppSettings, EmailDeliverySettings, EmailSecret, OpenIdConnectSettings, Setting,
+        SettingChanges, SignInSettings, SmtpAuthentication,
         management::{
             EditableSettingGroup, InstanceSettingRepository, InstanceSettingRepositoryError,
             InstanceSettingsState, UpdateInstanceSettingsTransaction,
@@ -34,7 +34,7 @@ use identity_domain::{
         AsymmetricKeyAlgorithm, DataProtectionKeyRing, JwaSigningAlgorithm, KeyData, KeyOid,
         PublicJwk, SymmetricKeyAlgorithm, SymmetricKeyData,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
-        repository::{KeyRepository, KeyRepositoryError},
+        repository::{KeyRepository, KeyRepositoryError, SetDefaultSigningAlgorithmTransaction},
     },
 };
 use identity_infrastructure::{
@@ -43,7 +43,10 @@ use identity_infrastructure::{
         key_jwk::KeyJwkGeneratorImpl, key_rotation::KeyRotationMaterialGeneratorImpl,
     },
     database::{
-        repository::{key::PgKeyRepository, setting::PgInstanceSettingRepository},
+        repository::{
+            key::PgKeyRepository,
+            setting::{PgInstanceSettingRepository, read_section},
+        },
         seed,
     },
 };
@@ -421,6 +424,47 @@ async fn postgres_added_signing_keys_publish_their_certificate() {
 
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_adding_a_signing_key_keeps_the_default_algorithm() {
+    isolated(|db| async move {
+        seed::run_all(&db).await.unwrap();
+        owner(&db).await;
+        let creator = administrator(&db, &[ManagementScope::KeysWrite]).await;
+        let service = key_management(Arc::new(PgKeyRepository::new(db.clone())));
+        let default = || async {
+            read_section::<OpenIdConnectSettings, _>(&db)
+                .await
+                .unwrap()
+                .default_signing_algorithm
+        };
+        let add = |algorithm, set_as_default| {
+            service.create_signing_key(
+                &creator,
+                CreateSigningKeyCommand {
+                    algorithm,
+                    key_algorithm: None,
+                    set_as_default,
+                    client_mutation_id: None,
+                },
+            )
+        };
+
+        add(JwaSigningAlgorithm::Es256, false).await.unwrap();
+        assert_eq!(default().await, None, "no earlier key signs by default");
+
+        // ML-DSA-65 ranks above ES256, so an unset default would move to it.
+        add(JwaSigningAlgorithm::MlDsa65, false).await.unwrap();
+        assert_eq!(default().await, Some(JwaSigningAlgorithm::Es256));
+
+        add(JwaSigningAlgorithm::Ps256, true).await.unwrap();
+        assert_eq!(default().await, Some(JwaSigningAlgorithm::Ps256));
+        add(JwaSigningAlgorithm::MlDsa87, false).await.unwrap();
+        assert_eq!(default().await, Some(JwaSigningAlgorithm::Ps256));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_request_encryption_keys_live_apart_from_signing_keys() {
     isolated(|db| async move {
         seed::run_all(&db).await.unwrap();
@@ -747,8 +791,8 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
                 .all(|kid| identity_domain::protocol::identifier::parse_key_id(kid).is_ok())
         );
 
-        // Another algorithm is added beside it; once it exists, the ES256
-        // key in use can be revoked without leaving signing without a key.
+        // Another algorithm is added beside it. ES256 still signs by default,
+        // so its last key can go only after the default has moved on.
         let creator = administrator(
             &db,
             &[ManagementScope::KeysWrite, ManagementScope::KeysRevoke],
@@ -781,6 +825,21 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
             1
         );
 
+        let make_default = |algorithm| {
+            repo.set_default_signing_algorithm(SetDefaultSigningAlgorithmTransaction {
+                authority: creator.clone(),
+                algorithm,
+                now: Timestamp::now(),
+            })
+        };
+        assert!(matches!(
+            repo.revoke_managed(revoke(&creator, rotated.successor.oid))
+                .await,
+            Err(KeyRepositoryError::DefaultSigningAlgorithmLastKey(
+                JwaSigningAlgorithm::Es256
+            ))
+        ));
+        make_default(JwaSigningAlgorithm::EdDsa).await.unwrap();
         let revoked = repo
             .revoke_managed(revoke(&creator, rotated.successor.oid))
             .await
@@ -828,6 +887,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
 
         // The RSA successor remains, so the EdDSA key can go; the successor
         // is then the last active signing key and cannot.
+        make_default(JwaSigningAlgorithm::Ps256).await.unwrap();
         repo.revoke_managed(revoke(&creator, added.oid))
             .await
             .unwrap();

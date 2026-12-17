@@ -21,7 +21,7 @@ use identity_domain::{
 use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, TransactionTrait,
     sea_query::{Expr, ExprTrait, Query},
 };
 use uuid::Uuid;
@@ -428,6 +428,15 @@ impl PgKeyRepository {
         txn.execute(&advisory_transaction_lock(KEY_ROTATION_LOCK))
             .await
             .map_err(storage)?;
+        let adds_signing_key = jwks
+            .iter()
+            .any(|jwk| matches!(jwk.algorithm, JwkAlgorithm::Signing(_)));
+        // Read before the insert, so the new key cannot take part in it.
+        let new_default = match set_as_default {
+            Some(algorithm) => Some(algorithm),
+            None if adds_signing_key => implicit_signing_algorithm(&txn, now).await?,
+            None => None,
+        };
         let key_type = data.key_type().to_string();
         let oid = insert_key(&txn, &key_type, data, jwks, None, now)
             .await
@@ -438,7 +447,7 @@ impl PgKeyRepository {
             AuditRecord::success(AuditAction::KeyCreate, oid),
         )
         .await?;
-        if let Some(algorithm) = set_as_default {
+        if let Some(algorithm) = new_default {
             write_default_signing_algorithm(&txn, algorithm).await?;
             append_guarded_audit(
                 &txn,
@@ -626,6 +635,46 @@ async fn ensure_another_active_key_remains<C: ConnectionTrait>(
         }
     }
     Ok(())
+}
+
+/// The algorithm signing by default only because no default is stored.
+///
+/// The key ring then uses the most recommended algorithm with an active key, so
+/// adding a key could silently change what every client receives. Storing the
+/// algorithm in use keeps it until an administrator chooses another.
+async fn implicit_signing_algorithm<C: ConnectionTrait>(
+    txn: &C,
+    now: Timestamp,
+) -> Result<Option<JwaSigningAlgorithm>, KeyRepositoryError> {
+    let stored = SettingEntity::find()
+        .filter(SettingColumn::Key.eq(DEFAULT_SIGNING_ALGORITHM_KEY))
+        .one(txn)
+        .await
+        .map_err(storage)?;
+    if stored.is_some_and(|row| row.value != serde_json::Value::Null) {
+        return Ok(None);
+    }
+    let active = KeyEntity::find()
+        .select_only()
+        .column(KeyColumn::Oid)
+        .filter(KeyColumn::Type.eq(KeyType::Asymmetric.to_string()))
+        .filter(status_condition(KeyStatus::Active, now))
+        .into_query();
+    let algorithms: Vec<String> = KeyJwkEntity::find()
+        .select_only()
+        .column(KeyJwkColumn::Algorithm)
+        .filter(KeyJwkColumn::KeyOid.in_subquery(active))
+        .into_tuple()
+        .all(txn)
+        .await
+        .map_err(storage)?;
+    Ok(algorithms
+        .iter()
+        .filter_map(|algorithm| match algorithm.parse() {
+            Ok(JwkAlgorithm::Signing(algorithm)) => Some(algorithm),
+            _ => None,
+        })
+        .min_by_key(|algorithm| algorithm.recommended_rank()))
 }
 
 async fn write_default_signing_algorithm<C: ConnectionTrait>(

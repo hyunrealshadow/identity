@@ -319,7 +319,7 @@ impl KeyManagementService {
 
     /// Add an independent signing key with `algorithm`. It becomes the newest
     /// active signing key; existing keys keep signing for clients that ask for
-    /// their algorithm.
+    /// their algorithm, and the default algorithm changes only on request.
     #[tracing::instrument(skip_all, name = "key.management.create")]
     pub async fn create_signing_key(
         &self,
@@ -366,9 +366,8 @@ impl KeyManagementService {
                     now,
                 })
                 .await?;
-            if command.set_as_default {
-                self.refresh_settings().await;
-            }
+            // Adding a key may store a default, chosen or so far only implied.
+            self.refresh_settings().await;
             self.refresh().await;
             Ok(self.view(record, now))
         }
