@@ -48,6 +48,20 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Chinese text may break between any two characters, which splits words. Break
+   prose after punctuation and at spaces instead; a clause longer than the line
+   still breaks inside. Phone-width lines are too short for this and fill up as
+   usual. In the base layer, so utilities such as break-all win. */
+@layer base {
+  @media (width >= 40rem) {
+    :is(p, [data-slot$="-description"]):lang(zh) {
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      text-wrap: pretty;
+    }
+  }
+}
+
 .account-topbar {
   position: sticky;
   top: 0;

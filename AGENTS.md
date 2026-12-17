@@ -57,7 +57,7 @@
 - Localize all pages, controls, validation messages, empty/loading states, and user-visible backend errors in English and Simplified Chinese; never surface raw internal or library errors.
 - Keep `name`/`description` as independent defaults (default `name` required) and `names`/`descriptions` as optional locale-to-text maps; never add `default_locale` to role, group, or permission definitions.
 - Follow the authenticated user's locale, theme, and time-zone preferences (falling back to browser language and system time zone). Apply time zone to timestamps and calendar-day filters/aggregates without shifting date-only values or durations.
-- Keep Chinese explanatory Console copy concise without trailing full stops, and use ` - ` as the title separator.
+- Keep Chinese explanatory Console and Login copy concise. Omit the trailing full stop on a single sentence; text of two or more sentences ends with one. Use ` - ` as the title separator.
 - Extend typed application error catalogs and localized transport mapping; preserve structured field errors and real request/trace correlation without fabricating backend IDs for frontend preflight failures.
 - Add structured spans and diagnostics through the existing observability stack; keep credentials, tokens, passwords, MFA secrets, and sensitive payloads out of logs and traces.
 
