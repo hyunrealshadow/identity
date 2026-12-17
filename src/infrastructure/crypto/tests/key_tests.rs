@@ -274,13 +274,13 @@ fn generate_all_jwks_for_rsa_4096_key_produces_rs512_jwk() {
 }
 
 #[test]
-fn generate_all_jwks_for_plain_rsa_key_publishes_signing_and_encryption_algs() {
+fn generate_all_jwks_for_plain_rsa_key_publishes_signing_algs_only() {
     let data = generate_rsa_key(2048).unwrap();
 
     let jwks = generate_all_jwks_for_key(&data.private_key, "kid-rsa", None).unwrap();
     let algs: Vec<&str> = jwks.iter().map(|(alg, _)| alg.as_str()).collect();
 
-    assert_eq!(algs, vec!["RS256", "RSA-OAEP", "RSA-OAEP-256"]);
+    assert_eq!(algs, vec!["RS256"]);
 }
 
 #[test]
@@ -327,14 +327,11 @@ fn generate_all_jwks_for_rsa_key_sets_kid_on_each_jwk() {
 }
 
 #[test]
-fn generate_all_jwks_for_ec_p256_key_produces_signing_and_encryption_jwks() {
+fn generate_all_jwks_for_ec_p256_key_produces_the_signing_jwk_only() {
     let data = generate_p256_key().unwrap();
     let jwks = generate_all_jwks_for_key(&data.private_key, "kid-ec", None).unwrap();
     let algs: Vec<&str> = jwks.iter().map(|(alg, _)| alg.as_str()).collect();
-    assert_eq!(
-        algs,
-        vec!["ES256", "ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A256KW"]
-    );
+    assert_eq!(algs, vec!["ES256"]);
 }
 
 #[test]
@@ -701,7 +698,7 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
         );
 
         let jwks = KeyJwkGeneratorImpl
-            .generate(&data.private_key, "kid-kem", None)
+            .generate_for_encryption(&data.private_key, "kid-kem")
             .unwrap();
         assert_eq!(jwks.len(), 2);
         assert_eq!(jwks[0].algorithm.as_str(), integrated_alg);
@@ -790,13 +787,13 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
 
         // Rotation preserves KEM algorithm and emits two new encryption JWKs.
         let now = Timestamp::now();
-        let rotated = KeyRotationMaterialGeneratorImpl
+        let rotated = KeyRotationMaterialGeneratorImpl::default()
             .generate(
                 &KeyWithMaterial {
                     descriptor: KeyDescriptor {
                         oid: KeyOid::generate(),
                         key_type: KeyType::Asymmetric,
-                        key_use: KeyUse::Signing,
+                        key_use: KeyUse::RequestEncryption,
                         algorithms: vec![],
                         key_ids: vec![],
                         has_certificate: false,
@@ -864,6 +861,76 @@ fn self_signed_certificates_honor_caller_validity_bounds_and_reject_inverted_ran
             )
             .is_err(),
             "{alg} must reject not_after <= not_before"
+        );
+    }
+}
+
+mod request_encryption {
+    use identity_application::{
+        key::asymmetric::KeyJwkGenerator,
+        openid_connect::jose::{
+            decrypt_compact_with_private_pem, encrypt_compact_with_public_jwk_with_content_type,
+        },
+    };
+    use identity_domain::key::{
+        REQUEST_ENCRYPTION_KEY_ALGORITHMS,
+        generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
+    };
+
+    use crate::crypto::{
+        key::{AsymmetricKeyGeneratorImpl, generate_ed25519_key},
+        key_jwk::KeyJwkGeneratorImpl,
+    };
+
+    #[test]
+    fn every_request_encryption_key_decrypts_what_its_published_jwks_encrypt() {
+        for &algorithm in REQUEST_ENCRYPTION_KEY_ALGORITHMS {
+            let data = AsymmetricKeyGeneratorImpl
+                .generate(&AsymmetricKeySpec::new(algorithm))
+                .unwrap();
+            let jwks = KeyJwkGeneratorImpl
+                .generate_for_encryption(&data.private_key, "kid-enc")
+                .unwrap_or_else(|error| panic!("{algorithm:?}: {error:?}"));
+            let published: Vec<&str> = jwks.iter().map(|jwk| jwk.algorithm.as_str()).collect();
+            let expected: Vec<&str> = algorithm
+                .encryption_algorithms()
+                .iter()
+                .map(|encryption| encryption.as_str())
+                .collect();
+            assert_eq!(published, expected, "{algorithm:?}");
+            for (jwk, encryption) in jwks.iter().zip(algorithm.encryption_algorithms()) {
+                assert_eq!(jwk.jwk.key_id(), Some("kid-enc"));
+                let content = if encryption.is_hpke_integrated() {
+                    "int"
+                } else {
+                    "A256GCM"
+                };
+                let compact = encrypt_compact_with_public_jwk_with_content_type(
+                    b"request",
+                    &jwk.jwk,
+                    encryption.as_str(),
+                    content,
+                    Some("JWT"),
+                )
+                .unwrap_or_else(|error| panic!("{algorithm:?} {encryption}: {error:?}"));
+                let (plain, _) = decrypt_compact_with_private_pem(
+                    &compact,
+                    data.private_key.as_bytes(),
+                    encryption.as_str(),
+                )
+                .unwrap_or_else(|error| panic!("{algorithm:?} {encryption}: {error:?}"));
+                assert_eq!(plain, b"request");
+            }
+        }
+    }
+
+    #[test]
+    fn a_signing_only_key_gets_no_encryption_jwks() {
+        let data = generate_ed25519_key().unwrap();
+        assert!(
+            KeyJwkGeneratorImpl
+                .generate_for_encryption(&data.private_key, "kid-ed")
+                .is_err()
         );
     }
 }

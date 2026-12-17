@@ -66,7 +66,7 @@ impl PgKeyRepository {
         &self,
         now: Timestamp,
     ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
-        KeyEntity::find()
+        let due = KeyEntity::find()
             .filter(KeyColumn::Type.is_in([
                 KeyType::Asymmetric.to_string(),
                 KeyType::Symmetric.to_string(),
@@ -79,7 +79,9 @@ impl PgKeyRepository {
             .map_err(storage)?
             .into_iter()
             .map(to_key_with_material)
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        // The successor serves the same use.
+        self.with_published_use(due).await
     }
 
     pub(super) async fn rotate_if_due_impl(
@@ -137,7 +139,8 @@ pub(super) async fn insert_successor<C: ConnectionTrait>(
     material: RotationMaterial,
     now: Timestamp,
 ) -> Result<Uuid, DbErr> {
-    // The successor signs with the algorithms its predecessor published.
+    // The successor signs with the algorithms its predecessor published. A key
+    // that publishes none is not a signing key and keeps the material's own.
     let published = key_jwk::Entity::find()
         .filter(key_jwk::Column::KeyOid.eq(previous.oid))
         .all(txn)

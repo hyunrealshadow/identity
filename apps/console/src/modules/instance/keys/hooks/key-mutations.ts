@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 
 import {
+  ConsoleCreateRequestEncryptionKeyDocument,
   ConsoleCreateSigningKeyDocument,
   ConsoleKeysDocument,
   ConsoleRevokeKeyDocument,
@@ -8,6 +9,8 @@ import {
   ConsoleRotateKeyDocument,
   ConsoleSetDefaultSigningAlgorithmDocument,
   ConsoleSigningKeyDefaultsDocument,
+  type ConsoleCreateRequestEncryptionKeyMutation,
+  type ConsoleCreateRequestEncryptionKeyMutationVariables,
   type ConsoleCreateSigningKeyMutation,
   type ConsoleCreateSigningKeyMutationVariables,
   type ConsoleRevokeKeyMutation,
@@ -47,6 +50,16 @@ export function useKeyMutations() {
             },
           },
           [ConsoleKeysDocument, ConsoleSigningKeyDefaultsDocument],
+        )
+      },
+      createRequestEncryption(keyAlgorithm: KeyAlgorithm) {
+        return request<
+          ConsoleCreateRequestEncryptionKeyMutation,
+          ConsoleCreateRequestEncryptionKeyMutationVariables
+        >(
+          ConsoleCreateRequestEncryptionKeyDocument,
+          { input: { keyAlgorithm, clientMutationId: nextClientMutationId() } },
+          [ConsoleKeysDocument],
         )
       },
       setDefaultSigningAlgorithm(algorithm: SigningAlgorithm) {

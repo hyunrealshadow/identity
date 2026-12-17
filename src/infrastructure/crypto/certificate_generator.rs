@@ -1,6 +1,6 @@
 use super::certificate::generate_self_signed_certificate;
 use crate::{
-    application::{error::AppError, install::CertificateGenerator},
+    application::{error::AppError, key::asymmetric::CertificateGenerator},
     domain::key::AsymmetricKeyAlgorithm,
 };
 use jiff::Timestamp;

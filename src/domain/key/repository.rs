@@ -124,10 +124,14 @@ pub enum KeyRepositoryError {
 
 #[async_trait]
 pub trait KeyRepository: Send + Sync {
+    /// The key with its material. Read on every token verification, so it does
+    /// not load the published bindings: `key_use` cannot tell a request
+    /// encryption key from a signing key here. Use [`Self::find`] for that.
     async fn find_by_oid(&self, oid: KeyOid)
     -> Result<Option<KeyWithMaterial>, KeyRepositoryError>;
 
-    /// Lists unrevoked, unexpired asymmetric keys usable for new signatures.
+    /// Lists unrevoked, unexpired asymmetric keys, newest first. As with
+    /// [`Self::find_by_oid`], only their bindings tell what each one may do.
     async fn list_active_asymmetric(&self) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError>;
 
     /// Lists unrevoked symmetric keys, including expired keys retained to

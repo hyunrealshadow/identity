@@ -99,7 +99,12 @@ impl OpenIdProviderService {
             .map_err(provider::error::KeyLookupFailed::map_source())?;
         let available = bindings
             .into_iter()
-            .filter(|binding| keys.iter().any(|key| key.descriptor.oid == binding.key_oid))
+            // A retired key still decrypts, but new requests go to its successor.
+            .filter(|binding| {
+                keys.iter().any(|key| {
+                    key.descriptor.oid == binding.key_oid && key.descriptor.rotated_at.is_none()
+                })
+            })
             .filter_map(|binding| match binding.algorithm {
                 JwkAlgorithm::Encryption(algorithm) => Some(algorithm),
                 JwkAlgorithm::Signing(_) => None,

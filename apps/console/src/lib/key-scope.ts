@@ -6,6 +6,11 @@ export function keyScope(permissions: EffectivePermissions | null | undefined) {
   return {
     read: fieldAffordance(permissions, 'query', 'keys'),
     create: fieldAffordance(permissions, 'mutation', 'createSigningKey'),
+    createRequestEncryption: fieldAffordance(
+      permissions,
+      'mutation',
+      'createRequestEncryptionKey',
+    ),
     rotate: fieldAffordance(permissions, 'mutation', 'rotateKey'),
     revoke: fieldAffordance(permissions, 'mutation', 'revokeKey'),
     rotateAndRevoke: fieldAffordance(permissions, 'mutation', 'rotateAndRevokeKey'),

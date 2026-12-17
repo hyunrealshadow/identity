@@ -12,8 +12,9 @@ const STATUS: Record<KeyStatus, { label: MessageKey; className?: string }> = {
 
 /**
  * The key's lifecycle state. The active signing key in use signs for clients
- * that ask for no particular algorithm, so it reads "default"; the encryption
- * key in use reads "currently used".
+ * that ask for no particular algorithm, so it reads "default"; the data
+ * protection key in use reads "currently used". Clients choose among all active
+ * request encryption keys, so those read "active".
  */
 export function KeyStatusChip({
   use,
@@ -27,7 +28,7 @@ export function KeyStatusChip({
   const t = useTranslator()
   const entry = STATUS[status]
   const label =
-    status === 'ACTIVE' && inUse
+    status === 'ACTIVE' && inUse && use !== 'REQUEST_ENCRYPTION'
       ? use === 'SIGNING'
         ? 'keysStatusDefault'
         : 'keysStatusInUse'

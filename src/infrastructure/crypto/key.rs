@@ -10,7 +10,6 @@ use identity_domain::key::{
     model::{AsymmetricKeyAlgorithm, AsymmetricKeyData},
 };
 use josekit::{
-    jwe::{ECDH_ES, ECDH_ES_A128KW, ECDH_ES_A256KW, RSA_OAEP, RSA_OAEP_256},
     jwk::{
         Jwk, KeyPair,
         alg::{
@@ -299,9 +298,8 @@ pub fn generate_all_jwks_for_key(
     generate_jwks_for_key(private_key_pem, key_id, certificate_pem, &[alg])
 }
 
-/// Public JWK bindings for a key that signs with `signing` only, plus every
-/// encryption binding the key supports. Each signing algorithm must be one
-/// the key can sign with.
+/// Public JWK bindings for a key that signs with `signing` only. Each signing
+/// algorithm must be one the key can sign with.
 pub fn generate_jwks_for_key(
     private_key_pem: &str,
     key_id: &str,
@@ -317,7 +315,7 @@ pub fn generate_jwks_for_key(
         apply_certificate_params(&mut base_jwk, cert_pem)?;
     }
 
-    let mut jwks = Vec::with_capacity(signing.len() + 2);
+    let mut jwks = Vec::with_capacity(signing.len());
     for alg in signing {
         if !jwa_algorithm_can_sign(*alg, pem) {
             return Err(KeyMaterialError::InvalidInput(format!(
@@ -328,28 +326,28 @@ pub fn generate_jwks_for_key(
         signing_jwk.set_algorithm(alg.as_str());
         jwks.push((alg.as_str().to_owned(), signing_jwk));
     }
-    for (encryption_alg, supported) in [
-        ("RSA-OAEP", RSA_OAEP.decrypter_from_pem(pem).is_ok()),
-        ("RSA-OAEP-256", RSA_OAEP_256.decrypter_from_pem(pem).is_ok()),
-        ("ECDH-ES", ECDH_ES.decrypter_from_pem(pem).is_ok()),
-        (
-            "ECDH-ES+A128KW",
-            ECDH_ES_A128KW.decrypter_from_pem(pem).is_ok(),
-        ),
-        (
-            "ECDH-ES+A256KW",
-            ECDH_ES_A256KW.decrypter_from_pem(pem).is_ok(),
-        ),
-    ] {
-        if supported {
-            let mut encryption_jwk = base_jwk.clone();
-            encryption_jwk.set_key_use("enc");
-            encryption_jwk.set_algorithm(encryption_alg);
-            jwks.push((encryption_alg.to_owned(), encryption_jwk));
-        }
-    }
-
     Ok(jwks)
+}
+
+/// Public JWK bindings for a request encryption key, one per JWE algorithm
+/// its type decrypts. A key that signs never gets these.
+pub fn generate_encryption_jwks_for_key(
+    private_key_pem: &str,
+    key_id: &str,
+) -> Result<Vec<(String, Jwk)>, KeyMaterialError> {
+    let algorithm = infer_algorithm_from_private_key_pem(private_key_pem)?;
+    let mut base_jwk = public_jwk_from_private_key_pem_without_alg(private_key_pem)?;
+    base_jwk.set_key_use("enc");
+    base_jwk.set_key_id(key_id);
+    Ok(algorithm
+        .encryption_algorithms()
+        .iter()
+        .map(|encryption| {
+            let mut jwk = base_jwk.clone();
+            jwk.set_algorithm(encryption.as_str());
+            (encryption.as_str().to_owned(), jwk)
+        })
+        .collect())
 }
 
 fn primary_jwa_algorithm_for_private_key(

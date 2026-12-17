@@ -391,6 +391,12 @@ export type CreateGroupInput = {
   reason?: string;
 };
 
+export type CreateRequestEncryptionKeyInput = {
+  clientMutationId?: string | null | undefined;
+  /** A key from `requestEncryptionKeyAlgorithms`. */
+  keyAlgorithm: KeyAlgorithm;
+};
+
 export type CreateRoleInput = {
   clientMutationId?: string | null | undefined;
   description?: string;
@@ -648,7 +654,12 @@ export type KeyStatus =
 
 export type KeyUse =
   /** Protects sessions, tokens and cursors. */
-  | 'ENCRYPTION'
+  | 'DATA_PROTECTION'
+  /**
+   * Decrypts Request Objects that clients encrypt to this instance; its
+   * public part is published in the JWKS.
+   */
+  | 'REQUEST_ENCRYPTION'
   /** Signs tokens; its public part is published in the JWKS. */
   | 'SIGNING';
 
@@ -1450,6 +1461,18 @@ export type ConsoleSetDefaultSigningAlgorithmMutationVariables = Exact<{
 
 
 export type ConsoleSetDefaultSigningAlgorithmMutation = { setDefaultSigningAlgorithm: { clientMutationId: string | null, defaultSigningAlgorithm: SigningAlgorithm } };
+
+export type ConsoleCreateRequestEncryptionKeyMutationVariables = Exact<{
+  input: CreateRequestEncryptionKeyInput;
+}>;
+
+
+export type ConsoleCreateRequestEncryptionKeyMutation = { createRequestEncryptionKey: { clientMutationId: string | null, key: { id: string, keyId: string, use: KeyUse, status: KeyStatus, inUse: boolean, algorithms: Array<string>, keyIds: Array<string>, hasCertificate: boolean, rotatedFromId: string | null, createdAt: string, expiresAt: string | null, rotatedAt: string | null, revokedAt: string | null } | null } };
+
+export type ConsoleRequestEncryptionKeyAlgorithmsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type ConsoleRequestEncryptionKeyAlgorithmsQuery = { requestEncryptionKeyAlgorithms: Array<{ keyAlgorithm: KeyAlgorithm, keyName: string, algorithms: Array<string> }> };
 
 export type ConsoleInstanceSettingsFieldsFragment = { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } };
 
@@ -3972,6 +3995,39 @@ export const ConsoleSetDefaultSigningAlgorithmDocument = new TypedDocumentString
   }
 }
     `) as unknown as TypedDocumentString<ConsoleSetDefaultSigningAlgorithmMutation, ConsoleSetDefaultSigningAlgorithmMutationVariables>;
+export const ConsoleCreateRequestEncryptionKeyDocument = new TypedDocumentString(`
+    mutation ConsoleCreateRequestEncryptionKey($input: CreateRequestEncryptionKeyInput!) {
+  createRequestEncryptionKey(input: $input) {
+    clientMutationId
+    key {
+      ...ConsoleKeyFields
+    }
+  }
+}
+    fragment ConsoleKeyFields on Key {
+  id
+  keyId
+  use
+  status
+  inUse
+  algorithms
+  keyIds
+  hasCertificate
+  rotatedFromId
+  createdAt
+  expiresAt
+  rotatedAt
+  revokedAt
+}`) as unknown as TypedDocumentString<ConsoleCreateRequestEncryptionKeyMutation, ConsoleCreateRequestEncryptionKeyMutationVariables>;
+export const ConsoleRequestEncryptionKeyAlgorithmsDocument = new TypedDocumentString(`
+    query ConsoleRequestEncryptionKeyAlgorithms {
+  requestEncryptionKeyAlgorithms {
+    keyAlgorithm
+    keyName
+    algorithms
+  }
+}
+    `) as unknown as TypedDocumentString<ConsoleRequestEncryptionKeyAlgorithmsQuery, ConsoleRequestEncryptionKeyAlgorithmsQueryVariables>;
 export const ConsoleInstanceSettingsDocument = new TypedDocumentString(`
     query ConsoleInstanceSettings {
   instanceSettings {

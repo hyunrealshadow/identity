@@ -21,16 +21,23 @@ export function formatSigningAlgorithm(algorithm: string): string {
   return algorithm.replace(/_/g, '-')
 }
 
-function AlgorithmText({ option }: { option: SigningKeyOption }) {
+export interface AlgorithmOption {
+  id: string
+  name: string
+  /** What tells options with similar names apart. */
+  detail: string
+}
+
+function AlgorithmText({ option }: { option: AlgorithmOption }) {
   return (
     <span className="flex min-w-0 items-baseline gap-2">
-      <span className="font-medium">{formatSigningAlgorithm(option.algorithm)}</span>
-      <span className="truncate text-xs text-muted-foreground">{option.keyName}</span>
+      <span className="shrink-0 font-medium">{option.name}</span>
+      <span className="truncate text-xs text-muted-foreground">{option.detail}</span>
     </span>
   )
 }
 
-/** A JWA signing algorithm, with the key it generates after it. */
+/** An algorithm or key type, with its detail after it. */
 export function AlgorithmSelect({
   label,
   value,
@@ -39,26 +46,25 @@ export function AlgorithmSelect({
   isDisabled = false,
 }: {
   label: string
-  /** The chosen option's {@link optionId}. */
+  /** The chosen option's id. */
   value: string
-  onChange: (option: SigningKeyOption) => void
-  options: readonly SigningKeyOption[]
+  onChange: (id: string) => void
+  options: readonly AlgorithmOption[]
   isDisabled?: boolean
 }) {
   const id = useId()
-  const byId = new Map(options.map((option) => [optionId(option), option]))
+  const byId = new Map(options.map((option) => [option.id, option]))
   return (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Select
         value={value}
         onValueChange={(next: string | null) => {
-          const option = next ? byId.get(String(next)) : undefined
-          if (option) onChange(option)
+          if (next && byId.has(next)) onChange(next)
         }}
         items={options.map((option) => ({
-          value: optionId(option),
-          label: `${formatSigningAlgorithm(option.algorithm)} ${option.keyName}`,
+          value: option.id,
+          label: `${option.name} ${option.detail}`,
         }))}
         disabled={isDisabled}
       >
@@ -72,7 +78,7 @@ export function AlgorithmSelect({
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
-            <SelectItem key={optionId(option)} value={optionId(option)}>
+            <SelectItem key={option.id} value={option.id}>
               <AlgorithmText option={option} />
             </SelectItem>
           ))}

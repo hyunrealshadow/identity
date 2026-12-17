@@ -164,7 +164,9 @@ pub(super) fn to_key_with_material(
             "stored type {key_type} does not match key data"
         )));
     }
-    let key_use = KeyUse::from_key_type(&key_type);
+    // Bindings are not loaded here: token verification reads keys on every
+    // request and never asks for their use.
+    let key_use = KeyUse::of(key_type, &[]);
     let (algorithms, has_certificate) = match &data {
         KeyData::Asymmetric(asymmetric) => (Vec::new(), asymmetric.certificate.is_some()),
         KeyData::Symmetric(symmetric) => (

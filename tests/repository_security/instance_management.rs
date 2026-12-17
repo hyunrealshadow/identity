@@ -2,18 +2,25 @@
 //! authority recheck, human-only scopes, optimistic locking, key lifecycle
 //! invariants and the semantic audit written with each change.
 
+use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
+
 use identity_application::{
     authorization::ManagementAuthority,
+    error::AppError,
     key::{
-        asymmetric::KeyJwkGenerator,
+        asymmetric::{AsymmetricKeyService, KeyJwkGenerator},
         management::{
-            CreateKeyTransaction, ManagedKeyFilter, ManagedKeyQuery, ManagedKeyStatus,
-            ManagedKeyUse, RevokeKeyTransaction, RotateKeyTransaction,
+            CreateKeyTransaction, CreateRequestEncryptionKeyCommand, CreateSigningKeyCommand,
+            KeyLifecycleCommand, KeyManagementDependencies, KeyManagementService, ManagedKeyFilter,
+            ManagedKeyQuery, ManagedKeyStatus, ManagedKeyUse, RevokeKeyTransaction,
+            RotateKeyTransaction,
         },
         rotation::KeyRotationMaterialGenerator,
+        runtime::{RuntimeKeyRing, RuntimeKeyRingProvider},
     },
     setting::{
-        EmailDeliverySettings, EmailSecret, SettingChanges, SignInSettings, SmtpAuthentication,
+        AppSettings, EmailDeliverySettings, EmailSecret, Setting, SettingChanges, SignInSettings,
+        SmtpAuthentication,
         management::{
             EditableSettingGroup, InstanceSettingRepository, InstanceSettingRepositoryError,
             InstanceSettingsState, UpdateInstanceSettingsTransaction,
@@ -24,16 +31,16 @@ use identity_domain::{
     audit::AuditAction,
     authorization::ManagementScope,
     key::{
-        AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KeyData, KeyOid, SymmetricKeyAlgorithm,
-        SymmetricKeyData,
+        AsymmetricKeyAlgorithm, DataProtectionKeyRing, JwaSigningAlgorithm, KeyData, KeyOid,
+        PublicJwk, SymmetricKeyAlgorithm, SymmetricKeyData,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
         repository::{KeyRepository, KeyRepositoryError},
     },
 };
 use identity_infrastructure::{
     crypto::{
-        key::AsymmetricKeyGeneratorImpl, key_jwk::KeyJwkGeneratorImpl,
-        key_rotation::KeyRotationMaterialGeneratorImpl,
+        certificate_generator::CertificateGeneratorImpl, key::AsymmetricKeyGeneratorImpl,
+        key_jwk::KeyJwkGeneratorImpl, key_rotation::KeyRotationMaterialGeneratorImpl,
     },
     database::{
         repository::{key::PgKeyRepository, setting::PgInstanceSettingRepository},
@@ -46,7 +53,7 @@ use uuid::Uuid;
 
 use super::{
     client_management::{administrator, machine, owner},
-    common::isolated,
+    common::{PlainProtector, isolated},
 };
 
 async fn audit_count(db: &DatabaseConnection, action: AuditAction, target: Uuid) -> i64 {
@@ -305,7 +312,7 @@ async fn rotate(
     let repo = PgKeyRepository::new(db.clone());
     let key = repo.find_by_oid(oid).await.unwrap().unwrap();
     let now = Timestamp::now();
-    let material = KeyRotationMaterialGeneratorImpl
+    let material = KeyRotationMaterialGeneratorImpl::default()
         .generate(&key, now, now + identity_domain::key::KEY_LIFETIME)
         .unwrap();
     repo.rotate(RotateKeyTransaction {
@@ -316,6 +323,253 @@ async fn rotate(
         now,
     })
     .await
+}
+
+struct EmptyKeyRing;
+
+impl RuntimeKeyRingProvider for EmptyKeyRing {
+    fn current_value(&self) -> Arc<RuntimeKeyRing> {
+        Arc::new(RuntimeKeyRing::new(
+            DataProtectionKeyRing::new(vec![]),
+            None,
+        ))
+    }
+
+    fn refresh_value<'life0, 'async_trait>(
+        &'life0 self,
+    ) -> Pin<Box<dyn Future<Output = Result<(), AppError>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn key_management(repo: Arc<PgKeyRepository>) -> KeyManagementService {
+    let app = Setting::fixed(AppSettings {
+        domain: Some("identity.example.com".to_owned()),
+        ..AppSettings::default()
+    });
+    KeyManagementService::new(KeyManagementDependencies {
+        repository: repo,
+        generator: Arc::new(KeyRotationMaterialGeneratorImpl::new(app.clone())),
+        key_generator: Arc::new(AsymmetricKeyGeneratorImpl),
+        jwk_generator: Arc::new(KeyJwkGeneratorImpl),
+        certificate_generator: Arc::new(CertificateGeneratorImpl),
+        app,
+        runtime_key_ring: Arc::new(EmptyKeyRing),
+        data_protector: Arc::new(PlainProtector),
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_added_signing_keys_publish_their_certificate() {
+    isolated(|db| async move {
+        seed::run_all(&db).await.unwrap();
+        owner(&db).await;
+        let creator = administrator(&db, &[ManagementScope::KeysWrite]).await;
+        let repo = Arc::new(PgKeyRepository::new(db.clone()));
+        let service = key_management(repo.clone());
+        for algorithm in [
+            JwaSigningAlgorithm::MlDsa65,
+            JwaSigningAlgorithm::Es256,
+            JwaSigningAlgorithm::Ps256,
+        ] {
+            let added = service
+                .create_signing_key(
+                    &creator,
+                    CreateSigningKeyCommand {
+                        algorithm,
+                        key_algorithm: None,
+                        set_as_default: false,
+                        client_mutation_id: None,
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(added.record.has_certificate, "{algorithm}");
+            let published = repo.list_active_jwks().await.unwrap();
+            let binding = published
+                .iter()
+                .find(|binding| {
+                    binding.key_oid == added.record.oid
+                        && binding.jwk.algorithm() == Some(algorithm.as_str())
+                })
+                .unwrap();
+            let (PublicJwk::Rsa {
+                x5c, x5t, x5t_s256, ..
+            }
+            | PublicJwk::Ec {
+                x5c, x5t, x5t_s256, ..
+            }
+            | PublicJwk::Okp {
+                x5c, x5t, x5t_s256, ..
+            }
+            | PublicJwk::Akp {
+                x5c, x5t, x5t_s256, ..
+            }) = &binding.jwk;
+            assert!(
+                x5c.is_some() && x5t.is_some() && x5t_s256.is_some(),
+                "{algorithm}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_request_encryption_keys_live_apart_from_signing_keys() {
+    isolated(|db| async move {
+        seed::run_all(&db).await.unwrap();
+        owner(&db).await;
+        let actor = administrator(
+            &db,
+            &[ManagementScope::KeysWrite, ManagementScope::KeysRevoke],
+        )
+        .await;
+        let repo = Arc::new(PgKeyRepository::new(db.clone()));
+        let service = key_management(repo.clone());
+        let published = AsymmetricKeyService::new(
+            repo.clone(),
+            Arc::new(AsymmetricKeyGeneratorImpl),
+            Arc::new(KeyJwkGeneratorImpl),
+        );
+        let published_oids = || async {
+            published
+                .list_published_jwks()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|binding| binding.key_oid)
+                .collect::<HashSet<_>>()
+        };
+        let lifecycle = |key_oid| KeyLifecycleCommand {
+            key_oid,
+            client_mutation_id: None,
+        };
+        let listed = |key_use| {
+            let repo = repo.clone();
+            async move {
+                repo.count(
+                    ManagedKeyFilter {
+                        key_use: Some(key_use),
+                        statuses: vec![ManagedKeyStatus::Active],
+                    },
+                    Timestamp::now(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        // A classical signing key publishes signing bindings only.
+        let signing = service
+            .create_signing_key(
+                &actor,
+                CreateSigningKeyCommand {
+                    algorithm: JwaSigningAlgorithm::Es256,
+                    key_algorithm: None,
+                    set_as_default: false,
+                    client_mutation_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(signing.record.algorithms, ["ES256"]);
+        assert_eq!(listed(ManagedKeyUse::RequestEncryption).await, 0);
+
+        let refused = service
+            .create_request_encryption_key(
+                &actor,
+                CreateRequestEncryptionKeyCommand {
+                    key_algorithm: AsymmetricKeyAlgorithm::Ed25519,
+                    client_mutation_id: None,
+                },
+            )
+            .await;
+        assert!(refused.is_err(), "Ed25519 cannot decrypt");
+
+        for (key_algorithm, algorithms) in [
+            (
+                AsymmetricKeyAlgorithm::MlKem768X25519,
+                vec!["HPKE-9", "HPKE-9-KE"],
+            ),
+            // The curve of the signing key above, for another use.
+            (
+                AsymmetricKeyAlgorithm::EcdsaP256,
+                vec!["ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A256KW"],
+            ),
+            (
+                AsymmetricKeyAlgorithm::X25519,
+                vec!["ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A256KW"],
+            ),
+        ] {
+            let added = service
+                .create_request_encryption_key(
+                    &actor,
+                    CreateRequestEncryptionKeyCommand {
+                        key_algorithm,
+                        client_mutation_id: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let oid = added.record.oid;
+            assert_eq!(added.record.key_use, ManagedKeyUse::RequestEncryption);
+            let mut stored = added.record.algorithms.clone();
+            stored.sort();
+            assert_eq!(stored, algorithms);
+            assert!(!added.record.has_certificate);
+            assert!(added.in_use);
+            assert_eq!(
+                audit_count(&db, AuditAction::KeyCreate, Uuid::from(oid)).await,
+                1
+            );
+            assert_eq!(listed(ManagedKeyUse::Signing).await, 1);
+            assert_eq!(listed(ManagedKeyUse::RequestEncryption).await, 1);
+            assert!(published_oids().await.contains(&oid));
+
+            // The successor serves the same use. The old key leaves the
+            // published set but still decrypts for clients that cached it.
+            let (previous, successor) = service.rotate(&actor, lifecycle(oid)).await.unwrap();
+            assert_eq!(previous.status, ManagedKeyStatus::Retired);
+            assert!(!previous.in_use);
+            assert_eq!(successor.record.key_use, ManagedKeyUse::RequestEncryption);
+            let mut rotated = successor.record.algorithms.clone();
+            rotated.sort();
+            assert_eq!(rotated, algorithms);
+            let visible = published_oids().await;
+            assert!(!visible.contains(&oid));
+            assert!(visible.contains(&successor.record.oid));
+            assert!(
+                repo.list_active_jwks()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|binding| binding.key_oid == oid)
+            );
+
+            // The feature is optional, so its last key can be revoked.
+            for key_oid in [oid, successor.record.oid] {
+                service.revoke(&actor, lifecycle(key_oid)).await.unwrap();
+            }
+            assert!(!published_oids().await.contains(&successor.record.oid));
+        }
+
+        // The signing key is protected as before.
+        let last = service.revoke(&actor, lifecycle(signing.record.oid)).await;
+        assert!(last.is_err());
+        // A retired signing key stays published, so its tokens verify.
+        let (retired, _) = service
+            .rotate(&actor, lifecycle(signing.record.oid))
+            .await
+            .unwrap();
+        assert!(published_oids().await.contains(&retired.record.oid));
+    })
+    .await;
 }
 
 fn revoke(authority: &ManagementAuthority, oid: KeyOid) -> RevokeKeyTransaction {
@@ -377,7 +631,7 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
         let active = repo
             .list(ManagedKeyQuery {
                 filter: ManagedKeyFilter {
-                    key_use: Some(ManagedKeyUse::Encryption),
+                    key_use: Some(ManagedKeyUse::DataProtection),
                     statuses: vec![ManagedKeyStatus::Active],
                 },
                 now,
@@ -421,7 +675,7 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
         // Rotate and revoke replaces the key in use and ends it at once.
         let current = rotated.successor.oid;
         let now = Timestamp::now();
-        let material = KeyRotationMaterialGeneratorImpl
+        let material = KeyRotationMaterialGeneratorImpl::default()
             .generate(
                 &repo.find_by_oid(current).await.unwrap().unwrap(),
                 now,
@@ -483,11 +737,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
 
         let rotated = rotate(&db, &owner, signing).await.unwrap();
         assert_eq!(rotated.successor.key_use, ManagedKeyUse::Signing);
-        // The signing algorithm leads; an EC key also publishes ECDH-ES bindings.
-        assert_eq!(
-            rotated.successor.algorithms.first().map(String::as_str),
-            Some("ES256")
-        );
+        assert_eq!(rotated.successor.algorithms, ["ES256"]);
         assert!(!rotated.successor.key_ids.is_empty());
         assert!(
             rotated

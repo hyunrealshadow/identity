@@ -4,7 +4,9 @@ use identity_application::{
 };
 use identity_domain::{authorization::ManagementScope, pagination::cursor_kind};
 
-use super::types::{KeyFilter, KeyNode, SigningAlgorithm, SigningKeyAlgorithm};
+use super::types::{
+    KeyFilter, KeyNode, RequestEncryptionKeyAlgorithm, SigningAlgorithm, SigningKeyAlgorithm,
+};
 use crate::graphql::schema::{
     access::access,
     authorization::request_context,
@@ -28,6 +30,20 @@ impl KeyQuery {
         identity_application::key::management::signing_key_algorithms()
             .into_iter()
             .map(SigningKeyAlgorithm::from)
+            .collect()
+    }
+
+    /// Keys a request encryption key can be added as, and the JWE algorithms
+    /// each one decrypts.
+    #[graphql(
+        guard = "ManagementGuard::new(ManagementScope::KeysRead, ManagementTarget::instance())",
+        directive = access::apply(ManagementGuard::policy(ManagementScope::KeysRead))
+    )]
+    async fn request_encryption_key_algorithms(&self) -> Vec<RequestEncryptionKeyAlgorithm> {
+        identity_application::key::management::request_encryption_key_algorithms()
+            .iter()
+            .copied()
+            .map(RequestEncryptionKeyAlgorithm::from)
             .collect()
     }
 

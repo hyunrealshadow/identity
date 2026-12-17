@@ -30,7 +30,7 @@ use crate::{
         AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KEY_LIFETIME,
         generator::AsymmetricKeyGenerator,
     },
-    key::runtime::RuntimeKeyRingProvider,
+    key::{asymmetric::CertificateGenerator, runtime::RuntimeKeyRingProvider},
     observability::{BusinessEvent, EventValue, error_outcome, event_sink},
     setting::{
         AppSettings, InstallationSettings, OpenIdConnectSettings, PasswordSettings, Setting,
@@ -84,17 +84,6 @@ pub struct InstallService {
     pub runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
     pub cors_origins: Option<Arc<dyn RefreshableSetting>>,
     pub client_secret_lifetime: SignedDuration,
-}
-
-pub trait CertificateGenerator: Send + Sync {
-    fn generate_self_signed(
-        &self,
-        private_key_pem: &str,
-        domain: &str,
-        algorithm: &AsymmetricKeyAlgorithm,
-        not_before: Timestamp,
-        not_after: Timestamp,
-    ) -> Result<String, AppError>;
 }
 
 /// Everything the storage layer needs to record a fresh installation.

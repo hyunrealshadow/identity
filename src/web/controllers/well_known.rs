@@ -279,7 +279,7 @@ fn authorization_server_document(oidc: OpenIdProviderMetadata) -> Value {
 #[handler]
 async fn keys_handler(depot: &mut Depot, res: &mut Response) -> JsonWebResult<()> {
     let ctx = app_state(depot)?;
-    let key_jwks = ctx.services().key().list_available_jwks().await?;
+    let key_jwks = ctx.services().key().list_published_jwks().await?;
     let keys: Vec<PublicJwkWire> = key_jwks
         .into_iter()
         .map(|binding| PublicJwkWire::from(binding.jwk))

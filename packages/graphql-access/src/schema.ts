@@ -3470,6 +3470,21 @@ export const schemaMetadata: SchemaMetadata = {
             }
           ]
         },
+        "createRequestEncryptionKey": {
+          "name": "createRequestEncryptionKey",
+          "returnType": "KeyPayload",
+          "policies": [
+            {
+              "scopes": [
+                "management.key.write"
+              ],
+              "authentication": "RECENT_AAL2",
+              "userOnly": true,
+              "runtime": true,
+              "maxAge": 300
+            }
+          ]
+        },
         "createResource": {
           "name": "createResource",
           "returnType": "ResourcePayload",
@@ -4979,6 +4994,20 @@ export const schemaMetadata: SchemaMetadata = {
             }
           ]
         },
+        "requestEncryptionKeyAlgorithms": {
+          "name": "requestEncryptionKeyAlgorithms",
+          "returnType": "RequestEncryptionKeyAlgorithm",
+          "policies": [
+            {
+              "scopes": [
+                "management.key.read"
+              ],
+              "authentication": "AAL2",
+              "userOnly": false,
+              "runtime": true
+            }
+          ]
+        },
         "resource": {
           "name": "resource",
           "returnType": "Resource",
@@ -5178,6 +5207,28 @@ export const schemaMetadata: SchemaMetadata = {
         },
         "recoveryCodes": {
           "name": "recoveryCodes",
+          "returnType": "String",
+          "policies": []
+        }
+      }
+    },
+    "RequestEncryptionKeyAlgorithm": {
+      "kind": "OBJECT",
+      "interfaces": [],
+      "possibleTypes": [],
+      "fields": {
+        "algorithms": {
+          "name": "algorithms",
+          "returnType": "String",
+          "policies": []
+        },
+        "keyAlgorithm": {
+          "name": "keyAlgorithm",
+          "returnType": "KeyAlgorithm",
+          "policies": []
+        },
+        "keyName": {
+          "name": "keyName",
           "returnType": "String",
           "policies": []
         }

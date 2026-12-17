@@ -9,13 +9,6 @@ import {
   DialogTitle,
 } from '@unrealshadow/ui-kit/components/dialog'
 import { Field, FieldLabel } from '@unrealshadow/ui-kit/components/field'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@unrealshadow/ui-kit/components/select'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useNavigate } from '@tanstack/react-router'
@@ -57,6 +50,7 @@ import { RbacAccessRestricted } from '#/components/role-access'
 import { UserSelectField } from '#/components/form-fields'
 import { useInstanceSettings } from '../../settings/components/instance-settings-context'
 import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
+import { AddRequestEncryptionKeyDialog } from '../components/add-request-encryption-key-dialog'
 import { KeyStatusChip } from '../components/key-status'
 import { useKeyMutations } from '../hooks/key-mutations'
 import {
@@ -68,17 +62,23 @@ import { KEYS_PAGE_SIZE, keysQueryVariables, type KeysSearch } from '../lib/keys
 
 const noVariables = {}
 
-/** Offered first: NIST FIPS 204 post-quantum signing key (ML-DSA-65). */
-const DEFAULT_SIGNING_KEY_OPTION = 'ML-DSA-65:ML_DSA_65'
+/** Selected by default: NIST FIPS 204 post-quantum signing key (ML-DSA-65). */
+const DEFAULT_SIGNING_KEY_OPTION = optionId({
+  algorithm: 'ML_DSA_65',
+  keyAlgorithm: 'ML_DSA_65',
+})
 
 type ManagedKey = NonNullable<ConsoleKeysQuery['keys']>['edges'][number]['node']
-type Action = 'rotate' | 'rotateAndRevoke' | 'revoke'
+type Action = 'setDefault' | 'rotate' | 'rotateAndRevoke' | 'revoke'
 
-/** Copy that differs between signing and encryption keys. */
+/** Copy that differs between the uses of a key. */
 const COPY: Record<
   KeyUse,
   {
-    path: '/settings/signing-keys' | '/settings/encryption-keys'
+    path:
+      | '/settings/signing-keys'
+      | '/settings/request-encryption-keys'
+      | '/settings/data-protection-keys'
     title: MessageKey
     description: MessageKey
     listHint: MessageKey
@@ -96,14 +96,23 @@ const COPY: Record<
     rotateAndRevokeDescription: 'keysRotateAndRevokeSigningHint',
     revokeDescription: 'keysRevokeSigningDescription',
   },
-  ENCRYPTION: {
-    path: '/settings/encryption-keys',
-    title: 'keysEncryptionTitle',
-    description: 'keysEncryptionDescription',
-    listHint: 'keysEncryptionListHint',
-    rotateDescription: 'keysRotateEncryptionHint',
-    rotateAndRevokeDescription: 'keysRotateAndRevokeEncryptionHint',
-    revokeDescription: 'keysRevokeEncryptionDescription',
+  REQUEST_ENCRYPTION: {
+    path: '/settings/request-encryption-keys',
+    title: 'keysRequestEncryptionTitle',
+    description: 'keysRequestEncryptionDescription',
+    listHint: 'keysRequestEncryptionListHint',
+    rotateDescription: 'keysRotateRequestEncryptionHint',
+    rotateAndRevokeDescription: 'keysRotateAndRevokeRequestEncryptionHint',
+    revokeDescription: 'keysRevokeRequestEncryptionDescription',
+  },
+  DATA_PROTECTION: {
+    path: '/settings/data-protection-keys',
+    title: 'keysDataProtectionTitle',
+    description: 'keysDataProtectionDescription',
+    listHint: 'keysDataProtectionListHint',
+    rotateDescription: 'keysRotateDataProtectionHint',
+    rotateAndRevokeDescription: 'keysRotateAndRevokeDataProtectionHint',
+    revokeDescription: 'keysRevokeDataProtectionDescription',
   },
 }
 
@@ -151,10 +160,14 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
     { keepPreviousData: true },
   )
   const signing = use === 'SIGNING'
+  const requestEncryption = use === 'REQUEST_ENCRYPTION'
+  // The public part of both is in the JWKS, and both are added by hand.
+  const published = signing || requestEncryption
+  const canAdd = signing ? scope.create : requestEncryption && scope.createRequestEncryption
   const jwks = useConsoleQuery<ConsoleJwksUriQuery, ConsoleJwksUriQueryVariables>(
     ConsoleJwksUriDocument,
-    signing ? {} : null,
-    signing,
+    published ? {} : null,
+    published,
     'missing_instance_metadata',
   )
   const defaults = useConsoleQuery<
@@ -169,7 +182,6 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
   const jwksUri = jwks.data?.instanceMetadata.jwksUri
   const defaultAlgorithm = defaults.data?.defaultSigningAlgorithm ?? null
   const activeAlgorithms = defaults.data?.activeSigningAlgorithms ?? []
-  const [defaultPending, setDefaultPending] = useState(false)
   const connection = list.data?.keys
   const pager = useCursorPagination({
     search,
@@ -188,23 +200,12 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
     }
   }
 
-  async function updateDefaultAlgorithm(next: SigningAlgorithm) {
-    if (defaultPending || next === defaultAlgorithm) return
-    setDefaultPending(true)
-    setFeedback(null)
-    try {
-      const result = await mutations.setDefaultSigningAlgorithm(next)
-      if (!result.data?.setDefaultSigningAlgorithm) {
-        setFeedback(mutationFeedback(result, 'missing_set_default_signing_algorithm_payload'))
-        return
-      }
-      refresh()
-      toast.success(t('keysDefaultSigningAlgorithmUpdatedToast'))
-    } catch {
-      setFeedback(networkFeedback('set_default_signing_algorithm_request_failed'))
-    } finally {
-      setDefaultPending(false)
-    }
+  /** The algorithm `key` would become the default for; null when it already is. */
+  function defaultCandidate(key: ManagedKey): SigningAlgorithm | null {
+    const algorithm = activeAlgorithms.find(
+      (candidate) => formatSigningAlgorithm(candidate) === key.algorithms[0],
+    )
+    return algorithm && algorithm !== defaultAlgorithm ? algorithm : null
   }
 
   function ask(action: Action, key: ManagedKey) {
@@ -217,9 +218,24 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
   async function confirm() {
     if (!target || pending) return
     const { action, key } = target
+    const algorithm = action === 'setDefault' ? defaultCandidate(key) : null
+    if (action === 'setDefault' && !algorithm) return
     setPending(true)
     setConfirmFeedback(null)
     try {
+      if (algorithm) {
+        const response = await mutations.setDefaultSigningAlgorithm(algorithm)
+        if (!response.data?.setDefaultSigningAlgorithm) {
+          setConfirmFeedback(
+            mutationFeedback(response, 'missing_set_default_signing_algorithm_payload'),
+          )
+          return
+        }
+        confirmDialog.close()
+        refresh()
+        toast.success(t('keysDefaultSigningAlgorithmUpdatedToast'))
+        return
+      }
       let result: Parameters<typeof mutationFeedback>[0]
       let done: boolean
       if (action === 'rotate') {
@@ -249,6 +265,11 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
               : 'keysRevokedToast',
         ),
       )
+      if (requestEncryption) {
+        // No token or session depends on these keys.
+        refresh()
+        return
+      }
       // The change can end the tokens and sessions this console holds, and a
       // rotation moves signing to the new key. Sign in again right away, so
       // the page continues on a session the new key set issued instead of
@@ -263,13 +284,22 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
   }
 
   const items = (connection?.edges ?? []).map(({ node }) => node)
-  // Revoking a key in use needs another active key of the same use. The
-  // server enforces this; the listed keys only decide whether to offer it.
+  // Revoking a signing or data protection key in use needs another active key
+  // of its use. The server enforces this; the listed keys only decide whether
+  // to offer it.
   const activeCount = items.filter((key) => key.status === 'ACTIVE').length
 
   function rowActions(key: ManagedKey): TableRowAction[] {
     const actions: TableRowAction[] = []
     if (key.status === 'ACTIVE') {
+      if (signing && scope.create && defaultCandidate(key)) {
+        actions.push({
+          id: 'setDefault',
+          label: t('keysSetDefault'),
+          section: 'state',
+          onAction: () => ask('setDefault', key),
+        })
+      }
       if (scope.rotate) {
         actions.push({
           id: 'rotate',
@@ -286,7 +316,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
           onAction: () => ask('rotateAndRevoke', key),
         })
       }
-      if (scope.revoke && activeCount > 1) {
+      if (scope.revoke && (requestEncryption || activeCount > 1)) {
         actions.push({
           id: 'revoke',
           label: t('tableActionRevoke'),
@@ -322,8 +352,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
     {
       id: 'algorithm',
       label: t('keysColumnAlgorithm'),
-      // A signing key leads with its signing algorithm; encryption bindings
-      // it also publishes are counted.
+      // A key that serves several algorithms leads with one and counts the rest.
       render: (key) => (
         <span className="whitespace-nowrap text-sm" title={key.algorithms.join(', ')}>
           {key.algorithms[0]}
@@ -369,6 +398,11 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
   }
 
   const dialogText: Record<Action, { title: MessageKey; description: MessageKey; confirm: MessageKey }> = {
+    setDefault: {
+      title: 'keysSetDefaultTitle',
+      description: 'keysSetDefaultDescription',
+      confirm: 'keysSetDefault',
+    },
     rotate: { title: 'keysRotateTitle', description: copy.rotateDescription, confirm: 'keysRotate' },
     rotateAndRevoke: {
       title: 'keysRotateAndRevokeTitle',
@@ -388,7 +422,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
             {t(copy.description)}
           </p>
         </div>
-        {signing && scope.create ? (
+        {canAdd ? (
           <Button
             className="shrink-0"
             onClick={() => {
@@ -397,7 +431,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
             }}
           >
             <Plus className="size-4" aria-hidden="true" />
-            {t('keysAddSigning')}
+            {t(signing ? 'keysAddSigning' : 'keysAddRequestEncryption')}
           </Button>
         ) : null}
       </div>
@@ -407,9 +441,9 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
       ) : null}
 
       <section className="space-y-3">
-        <div className="px-1">
+        <div>
           <p className="text-xs leading-5 text-muted-foreground">{t(copy.listHint)}</p>
-          {signing ? (
+          {published ? (
             // Fixed height, so the table does not move when the address arrives.
             <div className="mt-1.5 flex h-7 min-w-0 items-center gap-1">
               <span className="text-xs text-muted-foreground">{t('keysJwksUri')}</span>
@@ -418,46 +452,6 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
               ) : (
                 <Skeleton className="h-5 w-72 rounded-md" />
               )}
-            </div>
-          ) : null}
-          {signing ? (
-            <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border bg-card/50 px-3 py-2.5">
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-foreground">
-                  {t('keysDefaultSigningAlgorithm')}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {t('keysDefaultSigningAlgorithmHint')}
-                </p>
-              </div>
-              <div className="w-48">
-                <Select
-                  value={defaultAlgorithm ?? ''}
-                  onValueChange={(next: string | null) => {
-                    if (next) void updateDefaultAlgorithm(next as SigningAlgorithm)
-                  }}
-                  items={activeAlgorithms.map((algorithm) => ({
-                    value: algorithm,
-                    label: formatSigningAlgorithm(algorithm),
-                  }))}
-                  disabled={!scope.create || defaultPending || activeAlgorithms.length <= 1}
-                >
-                  <SelectTrigger aria-label={t('keysDefaultSigningAlgorithm')} className="w-full">
-                    <SelectValue>
-                      {(selected: string | null) =>
-                        selected ? formatSigningAlgorithm(selected) : null
-                      }
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {activeAlgorithms.map((algorithm) => (
-                      <SelectItem key={algorithm} value={algorithm}>
-                        {formatSigningAlgorithm(algorithm)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
             </div>
           ) : null}
         </div>
@@ -540,9 +534,9 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
           },
         }}
         title={t(text.title)}
-        description={t(text.description)}
+        description={t(text.description, { algorithm: target?.key.algorithms[0] ?? '' })}
         confirmLabel={t(text.confirm)}
-        destructive={target?.action !== 'rotate'}
+        destructive={target?.action === 'rotateAndRevoke' || target?.action === 'revoke'}
         pending={pending}
         onConfirm={() => void confirm()}
       >
@@ -559,7 +553,9 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
               <code className="break-all rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">
                 {target.key.keyId}
               </code>
-              <p className="text-muted-foreground">{t('keysSignInAgainNotice')}</p>
+              {target.action === 'setDefault' || requestEncryption ? null : (
+                <p className="text-muted-foreground">{t('keysSignInAgainNotice')}</p>
+              )}
             </div>
           ) : null}
         </div>
@@ -570,6 +566,15 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
           onCreated={() => {
             refresh()
             toast.success(t('keysAddedToast'))
+          }}
+        />
+      ) : null}
+      {requestEncryption && canAdd ? (
+        <AddRequestEncryptionKeyDialog
+          state={createDialog}
+          onCreated={() => {
+            refresh()
+            toast.success(t('keysRequestEncryptionAddedToast'))
           }}
         />
       ) : null}
@@ -648,9 +653,13 @@ function AddSigningKeyDialog({
           <AlgorithmSelect
             label={t('keysSigningAlgorithm')}
             value={selected ? optionId(selected) : ''}
-            onChange={(option) => setChoice(optionId(option))}
+            onChange={setChoice}
             isDisabled={pending || options.length === 0}
-            options={options}
+            options={options.map((option) => ({
+              id: optionId(option),
+              name: formatSigningAlgorithm(option.algorithm),
+              detail: option.keyName,
+            }))}
           />
           <Field orientation="horizontal">
             <Checkbox

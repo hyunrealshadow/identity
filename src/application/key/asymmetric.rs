@@ -1,9 +1,9 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 pub use identity_domain::key::GeneratedKeyJwk;
 use identity_domain::key::{
-    AsymmetricKeyAlgorithm, CreateKeyJwkInput, JwaSigningAlgorithm, KEY_LIFETIME, KeyData, KeyJwk,
-    KeyOid, KeyRepository, KeyWithMaterial,
+    AsymmetricKeyAlgorithm, CreateKeyJwkInput, JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME,
+    KeyData, KeyJwk, KeyOid, KeyRepository, KeyWithMaterial,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 use jiff::Timestamp;
@@ -22,8 +22,7 @@ pub trait KeyJwkGenerator: Send + Sync {
         certificate_pem: Option<&str>,
     ) -> Result<Vec<GeneratedKeyJwk>, AppError>;
 
-    /// Bindings for a key that signs with `signing` only, plus its
-    /// encryption bindings.
+    /// Bindings for a key that signs with `signing` only.
     fn generate_for(
         &self,
         private_key_pem: &str,
@@ -31,6 +30,27 @@ pub trait KeyJwkGenerator: Send + Sync {
         certificate_pem: Option<&str>,
         signing: &[JwaSigningAlgorithm],
     ) -> Result<Vec<GeneratedKeyJwk>, AppError>;
+
+    /// Bindings for a request encryption key, one per JWE algorithm it
+    /// decrypts.
+    fn generate_for_encryption(
+        &self,
+        private_key_pem: &str,
+        key_id: &str,
+    ) -> Result<Vec<GeneratedKeyJwk>, AppError>;
+}
+
+/// Issues the certificate a signing key is published with (`x5c`, `x5t`,
+/// `x5t#S256`).
+pub trait CertificateGenerator: Send + Sync {
+    fn generate_self_signed(
+        &self,
+        private_key_pem: &str,
+        domain: &str,
+        algorithm: &AsymmetricKeyAlgorithm,
+        not_before: Timestamp,
+        not_after: Timestamp,
+    ) -> Result<String, AppError>;
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +111,26 @@ impl AsymmetricKeyService {
         }) {
             prioritize_current_signing_key(&mut jwks, &key_id);
         }
+        Ok(jwks)
+    }
+
+    /// The key set clients see. A retired signing key stays in it so its
+    /// signatures verify; a retired request encryption key leaves it, so new
+    /// requests use its successor while cached copies still decrypt.
+    pub async fn list_published_jwks(&self) -> Result<Vec<KeyJwk>, AppError> {
+        let retired = self
+            .repo
+            .list_active_asymmetric()
+            .await?
+            .into_iter()
+            .filter(|key| key.descriptor.rotated_at.is_some())
+            .map(|key| key.descriptor.oid)
+            .collect::<HashSet<_>>();
+        let mut jwks = self.list_available_jwks().await?;
+        jwks.retain(|binding| {
+            matches!(binding.algorithm, JwkAlgorithm::Signing(_))
+                || !retired.contains(&binding.key_oid)
+        });
         Ok(jwks)
     }
 

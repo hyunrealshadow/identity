@@ -5,6 +5,7 @@ use strum::{AsRefStr, Display, EnumIter, IntoEnumIterator};
 use thiserror::Error;
 
 pub use super::algorithm::AsymmetricKeyAlgorithm;
+use super::jwk::JwkAlgorithm;
 pub use super::material::{AsymmetricKeyData, KeyData, SymmetricKeyData};
 use crate::global_id::{GlobalId, kind};
 
@@ -39,28 +40,43 @@ impl FromStr for KeyType {
     }
 }
 
-/// What a key is used for. Asymmetric keys sign tokens; symmetric keys
-/// protect data at rest and in transit between requests.
+/// What a key is used for. A key serves one use only: signing and request
+/// encryption both take asymmetric keys, but never the same one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyUse {
+    /// Signs tokens.
     Signing,
-    Encryption,
+    /// Decrypts Request Objects that clients encrypt to this instance.
+    RequestEncryption,
+    /// Protects data at rest and in transit between requests.
+    DataProtection,
 }
 
 impl KeyUse {
     #[must_use]
     pub const fn key_type(self) -> KeyType {
         match self {
-            Self::Signing => KeyType::Asymmetric,
-            Self::Encryption => KeyType::Symmetric,
+            Self::Signing | Self::RequestEncryption => KeyType::Asymmetric,
+            Self::DataProtection => KeyType::Symmetric,
         }
     }
 
+    /// The use of a stored key. An asymmetric key does what it publishes: one
+    /// that publishes encryption bindings and no signing binding decrypts
+    /// requests.
     #[must_use]
-    pub const fn from_key_type(value: &KeyType) -> Self {
-        match value {
+    pub fn of(key_type: KeyType, published: &[JwkAlgorithm]) -> Self {
+        match key_type {
+            KeyType::Symmetric => Self::DataProtection,
+            KeyType::Asymmetric
+                if !published.is_empty()
+                    && published
+                        .iter()
+                        .all(|algorithm| matches!(algorithm, JwkAlgorithm::Encryption(_))) =>
+            {
+                Self::RequestEncryption
+            }
             KeyType::Asymmetric => Self::Signing,
-            KeyType::Symmetric => Self::Encryption,
         }
     }
 }
@@ -101,9 +117,9 @@ pub struct KeyDescriptor {
     pub oid: KeyOid,
     pub key_type: KeyType,
     pub key_use: KeyUse,
-    /// JWA names for signing keys, the cipher for encryption keys.
+    /// JWA names for asymmetric keys, the cipher for data protection keys.
     pub algorithms: Vec<String>,
-    /// Published `kid` values of a signing key.
+    /// `kid` values of an asymmetric key's published bindings.
     pub key_ids: Vec<String>,
     pub has_certificate: bool,
     pub rotated_from: Option<KeyOid>,

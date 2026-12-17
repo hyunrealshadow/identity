@@ -13,7 +13,8 @@ const messages = {
   settingsTabAuthentication: '身份验证',
   settingsTabSession: '会话',
   settingsTabSigningKeys: '签名密钥',
-  settingsTabEncryptionKeys: '加密密钥',
+  settingsTabRequestEncryptionKeys: '请求加密密钥',
+  settingsTabDataProtectionKeys: '数据加密密钥',
   settingsNoReadTitle: '无法查看设置',
   settingsNoReadDescription: '你的账户无权读取实例设置',
   settingsAddressesSection: '地址',
@@ -256,17 +257,33 @@ const messages = {
   keysNoReadDescription: '你的账户无权读取实例密钥',
   keysSigningTitle: '签名密钥',
   keysSigningDescription:
-    '签署此实例颁发的令牌。可同时启用多种算法的密钥，客户端指定算法时使用对应密钥签名。每把密钥每 60 天自动替换',
-  keysEncryptionTitle: '数据加密密钥',
-  keysEncryptionDescription:
+    '签署此实例颁发的令牌。可同时启用多种算法的密钥，客户端指定算法时使用对应密钥签名。每把密钥每 60 天自动替换。',
+  keysRequestEncryptionTitle: '请求加密密钥',
+  keysRequestEncryptionDescription:
+    '解密客户端加密发送的请求对象，与签名密钥相互独立。按需添加，没有有效密钥时发现文档不声明支持请求加密。每把密钥每 60 天自动替换。',
+  keysRequestEncryptionListHint:
+    '有效密钥发布在 JWKS 端点，供客户端加密。已退役的密钥不再发布，过期前仍可解密。',
+  keysRotateRequestEncryptionHint:
+    '由同类型的新密钥接收新请求，当前密钥不再发布，最多 30 天内仍可解密使用旧公钥的请求',
+  keysRotateAndRevokeRequestEncryptionHint:
+    '同时撤销当前密钥，仍使用旧公钥的客户端将授权失败，直到重新获取 JWKS',
+  keysRevokeRequestEncryptionDescription:
+    '使用此密钥加密的请求将无法解密。若没有其他有效密钥，此实例不再支持请求加密。此操作不可恢复。',
+  keysAddRequestEncryption: '添加请求加密密钥',
+  keysAddRequestEncryptionDescription:
+    '客户端从 JWKS 获取公钥后即可加密请求对象。旧客户端不支持后量子算法时，可另加椭圆曲线或 RSA 密钥。',
+  keysRequestEncryptionAddedToast: '请求加密密钥已添加',
+  keysKeyType: '密钥类型',
+  keysDataProtectionTitle: '数据加密密钥',
+  keysDataProtectionDescription:
     '保护会话、刷新令牌、授权码和分页游标，每 60 天自动由新密钥替换',
   keysRotateSigningHint: '由同算法的新密钥签署新令牌，当前密钥签署的令牌最多继续有效 30 天',
   keysRotateAndRevokeSigningHint: '同时撤销当前密钥，其签署的所有令牌立即失效',
-  keysRotateEncryptionHint: '由新密钥保护新数据，现有会话和令牌最多仍可读取 30 天',
-  keysRotateAndRevokeEncryptionHint: '同时撤销当前密钥，其保护的会话和令牌立即失效，用户需要重新登录',
+  keysRotateDataProtectionHint: '由新密钥保护新数据，现有会话和令牌最多仍可读取 30 天',
+  keysRotateAndRevokeDataProtectionHint: '同时撤销当前密钥，其保护的会话和令牌立即失效，用户需要重新登录',
   keysSigningListHint:
-    '默认密钥为未指定算法的客户端签名。有效密钥发布在 JWKS 端点，供应用验证令牌',
-  keysEncryptionListHint: '有效密钥仍可解密其保护的数据，不会对外发布',
+    '默认密钥为未指定算法的客户端签名。有效密钥发布在 JWKS 端点，供应用验证令牌。',
+  keysDataProtectionListHint: '有效密钥仍可解密其保护的数据，不会对外发布',
   keysJwksUri: 'JWKS 端点',
   keysShow: '显示的密钥',
   keysShowValid: '有效密钥',
@@ -284,8 +301,9 @@ const messages = {
   keysAddSigningTitle: '添加签名密钥',
   keysAddSigningDescription: '新密钥会为指定该算法的客户端签名，现有密钥与默认签名算法保持不变，除非勾选设为默认',
   keysAddSigningSetAsDefault: '设为默认签名算法',
-  keysDefaultSigningAlgorithm: '默认签名算法',
-  keysDefaultSigningAlgorithmHint: '用于未指定签名算法的客户端',
+  keysSetDefault: '设为默认',
+  keysSetDefaultTitle: '设为默认签名密钥？',
+  keysSetDefaultDescription: '未指定签名算法的客户端将改用 {algorithm} 签名，已签发的令牌不受影响',
   keysDefaultSigningAlgorithmUpdatedToast: '默认签名算法已更新',
   keysAddedToast: '签名密钥已添加',
   keysStatusInUse: '当前使用',
@@ -303,8 +321,8 @@ const messages = {
     '轮换并撤销此密钥？',
   keysRevokeTitle: '撤销此密钥？',
   keysRevokeSigningDescription:
-    '此密钥将从发布的密钥集中移除，其签署的令牌无法通过验证。指定此算法的客户端将无法获取令牌，除非另有同算法密钥。此操作不可恢复',
-  keysRevokeEncryptionDescription: '此密钥保护的数据将无法读取，相关会话和令牌随之失效。此操作不可恢复',
+    '此密钥将从发布的密钥集中移除，其签署的令牌无法通过验证。指定此算法的客户端将无法获取令牌，除非另有同算法密钥。此操作不可恢复。',
+  keysRevokeDataProtectionDescription: '此密钥保护的数据将无法读取，相关会话和令牌随之失效。此操作不可恢复。',
   keysSignInAgainNotice: '完成后将重新登录控制台',
   keysRotatedToast: '密钥已轮换',
   keysRotatedAndRevokedToast: '密钥已轮换，旧密钥已撤销',

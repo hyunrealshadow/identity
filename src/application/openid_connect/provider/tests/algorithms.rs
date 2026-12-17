@@ -36,7 +36,7 @@ fn make_symmetric_key() -> KeyWithMaterial {
         descriptor: KeyDescriptor {
             oid: KeyOid::generate(),
             key_type: KeyType::Symmetric,
-            key_use: KeyUse::Encryption,
+            key_use: KeyUse::DataProtection,
             algorithms: vec![],
             key_ids: vec![],
             has_certificate: false,

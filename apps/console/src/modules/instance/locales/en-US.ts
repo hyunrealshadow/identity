@@ -13,7 +13,8 @@ const messages = {
   settingsTabAuthentication: 'Authentication',
   settingsTabSession: 'Session',
   settingsTabSigningKeys: 'Signing keys',
-  settingsTabEncryptionKeys: 'Encryption keys',
+  settingsTabRequestEncryptionKeys: 'Request encryption keys',
+  settingsTabDataProtectionKeys: 'Data encryption keys',
   settingsNoReadTitle: 'Settings are not available',
   settingsNoReadDescription: 'Your account cannot read instance settings.',
   settingsAddressesSection: 'Addresses',
@@ -258,20 +259,36 @@ const messages = {
   keysSigningTitle: 'Signing keys',
   keysSigningDescription:
     'Sign the tokens this instance issues. Keys of several algorithms can be active at once; a client that asks for an algorithm gets a token signed with that key. Each key is replaced every 60 days.',
-  keysEncryptionTitle: 'Data encryption keys',
-  keysEncryptionDescription:
+  keysRequestEncryptionTitle: 'Request encryption keys',
+  keysRequestEncryptionDescription:
+    'Decrypt request objects that clients send encrypted, separately from signing keys. Add one when a client needs it: without a valid key, the discovery document does not offer request encryption. Each key is replaced every 60 days.',
+  keysRequestEncryptionListHint:
+    'Active keys are published at the JWKS endpoint for clients to encrypt with. Retired keys are no longer published but decrypt until they expire.',
+  keysRotateRequestEncryptionHint:
+    'A new key of the same type receives new requests. The current key is no longer published but decrypts requests that use the old public key for up to 30 days.',
+  keysRotateAndRevokeRequestEncryptionHint:
+    'Also revokes the current key. Clients still using the old public key fail to authorize until they fetch the JWKS again.',
+  keysRevokeRequestEncryptionDescription:
+    'Requests encrypted to this key can no longer be decrypted. Without another active key, this instance stops supporting request encryption. This cannot be undone.',
+  keysAddRequestEncryption: 'Add request encryption key',
+  keysAddRequestEncryptionDescription:
+    'Clients take the public key from the JWKS to encrypt request objects. Add an elliptic curve or RSA key for older clients without post-quantum support.',
+  keysRequestEncryptionAddedToast: 'Request encryption key added',
+  keysKeyType: 'Key type',
+  keysDataProtectionTitle: 'Data encryption keys',
+  keysDataProtectionDescription:
     'Protect sessions, refresh tokens, authorization codes and page cursors. A new key replaces the one in use every 60 days.',
   keysRotateSigningHint:
     'A new key with the same algorithm signs new tokens. Tokens signed with the current key stay valid for up to 30 days.',
   keysRotateAndRevokeSigningHint:
     'Also revokes the current key. Every token it signed stops validating immediately.',
-  keysRotateEncryptionHint:
+  keysRotateDataProtectionHint:
     'A new key protects new data. Existing sessions and tokens can still be read for up to 30 days.',
-  keysRotateAndRevokeEncryptionHint:
+  keysRotateAndRevokeDataProtectionHint:
     'Also revokes the current key. Sessions and tokens it protected end immediately, so users sign in again.',
   keysSigningListHint:
     'The default key signs for clients that ask for no particular algorithm. Valid keys are published at the JWKS endpoint so applications can verify tokens.',
-  keysEncryptionListHint: 'Valid keys can still decrypt data they protected. They are never published.',
+  keysDataProtectionListHint: 'Valid keys can still decrypt data they protected. They are never published.',
   keysJwksUri: 'JWKS endpoint',
   keysShow: 'Keys shown',
   keysShowValid: 'Valid keys',
@@ -290,9 +307,10 @@ const messages = {
   keysAddSigningDescription:
     'The new key serves clients that ask for its algorithm. Existing keys and the default signing algorithm stay unchanged unless you set it as default.',
   keysAddSigningSetAsDefault: 'Set as default signing algorithm',
-  keysDefaultSigningAlgorithm: 'Default signing algorithm',
-  keysDefaultSigningAlgorithmHint:
-    'Used for clients that do not request a specific algorithm.',
+  keysSetDefault: 'Set as default',
+  keysSetDefaultTitle: 'Set as the default signing key?',
+  keysSetDefaultDescription:
+    'Clients that do not specify a signing algorithm will use {algorithm}. Tokens already issued are not affected.',
   keysDefaultSigningAlgorithmUpdatedToast: 'Default signing algorithm updated',
   keysAddedToast: 'Signing key added',
   keysStatusInUse: 'Currently used',
@@ -311,7 +329,7 @@ const messages = {
   keysRevokeTitle: 'Revoke this key?',
   keysRevokeSigningDescription:
     'The key leaves the published key set and tokens it signed stop validating. Clients that ask for its algorithm cannot get tokens unless another key has it. This cannot be undone.',
-  keysRevokeEncryptionDescription:
+  keysRevokeDataProtectionDescription:
     'Data protected by this key can no longer be read, so the sessions and tokens it protected end. This cannot be undone.',
   keysSignInAgainNotice: 'Console signs you in again afterwards.',
   keysRotatedToast: 'Key rotated',

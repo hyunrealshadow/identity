@@ -16,8 +16,11 @@ use crate::graphql::schema::{
 pub(crate) enum KeyUseValue {
     /// Signs tokens; its public part is published in the JWKS.
     Signing,
+    /// Decrypts Request Objects that clients encrypt to this instance; its
+    /// public part is published in the JWKS.
+    RequestEncryption,
     /// Protects sessions, tokens and cursors.
-    Encryption,
+    DataProtection,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
@@ -91,17 +94,19 @@ impl KeyNode {
         self.view.status.into()
     }
 
-    /// Whether this key signs new tokens or protects new data on this instance.
+    /// Whether this key signs new tokens, receives new encrypted requests or
+    /// protects new data on this instance.
     async fn in_use(&self) -> bool {
         self.view.in_use
     }
 
-    /// JWA algorithms of a signing key, or the cipher of an encryption key.
+    /// JWA algorithms of a signing or request encryption key, or the cipher of
+    /// a data protection key.
     async fn algorithms(&self) -> &[String] {
         &self.view.record.algorithms
     }
 
-    /// Published `kid` values of a signing key.
+    /// `kid` values of a signing or request encryption key.
     async fn key_ids(&self) -> &[String] {
         &self.view.record.key_ids
     }
@@ -217,10 +222,10 @@ impl KeyPayload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 #[graphql(remote = "identity_domain::key::JwaSigningAlgorithm")]
 pub(crate) enum SigningAlgorithm {
-    #[graphql(name = "ML_DSA_65")]
-    MlDsa65,
     #[graphql(name = "ML_DSA_44")]
     MlDsa44,
+    #[graphql(name = "ML_DSA_65")]
+    MlDsa65,
     #[graphql(name = "ML_DSA_87")]
     MlDsa87,
     #[graphql(name = "RS256")]
@@ -251,10 +256,10 @@ pub(crate) enum SigningAlgorithm {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 #[graphql(remote = "identity_domain::key::AsymmetricKeyAlgorithm")]
 pub(crate) enum KeyAlgorithm {
-    #[graphql(name = "ML_DSA_65")]
-    MlDsa65,
     #[graphql(name = "ML_DSA_44")]
     MlDsa44,
+    #[graphql(name = "ML_DSA_65")]
+    MlDsa65,
     #[graphql(name = "ML_DSA_87")]
     MlDsa87,
     #[graphql(name = "ML_KEM_768_X25519")]
@@ -296,6 +301,14 @@ pub(crate) struct CreateSigningKeyInput {
     /// Whether this key's algorithm becomes the instance-wide default signing
     /// algorithm for clients without an explicit override.
     pub set_as_default: Option<bool>,
+    #[graphql(validator(chars_max_length = 255))]
+    pub client_mutation_id: Option<String>,
+}
+
+#[derive(Clone, InputObject)]
+pub(crate) struct CreateRequestEncryptionKeyInput {
+    /// A key from `requestEncryptionKeyAlgorithms`.
+    pub key_algorithm: KeyAlgorithm,
     #[graphql(validator(chars_max_length = 255))]
     pub client_mutation_id: Option<String>,
 }
@@ -364,6 +377,30 @@ impl
             algorithm: algorithm.into(),
             key_algorithm: key.into(),
             key_name: key.display_name(),
+        }
+    }
+}
+
+/// A key clients can encrypt requests to, and the JWE algorithms it decrypts.
+#[derive(SimpleObject)]
+pub(crate) struct RequestEncryptionKeyAlgorithm {
+    key_algorithm: KeyAlgorithm,
+    /// The key as an operator reads it, such as `EC P-256` or `RSA 3072`.
+    key_name: &'static str,
+    /// JOSE `alg` values, such as `HPKE-9` or `ECDH-ES`.
+    algorithms: Vec<&'static str>,
+}
+
+impl From<identity_domain::key::AsymmetricKeyAlgorithm> for RequestEncryptionKeyAlgorithm {
+    fn from(key: identity_domain::key::AsymmetricKeyAlgorithm) -> Self {
+        Self {
+            key_algorithm: key.into(),
+            key_name: key.encryption_display_name(),
+            algorithms: key
+                .encryption_algorithms()
+                .iter()
+                .map(|algorithm| algorithm.as_str())
+                .collect(),
         }
     }
 }

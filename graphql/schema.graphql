@@ -1114,6 +1114,14 @@ input CreateGroupInput {
 	clientMutationId: String
 }
 
+input CreateRequestEncryptionKeyInput {
+	"""
+	A key from `requestEncryptionKeyAlgorithms`.
+	"""
+	keyAlgorithm: KeyAlgorithm!
+	clientMutationId: String
+}
+
 input CreateResourceInput {
 	uri: String!
 	name: String!
@@ -1941,15 +1949,17 @@ type Key {
 	use: KeyUse!
 	status: KeyStatus!
 	"""
-	Whether this key signs new tokens or protects new data on this instance.
+	Whether this key signs new tokens, receives new encrypted requests or
+	protects new data on this instance.
 	"""
 	inUse: Boolean!
 	"""
-	JWA algorithms of a signing key, or the cipher of an encryption key.
+	JWA algorithms of a signing or request encryption key, or the cipher of
+	a data protection key.
 	"""
 	algorithms: [String!]!
 	"""
-	Published `kid` values of a signing key.
+	`kid` values of a signing or request encryption key.
 	"""
 	keyIds: [String!]!
 	hasCertificate: Boolean!
@@ -1967,8 +1977,8 @@ type Key {
 A key type this instance generates.
 """
 enum KeyAlgorithm {
-	ML_DSA_65
 	ML_DSA_44
+	ML_DSA_65
 	ML_DSA_87
 	ML_KEM_768_X25519
 	ML_KEM_768
@@ -2050,9 +2060,14 @@ enum KeyUse {
 	"""
 	SIGNING
 	"""
+	Decrypts Request Objects that clients encrypt to this instance; its
+	public part is published in the JWKS.
+	"""
+	REQUEST_ENCRYPTION
+	"""
 	Protects sessions, tokens and cursors.
 	"""
-	ENCRYPTION
+	DATA_PROTECTION
 }
 
 """
@@ -2255,6 +2270,11 @@ type MutationRoot {
 	"""
 	createSigningKey(input: CreateSigningKeyInput!): KeyPayload! @access(policy: {scopes: ["management.key.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
+	Add a key that clients encrypt Request Objects to. Discovery offers
+	request encryption only while such a key is active.
+	"""
+	createRequestEncryptionKey(input: CreateRequestEncryptionKeyInput!): KeyPayload! @access(policy: {scopes: ["management.key.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	"""
 	Replace a key in use with a new key of the same algorithm. The old key
 	retires: it keeps verifying signatures or decrypting existing data
 	until it expires.
@@ -2267,9 +2287,11 @@ type MutationRoot {
 	"""
 	rotateAndRevokeKey(input: KeyLifecycleInput!): RotateKeyPayload! @access(policy: {scopes: ["management.key.write", "management.key.revoke"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
-	Revoke a retired or expired key. A signing key leaves the published key
-	set; data protected by an encryption key can no longer be read, which
-	ends the sessions and tokens it protected.
+	Revoke a key. An active signing or data protection key needs another
+	active key of its use; the last request encryption key can be revoked,
+	which ends request encryption. An asymmetric key leaves the published
+	key set; data protected by a data protection key can no longer be
+	read, which ends the sessions and tokens it protected.
 	"""
 	revokeKey(input: KeyLifecycleInput!): KeyPayload! @access(policy: {scopes: ["management.key.revoke"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
@@ -2466,6 +2488,11 @@ type QueryRoot {
 	"""
 	signingKeyAlgorithms: [SigningKeyAlgorithm!]! @access(policy: {scopes: ["management.key.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
 	"""
+	Keys a request encryption key can be added as, and the JWE algorithms
+	each one decrypts.
+	"""
+	requestEncryptionKeyAlgorithms: [RequestEncryptionKeyAlgorithm!]! @access(policy: {scopes: ["management.key.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
+	"""
 	The effective instance-wide default signing algorithm for clients
 	without an explicit override.
 	"""
@@ -2498,6 +2525,21 @@ input RemoveGroupMemberInput {
 	expectedVersion: UUID!
 	reason: String! = ""
 	clientMutationId: String
+}
+
+"""
+A key clients can encrypt requests to, and the JWE algorithms it decrypts.
+"""
+type RequestEncryptionKeyAlgorithm {
+	keyAlgorithm: KeyAlgorithm!
+	"""
+	The key as an operator reads it, such as `EC P-256` or `RSA 3072`.
+	"""
+	keyName: String!
+	"""
+	JOSE `alg` values, such as `HPKE-9` or `ECDH-ES`.
+	"""
+	algorithms: [String!]!
 }
 
 type ResetUserPasswordPayload {
@@ -3028,8 +3070,8 @@ input SetRolePermissionsInput {
 A JWA algorithm a signing key signs with.
 """
 enum SigningAlgorithm {
-	ML_DSA_65
 	ML_DSA_44
+	ML_DSA_65
 	ML_DSA_87
 	RS256
 	RS384

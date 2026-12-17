@@ -25,8 +25,9 @@ import { Route as AppinstanceEmailIndexRouteImport } from './routes/_app/(instan
 import { Route as AppinstanceEmailPoliciesRouteImport } from './routes/_app/(instance)/email/policies'
 import { Route as AppinstanceSettingsIndexRouteImport } from './routes/_app/(instance)/settings/index'
 import { Route as AppinstanceSettingsAuthenticationRouteImport } from './routes/_app/(instance)/settings/authentication'
-import { Route as AppinstanceSettingsEncryptionKeysRouteImport } from './routes/_app/(instance)/settings/encryption-keys'
+import { Route as AppinstanceSettingsDataProtectionKeysRouteImport } from './routes/_app/(instance)/settings/data-protection-keys'
 import { Route as AppinstanceSettingsProtocolRouteImport } from './routes/_app/(instance)/settings/protocol'
+import { Route as AppinstanceSettingsRequestEncryptionKeysRouteImport } from './routes/_app/(instance)/settings/request-encryption-keys'
 import { Route as AppinstanceSettingsSessionRouteImport } from './routes/_app/(instance)/settings/session'
 import { Route as AppinstanceSettingsSigningKeysRouteImport } from './routes/_app/(instance)/settings/signing-keys'
 import { Route as AppuserManagementGroupsIndexRouteImport } from './routes/_app/(user-management)/groups/index'
@@ -153,16 +154,22 @@ const AppinstanceSettingsAuthenticationRoute =
     path: '/authentication',
     getParentRoute: () => AppinstanceSettingsRouteRoute,
   } as any)
-const AppinstanceSettingsEncryptionKeysRoute =
-  AppinstanceSettingsEncryptionKeysRouteImport.update({
-    id: '/encryption-keys',
-    path: '/encryption-keys',
+const AppinstanceSettingsDataProtectionKeysRoute =
+  AppinstanceSettingsDataProtectionKeysRouteImport.update({
+    id: '/data-protection-keys',
+    path: '/data-protection-keys',
     getParentRoute: () => AppinstanceSettingsRouteRoute,
   } as any)
 const AppinstanceSettingsProtocolRoute =
   AppinstanceSettingsProtocolRouteImport.update({
     id: '/protocol',
     path: '/protocol',
+    getParentRoute: () => AppinstanceSettingsRouteRoute,
+  } as any)
+const AppinstanceSettingsRequestEncryptionKeysRoute =
+  AppinstanceSettingsRequestEncryptionKeysRouteImport.update({
+    id: '/request-encryption-keys',
+    path: '/request-encryption-keys',
     getParentRoute: () => AppinstanceSettingsRouteRoute,
   } as any)
 const AppinstanceSettingsSessionRoute =
@@ -398,8 +405,9 @@ export interface FileRoutesByFullPath {
   '/clients/new': typeof AppclientManagementClientsNewRoute
   '/email/policies': typeof AppinstanceEmailPoliciesRoute
   '/settings/authentication': typeof AppinstanceSettingsAuthenticationRoute
-  '/settings/encryption-keys': typeof AppinstanceSettingsEncryptionKeysRoute
+  '/settings/data-protection-keys': typeof AppinstanceSettingsDataProtectionKeysRoute
   '/settings/protocol': typeof AppinstanceSettingsProtocolRoute
+  '/settings/request-encryption-keys': typeof AppinstanceSettingsRequestEncryptionKeysRoute
   '/settings/session': typeof AppinstanceSettingsSessionRoute
   '/settings/signing-keys': typeof AppinstanceSettingsSigningKeysRoute
   '/groups/new': typeof AppuserManagementGroupsNewRoute
@@ -446,8 +454,9 @@ export interface FileRoutesByTo {
   '/clients/new': typeof AppclientManagementClientsNewRoute
   '/email/policies': typeof AppinstanceEmailPoliciesRoute
   '/settings/authentication': typeof AppinstanceSettingsAuthenticationRoute
-  '/settings/encryption-keys': typeof AppinstanceSettingsEncryptionKeysRoute
+  '/settings/data-protection-keys': typeof AppinstanceSettingsDataProtectionKeysRoute
   '/settings/protocol': typeof AppinstanceSettingsProtocolRoute
+  '/settings/request-encryption-keys': typeof AppinstanceSettingsRequestEncryptionKeysRoute
   '/settings/session': typeof AppinstanceSettingsSessionRoute
   '/settings/signing-keys': typeof AppinstanceSettingsSigningKeysRoute
   '/groups/new': typeof AppuserManagementGroupsNewRoute
@@ -503,8 +512,9 @@ export interface FileRoutesById {
   '/_app/(client-management)/clients/new': typeof AppclientManagementClientsNewRoute
   '/_app/(instance)/email/policies': typeof AppinstanceEmailPoliciesRoute
   '/_app/(instance)/settings/authentication': typeof AppinstanceSettingsAuthenticationRoute
-  '/_app/(instance)/settings/encryption-keys': typeof AppinstanceSettingsEncryptionKeysRoute
+  '/_app/(instance)/settings/data-protection-keys': typeof AppinstanceSettingsDataProtectionKeysRoute
   '/_app/(instance)/settings/protocol': typeof AppinstanceSettingsProtocolRoute
+  '/_app/(instance)/settings/request-encryption-keys': typeof AppinstanceSettingsRequestEncryptionKeysRoute
   '/_app/(instance)/settings/session': typeof AppinstanceSettingsSessionRoute
   '/_app/(instance)/settings/signing-keys': typeof AppinstanceSettingsSigningKeysRoute
   '/_app/(user-management)/groups/new': typeof AppuserManagementGroupsNewRoute
@@ -560,8 +570,9 @@ export interface FileRouteTypes {
     | '/clients/new'
     | '/email/policies'
     | '/settings/authentication'
-    | '/settings/encryption-keys'
+    | '/settings/data-protection-keys'
     | '/settings/protocol'
+    | '/settings/request-encryption-keys'
     | '/settings/session'
     | '/settings/signing-keys'
     | '/groups/new'
@@ -608,8 +619,9 @@ export interface FileRouteTypes {
     | '/clients/new'
     | '/email/policies'
     | '/settings/authentication'
-    | '/settings/encryption-keys'
+    | '/settings/data-protection-keys'
     | '/settings/protocol'
+    | '/settings/request-encryption-keys'
     | '/settings/session'
     | '/settings/signing-keys'
     | '/groups/new'
@@ -664,8 +676,9 @@ export interface FileRouteTypes {
     | '/_app/(client-management)/clients/new'
     | '/_app/(instance)/email/policies'
     | '/_app/(instance)/settings/authentication'
-    | '/_app/(instance)/settings/encryption-keys'
+    | '/_app/(instance)/settings/data-protection-keys'
     | '/_app/(instance)/settings/protocol'
+    | '/_app/(instance)/settings/request-encryption-keys'
     | '/_app/(instance)/settings/session'
     | '/_app/(instance)/settings/signing-keys'
     | '/_app/(user-management)/groups/new'
@@ -826,11 +839,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppinstanceSettingsAuthenticationRouteImport
       parentRoute: typeof AppinstanceSettingsRouteRoute
     }
-    '/_app/(instance)/settings/encryption-keys': {
-      id: '/_app/(instance)/settings/encryption-keys'
-      path: '/encryption-keys'
-      fullPath: '/settings/encryption-keys'
-      preLoaderRoute: typeof AppinstanceSettingsEncryptionKeysRouteImport
+    '/_app/(instance)/settings/data-protection-keys': {
+      id: '/_app/(instance)/settings/data-protection-keys'
+      path: '/data-protection-keys'
+      fullPath: '/settings/data-protection-keys'
+      preLoaderRoute: typeof AppinstanceSettingsDataProtectionKeysRouteImport
       parentRoute: typeof AppinstanceSettingsRouteRoute
     }
     '/_app/(instance)/settings/protocol': {
@@ -838,6 +851,13 @@ declare module '@tanstack/react-router' {
       path: '/protocol'
       fullPath: '/settings/protocol'
       preLoaderRoute: typeof AppinstanceSettingsProtocolRouteImport
+      parentRoute: typeof AppinstanceSettingsRouteRoute
+    }
+    '/_app/(instance)/settings/request-encryption-keys': {
+      id: '/_app/(instance)/settings/request-encryption-keys'
+      path: '/request-encryption-keys'
+      fullPath: '/settings/request-encryption-keys'
+      preLoaderRoute: typeof AppinstanceSettingsRequestEncryptionKeysRouteImport
       parentRoute: typeof AppinstanceSettingsRouteRoute
     }
     '/_app/(instance)/settings/session': {
@@ -1116,8 +1136,9 @@ const AppinstanceEmailRouteRouteWithChildren =
 
 interface AppinstanceSettingsRouteRouteChildren {
   AppinstanceSettingsAuthenticationRoute: typeof AppinstanceSettingsAuthenticationRoute
-  AppinstanceSettingsEncryptionKeysRoute: typeof AppinstanceSettingsEncryptionKeysRoute
+  AppinstanceSettingsDataProtectionKeysRoute: typeof AppinstanceSettingsDataProtectionKeysRoute
   AppinstanceSettingsProtocolRoute: typeof AppinstanceSettingsProtocolRoute
+  AppinstanceSettingsRequestEncryptionKeysRoute: typeof AppinstanceSettingsRequestEncryptionKeysRoute
   AppinstanceSettingsSessionRoute: typeof AppinstanceSettingsSessionRoute
   AppinstanceSettingsSigningKeysRoute: typeof AppinstanceSettingsSigningKeysRoute
   AppinstanceSettingsIndexRoute: typeof AppinstanceSettingsIndexRoute
@@ -1127,9 +1148,11 @@ const AppinstanceSettingsRouteRouteChildren: AppinstanceSettingsRouteRouteChildr
   {
     AppinstanceSettingsAuthenticationRoute:
       AppinstanceSettingsAuthenticationRoute,
-    AppinstanceSettingsEncryptionKeysRoute:
-      AppinstanceSettingsEncryptionKeysRoute,
+    AppinstanceSettingsDataProtectionKeysRoute:
+      AppinstanceSettingsDataProtectionKeysRoute,
     AppinstanceSettingsProtocolRoute: AppinstanceSettingsProtocolRoute,
+    AppinstanceSettingsRequestEncryptionKeysRoute:
+      AppinstanceSettingsRequestEncryptionKeysRoute,
     AppinstanceSettingsSessionRoute: AppinstanceSettingsSessionRoute,
     AppinstanceSettingsSigningKeysRoute: AppinstanceSettingsSigningKeysRoute,
     AppinstanceSettingsIndexRoute: AppinstanceSettingsIndexRoute,

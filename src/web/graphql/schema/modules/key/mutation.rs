@@ -2,14 +2,16 @@ use async_graphql::{Context, Object, Result};
 use identity_application::{
     authorization::ManagementTarget,
     key::management::{
-        CreateSigningKeyCommand, KeyLifecycleCommand, SetDefaultSigningAlgorithmCommand,
+        CreateRequestEncryptionKeyCommand, CreateSigningKeyCommand, KeyLifecycleCommand,
+        SetDefaultSigningAlgorithmCommand,
     },
 };
 use identity_domain::authorization::ManagementScope;
 
 use super::types::{
-    CreateSigningKeyInput, KeyLifecycleInput, KeyPayload, RotateKeyPayload,
-    SetDefaultSigningAlgorithmInput, SetDefaultSigningAlgorithmPayload, SigningAlgorithm,
+    CreateRequestEncryptionKeyInput, CreateSigningKeyInput, KeyLifecycleInput, KeyPayload,
+    RotateKeyPayload, SetDefaultSigningAlgorithmInput, SetDefaultSigningAlgorithmPayload,
+    SigningAlgorithm,
 };
 use crate::graphql::schema::{
     access::{AccessPolicy, access},
@@ -55,6 +57,34 @@ impl KeyMutation {
         Ok(KeyPayload::new(view, client_mutation_id))
     }
 
+    /// Add a key that clients encrypt Request Objects to. Discovery offers
+    /// request encryption only while such a key is active.
+    #[graphql(
+        guard = "ManagementGuard::new(ManagementScope::KeysWrite, ManagementTarget::instance())",
+        directive = access::apply(ManagementGuard::policy(ManagementScope::KeysWrite))
+    )]
+    async fn create_request_encryption_key(
+        &self,
+        ctx: &Context<'_>,
+        input: CreateRequestEncryptionKeyInput,
+    ) -> Result<KeyPayload> {
+        let request = request_context(ctx)?;
+        let client_mutation_id = input.client_mutation_id.clone();
+        let view = request
+            .services()
+            .key_management()
+            .create_request_encryption_key(
+                &request_authority(ctx)?,
+                CreateRequestEncryptionKeyCommand {
+                    key_algorithm: input.key_algorithm.into(),
+                    client_mutation_id: input.client_mutation_id,
+                },
+            )
+            .await
+            .map_err(|error| app_error(ctx, error))?;
+        Ok(KeyPayload::new(view, client_mutation_id))
+    }
+
     /// Replace a key in use with a new key of the same algorithm. The old key
     /// retires: it keeps verifying signatures or decrypting existing data
     /// until it expires.
@@ -85,9 +115,11 @@ impl KeyMutation {
         replace(ctx, input, true).await
     }
 
-    /// Revoke a retired or expired key. A signing key leaves the published key
-    /// set; data protected by an encryption key can no longer be read, which
-    /// ends the sessions and tokens it protected.
+    /// Revoke a key. An active signing or data protection key needs another
+    /// active key of its use; the last request encryption key can be revoked,
+    /// which ends request encryption. An asymmetric key leaves the published
+    /// key set; data protected by a data protection key can no longer be
+    /// read, which ends the sessions and tokens it protected.
     #[graphql(
         guard = "ManagementGuard::new(ManagementScope::KeysRevoke, ManagementTarget::instance())",
         directive = access::apply(ManagementGuard::policy(ManagementScope::KeysRevoke))

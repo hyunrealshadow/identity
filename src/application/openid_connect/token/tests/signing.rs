@@ -161,6 +161,14 @@ impl KeyJwkGenerator for TestKeyJwkGenerator {
     ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
         Ok(vec![])
     }
+
+    fn generate_for_encryption(
+        &self,
+        _private_key_pem: &str,
+        _key_id: &str,
+    ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
+        Ok(vec![])
+    }
 }
 
 pub(super) fn test_key_jwk_generator() -> Arc<dyn KeyJwkGenerator> {

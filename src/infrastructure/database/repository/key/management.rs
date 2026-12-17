@@ -22,7 +22,7 @@ use jiff::Timestamp;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
-    sea_query::{Expr, ExprTrait},
+    sea_query::{Expr, ExprTrait, Query},
 };
 use uuid::Uuid;
 
@@ -91,6 +91,13 @@ fn select_key_metadata() -> sea_orm::Select<KeyEntity> {
         )
 }
 
+fn published_algorithms(bindings: &[(String, Uuid)]) -> Vec<JwkAlgorithm> {
+    bindings
+        .iter()
+        .filter_map(|(algorithm, _)| algorithm.parse().ok())
+        .collect()
+}
+
 fn lifecycle_status(row: &KeyLifecycleRow, now: Timestamp) -> KeyStatus {
     KeyStatus::of(
         now,
@@ -100,7 +107,7 @@ fn lifecycle_status(row: &KeyLifecycleRow, now: Timestamp) -> KeyStatus {
     )
 }
 
-/// Builds metadata for `rows`, loading the JWK bindings of signing keys.
+/// Builds metadata for `rows`, loading the JWK bindings of asymmetric keys.
 /// Key material never leaves the database: only `algorithm` and
 /// `certificate IS NOT NULL` are projected.
 async fn records<C: ConnectionTrait>(
@@ -128,7 +135,10 @@ async fn records<C: ConnectionTrait>(
     rows.into_iter()
         .map(|row| {
             let key_type = row.r#type.parse::<KeyType>().map_err(storage)?;
-            let key_use = KeyUse::from_key_type(&key_type);
+            let key_use = KeyUse::of(
+                key_type,
+                &published_algorithms(bindings.get(&row.oid).map_or(&[], Vec::as_slice)),
+            );
             let (algorithms, key_ids, has_certificate) = match key_type {
                 KeyType::Symmetric => {
                     let algorithm = match row.algorithm {
@@ -232,10 +242,38 @@ async fn lock_key<C: ConnectionTrait>(
         .ok_or(KeyRepositoryError::NotFound)
 }
 
+/// [`KeyUse::of`] as a condition on an asymmetric key row.
+fn publishes_only_encryption() -> Condition {
+    let bound = || {
+        Query::select()
+            .column(KeyJwkColumn::KeyOid)
+            .from(KeyJwkEntity)
+            .to_owned()
+    };
+    let signing = bound()
+        .and_where(
+            KeyJwkColumn::Algorithm.is_in(
+                JwaSigningAlgorithm::all()
+                    .iter()
+                    .map(|algorithm| algorithm.as_str()),
+            ),
+        )
+        .to_owned();
+    Condition::all()
+        .add(KeyColumn::Oid.in_subquery(bound()))
+        .add(KeyColumn::Oid.not_in_subquery(signing))
+}
+
 fn filter_condition(filter: &KeyFilter, now: Timestamp) -> Condition {
     let mut condition = Condition::all();
     if let Some(key_use) = filter.key_use {
-        condition = condition.add(KeyColumn::Type.eq(key_use.key_type().to_string()));
+        condition = condition
+            .add(KeyColumn::Type.eq(key_use.key_type().to_string()))
+            .add_option(match key_use {
+                KeyUse::Signing => Some(publishes_only_encryption().not()),
+                KeyUse::RequestEncryption => Some(publishes_only_encryption()),
+                KeyUse::DataProtection => None,
+            });
     }
     if !filter.statuses.is_empty() {
         let mut any = Condition::any();
@@ -483,7 +521,7 @@ impl PgKeyRepository {
         let current = lock_key(&txn, key_oid).await?;
         match lifecycle_status(&current, now) {
             KeyStatus::Revoked => return Err(KeyRepositoryError::AlreadyRevoked),
-            // Every use keeps at least one active key.
+            // Signing and data protection keep at least one active key.
             KeyStatus::Active => ensure_another_active_key_remains(&txn, &current, now).await?,
             KeyStatus::Retired | KeyStatus::Expired => {}
         }
@@ -676,7 +714,7 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        assert_eq!(sym.key_use, KeyUse::Encryption);
+        assert_eq!(sym.key_use, KeyUse::DataProtection);
         assert_eq!(sym.algorithms, vec!["AES-256-GCM"]);
         assert!(!sym.has_certificate);
 

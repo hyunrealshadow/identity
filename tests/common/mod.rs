@@ -130,7 +130,7 @@ async fn current_schema(db: &DatabaseConnection) -> String {
 }
 
 /// Keeps queued messages readable; the tests check only that they exist.
-struct PlainProtector;
+pub struct PlainProtector;
 
 impl DataProtector for PlainProtector {
     fn protect<'life0, 'life1, 'life2, 'async_trait>(

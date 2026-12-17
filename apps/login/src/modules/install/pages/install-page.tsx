@@ -7,7 +7,7 @@ import { TextField } from '#/components/text-field'
 import { translate, type Locale } from '#/lib/i18n'
 import type { SigningAlgorithmOption } from '#/lib/identity-types'
 
-/** Offered first: NIST FIPS 204 post-quantum signing key (ML-DSA-65). */
+/** Selected by default: NIST FIPS 204 post-quantum signing key (ML-DSA-65). */
 const DEFAULT_SIGNING_OPTION = 'ML-DSA-65:ML_DSA_65'
 
 export interface InstallSearch {

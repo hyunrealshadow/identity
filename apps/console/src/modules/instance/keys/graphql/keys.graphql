@@ -105,3 +105,20 @@ mutation ConsoleSetDefaultSigningAlgorithm($input: SetDefaultSigningAlgorithmInp
     defaultSigningAlgorithm
   }
 }
+
+mutation ConsoleCreateRequestEncryptionKey($input: CreateRequestEncryptionKeyInput!) {
+  createRequestEncryptionKey(input: $input) {
+    clientMutationId
+    key {
+      ...ConsoleKeyFields
+    }
+  }
+}
+
+query ConsoleRequestEncryptionKeyAlgorithms {
+  requestEncryptionKeyAlgorithms {
+    keyAlgorithm
+    keyName
+    algorithms
+  }
+}

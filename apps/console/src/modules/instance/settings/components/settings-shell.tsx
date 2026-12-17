@@ -1,5 +1,5 @@
 import { Outlet, useRouterState } from '@tanstack/react-router'
-import { Clock, Globe, KeyRound, LockKeyhole, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { Clock, FileLock2, Globe, KeyRound, LockKeyhole, ShieldCheck, SlidersHorizontal } from 'lucide-react'
 
 import { PageHeader } from '#/components/page-header'
 import { useTranslator } from '#/lib/i18n'
@@ -13,7 +13,8 @@ type SettingsPath =
   | '/settings/authentication'
   | '/settings/session'
   | '/settings/signing-keys'
-  | '/settings/encryption-keys'
+  | '/settings/request-encryption-keys'
+  | '/settings/data-protection-keys'
 
 const tabs: ReadonlyArray<
   SectionTab<SettingsPath> & {
@@ -32,8 +33,14 @@ const tabs: ReadonlyArray<
   { to: '/settings/session', label: 'settingsTabSession', icon: Clock, read: 'settings' },
   { to: '/settings/signing-keys', label: 'settingsTabSigningKeys', icon: KeyRound, read: 'keys' },
   {
-    to: '/settings/encryption-keys',
-    label: 'settingsTabEncryptionKeys',
+    to: '/settings/request-encryption-keys',
+    label: 'settingsTabRequestEncryptionKeys',
+    icon: FileLock2,
+    read: 'keys',
+  },
+  {
+    to: '/settings/data-protection-keys',
+    label: 'settingsTabDataProtectionKeys',
     icon: LockKeyhole,
     read: 'keys',
   },

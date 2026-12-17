@@ -61,7 +61,7 @@ interface OptionProps extends AdvancedFieldsProps {
 }
 
 /** Where a missing key is fixed: instance keys or the client's credentials. */
-type KeyManagement = 'signing-keys' | 'encryption-keys' | 'client-credentials'
+type KeyManagement = 'signing-keys' | 'request-encryption-keys' | 'client-credentials'
 
 /** What a row says when no selected value has a key, and who can fix it. */
 interface MissingKey {
@@ -300,13 +300,13 @@ function ChoiceRow({
   const unusable = keyed !== undefined && selected.length > 0 && effective === undefined
   const permissions = useWorkspace().data?.effectivePermissions
   const keys = keyScope(permissions)
-  // Only someone who can fix the gap is sent to fix it: a new signing key, a
-  // rotated encryption key, or a public key registered for the client.
+  // Only someone who can fix the gap is sent to fix it: a new signing or
+  // request encryption key, or a public key registered for the client.
   const canManage =
     missingKey?.manage === 'signing-keys'
       ? keys.create
-      : missingKey?.manage === 'encryption-keys'
-        ? keys.rotate
+      : missingKey?.manage === 'request-encryption-keys'
+        ? keys.createRequestEncryption
         : missingKey?.manage === 'client-credentials'
           ? Boolean(clientId) && fieldAffordance(permissions, 'mutation', 'addClientPublicKey')
           : false
@@ -320,8 +320,8 @@ function ChoiceRow({
       <Link to="/settings/signing-keys" className={linkClass}>
         {t('clientsAlgorithmManageKeys')}
       </Link>
-    ) : missingKey?.manage === 'encryption-keys' ? (
-      <Link to="/settings/encryption-keys" className={linkClass}>
+    ) : missingKey?.manage === 'request-encryption-keys' ? (
+      <Link to="/settings/request-encryption-keys" className={linkClass}>
         {t('clientsAlgorithmManageKeys')}
       </Link>
     ) : null
@@ -881,7 +881,7 @@ export function RequestObjectRows(props: OptionProps) {
         missingKey={{
           message: 'clientsRequestObjectEncryptionNoKey',
           contact: 'clientsRequestObjectEncryptionNoKeyContact',
-          manage: 'encryption-keys',
+          manage: 'request-encryption-keys',
         }}
       />
       <ChoiceRow

@@ -11,7 +11,7 @@ use crate::{
     },
     domain::key::{JwaSigningAlgorithm, JwkAlgorithm, generator::KeyMaterialError},
     infrastructure::crypto::{
-        key::{generate_all_jwks_for_key, generate_jwks_for_key},
+        key::{generate_all_jwks_for_key, generate_encryption_jwks_for_key, generate_jwks_for_key},
         ml_dsa::ml_dsa_public_jwk,
         ml_kem::ml_kem_public_jwks,
     },
@@ -53,11 +53,6 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
                 algorithm: JwkAlgorithm::Signing(alg),
                 jwk,
             }]);
-        }
-        if let Some(jwks) = ml_kem_public_jwks(private_key_pem, key_id)
-            .map_err(key::error::JwkGenerationFailed::map_source())?
-        {
-            return Ok(jwks);
         }
         bindings(generate_all_jwks_for_key(
             private_key_pem,
@@ -103,5 +98,24 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
             certificate_pem,
             signing,
         ))
+    }
+
+    fn generate_for_encryption(
+        &self,
+        private_key_pem: &str,
+        key_id: &str,
+    ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
+        if let Some(jwks) = ml_kem_public_jwks(private_key_pem, key_id)
+            .map_err(key::error::JwkGenerationFailed::map_source())?
+        {
+            return Ok(jwks);
+        }
+        let jwks = bindings(generate_encryption_jwks_for_key(private_key_pem, key_id))?;
+        if jwks.is_empty() {
+            return Err(key::error::JwkGenerationFailed.with_source(
+                KeyMaterialError::InvalidInput("the key cannot decrypt".to_owned()),
+            ));
+        }
+        Ok(jwks)
     }
 }

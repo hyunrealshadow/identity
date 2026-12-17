@@ -6,12 +6,14 @@ use std::{
 
 use strum::{AsRefStr, Display, EnumIter, IntoEnumIterator, IntoStaticStr, VariantArray};
 
+use super::encryption_algorithm::JwaEncryptionAlgorithm;
+
 /// Every key type this instance generates. A closed set: RSA comes in the
 /// three offered sizes only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EnumIter, VariantArray)]
 pub enum AsymmetricKeyAlgorithm {
-    MlDsa65,
     MlDsa44,
+    MlDsa65,
     MlDsa87,
     MlKem768X25519,
     MlKem768,
@@ -94,6 +96,53 @@ impl AsymmetricKeyAlgorithm {
         )
     }
 
+    /// The JWE algorithms a request encryption key of this type decrypts.
+    /// Empty for keys that only sign.
+    #[must_use]
+    pub const fn encryption_algorithms(self) -> &'static [JwaEncryptionAlgorithm] {
+        match self {
+            Self::MlKem768X25519 => &[
+                JwaEncryptionAlgorithm::Hpke9,
+                JwaEncryptionAlgorithm::Hpke9Ke,
+            ],
+            Self::MlKem768 => &[
+                JwaEncryptionAlgorithm::Hpke12,
+                JwaEncryptionAlgorithm::Hpke12Ke,
+            ],
+            Self::MlKem1024 => &[
+                JwaEncryptionAlgorithm::Hpke13,
+                JwaEncryptionAlgorithm::Hpke13Ke,
+            ],
+            Self::Rsa2048 | Self::Rsa3072 | Self::Rsa4096 => &[
+                JwaEncryptionAlgorithm::RsaOaep,
+                JwaEncryptionAlgorithm::RsaOaep256,
+            ],
+            Self::EcdsaP256 | Self::EcdsaP384 | Self::EcdsaP521 | Self::X25519 | Self::X448 => &[
+                JwaEncryptionAlgorithm::EcdhEs,
+                JwaEncryptionAlgorithm::EcdhEsA128Kw,
+                JwaEncryptionAlgorithm::EcdhEsA256Kw,
+            ],
+            Self::MlDsa44
+            | Self::MlDsa65
+            | Self::MlDsa87
+            | Self::EcdsaSecp256k1
+            | Self::Ed25519
+            | Self::Ed448 => &[],
+        }
+    }
+
+    /// The key type as an operator reads it on a request encryption key,
+    /// where an elliptic curve agrees on keys instead of signing.
+    #[must_use]
+    pub const fn encryption_display_name(self) -> &'static str {
+        match self {
+            Self::EcdsaP256 => "EC P-256",
+            Self::EcdsaP384 => "EC P-384",
+            Self::EcdsaP521 => "EC P-521",
+            other => other.display_name(),
+        }
+    }
+
     #[must_use]
     pub const fn is_kem(self) -> bool {
         matches!(
@@ -103,10 +152,26 @@ impl AsymmetricKeyAlgorithm {
     }
 }
 
+/// Keys a request encryption key can be generated as, in the order offered:
+/// grouped by family, weakest first.
+pub const REQUEST_ENCRYPTION_KEY_ALGORITHMS: &[AsymmetricKeyAlgorithm] = &[
+    AsymmetricKeyAlgorithm::MlKem768X25519,
+    AsymmetricKeyAlgorithm::MlKem768,
+    AsymmetricKeyAlgorithm::MlKem1024,
+    AsymmetricKeyAlgorithm::Rsa2048,
+    AsymmetricKeyAlgorithm::Rsa3072,
+    AsymmetricKeyAlgorithm::Rsa4096,
+    AsymmetricKeyAlgorithm::EcdsaP256,
+    AsymmetricKeyAlgorithm::EcdsaP384,
+    AsymmetricKeyAlgorithm::EcdsaP521,
+    AsymmetricKeyAlgorithm::X25519,
+    AsymmetricKeyAlgorithm::X448,
+];
+
 /// Every algorithm the installation accepts, in the order they are offered.
 pub const ALL_ASYMMETRIC_KEY_ALGORITHMS: &[AsymmetricKeyAlgorithm] = &[
-    AsymmetricKeyAlgorithm::MlDsa65,
     AsymmetricKeyAlgorithm::MlDsa44,
+    AsymmetricKeyAlgorithm::MlDsa65,
     AsymmetricKeyAlgorithm::MlDsa87,
     AsymmetricKeyAlgorithm::MlKem768X25519,
     AsymmetricKeyAlgorithm::MlKem768,
@@ -213,10 +278,10 @@ impl FromStr for AsymmetricKeyAlgorithm {
     VariantArray,
 )]
 pub enum JwaSigningAlgorithm {
-    #[strum(serialize = "ML-DSA-65")]
-    MlDsa65,
     #[strum(serialize = "ML-DSA-44")]
     MlDsa44,
+    #[strum(serialize = "ML-DSA-65")]
+    MlDsa65,
     #[strum(serialize = "ML-DSA-87")]
     MlDsa87,
     #[strum(serialize = "RS256")]
@@ -300,6 +365,8 @@ impl JwaSigningAlgorithm {
             .unwrap_or(usize::MAX)
     }
 
+    /// Every algorithm in the order offered: grouped by family, weakest first.
+    /// What to prefer is a separate question, see [`Self::recommended_rank`].
     pub fn all() -> &'static [Self] {
         Self::VARIANTS
     }

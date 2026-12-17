@@ -9,7 +9,7 @@ pub mod repository;
 
 pub use algorithm::{
     ALL_ASYMMETRIC_KEY_ALGORITHMS, AsymmetricKeyAlgorithm, JwaAlgorithmParseError,
-    JwaSigningAlgorithm, JwsAlgorithm, TokenHashAlgorithm,
+    JwaSigningAlgorithm, JwsAlgorithm, REQUEST_ENCRYPTION_KEY_ALGORITHMS, TokenHashAlgorithm,
 };
 pub use data_protection::{DataProtectionError, DataProtectionKeyRing, ProtectedPayload, Purpose};
 pub use encryption_algorithm::{JwaEncryptionAlgorithm, JweContentEncryption};

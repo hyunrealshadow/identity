@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   rotateAndRevoke: vi.fn(),
   revoke: vi.fn(),
   createSigning: vi.fn(),
+  createRequestEncryption: vi.fn(),
   setDefaultSigningAlgorithm: vi.fn(),
   refresh: vi.fn(),
   toastSuccess: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock('../../settings/components/instance-settings-context', () => ({
     keys: {
       read: true,
       create: true,
+      createRequestEncryption: true,
       rotate: true,
       rotateAndRevoke: true,
       revoke: true,
@@ -99,7 +101,16 @@ vi.mock('#/lib/graphql/use-console-query', () => ({
           instanceMetadata: { jwksUri: 'https://identity.example.test/.well-known/keys' },
           defaultSigningAlgorithm: 'ML_DSA_65',
           activeSigningAlgorithms: ['ML_DSA_65', 'ES256'],
+          requestEncryptionKeyAlgorithms: [
+            {
+              keyAlgorithm: 'ML_KEM_768_X25519',
+              keyName: 'MLKEM768-X25519',
+              algorithms: ['HPKE-9', 'HPKE-9-KE'],
+            },
+            { keyAlgorithm: 'ECDSA_P256', keyName: 'EC P-256', algorithms: ['ECDH-ES'] },
+          ],
           signingKeyAlgorithms: [
+            { algorithm: 'ML_DSA_44', keyAlgorithm: 'ML_DSA_44', keyName: 'ML-DSA-44' },
             { algorithm: 'ML_DSA_65', keyAlgorithm: 'ML_DSA_65', keyName: 'ML-DSA-65' },
             { algorithm: 'ES256', keyAlgorithm: 'ECDSA_P256', keyName: 'ECDSA P-256' },
           ],
@@ -130,6 +141,7 @@ vi.mock('#/lib/graphql/use-console-query', () => ({
 vi.mock('../hooks/key-mutations', () => ({
   useKeyMutations: () => ({
     createSigning: mocks.createSigning,
+    createRequestEncryption: mocks.createRequestEncryption,
     setDefaultSigningAlgorithm: mocks.setDefaultSigningAlgorithm,
     rotate: mocks.rotate,
     rotateAndRevoke: mocks.rotateAndRevoke,
@@ -152,6 +164,7 @@ beforeEach(() => {
   mocks.rotateAndRevoke.mockReset()
   mocks.revoke.mockReset()
   mocks.createSigning.mockReset()
+  mocks.createRequestEncryption.mockReset()
   mocks.setDefaultSigningAlgorithm.mockReset()
   mocks.refresh.mockReset()
   mocks.toastSuccess.mockReset()
@@ -218,7 +231,7 @@ describe('keys confirmation dialog', () => {
 })
 
 describe('default signing algorithm and setAsDefault', () => {
-  it('switches the default signing algorithm from the selector', async () => {
+  it('makes a key the default from its row only once confirmed', async () => {
     mocks.setDefaultSigningAlgorithm.mockResolvedValueOnce({
       data: { setDefaultSigningAlgorithm: { defaultSigningAlgorithm: 'ES256' } },
       errors: [],
@@ -226,15 +239,19 @@ describe('default signing algorithm and setAsDefault', () => {
     })
 
     renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
-    const trigger = await screen.findByRole('combobox', { name: 'Default signing algorithm' })
-    await userEvent.click(trigger)
-    const option = await screen.findByRole('option', { name: 'ES256' })
-    await userEvent.click(option)
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for kid-signing-1' }))
+    const menu = await screen.findByRole('menu')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Set as default' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(mocks.setDefaultSigningAlgorithm).not.toHaveBeenCalled()
 
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Set as default' }))
     await waitFor(() => {
       expect(mocks.setDefaultSigningAlgorithm).toHaveBeenCalledWith('ES256')
     })
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
+    // Nothing the console holds was withdrawn, so it stays signed in.
+    expect(mocks.signIn).not.toHaveBeenCalled()
   })
 
   it('passes setAsDefault when adding a signing key', async () => {
@@ -257,5 +274,56 @@ describe('default signing algorithm and setAsDefault', () => {
       expect(mocks.createSigning).toHaveBeenCalledWith('ML_DSA_65', 'ML_DSA_65', true)
     })
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('request encryption keys', () => {
+  it('adds the hybrid post-quantum key unless another is chosen', async () => {
+    mocks.createRequestEncryption.mockResolvedValueOnce({
+      data: { createRequestEncryptionKey: { key: { id: 'key-2' } } },
+      errors: [],
+      forbidden: false,
+    })
+
+    renderWithLocale(<KeysSettingsPage use="REQUEST_ENCRYPTION" search={{}} />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add request encryption key' }),
+    )
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add key' }))
+
+    await waitFor(() => {
+      expect(mocks.createRequestEncryption).toHaveBeenCalledWith('ML_KEM_768_X25519')
+    })
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
+    expect(mocks.createSigning).not.toHaveBeenCalled()
+  })
+
+  it('lets the only key be revoked and keeps the console signed in', async () => {
+    mocks.revoke.mockResolvedValueOnce({
+      data: { revokeKey: { key: { id: 'key-1' } } },
+      errors: [],
+      forbidden: false,
+    })
+
+    renderWithLocale(<KeysSettingsPage use="REQUEST_ENCRYPTION" search={{}} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for kid-signing-1' }))
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).queryByRole('menuitem', { name: 'Set as default' })).toBeNull()
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Revoke' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
+
+    await waitFor(() => {
+      expect(mocks.revoke).toHaveBeenCalledWith('key-1')
+    })
+    expect(mocks.signIn).not.toHaveBeenCalled()
+  })
+
+  it('does not offer to revoke the only signing key', async () => {
+    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for kid-signing-1' }))
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).queryByRole('menuitem', { name: 'Revoke' })).toBeNull()
   })
 })

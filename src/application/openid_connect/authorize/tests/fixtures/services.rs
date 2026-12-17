@@ -82,7 +82,7 @@ pub(in crate::openid_connect) fn test_data_protector() -> Arc<dyn DataProtector>
                 descriptor: KeyDescriptor {
                     oid: KeyOid::generate(),
                     key_type: KeyType::Symmetric,
-                    key_use: KeyUse::Encryption,
+                    key_use: KeyUse::DataProtection,
                     algorithms: vec![],
                     key_ids: vec![],
                     has_certificate: false,

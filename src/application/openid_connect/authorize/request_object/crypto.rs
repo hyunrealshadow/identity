@@ -11,7 +11,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     client::OpenIdConnectClient,
     client::{ClientCredentialData, ClientCredentialType},
-    key::{JwsAlgorithm, KeyData, PublicJwk},
+    key::{JwaEncryptionAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, PublicJwk},
     protocol::claim::JwtClaimNames,
 };
 use josekit::{jwe::JweHeader, jwt};
@@ -128,9 +128,10 @@ impl AuthorizeService {
         {
             return Err(authorize::error::RequestObjectEncryptionUnsupported.into_error());
         }
-        let is_hpke_integrated = algorithm
-            .parse::<identity_domain::key::JwaEncryptionAlgorithm>()
-            .is_ok_and(|alg| alg.is_hpke_integrated());
+        let encryption = algorithm
+            .parse::<JwaEncryptionAlgorithm>()
+            .map_err(|_| authorize::error::RequestObjectEncryptionUnsupported.into_error())?;
+        let is_hpke_integrated = encryption.is_hpke_integrated();
         if (is_hpke_integrated && content_encryption != "int")
             || (!is_hpke_integrated && content_encryption == "int")
         {
@@ -154,31 +155,30 @@ impl AuthorizeService {
             return Err(authorize::error::RequestObjectEncryptionUnsupported.into_error());
         }
 
-        let keys = if let Some(kid) = header.key_id() {
-            let bindings = self
-                .crypto
-                .key_repo
-                .list_active_jwks()
-                .await
-                .map_err(authorize::error::LoadRequestFailed::map_source())?;
-            let binding = bindings
-                .into_iter()
-                .find(|binding| binding.jwk.key_id() == Some(kid))
-                .ok_or_else(|| authorize::error::RequestObjectEncryptionUnsupported.into_error())?;
-            self.crypto
-                .key_repo
-                .find_by_oid(binding.key_oid)
-                .await
-                .map_err(authorize::error::LoadRequestFailed::map_source())?
-                .into_iter()
-                .collect()
-        } else {
-            self.crypto
-                .key_repo
-                .list_active_asymmetric()
-                .await
-                .map_err(authorize::error::LoadRequestFailed::map_source())?
-        };
+        // Only a key published for this algorithm may decrypt: a signing key
+        // is never tried.
+        let kid = header.key_id();
+        let candidates = self
+            .crypto
+            .key_repo
+            .list_active_jwks()
+            .await
+            .map_err(authorize::error::LoadRequestFailed::map_source())?
+            .into_iter()
+            .filter(|binding| binding.algorithm == JwkAlgorithm::Encryption(encryption))
+            .filter(|binding| kid.is_none() || binding.jwk.key_id() == kid)
+            .map(|binding| binding.key_oid)
+            .collect::<Vec<_>>();
+        let mut keys = Vec::with_capacity(candidates.len());
+        for oid in candidates {
+            keys.extend(
+                self.crypto
+                    .key_repo
+                    .find_by_oid(oid)
+                    .await
+                    .map_err(authorize::error::LoadRequestFailed::map_source())?,
+            );
+        }
 
         for key in &keys {
             let KeyData::Asymmetric(data) = &key.data else {

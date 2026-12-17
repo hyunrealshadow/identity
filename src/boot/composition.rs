@@ -21,7 +21,8 @@ use identity_application::{
     install::InstallService,
     instance_overview::InstanceOverviewService,
     key::{
-        asymmetric::AsymmetricKeyService, management::KeyManagementService,
+        asymmetric::AsymmetricKeyService,
+        management::{KeyManagementDependencies, KeyManagementService},
         rotation::KeyRotationService,
     },
     openid_connect::{
@@ -142,7 +143,7 @@ pub fn build_services(
     let totp = Arc::new(TotpVerifierImpl);
     let password_hasher = Arc::new(PasswordHasherImpl::new());
     let key_generator = Arc::new(AsymmetricKeyGeneratorImpl);
-    let rotation_material = Arc::new(KeyRotationMaterialGeneratorImpl);
+    let rotation_material = Arc::new(KeyRotationMaterialGeneratorImpl::new(settings.setting()));
     let email_sender: Arc<dyn identity_application::email::EmailSender> =
         Arc::new(identity_infrastructure::email::SmtpEmailSender::new()?);
     let email_renderer: Arc<dyn identity_application::email::EmailTemplateRenderer> =
@@ -287,14 +288,16 @@ pub fn build_services(
             rotation_material.clone(),
             settings.key_ring(),
         ),
-        key_management: KeyManagementService::new(
-            key_repo.clone(),
-            rotation_material.clone(),
-            key_generator.clone(),
-            key_jwk_generator.clone(),
-            settings.key_ring(),
-            data_protector.clone(),
-        )
+        key_management: KeyManagementService::new(KeyManagementDependencies {
+            repository: key_repo.clone(),
+            generator: rotation_material.clone(),
+            key_generator: key_generator.clone(),
+            jwk_generator: key_jwk_generator.clone(),
+            certificate_generator: Arc::new(CertificateGeneratorImpl),
+            app: settings.setting(),
+            runtime_key_ring: settings.key_ring(),
+            data_protector: data_protector.clone(),
+        })
         .with_settings_refresher(settings.store())
         .with_events(Arc::clone(&events)),
         instance_setting: InstanceSettingService::new(

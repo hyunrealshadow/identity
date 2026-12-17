@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use identity_domain::key::{
-    CreateKeyJwkInput, JwaSigningAlgorithm, KeyData, KeyJwk, KeyOid, KeyType, KeyWithMaterial,
-    repository::KeyRepositoryError,
+    CreateKeyJwkInput, JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyJwk, KeyOid, KeyType, KeyUse,
+    KeyWithMaterial, repository::KeyRepositoryError,
 };
 use jiff::Timestamp;
 use sea_orm::{
@@ -54,6 +56,43 @@ impl PgKeyRepository {
             .await?
             .map(to_key_with_material)
             .transpose()
+    }
+
+    /// Sets the use of each key from the bindings it publishes, which is what
+    /// tells a signing key from a request encryption key.
+    pub(super) async fn with_published_use(
+        &self,
+        mut keys: Vec<KeyWithMaterial>,
+    ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
+        let asymmetric = keys
+            .iter()
+            .filter(|key| key.descriptor.key_type == KeyType::Asymmetric)
+            .map(|key| key.descriptor.oid.as_uuid())
+            .collect::<Vec<_>>();
+        if asymmetric.is_empty() {
+            return Ok(keys);
+        }
+        let mut published: HashMap<Uuid, Vec<JwkAlgorithm>> = HashMap::new();
+        for binding in KeyJwkEntity::find()
+            .filter(KeyJwkColumn::KeyOid.is_in(asymmetric))
+            .all(&self.db)
+            .await
+            .map_err(storage)?
+        {
+            if let Ok(algorithm) = binding.algorithm.parse() {
+                published
+                    .entry(binding.key_oid)
+                    .or_default()
+                    .push(algorithm);
+            }
+        }
+        for key in &mut keys {
+            let algorithms = published
+                .remove(&key.descriptor.oid.as_uuid())
+                .unwrap_or_default();
+            key.descriptor.key_use = KeyUse::of(key.descriptor.key_type, &algorithms);
+        }
+        Ok(keys)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_active_asymmetric"))]

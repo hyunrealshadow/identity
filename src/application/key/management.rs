@@ -4,21 +4,25 @@
 //! Only metadata leaves this module; private and secret material never does.
 //!
 //! Lifecycle invariants:
+//! - A key has one use. Signing keys never decrypt; clients encrypt Request
+//!   Objects to separate keys that exist only once an operator adds one.
 //! - Rotating replaces a key that is in use with a successor of the same
 //!   algorithm. The predecessor retires: it keeps verifying signatures or
 //!   decrypting existing payloads until it expires.
 //! - Signing keys of several algorithms can be active at once; a client that
 //!   asks for an algorithm is served by that key, and the newest key signs for
-//!   everyone else. Only signing keys are added by hand.
-//! - A key in use can be revoked only while another active key of the same
-//!   use remains, so every use always keeps a key. Revoking removes the key
+//!   everyone else. Data protection keys are never added by hand.
+//! - A signing or data protection key in use can be revoked only while another
+//!   active key of the same use remains. The last request encryption key can
+//!   go, which withdraws the feature. Revoking removes the key
 //!   from the JWKS, or makes payloads protected by it unreadable, immediately.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use identity_domain::key::{
     AsymmetricKeyAlgorithm, JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME, KeyData, KeyOid,
-    KeyRepository, SetDefaultSigningAlgorithmTransaction,
+    KeyRepository, KeyWithMaterial, REQUEST_ENCRYPTION_KEY_ALGORITHMS,
+    SetDefaultSigningAlgorithmTransaction,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 pub use identity_domain::key::{
@@ -31,7 +35,8 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use super::{
-    asymmetric::KeyJwkGenerator, rotation::KeyRotationMaterialGenerator,
+    asymmetric::{CertificateGenerator, KeyJwkGenerator},
+    rotation::KeyRotationMaterialGenerator,
     runtime::RuntimeKeyRingProvider,
 };
 use crate::{
@@ -40,7 +45,7 @@ use crate::{
     error::{AppError, codes::instance},
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     pagination::{Cursor, Page, PageInput, cursor_kind, paginate},
-    setting::runtime::RefreshableSetting,
+    setting::{AppSettings, Setting, runtime::RefreshableSetting},
 };
 
 const KEY_ORDER_CREATED_AT_DESC: u8 = 1;
@@ -55,7 +60,8 @@ struct ManagedKeyCursorFilter {
 #[serde(rename_all = "snake_case")]
 enum ManagedKeyUseWire {
     Signing,
-    Encryption,
+    RequestEncryption,
+    DataProtection,
 }
 
 #[derive(Serialize)]
@@ -72,7 +78,8 @@ impl From<&ManagedKeyFilter> for ManagedKeyCursorFilter {
         Self {
             key_use: filter.key_use.map(|value| match value {
                 ManagedKeyUse::Signing => ManagedKeyUseWire::Signing,
-                ManagedKeyUse::Encryption => ManagedKeyUseWire::Encryption,
+                ManagedKeyUse::RequestEncryption => ManagedKeyUseWire::RequestEncryption,
+                ManagedKeyUse::DataProtection => ManagedKeyUseWire::DataProtection,
             }),
             statuses: filter
                 .statuses
@@ -93,7 +100,8 @@ impl From<&ManagedKeyFilter> for ManagedKeyCursorFilter {
 pub struct ManagedKeyView {
     pub record: ManagedKeyRecord,
     pub status: ManagedKeyStatus,
-    /// Whether this key signs new tokens or protects new data right now.
+    /// Whether this key signs new tokens, receives new encrypted requests or
+    /// protects new data right now.
     pub in_use: bool,
 }
 
@@ -122,6 +130,13 @@ pub struct CreateSigningKeyCommand {
 }
 
 #[derive(Debug, Clone)]
+pub struct CreateRequestEncryptionKeyCommand {
+    /// One of [`request_encryption_key_algorithms`].
+    pub key_algorithm: AsymmetricKeyAlgorithm,
+    pub client_mutation_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct SetDefaultSigningAlgorithmCommand {
     pub algorithm: JwaSigningAlgorithm,
     pub client_mutation_id: Option<String>,
@@ -142,11 +157,31 @@ pub fn signing_key_algorithms() -> Vec<(JwaSigningAlgorithm, AsymmetricKeyAlgori
         .collect()
 }
 
+/// Every key a request encryption key can be generated as, in the order
+/// offered.
+#[must_use]
+pub const fn request_encryption_key_algorithms() -> &'static [AsymmetricKeyAlgorithm] {
+    REQUEST_ENCRYPTION_KEY_ALGORITHMS
+}
+
+pub struct KeyManagementDependencies {
+    pub repository: Arc<dyn KeyRepository>,
+    pub generator: Arc<dyn KeyRotationMaterialGenerator>,
+    pub key_generator: Arc<dyn AsymmetricKeyGenerator>,
+    pub jwk_generator: Arc<dyn KeyJwkGenerator>,
+    pub certificate_generator: Arc<dyn CertificateGenerator>,
+    pub app: Setting<AppSettings>,
+    pub runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
+    pub data_protector: Arc<dyn DataProtector>,
+}
+
 pub struct KeyManagementService {
     repository: Arc<dyn KeyRepository>,
     generator: Arc<dyn KeyRotationMaterialGenerator>,
     key_generator: Arc<dyn AsymmetricKeyGenerator>,
     jwk_generator: Arc<dyn KeyJwkGenerator>,
+    certificate_generator: Arc<dyn CertificateGenerator>,
+    app: Setting<AppSettings>,
     runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
     settings_refresher: Option<Arc<dyn RefreshableSetting>>,
     data_protector: Arc<dyn DataProtector>,
@@ -155,19 +190,24 @@ pub struct KeyManagementService {
 
 impl KeyManagementService {
     #[must_use]
-    pub fn new(
-        repository: Arc<dyn KeyRepository>,
-        generator: Arc<dyn KeyRotationMaterialGenerator>,
-        key_generator: Arc<dyn AsymmetricKeyGenerator>,
-        jwk_generator: Arc<dyn KeyJwkGenerator>,
-        runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
-        data_protector: Arc<dyn DataProtector>,
-    ) -> Self {
+    pub fn new(deps: KeyManagementDependencies) -> Self {
+        let KeyManagementDependencies {
+            repository,
+            generator,
+            key_generator,
+            jwk_generator,
+            certificate_generator,
+            app,
+            runtime_key_ring,
+            data_protector,
+        } = deps;
         Self {
             repository,
             generator,
             key_generator,
             jwk_generator,
+            certificate_generator,
+            app,
             runtime_key_ring,
             settings_refresher: None,
             data_protector,
@@ -195,11 +235,12 @@ impl KeyManagementService {
             .map(|key| key.algorithm)
     }
 
+    /// Algorithms with an active signing key, in the order offered.
     #[tracing::instrument(skip_all, name = "key.management.active_signing_algorithms")]
     pub async fn active_signing_algorithms(&self) -> Result<Vec<JwaSigningAlgorithm>, AppError> {
         let active_keys = self.repository.list_active_asymmetric().await?;
         let bindings = self.repository.list_active_jwks().await?;
-        let mut algorithms: Vec<JwaSigningAlgorithm> = bindings
+        let active: HashSet<JwaSigningAlgorithm> = bindings
             .into_iter()
             .filter(|binding| {
                 active_keys
@@ -211,9 +252,11 @@ impl KeyManagementService {
                 JwkAlgorithm::Encryption(_) => None,
             })
             .collect();
-        algorithms.sort_by_key(|alg| (alg.recommended_rank(), alg.as_str()));
-        algorithms.dedup();
-        Ok(algorithms)
+        Ok(JwaSigningAlgorithm::all()
+            .iter()
+            .copied()
+            .filter(|algorithm| active.contains(algorithm))
+            .collect())
     }
 
     fn view(&self, record: ManagedKeyRecord, now: Timestamp) -> ManagedKeyView {
@@ -222,7 +265,9 @@ impl KeyManagementService {
             ManagedKeyUse::Signing => ring
                 .signing_key()
                 .is_some_and(|key| record.key_ids.contains(&key.key_id)),
-            ManagedKeyUse::Encryption => ring
+            // Clients choose among every active key, so each one is in use.
+            ManagedKeyUse::RequestEncryption => record.status(now) == ManagedKeyStatus::Active,
+            ManagedKeyUse::DataProtection => ring
                 .data_protection()
                 .encrypting_key(now)
                 .is_some_and(|key| key.descriptor.oid == record.oid),
@@ -290,18 +335,27 @@ impl KeyManagementService {
                     instance::error::UnsupportedKeyAlgorithm::new(algorithm.as_str())
                         .with_field("key_algorithm")
                 })?;
-            let data = self
+            let mut data = self
                 .key_generator
                 .generate(&AsymmetricKeySpec::for_signing(algorithm, key))?;
+            let now = Timestamp::now();
+            if let Some(domain) = &self.app.current().domain {
+                data.certificate = Some(self.certificate_generator.generate_self_signed(
+                    &data.private_key,
+                    domain,
+                    &key,
+                    now,
+                    now + KEY_LIFETIME,
+                )?);
+            }
             // Each binding receives its own `kid` when stored. The key signs
             // with the chosen algorithm only.
             let jwks = self.jwk_generator.generate_for(
                 &data.private_key,
                 "pending",
-                None,
+                data.certificate.as_deref(),
                 &[algorithm],
             )?;
-            let now = Timestamp::now();
             let record = self
                 .repository
                 .create_managed(CreateKeyTransaction {
@@ -319,8 +373,55 @@ impl KeyManagementService {
             Ok(self.view(record, now))
         }
         .await;
+        self.emit_created(&result);
+        result
+    }
+
+    /// Add a key that clients encrypt Request Objects to. Created on demand:
+    /// without one, discovery offers no request encryption.
+    #[tracing::instrument(skip_all, name = "key.management.create_request_encryption")]
+    pub async fn create_request_encryption_key(
+        &self,
+        authority: &ManagementAuthority,
+        command: CreateRequestEncryptionKeyCommand,
+    ) -> Result<ManagedKeyView, AppError> {
+        let result = async {
+            validate_client_mutation_id(command.client_mutation_id.as_deref())?;
+            let algorithm = command.key_algorithm;
+            if !request_encryption_key_algorithms().contains(&algorithm) {
+                return Err(instance::error::UnsupportedKeyAlgorithm::new(
+                    algorithm.display_name(),
+                )
+                .with_field("key_algorithm"));
+            }
+            let data = self
+                .key_generator
+                .generate(&AsymmetricKeySpec::new(algorithm))?;
+            let jwks = self
+                .jwk_generator
+                .generate_for_encryption(&data.private_key, "pending")?;
+            let now = Timestamp::now();
+            let record = self
+                .repository
+                .create_managed(CreateKeyTransaction {
+                    authority: authority.clone(),
+                    data: KeyData::Asymmetric(data),
+                    jwks,
+                    set_as_default: None,
+                    now,
+                })
+                .await?;
+            self.refresh().await;
+            Ok(self.view(record, now))
+        }
+        .await;
+        self.emit_created(&result);
+        result
+    }
+
+    fn emit_created(&self, result: &Result<ManagedKeyView, AppError>) {
         let mut event = BusinessEvent::business("key.create");
-        match &result {
+        match result {
             Ok(view) => {
                 event = event.outcome("success").attribute(
                     "key_oid",
@@ -336,7 +437,6 @@ impl KeyManagementService {
             }
         }
         self.events.emit(event);
-        result
     }
 
     #[tracing::instrument(skip_all, name = "key.management.rotate")]
@@ -372,6 +472,15 @@ impl KeyManagementService {
                 .find_by_oid(command.key_oid)
                 .await?
                 .ok_or(instance::error::KeyNotFound)?;
+            // The successor serves the same use, which only `find` knows.
+            let previous = KeyWithMaterial {
+                descriptor: self
+                    .repository
+                    .find(command.key_oid)
+                    .await?
+                    .ok_or(instance::error::KeyNotFound)?,
+                data: previous.data,
+            };
             // Generation happens outside the transaction; the repository
             // re-checks that the key is still in use before storing it.
             let now = Timestamp::now();
