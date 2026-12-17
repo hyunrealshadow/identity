@@ -38,6 +38,7 @@ function InvitationAcceptedPage() {
       compact
       title={t('invitationDoneTitle')}
       description={t('invitationDoneDescription')}
+      iconTone="success"
       titleIcon={<Check className="size-6" aria-hidden="true" />}
     >
       <a className={buttonVariants({ className: 'w-full' })} href="/account">

@@ -24,6 +24,8 @@ const descriptions = {
 
 const icons = { approved: Check, denied: X, expired: Clock } as const
 
+const iconTones = { approved: 'success', denied: 'danger', expired: 'warning' } as const
+
 /** Final state of a device verification; there is nothing left to decide. */
 export function DeviceOutcomePage({ locale, outcome }: { locale: Locale; outcome: DeviceOutcome }) {
   const Icon = icons[outcome]
@@ -35,6 +37,7 @@ export function DeviceOutcomePage({ locale, outcome }: { locale: Locale; outcome
       title={translate(locale, titles[outcome])}
       description={translate(locale, descriptions[outcome])}
       compact
+      iconTone={iconTones[outcome]}
       titleIcon={<Icon className="size-6" aria-hidden="true" />}
     >
       {null}

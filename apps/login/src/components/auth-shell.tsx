@@ -5,6 +5,13 @@ import type { ReactNode } from 'react'
 import { AppearanceControls } from '#/components/appearance-controls'
 import type { Locale } from '#/lib/i18n'
 
+const iconTones = {
+  default: 'bg-muted text-foreground',
+  success: 'bg-success/10 text-success',
+  warning: 'bg-warning/10 text-warning',
+  danger: 'bg-destructive/10 text-destructive',
+} as const
+
 interface AuthShellProps {
   title: string
   description: string
@@ -17,6 +24,8 @@ interface AuthShellProps {
   wide?: boolean
   headerAlign?: 'center' | 'left'
   tone?: 'default' | 'danger'
+  /** Colors the title icon alone; it follows `tone` otherwise. */
+  iconTone?: keyof typeof iconTones
 }
 
 export function AuthShell({
@@ -31,6 +40,7 @@ export function AuthShell({
   wide = false,
   headerAlign = 'center',
   tone = 'default',
+  iconTone = tone,
 }: AuthShellProps) {
   const danger = tone === 'danger'
   return (
@@ -55,7 +65,7 @@ export function AuthShell({
             )}
           >
             {titleIcon ? (
-              <div className={cn('auth-item mb-4 flex size-12 items-center justify-center rounded-full', danger ? 'bg-destructive/10 text-destructive' : 'bg-muted text-foreground')}>
+              <div className={cn('auth-item mb-4 flex size-12 items-center justify-center rounded-full', iconTones[iconTone])}>
                 {titleIcon}
               </div>
             ) : null}

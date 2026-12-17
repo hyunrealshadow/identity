@@ -152,7 +152,7 @@ export function ChallengePageView({
           className="mb-5 flex items-start gap-2 rounded-lg bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground"
           role="status"
         >
-          <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
           {t(search.notice === 'registered' ? 'registrationDone' : 'passwordResetDone')}
         </p>
       ) : null}

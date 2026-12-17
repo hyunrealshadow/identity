@@ -40,6 +40,7 @@ function VerifyEmailOutcomePage() {
       description={t(
         outcome === 'changed' ? 'verifyEmailChangedDescription' : 'verifyEmailVerifiedDescription',
       )}
+      iconTone="success"
       titleIcon={<Check className="size-6" aria-hidden="true" />}
     >
       <a className={buttonVariants({ className: 'w-full' })} href="/account/identifiers">
