@@ -19,7 +19,9 @@ import { translate } from '#/lib/i18n'
 import { requestLocale } from '#/lib/i18n.server'
 import { consumeFormFlash } from '#/lib/responses.server'
 import { withUiLocales } from '#/lib/ui-locale'
+import { loginExpiry } from '#/modules/auth/lib/login-expiry'
 import { submitLoginPost } from '#/modules/auth/lib/login-route.server'
+import { LoginExpiredPageView } from '#/modules/auth/pages/login-expired-page'
 import {
   LoginPageView,
   type LoginPageSearch,
@@ -55,6 +57,7 @@ const loadLoginPage = createServerFn({ method: 'GET' })
         challengeUri: undefined,
         client: undefined,
         registrationAvailable: false,
+        expired: undefined,
       }
     }
 
@@ -82,6 +85,7 @@ const loadLoginPage = createServerFn({ method: 'GET' })
         challengeUri: status.challenge_uri,
         client: status.client,
         registrationAvailable: status.registration_available ?? false,
+        expired: loginExpiry(status),
       }
     } catch (error) {
       const locale = requestLocale(uiLocales.split(' '))
@@ -98,6 +102,7 @@ const loadLoginPage = createServerFn({ method: 'GET' })
         challengeUri: undefined,
         client: undefined,
         registrationAvailable: false,
+        expired: undefined,
       }
     }
   })
@@ -125,7 +130,7 @@ export const Route = createFileRoute('/login')({
       })
     }
     const page = await loadLoginPage({ data: deps })
-    if (location.pathname === '/login' && page.challengeUri) {
+    if (location.pathname === '/login' && page.challengeUri && !page.expired) {
       throw redirect({ href: withUiLocales(page.challengeUri, deps.uiLocales) })
     }
     return page
@@ -145,5 +150,9 @@ function LoginRoute() {
   const search = Route.useSearch()
   const data = Route.useLoaderData()
 
-  return pathname === '/login' ? <LoginPageView data={data} search={search} /> : <Outlet />
+  if (pathname !== '/login') return <Outlet />
+  if (data.expired) {
+    return <LoginExpiredPageView data={data} expiry={data.expired} action="/login" />
+  }
+  return <LoginPageView data={data} search={search} />
 }

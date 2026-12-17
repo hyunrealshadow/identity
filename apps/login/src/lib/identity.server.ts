@@ -9,6 +9,7 @@ import type {
   BusinessErrorResponse,
   FieldErrorResponse,
 } from './identity-types'
+import type { LoginExpiry } from '#/modules/auth/lib/login-expiry'
 import type { Locale } from './i18n'
 import { translate } from './i18n'
 import { fetchWithSpan } from './observability.server'
@@ -78,6 +79,16 @@ export function isTerminalLoginError(error: unknown) {
     error.code !== undefined &&
     TERMINAL_LOGIN_ERROR_CODES.has(error.code)
   )
+}
+
+/** The sign-in ran out of time; its page then shows the way forward. */
+export function isExpiredLoginError(error: unknown) {
+  return error instanceof IdentityApiError && error.code === AuthErrorCode.LoginExpired
+}
+
+/** How a sign-in can go on after `isTerminalLoginError` stopped it. */
+export function terminalLoginExpiry(error: unknown): LoginExpiry {
+  return { restartAvailable: isExpiredLoginError(error) }
 }
 
 function internalApiBaseUrl() {

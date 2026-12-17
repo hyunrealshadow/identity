@@ -13,7 +13,7 @@ import {
   loginRegisterDestination,
   loginRegisterPath,
 } from '#/modules/auth/lib/login-navigation'
-import { restartLoginResponse } from '#/modules/auth/lib/login-method.server'
+import { restartLoginResponse, terminalLoginResponse } from '#/modules/auth/lib/login-method.server'
 
 function optionalString(value: unknown) {
   return typeof value === 'string' && value ? value : undefined
@@ -49,7 +49,7 @@ export async function submitRegistration(request: Request) {
       csrfToken,
       locale,
       uiLocales,
-      retryDestination: (restart) => loginRegisterDestination(loginId, uiLocales, { restart }),
+      destination: loginRegisterDestination(loginId, uiLocales),
     })
   }
 
@@ -135,14 +135,12 @@ export async function submitRegistration(request: Request) {
     return navigationResponse(request, loginRegisterDestination(loginId, uiLocales))
   } catch (error) {
     if (isTerminalLoginError(error)) {
-      return formErrorResponse(
-        request,
+      return terminalLoginResponse(request, error, {
         pathname,
-        translate(locale, 'challengeExpiredDescription'),
+        locale,
         values,
-        undefined,
-        loginRegisterDestination(loginId, uiLocales, { restart: 'required' }),
-      )
+        destination: loginRegisterDestination(loginId, uiLocales),
+      })
     }
     return formErrorResponse(request, pathname, errorMessage(error, locale), values, undefined, destination)
   }

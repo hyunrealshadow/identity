@@ -28,7 +28,7 @@ export async function submitLoginPasskeySetup(request: Request) {
       csrfToken,
       locale,
       uiLocales,
-      retryDestination: (restart) => loginPasskeySetupDestination(loginId, uiLocales, restart),
+      destination: loginPasskeySetupDestination(loginId, uiLocales),
     })
   }
   if (intent === 'switch') {

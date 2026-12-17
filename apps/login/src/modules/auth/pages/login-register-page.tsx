@@ -1,4 +1,4 @@
-import { ArrowLeft, CircleAlert, MailCheck } from 'lucide-react'
+import { ArrowLeft, MailCheck } from 'lucide-react'
 
 import { AuthShell } from '#/components/auth-shell'
 import { ErrorAlert } from '#/components/form-alert'
@@ -22,8 +22,6 @@ export interface RegisterPageData {
   values: Record<string, string | undefined>
   linkEmail?: string
   linkError?: string
-  restartRequired: boolean
-  restartUnavailable: boolean
 }
 
 export function RegisterPageView({
@@ -39,7 +37,6 @@ export function RegisterPageView({
   const sent = !creating && Boolean(resendAt)
   const resendWait = useSecondsUntil(resendAt)
   const available = data.status?.registration_available ?? false
-  const { restartRequired, restartUnavailable } = data
   const signInPage = `/login?${new URLSearchParams({
     login_id: data.loginId,
     ...(data.uiLocales ? { ui_locales: data.uiLocales } : {}),
@@ -57,25 +54,13 @@ export function RegisterPageView({
       lang={data.locale}
       locale={data.locale}
       showPreferences
-      tone={restartRequired ? 'danger' : 'default'}
-      titleIcon={
-        restartRequired ? (
-          <CircleAlert className="size-6" aria-hidden="true" />
-        ) : undefined
-      }
       title={
-        restartRequired
-          ? t('challengeExpiredTitle')
-          : creating
+        creating
             ? t('registrationDetailsTitle')
             : t('registrationTitle')
       }
       description={
-        restartUnavailable
-          ? t('authorizationRestartUnavailable')
-          : restartRequired
-            ? data.error || t('challengeExpiredDescription')
-            : creating
+        creating
               ? t('registrationDetailsDescription')
               : sent
                 ? t('registrationSentDescription')
@@ -84,29 +69,17 @@ export function RegisterPageView({
     >
       <LoginClient client={data.status?.client} locale={data.locale} />
 
-      {data.linkError && !restartRequired ? (
+      {data.linkError ? (
         <ErrorAlert
           className="mb-5"
           title={t('registrationLinkFailed')}
           message={data.linkError}
         />
-      ) : data.error && !restartRequired ? (
+      ) : data.error ? (
         <ErrorAlert className="mb-5" message={data.error} />
       ) : null}
 
-      {restartRequired ? (
-        restartUnavailable ? null : (
-          <ProgressiveForm
-            action={loginRegisterPath}
-            className="progressive-form"
-            enhancementErrorMessage={t('enhancedNavigationError')}
-          >
-            <input type="hidden" name="intent" value="restart" />
-            {hidden}
-            <SubmitButton fullWidth>{t('restartSignIn')}</SubmitButton>
-          </ProgressiveForm>
-        )
-      ) : creating ? (
+      {creating ? (
         <ProgressiveForm
           action={loginRegisterPath}
           className="progressive-form space-y-6"
@@ -202,7 +175,7 @@ export function RegisterPageView({
         <ErrorAlert className="mb-5" message={t('registrationUnavailable')} />
       ) : null}
 
-      {!restartRequired && data.loginId ? (
+      {data.loginId ? (
         <a
           href={signInPage}
           className="link-underline mx-auto mt-6 flex w-fit items-center gap-1.5 text-sm font-semibold"

@@ -24,14 +24,19 @@ export function loginChallengeDestination(
   loginId: string,
   credentialType: string,
   uiLocales?: string,
-  restart?: 'required' | 'unavailable',
 ) {
   const search = new URLSearchParams({
     login_id: loginId,
   })
   if (uiLocales) search.set('ui_locales', uiLocales)
-  if (restart) search.set('restart', restart)
   return `${loginMethodPath(credentialType)}?${search}`
+}
+
+/** The first step, where the account is chosen or entered. */
+export function loginIdentifierDestination(loginId: string, uiLocales?: string) {
+  const search = new URLSearchParams({ login_id: loginId })
+  if (uiLocales) search.set('ui_locales', uiLocales)
+  return `/login?${search}`
 }
 
 export const loginPasswordResetPath = '/login/reset-password'
@@ -41,12 +46,11 @@ export const loginPasswordResetPath = '/login/reset-password'
 export function loginPasswordResetDestination(
   loginId: string,
   uiLocales?: string,
-  options: { token?: string; restart?: 'required' | 'unavailable' } = {},
+  options: { token?: string } = {},
 ) {
   const search = new URLSearchParams({ login_id: loginId })
   if (uiLocales) search.set('ui_locales', uiLocales)
   if (options.token) search.set('token', options.token)
-  if (options.restart) search.set('restart', options.restart)
   return `${loginPasswordResetPath}?${search}`
 }
 
@@ -57,12 +61,11 @@ export const loginRegisterPath = '/login/register'
 export function loginRegisterDestination(
   loginId: string,
   uiLocales?: string,
-  options: { token?: string; restart?: 'required' | 'unavailable' } = {},
+  options: { token?: string } = {},
 ) {
   const search = new URLSearchParams({ login_id: loginId })
   if (uiLocales) search.set('ui_locales', uiLocales)
   if (options.token) search.set('token', options.token)
-  if (options.restart) search.set('restart', options.restart)
   return `${loginRegisterPath}?${search}`
 }
 
@@ -72,11 +75,9 @@ export const loginPasswordChangePath = '/login/change-password'
 export function loginPasswordChangeDestination(
   loginId: string,
   uiLocales?: string,
-  restart?: 'required' | 'unavailable',
 ) {
   const search = new URLSearchParams({ login_id: loginId })
   if (uiLocales) search.set('ui_locales', uiLocales)
-  if (restart) search.set('restart', restart)
   return `${loginPasswordChangePath}?${search}`
 }
 
@@ -93,11 +94,9 @@ export const loginMfaMethodPath = '/login/mfa-method'
 export function loginPasskeySetupDestination(
   loginId: string,
   uiLocales?: string,
-  restart?: 'required' | 'unavailable',
 ) {
   const search = new URLSearchParams({ login_id: loginId })
   if (uiLocales) search.set('ui_locales', uiLocales)
-  if (restart) search.set('restart', restart)
   return `${loginPasskeySetupPath}?${search}`
 }
 
@@ -133,13 +132,11 @@ export function loginEnrollmentDestination(
 export function loginMfaSetupDestination(
   loginId: string,
   uiLocales?: string,
-  restart?: 'required' | 'unavailable',
   recoverySaved?: string,
   step?: 'verify',
 ) {
   const search = new URLSearchParams({ login_id: loginId })
   if (uiLocales) search.set('ui_locales', uiLocales)
-  if (restart) search.set('restart', restart)
   if (recoverySaved) search.set('recovery_saved', recoverySaved)
   if (step) search.set('step', step)
   return `${loginMfaSetupPath}?${search}`

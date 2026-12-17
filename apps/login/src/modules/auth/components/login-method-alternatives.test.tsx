@@ -8,7 +8,7 @@ import type { LoginStatusResponse } from '#/lib/identity-types'
 afterEach(cleanup)
 const status: LoginStatusResponse = {
   id: 'login', status: 'mfa_required', prompt: '',
-  requires_reauthentication: true,
+  requires_reauthentication: true, restart_available: false,
   credential_types: ['password', 'otp', 'recovery_code', 'passkey'],
 }
 

@@ -1,7 +1,7 @@
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Field, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import { Input } from '@unrealshadow/ui-kit/components/input'
-import { ArrowLeft, CircleAlert, Fingerprint } from 'lucide-react'
+import { ArrowLeft, Fingerprint } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
@@ -34,8 +34,6 @@ export interface PasskeySetupPageData {
   recoveryCodes: Array<string>
   optionsJson?: string
   error?: string
-  restartRequired: boolean
-  restartUnavailable: boolean
 }
 
 export type ConfirmPasskeyFn = (input: {
@@ -45,7 +43,7 @@ export type ConfirmPasskeyFn = (input: {
   name: string
   credential: string
   locale: Locale
-}) => Promise<{ registered?: boolean; error?: string }>
+}) => Promise<{ registered?: boolean; expired?: boolean; error?: string }>
 
 export function PasskeySetupPageView({
   data,
@@ -101,6 +99,7 @@ export function PasskeySetupPageView({
       })
       if (controller.signal.aborted) return
       if (result.registered) setScreen('signIn')
+      else if (result.expired) window.location.reload()
       else setError(result.error ?? t('passkeyFailed'))
     } catch (caught) {
       if (!controller.signal.aborted) {
@@ -130,27 +129,15 @@ export function PasskeySetupPageView({
       lang={data.locale}
       locale={data.locale}
       showPreferences
-      tone={data.restartRequired ? 'danger' : 'default'}
-      titleIcon={
-        data.restartRequired ? (
-          <CircleAlert className="size-6" aria-hidden="true" />
-        ) : undefined
-      }
       title={
-        data.restartRequired
-          ? t('challengeExpiredTitle')
-          : screen === 'recovery'
+        screen === 'recovery'
             ? t('accountRecoveryCodesTitle')
             : screen === 'signIn'
               ? t('passkeySetupSignInTitle')
               : t('passkeySetupTitle')
       }
       description={
-        data.restartUnavailable
-          ? t('authorizationRestartUnavailable')
-          : data.restartRequired
-            ? data.error || t('challengeExpiredDescription')
-            : screen === 'recovery'
+        screen === 'recovery'
               ? t(chosen ? 'passkeySetupChosenRecoveryDescription' : 'passkeySetupRecoveryDescription')
               : screen === 'signIn'
                 ? t('passkeySetupSignInDescription')
@@ -168,7 +155,7 @@ export function PasskeySetupPageView({
         </div>
       ) : null}
 
-      {data.error && !data.restartRequired ? (
+      {data.error ? (
         <ErrorAlert
           className="mb-5"
           title={t('verificationFailed')}
@@ -176,18 +163,7 @@ export function PasskeySetupPageView({
         />
       ) : null}
 
-      {data.restartRequired && !data.restartUnavailable ? (
-        <ProgressiveForm
-          action={pathname}
-          enhancementErrorMessage={t('enhancedNavigationError')}
-        >
-          <input type="hidden" name="intent" value="restart" />
-          {hiddenFields}
-          <SubmitButton fullWidth>{t('restartSignIn')}</SubmitButton>
-        </ProgressiveForm>
-      ) : null}
-
-      {!data.restartRequired && options && screen === 'recovery' ? (
+      {options && screen === 'recovery' ? (
         <>
           <RecoveryCodeList
             codes={data.recoveryCodes}
@@ -215,7 +191,7 @@ export function PasskeySetupPageView({
         </>
       ) : null}
 
-      {!data.restartRequired && options && screen === 'create' ? (
+      {options && screen === 'create' ? (
         <form
           className="space-y-6"
           onSubmit={(event) => void register(event)}
@@ -259,7 +235,7 @@ export function PasskeySetupPageView({
         </form>
       ) : null}
 
-      {!data.restartRequired && screen === 'signIn' ? (
+      {screen === 'signIn' ? (
         <PasskeyLogin
           loginId={data.loginId}
           csrfToken={data.csrfToken}
@@ -269,16 +245,14 @@ export function PasskeySetupPageView({
         />
       ) : null}
 
-      {!data.restartRequired ? (
-        <EnrollmentMethodSwitch
-          status={data.status}
-          loginId={data.loginId}
-          uiLocales={data.uiLocales || undefined}
-          locale={data.locale}
-        />
-      ) : null}
+      <EnrollmentMethodSwitch
+        status={data.status}
+        loginId={data.loginId}
+        uiLocales={data.uiLocales || undefined}
+        locale={data.locale}
+      />
 
-      {!data.restartRequired && canSwitchAccount && data.loginId ? (
+      {canSwitchAccount && data.loginId ? (
         <ProgressiveForm
           action={pathname}
           className="mt-6"

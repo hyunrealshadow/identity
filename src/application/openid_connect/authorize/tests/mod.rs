@@ -46,5 +46,6 @@ mod flow_decision;
 mod interaction;
 mod par;
 mod request_object;
+mod restart;
 mod third_party_initiated;
 mod validation;

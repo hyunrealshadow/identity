@@ -1,15 +1,9 @@
 import { formLocale } from '#/lib/i18n.server'
 import { restartLoginResponse, switchLoginResponse } from '#/modules/auth/lib/login-method.server'
-import { loginMfaMethodPath } from '#/modules/auth/lib/login-navigation'
+import { loginMfaMethodDestination, loginMfaMethodPath } from '#/modules/auth/lib/login-navigation'
 
 function optionalString(value: unknown) {
   return typeof value === 'string' ? value : undefined
-}
-
-function restartDestination(loginId: string, uiLocales: string | undefined, restart: string) {
-  const search = new URLSearchParams({ login_id: loginId, restart })
-  if (uiLocales) search.set('ui_locales', uiLocales)
-  return `${loginMfaMethodPath}?${search}`
 }
 
 /**
@@ -29,7 +23,7 @@ export async function submitLoginMfaMethod(request: Request) {
   if (intent === 'restart') {
     return restartLoginResponse(request, {
       ...context,
-      retryDestination: (restart) => restartDestination(loginId, uiLocales, restart),
+      destination: loginMfaMethodDestination(loginId, uiLocales),
     })
   }
   return switchLoginResponse(request, context)

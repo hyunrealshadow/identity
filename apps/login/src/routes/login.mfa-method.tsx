@@ -1,7 +1,7 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 
-import { errorMessage, identityJson, isTerminalLoginError } from '#/lib/identity.server'
+import { errorMessage, identityJson, isTerminalLoginError, terminalLoginExpiry } from '#/lib/identity.server'
 import type {
   ActiveAccountsResponse,
   EnrollmentMethod,
@@ -18,10 +18,11 @@ import {
 } from '#/modules/auth/lib/login-navigation'
 import { submitLoginMfaMethod } from '#/modules/mfa/lib/login-mfa-method.server'
 import { MfaMethodPageView } from '#/modules/mfa/pages/login-mfa-method-page'
+import { loginExpiry, type LoginExpiry } from '#/modules/auth/lib/login-expiry'
+import { LoginExpiredPageView } from '#/modules/auth/pages/login-expired-page'
 
 interface MfaMethodSearch {
   login_id?: string
-  restart?: string
   ui_locales?: string
 }
 
@@ -30,7 +31,7 @@ function optionalString(value: unknown) {
 }
 
 const loadMfaMethodPage = createServerFn({ method: 'GET' })
-  .validator((data: { loginId: string; restart?: string; uiLocales?: string }) => data)
+  .validator((data: { loginId: string; uiLocales?: string }) => data)
   .handler(async ({ data }) => {
     const flash = consumeFormFlash(loginMfaMethodPath)
     const loginId = data.loginId || flash?.values.login_id || ''
@@ -44,8 +45,7 @@ const loadMfaMethodPage = createServerFn({ method: 'GET' })
       status: undefined as LoginStatusResponse | undefined,
       methods: [] as Array<EnrollmentMethod>,
       error: flash?.message,
-      restartRequired: false,
-      restartUnavailable: false,
+      expired: undefined as LoginExpiry | undefined,
       redirectTo: undefined as string | undefined,
     }
     if (!loginId) return { ...page, error: page.error ?? translate(locale, 'missingLogin') }
@@ -53,31 +53,12 @@ const loadMfaMethodPage = createServerFn({ method: 'GET' })
     try {
       const active = await identityJson<ActiveAccountsResponse>('/api/auth/sessions/active')
       page.csrfToken = active.csrf_token
-      if (data.restart === 'required' || data.restart === 'unavailable') {
-        const restartUnavailable = data.restart === 'unavailable'
-        return {
-          ...page,
-          restartRequired: true,
-          restartUnavailable,
-          error:
-            page.error ??
-            translate(
-              locale,
-              restartUnavailable ? 'authorizationRestartUnavailable' : 'challengeExpiredDescription',
-            ),
-        }
-      }
       const status = await identityJson<LoginStatusResponse>(
         `/api/auth/login/${encodeURIComponent(loginId)}`,
       )
       page.status = status
-      if (status.status === 'expired') {
-        return {
-          ...page,
-          restartRequired: true,
-          error: translate(locale, 'challengeExpiredDescription'),
-        }
-      }
+      page.expired = loginExpiry(status)
+      if (page.expired) return page
       const methods = status.enrollment_methods ?? []
       if (status.status !== 'mfa_enrollment_required' || methods.length < 2) {
         // Nothing to choose: the interaction moved on, or allows one method.
@@ -98,11 +79,7 @@ const loadMfaMethodPage = createServerFn({ method: 'GET' })
       return { ...page, methods }
     } catch (error) {
       if (isTerminalLoginError(error)) {
-        return {
-          ...page,
-          restartRequired: true,
-          error: page.error ?? translate(locale, 'challengeExpiredDescription'),
-        }
+        return { ...page, expired: terminalLoginExpiry(error) }
       }
       return { ...page, error: page.error ?? errorMessage(error, locale) }
     }
@@ -111,12 +88,10 @@ const loadMfaMethodPage = createServerFn({ method: 'GET' })
 export const Route = createFileRoute('/login/mfa-method')({
   validateSearch: (search): MfaMethodSearch => ({
     login_id: optionalString(search.login_id),
-    restart: optionalString(search.restart),
     ui_locales: optionalString(search.ui_locales),
   }),
   loaderDeps: ({ search }) => ({
     loginId: search.login_id ?? '',
-    restart: search.restart,
     uiLocales: search.ui_locales,
   }),
   loader: async ({ deps }) => {
@@ -138,5 +113,15 @@ export const Route = createFileRoute('/login/mfa-method')({
 })
 
 function MfaMethodRoute() {
-  return <MfaMethodPageView data={Route.useLoaderData()} />
+  const data = Route.useLoaderData()
+  if (data.expired) {
+    return (
+      <LoginExpiredPageView
+        data={{ ...data, client: data.status?.client }}
+        expiry={data.expired}
+        action={loginMfaMethodPath}
+      />
+    )
+  }
+  return <MfaMethodPageView data={data} />
 }

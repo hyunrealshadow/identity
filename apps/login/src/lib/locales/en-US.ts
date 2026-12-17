@@ -245,12 +245,13 @@ const enUS = {
   recoveryCodeDescription: 'Enter a recovery code saved when setting up multi-factor authentication',
   passwordDescription: 'After verifying your password, you may need to complete a second step.',
   verificationFailed: 'Verification failed',
-  challengeExpiredTitle: 'Verification expired',
+  challengeExpiredTitle: 'Sign-in expired',
   challengeExpiredDescription:
     'Restart sign-in to continue. Your original authorization request will be preserved.',
   restartSignIn: 'Restart sign-in',
   authorizationRestartUnavailable:
-    'The authorization request has also expired or was already completed. Return to the application and start again.',
+    'This sign-in waited too long or was completed on another page. Return to the application and sign in again.',
+  returnToApplication: 'Return to {application}',
   otp: 'One-time code',
   recoveryCode: 'Recovery code',
   useRecoveryCode: 'Use a recovery code',

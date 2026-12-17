@@ -1,5 +1,5 @@
 import { Field, FieldError, FieldLabel } from '@unrealshadow/ui-kit/components/field'
-import { ArrowLeft, CircleAlert, CircleCheck, MailCheck } from 'lucide-react'
+import { ArrowLeft, CircleCheck, MailCheck } from 'lucide-react'
 import { useState } from 'react'
 
 import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
@@ -26,7 +26,6 @@ export interface ChallengeSearch {
   /** The token of an emailed sign-in link. */
   token?: string
   error?: string
-  restart?: string
   /** `password_reset` after a forgotten password was replaced. */
   notice?: string
   ui_locales?: string
@@ -40,8 +39,6 @@ export interface ChallengePageData {
   uiLocales: string
   error?: string
   fieldError?: string
-  restartRequired: boolean
-  restartUnavailable: boolean
 }
 
 export function ChallengePageView({
@@ -69,28 +66,14 @@ export function ChallengePageView({
   const visibleError = search.error ?? data.error
   const user = data.status?.user
   const identifier = data.status?.identifier
-  const restartRequired =
-    search.restart === 'required' ||
-    search.restart === 'unavailable' ||
-    data.restartRequired
-  const restartUnavailable =
-    search.restart === 'unavailable' || data.restartUnavailable
 
   return (
     <AuthShell
       lang={data.locale}
       locale={data.locale}
       showPreferences
-      tone={restartRequired ? 'danger' : 'default'}
-      titleIcon={
-        restartRequired ? (
-          <CircleAlert className="size-6" aria-hidden="true" />
-        ) : undefined
-      }
       title={
-        restartRequired
-          ? t('challengeExpiredTitle')
-          : isPasskey
+        isPasskey
             ? t('usePasskey')
             : isRecoveryCode
               ? t('recoveryCodeTitle')
@@ -103,11 +86,7 @@ export function ChallengePageView({
                     : t('passwordTitle')
       }
       description={
-        restartUnavailable
-          ? t('authorizationRestartUnavailable')
-          : restartRequired
-            ? visibleError || t('challengeExpiredDescription')
-            : isPasskey
+        isPasskey
               ? t('passkeySignInDescription')
               : isRecoveryCode
                 ? t('recoveryCodeDescription')
@@ -138,7 +117,7 @@ export function ChallengePageView({
         </div>
       ) : null}
 
-      {visibleError && !restartRequired ? (
+      {visibleError ? (
         <ErrorAlert
           className="mb-5"
           title={t('verificationFailed')}
@@ -146,7 +125,6 @@ export function ChallengePageView({
         />
       ) : (search.notice === 'password_reset' ||
           search.notice === 'registered') &&
-        !restartRequired &&
         credentialType === 'password' ? (
         <p
           className="mb-5 flex items-start gap-2 rounded-lg bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground"
@@ -157,19 +135,7 @@ export function ChallengePageView({
         </p>
       ) : null}
 
-      {restartRequired && !restartUnavailable ? (
-        <ProgressiveForm
-          action={pathname}
-          className="progressive-form"
-          enhancementErrorMessage={t('enhancedNavigationError')}
-        >
-          <input type="hidden" name="intent" value="restart" />
-          <input type="hidden" name="login_id" value={loginId} />
-          <input type="hidden" name="csrf_token" value={data.csrfToken} />
-          <input type="hidden" name="ui_locales" value={data.uiLocales} />
-          <SubmitButton fullWidth>{t('restartSignIn')}</SubmitButton>
-        </ProgressiveForm>
-      ) : !restartRequired && emailLinkToken ? (
+      {emailLinkToken ? (
         <ProgressiveForm
           action={pathname}
           className="progressive-form"
@@ -183,7 +149,7 @@ export function ChallengePageView({
             {t('emailLinkContinue')}
           </SubmitButton>
         </ProgressiveForm>
-      ) : !restartRequired && isEmail && !emailSent ? (
+      ) : isEmail && !emailSent ? (
         <ProgressiveForm
           action={pathname}
           className="progressive-form"
@@ -196,7 +162,7 @@ export function ChallengePageView({
             {t('emailCodeSend')}
           </SubmitButton>
         </ProgressiveForm>
-      ) : !restartRequired && !isPasskey ? (
+      ) : !isPasskey ? (
         <ProgressiveForm
           action={pathname}
           className="progressive-form space-y-6"
@@ -295,7 +261,7 @@ export function ChallengePageView({
         </ProgressiveForm>
       ) : null}
 
-      {!restartRequired && emailSent && !emailLinkToken ? (
+      {emailSent && !emailLinkToken ? (
         <ProgressiveForm
           action={pathname}
           className="mt-4"
@@ -320,8 +286,7 @@ export function ChallengePageView({
         </ProgressiveForm>
       ) : null}
 
-      {!restartRequired &&
-      isPasskey &&
+      {isPasskey &&
       (data.status?.status === 'identifier_verified' ||
         data.status?.status === 'mfa_required') &&
       data.status.credential_types.includes('passkey') ? (
@@ -334,17 +299,15 @@ export function ChallengePageView({
         />
       ) : null}
 
-      {!restartRequired ? (
-        <LoginMethodAlternatives
-          currentMethod={credentialType}
-          status={data.status}
-          loginId={loginId}
-          uiLocales={data.uiLocales}
-          locale={data.locale}
-        />
-      ) : null}
+      <LoginMethodAlternatives
+        currentMethod={credentialType}
+        status={data.status}
+        loginId={loginId}
+        uiLocales={data.uiLocales}
+        locale={data.locale}
+      />
 
-      {!restartRequired && canSwitchAccount ? (
+      {canSwitchAccount ? (
         <ProgressiveForm
           action={pathname}
           className="mt-6"

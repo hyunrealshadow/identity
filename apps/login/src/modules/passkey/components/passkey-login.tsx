@@ -4,16 +4,23 @@ import { createServerFn } from '@tanstack/react-start'
 import { Fingerprint } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { errorMessage, identityJson } from '#/lib/identity.server'
+import { errorMessage, identityJson, isExpiredLoginError } from '#/lib/identity.server'
 import type { ChallengeResponse } from '#/lib/identity-types'
 import { translate, type Locale } from '#/lib/i18n'
 import { getPasskey, passkeysSupported, type PasskeyOptions } from '#/modules/passkey/lib/passkey'
 
 const begin = createServerFn({ method: 'POST' })
   .validator((data: { loginId: string; csrfToken: string }) => data)
-  .handler(async ({ data }) => JSON.stringify(await identityJson<PasskeyOptions>('/api/auth/login/passkey/options', {
-    method: 'POST', csrfToken: data.csrfToken, body: { id: data.loginId },
-  })))
+  .handler(async ({ data }) => {
+    try {
+      return JSON.stringify(await identityJson<PasskeyOptions>('/api/auth/login/passkey/options', {
+        method: 'POST', csrfToken: data.csrfToken, body: { id: data.loginId },
+      }))
+    } catch (error) {
+      if (isExpiredLoginError(error)) return undefined
+      throw error
+    }
+  })
 
 const finish = createServerFn({ method: 'POST' })
   .validator((data: { loginId: string; csrfToken: string; assertion: string; locale: Locale }) => data)
@@ -25,6 +32,7 @@ const finish = createServerFn({ method: 'POST' })
       })
       return { redirect: result.continue_uri }
     } catch (error) {
+      if (isExpiredLoginError(error)) return { expired: true }
       return { error: errorMessage(error, data.locale) }
     }
   })
@@ -43,13 +51,17 @@ export function PasskeyLogin({ loginId, csrfToken, locale, uiLocales, primary = 
     setBusy(true)
     setError('')
     try {
-      const options = JSON.parse(await begin({ data: { loginId, csrfToken } })) as PasskeyOptions
+      const begun = await begin({ data: { loginId, csrfToken } })
       if (controller.signal.aborted) return
+      // The page itself shows that the sign-in expired and how to go on.
+      if (!begun) return window.location.reload()
+      const options = JSON.parse(begun) as PasskeyOptions
       const assertion = await getPasskey(options, controller.signal)
       if (controller.signal.aborted) return
       const result = await finish({ data: { loginId, csrfToken, assertion: JSON.stringify(assertion), locale } })
       if (controller.signal.aborted) return
       if (result.redirect) window.location.assign(withUiLocales(result.redirect, uiLocales))
+      else if (result.expired) window.location.reload()
       else setError(result.error ?? translate(locale, 'passkeyFailed'))
     } catch (error) {
       if (!controller.signal.aborted) {

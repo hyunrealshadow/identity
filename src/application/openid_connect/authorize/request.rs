@@ -38,6 +38,17 @@ impl AuthorizeService {
         }
     }
 
+    /// The request outlives the sign-in it waits for, so a sign-in that ran
+    /// out of time can be restarted for the same request.
+    fn authorization_request_lifetime(&self) -> SignedDuration {
+        const MINIMUM: SignedDuration = SignedDuration::from_mins(10);
+        const RESTART_WINDOW: SignedDuration = SignedDuration::from_mins(5);
+        SignedDuration::try_from(self.provider_service.session_settings().login_lifetime())
+            .map_or(MINIMUM, |login| {
+                login.saturating_add(RESTART_WINDOW).max(MINIMUM)
+            })
+    }
+
     #[tracing::instrument(skip_all, name = "authorization.request.create")]
     pub async fn create_authorization_request(
         &self,
@@ -53,7 +64,7 @@ impl AuthorizeService {
             .create(
                 request.client_id,
                 data,
-                Timestamp::now() + SignedDuration::from_mins(10),
+                Timestamp::now() + self.authorization_request_lifetime(),
             )
             .await
             .map_err(authorize::error::StoreRequestFailed::map_source())?;

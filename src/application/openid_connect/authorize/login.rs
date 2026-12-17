@@ -19,6 +19,14 @@ pub struct ContinueContext {
     pub completed_at: Option<Timestamp>,
 }
 
+impl ContinueContext {
+    /// Whether the authorization request can still be answered.
+    #[must_use]
+    pub fn is_open(&self, now: Timestamp) -> bool {
+        self.expires_at > now && self.completed_at.is_none()
+    }
+}
+
 impl AuthorizeService {
     fn pending_login_expires_at(&self) -> Timestamp {
         let lifetime = self.provider_service.session_settings().login_lifetime();
@@ -57,7 +65,7 @@ impl AuthorizeService {
         let context = self
             .load_continue_context_by_login(protected_login_oid)
             .await?;
-        if context.expires_at <= Timestamp::now() || context.completed_at.is_some() {
+        if !context.is_open(Timestamp::now()) {
             return Err(authorize::error::InteractionUnavailable.into_error());
         }
         if context.stored.interaction.selection_source == Some(SelectionSource::Reauthentication)
@@ -88,10 +96,10 @@ impl AuthorizeService {
         let context = self
             .load_continue_context_by_login(protected_login_oid)
             .await?;
-        if context.expires_at <= Timestamp::now() || context.completed_at.is_some() {
+        if !context.is_open(Timestamp::now()) {
             return Err(authorize::error::InteractionUnavailable.into_error());
         }
-        if context.login.status != LoginStatus::EXPIRED {
+        if !context.login.has_expired(Timestamp::now()) {
             return Err(auth::error::InvalidLoginState.into_error());
         }
 

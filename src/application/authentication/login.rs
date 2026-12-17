@@ -338,6 +338,9 @@ impl LoginService {
             .await?
             .ok_or(auth::error::InvalidLoginState)?;
 
+        if login_state.has_expired(Timestamp::now()) {
+            return Err(auth::error::LoginExpired.into());
+        }
         if login_state.status != LoginStatus::CREATED {
             return Err(auth::error::InvalidLoginState.into());
         }

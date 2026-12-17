@@ -247,12 +247,13 @@ const zhCN = {
   recoveryCodeDescription: '请输入设置多因素认证时保存的任一恢复码',
   passwordDescription: '验证密码后，你可能还需要完成第二步验证',
   verificationFailed: '验证失败',
-  challengeExpiredTitle: '验证已过期',
+  challengeExpiredTitle: '登录已过期',
   challengeExpiredDescription:
     '请重新开始登录，原授权请求将保留',
   restartSignIn: '重新开始登录',
   authorizationRestartUnavailable:
-    '授权请求也已过期或已经完成。请返回原应用后重新发起授权。',
+    '这次登录等待太久，或已在其他页面完成。请返回应用重新登录。',
+  returnToApplication: '返回 {application}',
   otp: '一次性验证码',
   recoveryCode: '恢复码',
   useRecoveryCode: '使用恢复码',

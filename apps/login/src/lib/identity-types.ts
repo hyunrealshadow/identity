@@ -93,6 +93,10 @@ export interface LoginStatusResponse {
   client?: LoginClientDisplay
   id: string
   status: string
+  /** Whether an expired login can restart for the same authorization request. */
+  restart_available: boolean
+  /** Where to start over once the authorization request is gone. */
+  sign_in_again_uri?: string
   user?: UserDisplayInfo
   /** The identifier as entered, shown instead of `user` while the instance conceals whether an account exists. */
   identifier?: string

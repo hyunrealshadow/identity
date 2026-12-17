@@ -7,7 +7,7 @@ import {
   InputGroupInput,
 } from '@unrealshadow/ui-kit/components/input-group'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Check, ChevronDown, CircleAlert, Copy, ExternalLink } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, Copy, ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 
 import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
@@ -31,7 +31,6 @@ import { TotpInput } from '#/modules/mfa/components/totp-input'
 
 export interface MfaSetupSearch {
   login_id?: string
-  restart?: string
   recovery_saved?: string
   step?: 'verify'
   ui_locales?: string
@@ -47,8 +46,6 @@ export interface MfaSetupPageData {
   qrCode?: string
   error?: string
   codeError?: string
-  restartRequired: boolean
-  restartUnavailable: boolean
 }
 
 export function MfaSetupPageView({
@@ -115,27 +112,15 @@ export function MfaSetupPageView({
       lang={data.locale}
       locale={data.locale}
       showPreferences
-      tone={data.restartRequired ? 'danger' : 'default'}
-      titleIcon={
-        data.restartRequired ? (
-          <CircleAlert className="size-6" aria-hidden="true" />
-        ) : undefined
-      }
       title={
-        data.restartRequired
-          ? t('challengeExpiredTitle')
-          : !enrollment || screen === 'scan'
+        !enrollment || screen === 'scan'
             ? t('mfaSetupTitle')
             : screen === 'recovery'
               ? t('accountRecoveryCodesTitle')
               : t('otpTitle')
       }
       description={
-        data.restartUnavailable
-          ? t('authorizationRestartUnavailable')
-          : data.restartRequired
-            ? data.error || t('challengeExpiredDescription')
-            : !enrollment || screen === 'scan'
+        !enrollment || screen === 'scan'
               ? t('mfaSetupDescription')
               : screen === 'recovery'
                 ? t('mfaSetupRecoveryDescription')
@@ -153,7 +138,7 @@ export function MfaSetupPageView({
         </div>
       ) : null}
 
-      {data.error && !data.restartRequired ? (
+      {data.error ? (
         <ErrorAlert
           className="mb-5"
           title={t('verificationFailed')}
@@ -161,18 +146,7 @@ export function MfaSetupPageView({
         />
       ) : null}
 
-      {data.restartRequired && !data.restartUnavailable ? (
-        <ProgressiveForm
-          action={pathname}
-          enhancementErrorMessage={t('enhancedNavigationError')}
-        >
-          <input type="hidden" name="intent" value="restart" />
-          {hiddenFields}
-          <SubmitButton fullWidth>{t('restartSignIn')}</SubmitButton>
-        </ProgressiveForm>
-      ) : null}
-
-      {!data.restartRequired && enrollment && screen === 'recovery' ? (
+      {enrollment && screen === 'recovery' ? (
         <>
           <RecoveryCodeList
             codes={enrollment.recovery_codes}
@@ -201,7 +175,7 @@ export function MfaSetupPageView({
         </>
       ) : null}
 
-      {!data.restartRequired && enrollment && screen === 'scan' ? (
+      {enrollment && screen === 'scan' ? (
         <>
           {data.qrCode ? (
             <div
@@ -286,7 +260,7 @@ export function MfaSetupPageView({
         </>
       ) : null}
 
-      {!data.restartRequired && enrollment && screen === 'verify' ? (
+      {enrollment && screen === 'verify' ? (
         <>
           <ProgressiveForm
             action={pathname}
@@ -347,16 +321,14 @@ export function MfaSetupPageView({
         </>
       ) : null}
 
-      {!data.restartRequired ? (
-        <EnrollmentMethodSwitch
-          status={data.status}
-          loginId={data.loginId}
-          uiLocales={data.uiLocales || undefined}
-          locale={data.locale}
-        />
-      ) : null}
+      <EnrollmentMethodSwitch
+        status={data.status}
+        loginId={data.loginId}
+        uiLocales={data.uiLocales || undefined}
+        locale={data.locale}
+      />
 
-      {!data.restartRequired && canSwitchAccount && data.loginId ? (
+      {canSwitchAccount && data.loginId ? (
         <ProgressiveForm
           action={pathname}
           className="mt-6"

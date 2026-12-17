@@ -1,7 +1,7 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 
-import { errorMessage, identityJson, isTerminalLoginError } from '#/lib/identity.server'
+import { errorMessage, identityJson, isExpiredLoginError, isTerminalLoginError, terminalLoginExpiry } from '#/lib/identity.server'
 import type {
   ActiveAccountsResponse,
   ChallengeResponse,
@@ -18,10 +18,11 @@ import {
 } from '#/modules/auth/lib/login-navigation'
 import { submitLoginPasskeySetup } from '#/modules/passkey/lib/login-passkey-setup.server'
 import { PasskeySetupPageView } from '#/modules/passkey/pages/login-passkey-setup-page'
+import { loginExpiry, type LoginExpiry } from '#/modules/auth/lib/login-expiry'
+import { LoginExpiredPageView } from '#/modules/auth/pages/login-expired-page'
 
 interface PasskeySetupSearch {
   login_id?: string
-  restart?: string
   ui_locales?: string
 }
 
@@ -30,7 +31,7 @@ function optionalString(value: unknown) {
 }
 
 const loadPasskeySetupPage = createServerFn({ method: 'GET' })
-  .validator((data: { loginId: string; restart?: string; uiLocales?: string }) => data)
+  .validator((data: { loginId: string; uiLocales?: string }) => data)
   .handler(async ({ data }) => {
     const flash = consumeFormFlash(loginPasskeySetupPath)
     const loginId = data.loginId || flash?.values.login_id || ''
@@ -46,8 +47,7 @@ const loadPasskeySetupPage = createServerFn({ method: 'GET' })
       // WebAuthn options stay JSON so the loader result remains serializable.
       optionsJson: undefined as string | undefined,
       error: flash?.message,
-      restartRequired: false,
-      restartUnavailable: false,
+      expired: undefined as LoginExpiry | undefined,
       redirectTo: undefined as string | undefined,
     }
     if (!loginId) return { ...page, error: page.error ?? translate(locale, 'missingLogin') }
@@ -55,33 +55,12 @@ const loadPasskeySetupPage = createServerFn({ method: 'GET' })
     try {
       const active = await identityJson<ActiveAccountsResponse>('/api/auth/sessions/active')
       page.csrfToken = active.csrf_token
-      if (data.restart === 'required' || data.restart === 'unavailable') {
-        const restartUnavailable = data.restart === 'unavailable'
-        return {
-          ...page,
-          restartRequired: true,
-          restartUnavailable,
-          error:
-            page.error ??
-            translate(
-              locale,
-              restartUnavailable
-                ? 'authorizationRestartUnavailable'
-                : 'challengeExpiredDescription',
-            ),
-        }
-      }
       const status = await identityJson<LoginStatusResponse>(
         `/api/auth/login/${encodeURIComponent(loginId)}`,
       )
       page.status = status
-      if (status.status === 'expired') {
-        return {
-          ...page,
-          restartRequired: true,
-          error: translate(locale, 'challengeExpiredDescription'),
-        }
-      }
+      page.expired = loginExpiry(status)
+      if (page.expired) return page
       if (
         status.status !== 'mfa_enrollment_required' ||
         !status.enrollment_methods?.includes('passkey')
@@ -115,12 +94,7 @@ const loadPasskeySetupPage = createServerFn({ method: 'GET' })
       }
     } catch (error) {
       if (isTerminalLoginError(error)) {
-        return {
-          ...page,
-          restartRequired: true,
-          error:
-            page.error ?? translate(locale, 'challengeExpiredDescription'),
-        }
+        return { ...page, expired: terminalLoginExpiry(error) }
       }
       return { ...page, error: page.error ?? errorMessage(error, locale) }
     }
@@ -154,6 +128,7 @@ const confirmPasskey = createServerFn({ method: 'POST' })
       )
       return { registered: result.status === 'mfa_required' }
     } catch (error) {
+      if (isExpiredLoginError(error)) return { expired: true }
       return { error: errorMessage(error, data.locale) }
     }
   })
@@ -161,12 +136,10 @@ const confirmPasskey = createServerFn({ method: 'POST' })
 export const Route = createFileRoute('/login/passkey-setup')({
   validateSearch: (search): PasskeySetupSearch => ({
     login_id: optionalString(search.login_id),
-    restart: optionalString(search.restart),
     ui_locales: optionalString(search.ui_locales),
   }),
   loaderDeps: ({ search }) => ({
     loginId: search.login_id ?? '',
-    restart: search.restart,
     uiLocales: search.ui_locales,
   }),
   loader: async ({ deps }) => {
@@ -189,6 +162,15 @@ export const Route = createFileRoute('/login/passkey-setup')({
 
 function PasskeySetupRoute() {
   const data = Route.useLoaderData()
+  if (data.expired) {
+    return (
+      <LoginExpiredPageView
+        data={{ ...data, client: data.status?.client }}
+        expiry={data.expired}
+        action={loginPasskeySetupPath}
+      />
+    )
+  }
   return (
     <PasskeySetupPageView
       data={data}

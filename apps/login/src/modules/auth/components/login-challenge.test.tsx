@@ -2,17 +2,19 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ComponentType, ReactNode } from 'react'
+import type { LoginExpiry } from '#/modules/auth/lib/login-expiry'
 
-const fixture = vi.hoisted(() => ({ method: 'passkey', preferred: 'passkey', status: 'identifier_verified', reauthentication: false, credentials: ['password', 'otp', 'passkey', 'recovery_code'], restart: undefined as string | undefined, error: undefined as string | undefined }))
+const fixture = vi.hoisted(() => ({ method: 'passkey', preferred: 'passkey', status: 'identifier_verified', reauthentication: false, credentials: ['password', 'otp', 'passkey', 'recovery_code'], expired: undefined as LoginExpiry | undefined, error: undefined as string | undefined }))
 vi.mock('@tanstack/react-router', async (original) => ({
   ...await original<typeof import('@tanstack/react-router')>(),
   createFileRoute: () => (options: unknown) => ({
     options,
-    useSearch: () => ({ restart: fixture.restart }),
+    useSearch: () => ({}),
     useParams: () => ({ method: fixture.method }),
     useLoaderData: () => ({
       loginId: 'login', csrfToken: 'csrf', locale: 'en-US', uiLocales: 'en-US',
       error: fixture.error,
+      expired: fixture.expired,
       status: { status: fixture.status, preferred_credential_type: fixture.preferred, credential_types: fixture.credentials, requires_reauthentication: fixture.reauthentication },
     }),
   }),
@@ -30,7 +32,7 @@ async function renderChallenge() {
 }
 
 afterEach(cleanup)
-beforeEach(() => { fixture.method = 'passkey'; fixture.preferred = 'passkey'; fixture.status = 'identifier_verified'; fixture.reauthentication = false; fixture.credentials = ['password', 'otp', 'passkey', 'recovery_code']; fixture.restart = undefined; fixture.error = undefined })
+beforeEach(() => { fixture.method = 'passkey'; fixture.preferred = 'passkey'; fixture.status = 'identifier_verified'; fixture.reauthentication = false; fixture.credentials = ['password', 'otp', 'passkey', 'recovery_code']; fixture.expired = undefined; fixture.error = undefined })
 
 it('opens the preferred passkey path without a password field or premature OTP links', async () => {
   const { container } = await renderChallenge()
@@ -93,14 +95,28 @@ it('omits other methods when no alternative credential is configured', async () 
   expect(screen.queryByText('Other verification methods')).toBeNull()
 })
 
-it('offers only recovery with one error message once the login has expired', async () => {
+it('replaces the form with a restart once the login has expired', async () => {
   fixture.status = 'expired'
-  fixture.restart = 'required'
-  fixture.error = 'Restart sign-in to continue. Your original authorization request will be preserved.'
-  await renderChallenge()
+  fixture.expired = { restartAvailable: true }
+  const { container } = await renderChallenge()
   expect(screen.queryByText('Other verification methods')).toBeNull()
-  expect(screen.getAllByText('Verification expired')).toHaveLength(1)
-  expect(screen.getAllByText(fixture.error)).toHaveLength(1)
+  expect(screen.getByRole('heading', { name: 'Sign-in expired' })).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.getByRole('button', { name: 'Restart sign-in' })).toBeTruthy()
+  expect(container.querySelector<HTMLInputElement>('input[name="intent"]')?.value).toBe('restart')
+})
+
+it('leads back to the application when the authorization request is gone too', async () => {
+  fixture.status = 'expired'
+  fixture.expired = { restartAvailable: false, signInAgainUri: 'https://rp.example.com/login' }
+  await renderChallenge()
+  expect(screen.queryByRole('button', { name: 'Restart sign-in' })).toBeNull()
+  expect(screen.getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe('https://rp.example.com/login')
+})
+
+it('never links to an address that is not a web page', async () => {
+  fixture.status = 'expired'
+  fixture.expired = { restartAvailable: false, signInAgainUri: 'javascript:alert(1)' }
+  await renderChallenge()
+  expect(screen.queryByRole('link')).toBeNull()
 })

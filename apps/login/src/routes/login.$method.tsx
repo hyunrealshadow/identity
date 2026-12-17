@@ -5,6 +5,7 @@ import {
   errorMessage,
   identityJson,
   isTerminalLoginError,
+  terminalLoginExpiry,
 } from '#/lib/identity.server'
 import type {
   ActiveAccountsResponse,
@@ -24,6 +25,8 @@ import {
   ChallengePageView,
   type ChallengeSearch,
 } from '#/modules/auth/pages/login-challenge-page'
+import { loginExpiry } from '#/modules/auth/lib/login-expiry'
+import { LoginExpiredPageView } from '#/modules/auth/pages/login-expired-page'
 
 function optionalString(value: unknown) {
   return typeof value === 'string' ? value : undefined
@@ -34,7 +37,6 @@ const loadChallengePage = createServerFn({ method: 'GET' })
     (data: {
       loginId: string
       method: string
-      restart?: string
       uiLocales?: string
     }) => data,
   )
@@ -59,8 +61,7 @@ const loadChallengePage = createServerFn({ method: 'GET' })
         uiLocales,
         error: pageError ?? translate(locale, 'missingLogin'),
         fieldError: credentialError,
-        restartRequired: false,
-        restartUnavailable: false,
+        expired: undefined,
       }
     }
 
@@ -70,45 +71,19 @@ const loadChallengePage = createServerFn({ method: 'GET' })
         '/api/auth/sessions/active',
       )
       csrfToken = active.csrf_token
-      if (data.restart === 'required' || data.restart === 'unavailable') {
-        const locale = requestLocale(uiLocales.split(' '))
-        const restartUnavailable = data.restart === 'unavailable'
-        return {
-          status: undefined,
-          csrfToken,
-          loginId,
-          locale,
-          uiLocales,
-          error:
-            pageError ??
-            translate(
-              locale,
-              restartUnavailable
-                ? 'authorizationRestartUnavailable'
-                : 'challengeExpiredDescription',
-            ),
-          fieldError: undefined,
-          restartRequired: true,
-          restartUnavailable,
-        }
-      }
       const status = await identityJson<LoginStatusResponse>(
         `/api/auth/login/${encodeURIComponent(loginId)}`,
       )
       const locale = requestLocale(uiLocales.split(' '))
-      const restartRequired = status.status === 'expired'
       return {
         status,
         csrfToken,
         loginId,
         locale,
         uiLocales,
-        error: restartRequired
-          ? translate(locale, 'challengeExpiredDescription')
-          : pageError,
+        error: pageError,
         fieldError: credentialError,
-        restartRequired,
-        restartUnavailable: false,
+        expired: loginExpiry(status),
       }
     } catch (error) {
       if (isTerminalLoginError(error)) {
@@ -119,10 +94,9 @@ const loadChallengePage = createServerFn({ method: 'GET' })
           loginId,
           locale,
           uiLocales,
-          error: pageError ?? translate(locale, 'challengeExpiredDescription'),
+          error: pageError,
           fieldError: undefined,
-          restartRequired: true,
-          restartUnavailable: false,
+          expired: terminalLoginExpiry(error),
         }
       }
       const locale = requestLocale(uiLocales.split(' '))
@@ -134,8 +108,7 @@ const loadChallengePage = createServerFn({ method: 'GET' })
         uiLocales,
         error: pageError ?? errorMessage(error, locale),
         fieldError: credentialError,
-        restartRequired: false,
-        restartUnavailable: false,
+        expired: undefined,
       }
     }
   })
@@ -145,13 +118,11 @@ export const Route = createFileRoute('/login/$method')({
     login_id: optionalString(search.login_id),
     token: optionalString(search.token),
     error: optionalString(search.error),
-    restart: optionalString(search.restart),
     notice: optionalString(search.notice),
     ui_locales: optionalString(search.ui_locales),
   }),
   loaderDeps: ({ search }) => ({
     loginId: search.login_id ?? '',
-    restart: search.restart,
     uiLocales: search.ui_locales,
   }),
   loader: async ({ deps, params }) => {
@@ -159,6 +130,7 @@ export const Route = createFileRoute('/login/$method')({
     const page = await loadChallengePage({
       data: { ...deps, method: params.method },
     })
+    if (page.expired) return page
     if (
       page.status?.status === 'password_change_required' &&
       page.status.challenge_uri
@@ -195,6 +167,15 @@ function ChallengePage() {
   const search = Route.useSearch()
   const data = Route.useLoaderData()
   const credentialType = loginCredentialType(Route.useParams().method)!
+  if (data.expired) {
+    return (
+      <LoginExpiredPageView
+        data={{ ...data, client: data.status?.client }}
+        expiry={data.expired}
+        action={loginMethodPath(credentialType)}
+      />
+    )
+  }
   return (
     <ChallengePageView
       data={data}

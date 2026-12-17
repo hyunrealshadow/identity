@@ -28,17 +28,4 @@ describe('login navigation', () => {
       '/login/password?login_id=protected-login&ui_locales=zh-CN',
     )
   })
-
-  it('marks a challenge that requires an explicit restart', () => {
-    expect(
-      loginChallengeDestination(
-        'protected-login',
-        'otp',
-        'zh-CN',
-        'required',
-      ),
-    ).toBe(
-      '/login/otp?login_id=protected-login&ui_locales=zh-CN&restart=required',
-    )
-  })
 })

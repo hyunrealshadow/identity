@@ -1,3 +1,4 @@
+import { AuthErrorCode } from '@identity/graphql-access'
 import {
   errorMessage,
   IdentityApiError,
@@ -16,7 +17,11 @@ import {
   navigationResponse,
 } from '#/lib/responses.server'
 import { withUiLocales } from '#/lib/ui-locale'
-import { loginChallengeDestination } from '#/modules/auth/lib/login-navigation'
+import { restartLoginResponse } from '#/modules/auth/lib/login-method.server'
+import {
+  loginChallengeDestination,
+  loginIdentifierDestination,
+} from '#/modules/auth/lib/login-navigation'
 
 function optionalString(value: unknown) {
   return typeof value === 'string' ? value : undefined
@@ -32,6 +37,17 @@ export async function submitLoginPost(request: Request) {
 
   if (!loginId) {
     return formErrorResponse(request, '/login', translate(locale, 'missingLoginShort'), {})
+  }
+
+  if (intent === 'restart') {
+    return restartLoginResponse(request, {
+      pathname: '/login',
+      loginId,
+      csrfToken,
+      locale,
+      uiLocales,
+      destination: loginIdentifierDestination(loginId, uiLocales),
+    })
   }
 
   try {
@@ -75,6 +91,9 @@ export async function submitLoginPost(request: Request) {
       loginChallengeDestination(result.id, credentialType, uiLocales),
     )
   } catch (error) {
+    if (error instanceof IdentityApiError && error.code === AuthErrorCode.LoginExpired) {
+      return navigationResponse(request, loginIdentifierDestination(loginId, uiLocales))
+    }
     const values = {
       login_id: loginId,
       identifier: optionalString(form.get('identifier')),

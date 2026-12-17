@@ -58,8 +58,8 @@ it('shows a rejected new password on its field and keeps the link', async () => 
   expect(flash(response).fields).toEqual({ new_password: '密码太短' })
 })
 
-it('asks to restart an expired login', async () => {
+it('returns to the step when the login expired, which shows the way forward', async () => {
   vi.mocked(identityJson).mockRejectedValue(new IdentityApiError('Expired', 410, 11004))
   const response = await submit({ intent: 'send' })
-  expect(response.headers.get('location')).toBe('/login/reset-password?login_id=login&ui_locales=zh-CN&restart=required')
+  expect(response.headers.get('location')).toBe('/login/reset-password?login_id=login&ui_locales=zh-CN')
 })

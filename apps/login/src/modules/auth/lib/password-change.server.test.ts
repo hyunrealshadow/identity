@@ -47,8 +47,8 @@ it('shows a reused password on its field', async () => {
   expect(flash(response).fields).toEqual({ new_password: '不能使用最近用过的 3 个密码，请换一个' })
 })
 
-it('asks to restart an expired login', async () => {
+it('returns to the step when the login expired, which shows the way forward', async () => {
   vi.mocked(identityJson).mockRejectedValue(new IdentityApiError('Expired', 410, 11004))
   const response = await submit({ new_password: 'new-password', confirm_password: 'new-password' })
-  expect(response.headers.get('location')).toBe('/login/change-password?login_id=login&ui_locales=zh-CN&restart=required')
+  expect(response.headers.get('location')).toBe('/login/change-password?login_id=login&ui_locales=zh-CN')
 })

@@ -10,7 +10,7 @@ import { formErrorResponse, formValidationErrorResponse, navigationResponse } fr
 import { translate } from '#/lib/i18n'
 import { formLocale } from '#/lib/i18n.server'
 import { loginPasswordChangeDestination, loginPasswordChangePath } from '#/modules/auth/lib/login-navigation'
-import { restartLoginResponse } from '#/modules/auth/lib/login-method.server'
+import { restartLoginResponse, terminalLoginResponse } from '#/modules/auth/lib/login-method.server'
 import { withUiLocales } from '#/lib/ui-locale'
 
 function optionalString(value: unknown) {
@@ -45,7 +45,7 @@ export async function submitPasswordChange(request: Request) {
       csrfToken,
       locale,
       uiLocales,
-      retryDestination: (restart) => loginPasswordChangeDestination(loginId, uiLocales, restart),
+      destination: loginPasswordChangeDestination(loginId, uiLocales),
     })
   }
   if (!loginId) {
@@ -72,14 +72,12 @@ export async function submitPasswordChange(request: Request) {
     return navigationResponse(request, withUiLocales(result.continue_uri, uiLocales))
   } catch (error) {
     if (isTerminalLoginError(error)) {
-      return formErrorResponse(
-        request,
+      return terminalLoginResponse(request, error, {
         pathname,
-        translate(locale, 'challengeExpiredDescription'),
+        locale,
         values,
-        undefined,
-        loginPasswordChangeDestination(loginId, uiLocales, 'required'),
-      )
+        destination: loginPasswordChangeDestination(loginId, uiLocales),
+      })
     }
     if (error instanceof IdentityApiError && error.fields.length > 0) {
       return formValidationErrorResponse(

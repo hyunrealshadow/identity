@@ -1,4 +1,4 @@
-import { ArrowLeft, CircleAlert, MailCheck } from 'lucide-react'
+import { ArrowLeft, MailCheck } from 'lucide-react'
 
 import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { AuthShell } from '#/components/auth-shell'
@@ -24,8 +24,6 @@ export interface PasswordResetPageData {
   error?: string
   fields: Record<string, string>
   linkError?: string
-  restartRequired: boolean
-  restartUnavailable: boolean
 }
 
 export function PasswordResetPageView({
@@ -42,7 +40,6 @@ export function PasswordResetPageView({
   const resendWait = useSecondsUntil(resendAt)
   const user = data.status?.user
   const identifier = data.status?.identifier
-  const { restartRequired, restartUnavailable } = data
   const passwordPage = loginChallengeDestination(
     data.loginId,
     'password',
@@ -61,25 +58,13 @@ export function PasswordResetPageView({
       lang={data.locale}
       locale={data.locale}
       showPreferences
-      tone={restartRequired ? 'danger' : 'default'}
-      titleIcon={
-        restartRequired ? (
-          <CircleAlert className="size-6" aria-hidden="true" />
-        ) : undefined
-      }
       title={
-        restartRequired
-          ? t('challengeExpiredTitle')
-          : settingPassword
+        settingPassword
             ? t('passwordResetNewTitle')
             : t('passwordResetTitle')
       }
       description={
-        restartUnavailable
-          ? t('authorizationRestartUnavailable')
-          : restartRequired
-            ? data.error || t('challengeExpiredDescription')
-            : settingPassword
+        settingPassword
               ? t('passwordResetNewDescription')
               : sent
                 ? t('passwordResetSentDescription')
@@ -106,29 +91,17 @@ export function PasswordResetPageView({
         </div>
       ) : null}
 
-      {data.linkError && !restartRequired ? (
+      {data.linkError ? (
         <ErrorAlert
           className="mb-5"
           title={t('passwordResetLinkFailed')}
           message={data.linkError}
         />
-      ) : data.error && !restartRequired ? (
+      ) : data.error ? (
         <ErrorAlert className="mb-5" message={data.error} />
       ) : null}
 
-      {restartRequired ? (
-        restartUnavailable ? null : (
-          <ProgressiveForm
-            action={loginPasswordResetPath}
-            className="progressive-form"
-            enhancementErrorMessage={t('enhancedNavigationError')}
-          >
-            <input type="hidden" name="intent" value="restart" />
-            {hidden}
-            <SubmitButton fullWidth>{t('restartSignIn')}</SubmitButton>
-          </ProgressiveForm>
-        )
-      ) : settingPassword ? (
+      {settingPassword ? (
         <ProgressiveForm
           action={loginPasswordResetPath}
           className="progressive-form space-y-6"
@@ -195,7 +168,7 @@ export function PasswordResetPageView({
         </>
       ) : null}
 
-      {!restartRequired && data.loginId ? (
+      {data.loginId ? (
         <a
           href={passwordPage}
           className="link-underline mx-auto mt-6 flex w-fit items-center gap-1.5 text-sm font-semibold"

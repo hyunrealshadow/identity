@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -28,8 +28,6 @@ function page(overrides: Partial<MfaMethodPageData> = {}): MfaMethodPageData {
       requires_reauthentication: false,
     } as unknown as LoginStatusResponse,
     methods: ['passkey', 'otp'],
-    restartRequired: false,
-    restartUnavailable: false,
     ...overrides,
   }
 }
@@ -57,12 +55,5 @@ describe('MfaMethodPageView', () => {
     expect(passkey.querySelector('.no-js-only')?.textContent).toBe('通行密钥需要启用 JavaScript')
     expect(passkey.querySelector('.js-only')?.textContent).toBe('推荐')
     expect(authenticator.querySelector('.no-js-only, .js-only')).toBeNull()
-  })
-
-  it('offers a restart instead of the choice once the sign-in expired', () => {
-    render(<MfaMethodPageView data={page({ restartRequired: true, methods: [] })} />)
-
-    expect(screen.queryByRole('list')).toBeNull()
-    expect(screen.getByRole('button', { name: '重新开始登录' })).toBeTruthy()
   })
 })

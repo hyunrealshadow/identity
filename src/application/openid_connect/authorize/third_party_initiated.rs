@@ -25,28 +25,53 @@ impl AuthorizeService {
             .map_err(authorize::error::ClientLookupFailed::map_source())?
             .ok_or_else(|| authorize::error::ClientNotFound.into_error())?;
 
-        let mut redirect_uri = client
-            .metadata()
-            .initiate_login_uri
-            .clone()
-            .ok_or_else(|| authorize::error::InitiateLoginUriNotRegistered.into_error())?;
-        let issuer = self.provider_service.issuer()?;
+        self.initiate_login_uri(
+            &client,
+            request.login_hint.as_deref(),
+            request.target_link_uri.as_ref(),
+        )?
+        .ok_or_else(|| authorize::error::InitiateLoginUriNotRegistered.into_error())
+    }
 
+    /// Where a person whose authorization request is gone can start over: the
+    /// client's own login entry, else its home page. `None` when the client
+    /// registered neither.
+    pub fn sign_in_again_uri(&self, client: &OpenIdConnectClient) -> Result<Option<Url>, AppError> {
+        if let Some(uri) = self.initiate_login_uri(client, None, None)? {
+            return Ok(Some(uri));
+        }
+        if let Some(uri) = &client.metadata().client_uri {
+            return Ok(Some(uri.clone()));
+        }
+        Ok(self
+            .provider_service
+            .built_in_application_uri(client.client().oid))
+    }
+
+    fn initiate_login_uri(
+        &self,
+        client: &OpenIdConnectClient,
+        login_hint: Option<&str>,
+        target_link_uri: Option<&Url>,
+    ) -> Result<Option<Url>, AppError> {
+        let Some(mut uri) = client.metadata().initiate_login_uri.clone() else {
+            return Ok(None);
+        };
+        let issuer = self.provider_service.issuer()?;
         {
-            let mut query = redirect_uri.query_pairs_mut();
+            let mut query = uri.query_pairs_mut();
             query.append_pair("iss", issuer.as_str());
             query.append_pair(
                 "client_id",
                 &identity_domain::protocol::identifier::client_id(client.client().oid.as_uuid()),
             );
-            if let Some(login_hint) = request.login_hint.as_deref() {
+            if let Some(login_hint) = login_hint {
                 query.append_pair("login_hint", login_hint);
             }
-            if let Some(target_link_uri) = request.target_link_uri.as_ref() {
+            if let Some(target_link_uri) = target_link_uri {
                 query.append_pair("target_link_uri", target_link_uri.as_str());
             }
         }
-
-        Ok(redirect_uri)
+        Ok(Some(uri))
     }
 }

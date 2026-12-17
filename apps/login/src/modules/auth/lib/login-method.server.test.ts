@@ -70,10 +70,10 @@ it('sends a phr sign-in straight to passkey setup', async () => {
   expect(response.headers.get('location')).toBe('/login/passkey-setup?login_id=login&ui_locales=zh-CN')
 })
 
-it('keeps the current method when an expired login needs restarting', async () => {
+it('returns to the current method without a message when the login expired', async () => {
   vi.mocked(identityJson).mockRejectedValue(new IdentityApiError('Expired', 400, 11004))
   const response = await submit('otp', { totp: '123456' })
-  expect(response.headers.get('location')).toBe('/login/otp?login_id=login&ui_locales=zh-CN&restart=required')
+  expect(response.headers.get('location')).toBe('/login/otp?login_id=login&ui_locales=zh-CN')
 })
 
 it('keeps transport details out of the localized submit failure', async () => {

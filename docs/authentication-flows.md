@@ -103,7 +103,13 @@ Rules that keep the stages honest:
   `too_many_attempts`, `account_locked`, `account_disabled`, `login_expired`, or
   `invalid_state`. They do not reveal whether an identifier exists.
 - **Interactions expire.** Each interaction has its own lifetime; an expired
-  interaction cannot be revived by resubmitting a form.
+  interaction cannot be revived by resubmitting a form. The authorization
+  request lives at least five minutes longer, and never less than ten. While it
+  is open, the expired interaction can be restarted for it. Once it is gone or
+  answered, every step shows the sign-in as expired and leads back to the
+  application: its `initiate_login_uri`, else its `client_uri`, or the known
+  address of the built-in Login and Console. An application with none of these
+  gets the explanation without a button.
 
 ### Concealing whether an account exists
 

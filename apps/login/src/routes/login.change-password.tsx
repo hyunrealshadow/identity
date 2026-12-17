@@ -5,6 +5,7 @@ import {
   errorMessage,
   identityJson,
   isTerminalLoginError,
+  terminalLoginExpiry,
 } from '#/lib/identity.server'
 import type {
   ActiveAccountsResponse,
@@ -20,10 +21,11 @@ import {
 } from '#/modules/auth/lib/login-navigation'
 import { submitPasswordChange } from '#/modules/auth/lib/password-change.server'
 import { PasswordChangePageView } from '#/modules/auth/pages/login-change-password-page'
+import { loginExpiry, type LoginExpiry } from '#/modules/auth/lib/login-expiry'
+import { LoginExpiredPageView } from '#/modules/auth/pages/login-expired-page'
 
 interface PasswordChangeSearch {
   login_id?: string
-  restart?: string
   ui_locales?: string
 }
 
@@ -33,7 +35,7 @@ function optionalString(value: unknown) {
 
 const loadPasswordChangePage = createServerFn({ method: 'GET' })
   .validator(
-    (data: { loginId: string; restart?: string; uiLocales?: string }) => data,
+    (data: { loginId: string; uiLocales?: string }) => data,
   )
   .handler(async ({ data }) => {
     const flash = consumeFormFlash(loginPasswordChangePath)
@@ -48,9 +50,7 @@ const loadPasswordChangePage = createServerFn({ method: 'GET' })
       uiLocales,
       error: flash?.fields ? undefined : flash?.message,
       fields: flash?.fields ?? {},
-      restartRequired:
-        data.restart === 'required' || data.restart === 'unavailable',
-      restartUnavailable: data.restart === 'unavailable',
+      expired: undefined as LoginExpiry | undefined,
       redirectTo: undefined as string | undefined,
     }
     if (!loginId) {
@@ -60,29 +60,11 @@ const loadPasswordChangePage = createServerFn({ method: 'GET' })
       page.csrfToken = (
         await identityJson<ActiveAccountsResponse>('/api/auth/sessions/active')
       ).csrf_token
-      if (page.restartRequired) {
-        return {
-          ...page,
-          error:
-            page.error ??
-            translate(
-              locale,
-              page.restartUnavailable
-                ? 'authorizationRestartUnavailable'
-                : 'challengeExpiredDescription',
-            ),
-        }
-      }
       page.status = await identityJson<LoginStatusResponse>(
         `/api/auth/login/${encodeURIComponent(loginId)}`,
       )
-      if (page.status.status === 'expired') {
-        return {
-          ...page,
-          restartRequired: true,
-          error: translate(locale, 'challengeExpiredDescription'),
-        }
-      }
+      page.expired = loginExpiry(page.status)
+      if (page.expired) return page
       if (page.status.status !== 'password_change_required') {
         const search = new URLSearchParams({ login_id: loginId })
         if (uiLocales) search.set('ui_locales', uiLocales)
@@ -105,12 +87,7 @@ const loadPasswordChangePage = createServerFn({ method: 'GET' })
       return page
     } catch (error) {
       if (isTerminalLoginError(error)) {
-        return {
-          ...page,
-          restartRequired: true,
-          error:
-            page.error ?? translate(locale, 'challengeExpiredDescription'),
-        }
+        return { ...page, expired: terminalLoginExpiry(error) }
       }
       return { ...page, error: page.error ?? errorMessage(error, locale) }
     }
@@ -119,12 +96,10 @@ const loadPasswordChangePage = createServerFn({ method: 'GET' })
 export const Route = createFileRoute('/login/change-password')({
   validateSearch: (search): PasswordChangeSearch => ({
     login_id: optionalString(search.login_id),
-    restart: optionalString(search.restart),
     ui_locales: optionalString(search.ui_locales),
   }),
   loaderDeps: ({ search }) => ({
     loginId: search.login_id ?? '',
-    restart: search.restart,
     uiLocales: search.ui_locales,
   }),
   loader: async ({ deps }) => {
@@ -147,5 +122,14 @@ export const Route = createFileRoute('/login/change-password')({
 
 function PasswordChangeRoute() {
   const data = Route.useLoaderData()
+  if (data.expired) {
+    return (
+      <LoginExpiredPageView
+        data={{ ...data, client: data.status?.client }}
+        expiry={data.expired}
+        action={loginPasswordChangePath}
+      />
+    )
+  }
   return <PasswordChangePageView data={data} />
 }

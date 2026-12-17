@@ -13,7 +13,7 @@ import {
   loginPasswordResetDestination,
   loginPasswordResetPath,
 } from '#/modules/auth/lib/login-navigation'
-import { restartLoginResponse } from '#/modules/auth/lib/login-method.server'
+import { restartLoginResponse, terminalLoginResponse } from '#/modules/auth/lib/login-method.server'
 
 function optionalString(value: unknown) {
   return typeof value === 'string' && value ? value : undefined
@@ -48,8 +48,7 @@ export async function submitPasswordReset(request: Request) {
       csrfToken,
       locale,
       uiLocales,
-      retryDestination: (restart) =>
-        loginPasswordResetDestination(loginId, uiLocales, { restart }),
+      destination: loginPasswordResetDestination(loginId, uiLocales),
     })
   }
 
@@ -87,14 +86,12 @@ export async function submitPasswordReset(request: Request) {
     return navigationResponse(request, loginPasswordResetDestination(loginId, uiLocales))
   } catch (error) {
     if (isTerminalLoginError(error)) {
-      return formErrorResponse(
-        request,
+      return terminalLoginResponse(request, error, {
         pathname,
-        translate(locale, 'challengeExpiredDescription'),
+        locale,
         values,
-        undefined,
-        loginPasswordResetDestination(loginId, uiLocales, { restart: 'required' }),
-      )
+        destination: loginPasswordResetDestination(loginId, uiLocales),
+      })
     }
     if (error instanceof IdentityApiError && error.fields.length > 0) {
       return formValidationErrorResponse(

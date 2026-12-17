@@ -5,6 +5,7 @@ import {
   errorMessage,
   identityJson,
   isTerminalLoginError,
+  terminalLoginExpiry,
 } from '#/lib/identity.server'
 import type {
   ActiveAccountsResponse,
@@ -17,12 +18,13 @@ import { consumeFormFlash } from '#/lib/responses.server'
 import { loginPasswordResetPath } from '#/modules/auth/lib/login-navigation'
 import { submitPasswordReset } from '#/modules/auth/lib/password-reset.server'
 import { PasswordResetPageView } from '#/modules/auth/pages/login-reset-password-page'
+import { loginExpiry, type LoginExpiry } from '#/modules/auth/lib/login-expiry'
+import { LoginExpiredPageView } from '#/modules/auth/pages/login-expired-page'
 
 interface PasswordResetSearch {
   login_id?: string
   /** The token of an emailed reset link. */
   token?: string
-  restart?: string
   ui_locales?: string
 }
 
@@ -35,7 +37,6 @@ const loadPasswordResetPage = createServerFn({ method: 'GET' })
     (data: {
       loginId: string
       token?: string
-      restart?: string
       uiLocales?: string
     }) => data,
   )
@@ -53,9 +54,7 @@ const loadPasswordResetPage = createServerFn({ method: 'GET' })
       error: flash?.fields ? undefined : flash?.message,
       fields: flash?.fields ?? {},
       linkError: undefined as string | undefined,
-      restartRequired:
-        data.restart === 'required' || data.restart === 'unavailable',
-      restartUnavailable: data.restart === 'unavailable',
+      expired: undefined as LoginExpiry | undefined,
     }
     if (!loginId) {
       return { ...page, error: page.error ?? translate(locale, 'missingLogin') }
@@ -65,29 +64,11 @@ const loadPasswordResetPage = createServerFn({ method: 'GET' })
       page.csrfToken = (
         await identityJson<ActiveAccountsResponse>('/api/auth/sessions/active')
       ).csrf_token
-      if (page.restartRequired) {
-        return {
-          ...page,
-          error:
-            page.error ??
-            translate(
-              locale,
-              page.restartUnavailable
-                ? 'authorizationRestartUnavailable'
-                : 'challengeExpiredDescription',
-            ),
-        }
-      }
       page.status = await identityJson<LoginStatusResponse>(
         `/api/auth/login/${encodeURIComponent(loginId)}`,
       )
-      if (page.status.status === 'expired') {
-        return {
-          ...page,
-          restartRequired: true,
-          error: translate(locale, 'challengeExpiredDescription'),
-        }
-      }
+      page.expired = loginExpiry(page.status)
+      if (page.expired) return page
       if (data.token && !flash) {
         try {
           await identityJson<PasswordResetStatusResponse>(
@@ -106,12 +87,7 @@ const loadPasswordResetPage = createServerFn({ method: 'GET' })
       return page
     } catch (error) {
       if (isTerminalLoginError(error)) {
-        return {
-          ...page,
-          restartRequired: true,
-          error:
-            page.error ?? translate(locale, 'challengeExpiredDescription'),
-        }
+        return { ...page, expired: terminalLoginExpiry(error) }
       }
       return { ...page, error: page.error ?? errorMessage(error, locale) }
     }
@@ -121,13 +97,11 @@ export const Route = createFileRoute('/login/reset-password')({
   validateSearch: (search): PasswordResetSearch => ({
     login_id: optionalString(search.login_id),
     token: optionalString(search.token),
-    restart: optionalString(search.restart),
     ui_locales: optionalString(search.ui_locales),
   }),
   loaderDeps: ({ search }) => ({
     loginId: search.login_id ?? '',
     token: search.token,
-    restart: search.restart,
     uiLocales: search.ui_locales,
   }),
   loader: ({ deps }) => loadPasswordResetPage({ data: deps }),
@@ -142,5 +116,14 @@ export const Route = createFileRoute('/login/reset-password')({
 function PasswordResetRoute() {
   const search = Route.useSearch()
   const data = Route.useLoaderData()
+  if (data.expired) {
+    return (
+      <LoginExpiredPageView
+        data={{ ...data, client: data.status?.client }}
+        expiry={data.expired}
+        action={loginPasswordResetPath}
+      />
+    )
+  }
   return <PasswordResetPageView data={data} token={search.token} />
 }

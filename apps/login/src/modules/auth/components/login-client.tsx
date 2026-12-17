@@ -2,7 +2,8 @@ import type { LoginClientDisplay } from '#/lib/identity-types'
 import { translate } from '#/lib/i18n'
 import type { Locale } from '#/lib/i18n'
 
-function webUrl(value?: string | null) {
+/** Only web addresses may become links; client metadata is not ours. */
+export function webUrl(value?: string | null) {
   if (!value) return undefined
   try {
     const url = new URL(value)

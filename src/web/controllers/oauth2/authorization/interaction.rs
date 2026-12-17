@@ -32,7 +32,7 @@ pub(super) async fn load_active_interaction(
         .oidc_authorize()
         .load_continue_context_by_login(login_id)
         .await?;
-    if continue_context.expires_at <= Timestamp::now() || continue_context.completed_at.is_some() {
+    if !continue_context.is_open(Timestamp::now()) {
         return Err(authorize::error::InteractionUnavailable.into());
     }
     Ok(continue_context)

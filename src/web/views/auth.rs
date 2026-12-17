@@ -163,6 +163,13 @@ pub struct LoginStatusResponse {
     pub id: String,
     #[serde(with = "serde_login_status")]
     pub status: LoginStatus,
+    /// Whether an expired login can be restarted for the same authorization
+    /// request.
+    pub restart_available: bool,
+    /// Where to start over once the authorization request itself is gone, when
+    /// the client has such an address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in_again_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<UserDisplayInfo>,
     /// The identifier as entered, presented instead of `user` while the

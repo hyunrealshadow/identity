@@ -1,4 +1,3 @@
-import { AuthErrorCode } from '@identity/graphql-access'
 import { withUiLocales } from '#/lib/ui-locale'
 import {
   errorMessage,
@@ -11,7 +10,7 @@ import type { ChallengeResponse, MfaEnrollmentResponse } from '#/lib/identity-ty
 import { formErrorResponse, formValidationErrorResponse, navigationResponse } from '#/lib/responses.server'
 import { translate } from '#/lib/i18n'
 import { formLocale } from '#/lib/i18n.server'
-import { restartLoginResponse, switchLoginResponse } from '#/modules/auth/lib/login-method.server'
+import { restartLoginResponse, switchLoginResponse, terminalLoginResponse } from '#/modules/auth/lib/login-method.server'
 import { loginMfaSetupDestination, loginMfaSetupPath } from '#/modules/auth/lib/login-navigation'
 
 function optionalString(value: unknown) {
@@ -34,10 +33,7 @@ export async function submitLoginMfaSetup(request: Request) {
   const values = { login_id: loginId, ui_locales: uiLocales }
   // Failed codes and algorithm changes return to the verification screen.
   const recoverySaved = optionalString(form.get('recovery_saved'))
-  const retry = (restart?: 'required' | 'unavailable') =>
-    restart
-      ? loginMfaSetupDestination(loginId, uiLocales, restart)
-      : loginMfaSetupDestination(loginId, uiLocales, undefined, recoverySaved, 'verify')
+  const retry = loginMfaSetupDestination(loginId, uiLocales, recoverySaved, 'verify')
 
   if (intent === 'restart') {
     return restartLoginResponse(request, {
@@ -46,7 +42,7 @@ export async function submitLoginMfaSetup(request: Request) {
       csrfToken,
       locale,
       uiLocales,
-      retryDestination: retry,
+      destination: loginMfaSetupDestination(loginId, uiLocales),
     })
   }
 
@@ -61,7 +57,7 @@ export async function submitLoginMfaSetup(request: Request) {
         csrfToken,
         body: { id: loginId, algorithm: 'SHA1' },
       })
-      return navigationResponse(request, retry())
+      return navigationResponse(request, retry)
     } catch (error) {
       return failureResponse(error)
     }
@@ -75,7 +71,7 @@ export async function submitLoginMfaSetup(request: Request) {
       translate(locale, 'challengeRequired'),
       values,
       loginId ? 'code' : undefined,
-      retry(),
+      retry,
     )
   }
 
@@ -98,18 +94,7 @@ export async function submitLoginMfaSetup(request: Request) {
 
   function failureResponse(error: unknown) {
     if (isTerminalLoginError(error)) {
-      const restart =
-        error instanceof IdentityApiError && error.code === AuthErrorCode.LoginExpired
-          ? 'required'
-          : undefined
-      return formErrorResponse(
-        request,
-        pathname,
-        translate(locale, 'challengeExpiredDescription'),
-        values,
-        undefined,
-        retry(restart),
-      )
+      return terminalLoginResponse(request, error, { pathname, locale, values, destination: retry })
     }
     if (error instanceof IdentityApiError && error.fields.length > 0) {
       return formValidationErrorResponse(
@@ -120,7 +105,7 @@ export async function submitLoginMfaSetup(request: Request) {
         Object.fromEntries(
           error.fields.map((fieldError) => [fieldError.field, fieldError.message]),
         ),
-        retry(),
+        retry,
       )
     }
     return formErrorResponse(
@@ -129,7 +114,7 @@ export async function submitLoginMfaSetup(request: Request) {
       errorMessage(error, locale),
       values,
       undefined,
-      retry(),
+      retry,
     )
   }
 }

@@ -130,6 +130,17 @@ impl Login {
         self.requested_acr_values.first().copied()
     }
 
+    /// Whether the interaction ran out of time before it finished. The stored
+    /// status says so only once a credential was submitted after the deadline.
+    #[must_use]
+    pub fn has_expired(&self, now: Timestamp) -> bool {
+        match self.status {
+            LoginStatus::Expired => true,
+            LoginStatus::Authenticated | LoginStatus::Failed => false,
+            _ => self.expires_at <= now,
+        }
+    }
+
     /// The identifier this interaction presents while it conceals whether an
     /// account exists: from the identifier step until the password succeeds.
     #[must_use]

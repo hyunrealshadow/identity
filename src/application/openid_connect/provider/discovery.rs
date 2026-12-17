@@ -3,7 +3,7 @@ use crate::{
     error::{AppError, codes::provider},
     setting::InstallationSettings,
 };
-use identity_domain::protocol::OpenIdProviderMetadata;
+use identity_domain::{client::ClientOid, protocol::OpenIdProviderMetadata};
 use url::Url;
 
 impl OpenIdProviderService {
@@ -12,6 +12,22 @@ impl OpenIdProviderService {
             &self.settings.installation.current(),
             self.settings.app.current().domain.as_deref(),
         )
+    }
+
+    /// The address of the built-in application `client_oid` stands for.
+    /// Nobody registers a home page for these, but the instance knows it.
+    #[must_use]
+    pub fn built_in_application_uri(&self, client_oid: ClientOid) -> Option<Url> {
+        let app = self.settings.app.current();
+        let client_oid = Some(client_oid.as_uuid());
+        let address = if client_oid == app.console_client_id {
+            app.console_domain.as_deref()
+        } else if client_oid == app.login_client_id {
+            app.login_domain.as_deref()
+        } else {
+            None
+        };
+        address.and_then(|address| Url::parse(address).ok())
     }
 
     /// The discovery documents this provider publishes at the issuer root.

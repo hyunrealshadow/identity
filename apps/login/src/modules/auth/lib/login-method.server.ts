@@ -48,8 +48,7 @@ export async function submitLoginMethod(request: Request, method: string) {
       csrfToken,
       locale,
       uiLocales,
-      retryDestination: (restart) =>
-        loginChallengeDestination(loginId, credentialType, uiLocales, restart),
+      destination: loginChallengeDestination(loginId, credentialType, uiLocales),
     })
   }
 
@@ -106,21 +105,12 @@ export async function submitLoginMethod(request: Request, method: string) {
     return navigationResponse(request, withUiLocales(result.continue_uri, uiLocales))
   } catch (error) {
     if (isTerminalLoginError(error)) {
-      const restart =
-        error instanceof IdentityApiError && error.code === AuthErrorCode.LoginExpired
-          ? 'required'
-          : undefined
-      return formErrorResponse(
-        request,
+      return terminalLoginResponse(request, error, {
         pathname,
-        translate(locale, 'challengeExpiredDescription'),
-        {
-          login_id: loginId,
-          ui_locales: uiLocales,
-        },
-        undefined,
-        loginChallengeDestination(loginId, credentialType, uiLocales, restart),
-      )
+        locale,
+        values: { login_id: loginId, ui_locales: uiLocales },
+        destination: loginChallengeDestination(loginId, credentialType, uiLocales),
+      })
     }
     const values = {
       login_id: loginId,
@@ -167,14 +157,12 @@ async function sendEmailCodeResponse(
     return navigationResponse(request, destination)
   } catch (error) {
     if (isTerminalLoginError(error)) {
-      return formErrorResponse(
-        request,
+      return terminalLoginResponse(request, error, {
         pathname,
-        translate(locale, 'challengeExpiredDescription'),
-        { login_id: loginId, ui_locales: uiLocales },
-        undefined,
-        loginChallengeDestination(loginId, 'email_otp', uiLocales, 'required'),
-      )
+        locale,
+        values: { login_id: loginId, ui_locales: uiLocales },
+        destination: loginChallengeDestination(loginId, 'email_otp', uiLocales),
+      })
     }
     return formErrorResponse(
       request,
@@ -195,6 +183,38 @@ interface LoginFormContext {
   uiLocales?: string
 }
 
+/**
+ * Answer a submission the login can no longer take. An expired login needs no
+ * message: the step it returns to shows the expiry and the way forward.
+ */
+export function terminalLoginResponse(
+  request: Request,
+  error: unknown,
+  {
+    pathname,
+    locale,
+    values,
+    destination,
+  }: {
+    pathname: string
+    locale: Locale
+    values: Record<string, string | undefined>
+    destination: string
+  },
+) {
+  if (error instanceof IdentityApiError && error.code === AuthErrorCode.LoginExpired) {
+    return navigationResponse(request, destination)
+  }
+  return formErrorResponse(
+    request,
+    pathname,
+    errorMessage(error, locale),
+    values,
+    undefined,
+    destination,
+  )
+}
+
 /** Replace an expired login with a fresh one for the same authorization. */
 export async function restartLoginResponse(
   request: Request,
@@ -204,9 +224,10 @@ export async function restartLoginResponse(
     csrfToken,
     locale,
     uiLocales,
-    retryDestination,
+    destination,
   }: LoginFormContext & {
-    retryDestination: (restart: 'required' | 'unavailable') => string
+    /** The step to show again, which tells what is still possible. */
+    destination: string
   },
 ) {
   if (!loginId) {
@@ -230,17 +251,19 @@ export async function restartLoginResponse(
     if (uiLocales) search.set('ui_locales', uiLocales)
     return navigationResponse(request, `/login?${search}`)
   } catch (error) {
-    const restartUnavailable =
-      error instanceof IdentityApiError && error.code === AuthorizeErrorCode.InteractionUnavailable
+    if (
+      error instanceof IdentityApiError &&
+      error.code === AuthorizeErrorCode.InteractionUnavailable
+    ) {
+      return navigationResponse(request, destination)
+    }
     return formErrorResponse(
       request,
       pathname,
-      restartUnavailable
-        ? translate(locale, 'authorizationRestartUnavailable')
-        : errorMessage(error, locale),
+      errorMessage(error, locale),
       { login_id: loginId, ui_locales: uiLocales },
       undefined,
-      retryDestination(restartUnavailable ? 'unavailable' : 'required'),
+      destination,
     )
   }
 }

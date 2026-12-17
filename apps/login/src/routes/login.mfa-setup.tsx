@@ -1,7 +1,7 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 
-import { errorMessage, identityJson, isTerminalLoginError } from '#/lib/identity.server'
+import { errorMessage, identityJson, isTerminalLoginError, terminalLoginExpiry } from '#/lib/identity.server'
 import type {
   ActiveAccountsResponse,
   LoginStatusResponse,
@@ -20,6 +20,8 @@ import {
   MfaSetupPageView,
   type MfaSetupSearch,
 } from '#/modules/mfa/pages/login-mfa-setup-page'
+import { loginExpiry, type LoginExpiry } from '#/modules/auth/lib/login-expiry'
+import { LoginExpiredPageView } from '#/modules/auth/pages/login-expired-page'
 
 function optionalString(value: unknown) {
   return typeof value === 'string' ? value : undefined
@@ -41,7 +43,7 @@ async function qrCodeSvg(uri: string) {
 }
 
 const loadMfaSetupPage = createServerFn({ method: 'GET' })
-  .validator((data: { loginId: string; restart?: string; uiLocales?: string }) => data)
+  .validator((data: { loginId: string; uiLocales?: string }) => data)
   .handler(async ({ data }) => {
     const flash = consumeFormFlash(loginMfaSetupPath)
     const loginId = data.loginId || flash?.values.login_id || ''
@@ -59,8 +61,7 @@ const loadMfaSetupPage = createServerFn({ method: 'GET' })
       qrCode: undefined as string | undefined,
       error: codeError ? undefined : flash?.message,
       codeError,
-      restartRequired: false,
-      restartUnavailable: false,
+      expired: undefined as LoginExpiry | undefined,
       redirectTo: undefined as string | undefined,
     }
     if (!loginId) return { ...page, error: page.error ?? translate(locale, 'missingLogin') }
@@ -68,33 +69,12 @@ const loadMfaSetupPage = createServerFn({ method: 'GET' })
     try {
       const active = await identityJson<ActiveAccountsResponse>('/api/auth/sessions/active')
       page.csrfToken = active.csrf_token
-      if (data.restart === 'required' || data.restart === 'unavailable') {
-        const restartUnavailable = data.restart === 'unavailable'
-        return {
-          ...page,
-          restartRequired: true,
-          restartUnavailable,
-          error:
-            page.error ??
-            translate(
-              locale,
-              restartUnavailable
-                ? 'authorizationRestartUnavailable'
-                : 'challengeExpiredDescription',
-            ),
-        }
-      }
       const status = await identityJson<LoginStatusResponse>(
         `/api/auth/login/${encodeURIComponent(loginId)}`,
       )
       page.status = status
-      if (status.status === 'expired') {
-        return {
-          ...page,
-          restartRequired: true,
-          error: translate(locale, 'challengeExpiredDescription'),
-        }
-      }
+      page.expired = loginExpiry(status)
+      if (page.expired) return page
       if (
         status.status !== 'mfa_enrollment_required' ||
         !status.enrollment_methods?.includes('otp')
@@ -135,12 +115,7 @@ const loadMfaSetupPage = createServerFn({ method: 'GET' })
       }
     } catch (error) {
       if (isTerminalLoginError(error)) {
-        return {
-          ...page,
-          restartRequired: true,
-          error:
-            page.error ?? translate(locale, 'challengeExpiredDescription'),
-        }
+        return { ...page, expired: terminalLoginExpiry(error) }
       }
       return { ...page, error: page.error ?? errorMessage(error, locale) }
     }
@@ -149,7 +124,6 @@ const loadMfaSetupPage = createServerFn({ method: 'GET' })
 export const Route = createFileRoute('/login/mfa-setup')({
   validateSearch: (search): MfaSetupSearch => ({
     login_id: optionalString(search.login_id),
-    restart: optionalString(search.restart),
     // Which pending enrollment's recovery codes were saved; a plain query
     // parameter so moving on to the authenticator works without JavaScript.
     recovery_saved: optionalString(search.recovery_saved),
@@ -158,7 +132,6 @@ export const Route = createFileRoute('/login/mfa-setup')({
   }),
   loaderDeps: ({ search }) => ({
     loginId: search.login_id ?? '',
-    restart: search.restart,
     uiLocales: search.ui_locales,
   }),
   loader: async ({ deps }) => {
@@ -182,5 +155,14 @@ export const Route = createFileRoute('/login/mfa-setup')({
 function MfaSetupRoute() {
   const data = Route.useLoaderData()
   const search = Route.useSearch()
+  if (data.expired) {
+    return (
+      <LoginExpiredPageView
+        data={{ ...data, client: data.status?.client }}
+        expiry={data.expired}
+        action={loginMfaSetupPath}
+      />
+    )
+  }
   return <MfaSetupPageView data={data} search={search} />
 }

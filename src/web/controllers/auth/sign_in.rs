@@ -1,6 +1,7 @@
 //! Account selection and the first sign-in steps: identifier, passkey options and email codes.
 
 use super::*;
+use jiff::Timestamp;
 
 /// `GET /api/auth/sessions/active`
 ///
@@ -51,7 +52,7 @@ pub(super) async fn login_status(
         .oidc_authorize()
         .decrypt_login_id(&id)
         .await?;
-    let login = ctx.services().login().prepare_challenge(login_oid).await?;
+    let mut login = ctx.services().login().prepare_challenge(login_oid).await?;
 
     let concealed_identifier = login.concealed_identifier().map(str::to_owned);
     let (user, credential_types, mfa_preference) = match login.user_oid {
@@ -76,12 +77,33 @@ pub(super) async fn login_status(
         None => (None, Vec::new(), Default::default()),
     };
 
-    let (prompt, requires_reauthentication, login_hint, ui_locales, client) = match ctx
+    let now = Timestamp::now();
+    let context = ctx
         .services()
         .oidc_authorize()
         .load_continue_context_by_login(&id)
-        .await
-    {
+        .await;
+    let request_open = context.as_ref().is_ok_and(|context| context.is_open(now));
+    // Signing in is pointless once the authorization request is gone, so the
+    // page must not keep offering a form for it.
+    let finished = matches!(
+        login.status,
+        LoginStatus::Authenticated | LoginStatus::Failed
+    );
+    if login.has_expired(now) || (!finished && context.is_ok() && !request_open) {
+        login.status = LoginStatus::EXPIRED;
+    }
+    let restart_available = login.status == LoginStatus::EXPIRED && request_open;
+    let sign_in_again_uri = match &context {
+        Ok(context) if login.status == LoginStatus::EXPIRED && !request_open => ctx
+            .services()
+            .oidc_authorize()
+            .sign_in_again_uri(&context.client)?
+            .map(String::from),
+        _ => None,
+    };
+
+    let (prompt, requires_reauthentication, login_hint, ui_locales, client) = match context {
         Ok(c) => (
             c.stored
                 .request
@@ -201,6 +223,8 @@ pub(super) async fn login_status(
             client,
             id,
             status: login.status,
+            restart_available,
+            sign_in_again_uri,
             user,
             identifier: concealed_identifier,
             credential_types,

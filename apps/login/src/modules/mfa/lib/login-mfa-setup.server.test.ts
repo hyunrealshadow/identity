@@ -60,8 +60,8 @@ it('switches the pending setup to the legacy algorithm without confirming it', a
   expect(response.headers.get('location')).toBe('/login/mfa-setup?login_id=login&ui_locales=zh-CN&step=verify')
 })
 
-it('offers a restart when the sign-in expired during setup', async () => {
+it('returns to setup when the sign-in expired, which shows the way forward', async () => {
   vi.mocked(identityJson).mockRejectedValue(new IdentityApiError('Expired', 400, 11004))
   const response = await submit({ code: '123456' })
-  expect(response.headers.get('location')).toBe('/login/mfa-setup?login_id=login&ui_locales=zh-CN&restart=required')
+  expect(response.headers.get('location')).toBe('/login/mfa-setup?login_id=login&ui_locales=zh-CN&step=verify')
 })

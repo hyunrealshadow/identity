@@ -1,4 +1,4 @@
-import { CircleAlert, KeyRound } from 'lucide-react'
+import { KeyRound } from 'lucide-react'
 
 import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { AuthShell } from '#/components/auth-shell'
@@ -19,8 +19,6 @@ export interface PasswordChangePageData {
   uiLocales: string
   error?: string
   fields: Record<string, string>
-  restartRequired: boolean
-  restartUnavailable: boolean
 }
 
 export function PasswordChangePageView({
@@ -30,7 +28,6 @@ export function PasswordChangePageView({
 }) {
   const t = (key: Parameters<typeof translate>[1]) => translate(data.locale, key)
   const user = data.status?.user
-  const { restartRequired, restartUnavailable } = data
   const hidden = (
     <>
       <input type="hidden" name="login_id" value={data.loginId} />
@@ -44,23 +41,12 @@ export function PasswordChangePageView({
       lang={data.locale}
       locale={data.locale}
       showPreferences
-      tone={restartRequired ? 'danger' : 'default'}
-      titleIcon={
-        restartRequired ? (
-          <CircleAlert className="size-6" aria-hidden="true" />
-        ) : (
-          <KeyRound className="size-6" aria-hidden="true" />
-        )
-      }
+      titleIcon={<KeyRound className="size-6" aria-hidden="true" />}
       title={
-        restartRequired ? t('challengeExpiredTitle') : t('passwordChangeTitle')
+        t('passwordChangeTitle')
       }
       description={
-        restartUnavailable
-          ? t('authorizationRestartUnavailable')
-          : restartRequired
-            ? data.error || t('challengeExpiredDescription')
-            : t('passwordChangeDescription')
+        t('passwordChangeDescription')
       }
     >
       <LoginClient client={data.status?.client} locale={data.locale} />
@@ -74,23 +60,11 @@ export function PasswordChangePageView({
         </div>
       ) : null}
 
-      {data.error && !restartRequired ? (
+      {data.error ? (
         <ErrorAlert className="mb-5" message={data.error} />
       ) : null}
 
-      {restartRequired ? (
-        restartUnavailable ? null : (
-          <ProgressiveForm
-            action={loginPasswordChangePath}
-            className="progressive-form"
-            enhancementErrorMessage={t('enhancedNavigationError')}
-          >
-            <input type="hidden" name="intent" value="restart" />
-            {hidden}
-            <SubmitButton fullWidth>{t('restartSignIn')}</SubmitButton>
-          </ProgressiveForm>
-        )
-      ) : (
+      {(
         <ProgressiveForm
           action={loginPasswordChangePath}
           className="progressive-form space-y-6"

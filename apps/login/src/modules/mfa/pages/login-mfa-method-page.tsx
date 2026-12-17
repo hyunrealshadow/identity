@@ -1,6 +1,6 @@
 import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
-import { ArrowLeft, ChevronRight, CircleAlert, Fingerprint, Smartphone } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Fingerprint, Smartphone } from 'lucide-react'
 
 import { AuthShell } from '#/components/auth-shell'
 import { ErrorAlert } from '#/components/form-alert'
@@ -23,8 +23,6 @@ export interface MfaMethodPageData {
   status?: LoginStatusResponse
   methods: Array<EnrollmentMethod>
   error?: string
-  restartRequired: boolean
-  restartUnavailable: boolean
 }
 
 const options = {
@@ -63,17 +61,9 @@ export function MfaMethodPageView({ data }: { data: MfaMethodPageData }) {
       lang={data.locale}
       locale={data.locale}
       showPreferences
-      tone={data.restartRequired ? 'danger' : 'default'}
-      titleIcon={
-        data.restartRequired ? <CircleAlert className="size-6" aria-hidden="true" /> : undefined
-      }
-      title={data.restartRequired ? t('challengeExpiredTitle') : t('mfaMethodTitle')}
+      title={t('mfaMethodTitle')}
       description={
-        data.restartUnavailable
-          ? t('authorizationRestartUnavailable')
-          : data.restartRequired
-            ? data.error || t('challengeExpiredDescription')
-            : t('mfaMethodDescription')
+        t('mfaMethodDescription')
       }
     >
       <LoginClient client={data.status?.client} locale={data.locale} />
@@ -87,68 +77,55 @@ export function MfaMethodPageView({ data }: { data: MfaMethodPageData }) {
         </div>
       ) : null}
 
-      {data.error && !data.restartRequired ? (
+      {data.error ? (
         <ErrorAlert className="mb-5" title={t('verificationFailed')} message={data.error} />
       ) : null}
 
-      {data.restartRequired && !data.restartUnavailable ? (
-        <ProgressiveForm
-          action={loginMfaMethodPath}
-          enhancementErrorMessage={t('enhancedNavigationError')}
-        >
-          <input type="hidden" name="intent" value="restart" />
-          {hiddenFields}
-          <SubmitButton fullWidth>{t('restartSignIn')}</SubmitButton>
-        </ProgressiveForm>
-      ) : null}
-
-      {!data.restartRequired ? (
-        <ul className="grid gap-3">
-          {data.methods.map((method, index) => {
-            const option = options[method]
-            const Icon = option.icon
-            const href =
-              method === 'passkey'
-                ? loginPasskeySetupDestination(data.loginId, uiLocales)
-                : loginMfaSetupDestination(data.loginId, uiLocales)
-            return (
-              <li key={method}>
-                <a
-                  href={href}
-                  className="flex items-center gap-4 rounded-xl border p-4 transition-colors hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-                >
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
-                    <Icon className="size-5" aria-hidden="true" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-                      {t(option.title)}
-                      {index === 0 && method === 'passkey' ? (
-                        // Without JavaScript a passkey cannot be created, so
-                        // it is not recommended there.
-                        <Badge variant="secondary" className="js-only">
-                          {t('mfaMethodRecommended')}
-                        </Badge>
-                      ) : null}
-                    </span>
-                    <span className="mt-1 block text-xs leading-5 text-muted-foreground">
-                      {t(option.description)}
-                    </span>
-                    {method === 'passkey' ? (
-                      <span className="no-js-only mt-1 block text-xs leading-5 text-destructive">
-                        {t('passkeyRequiresJavascript')}
-                      </span>
+      <ul className="grid gap-3">
+        {data.methods.map((method, index) => {
+          const option = options[method]
+          const Icon = option.icon
+          const href =
+            method === 'passkey'
+              ? loginPasskeySetupDestination(data.loginId, uiLocales)
+              : loginMfaSetupDestination(data.loginId, uiLocales)
+          return (
+            <li key={method}>
+              <a
+                href={href}
+                className="flex items-center gap-4 rounded-xl border p-4 transition-colors hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+              >
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
+                  <Icon className="size-5" aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                    {t(option.title)}
+                    {index === 0 && method === 'passkey' ? (
+                      // Without JavaScript a passkey cannot be created, so
+                      // it is not recommended there.
+                      <Badge variant="secondary" className="js-only">
+                        {t('mfaMethodRecommended')}
+                      </Badge>
                     ) : null}
                   </span>
-                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                </a>
-              </li>
-            )
-          })}
-        </ul>
-      ) : null}
+                  <span className="mt-1 block text-xs leading-5 text-muted-foreground">
+                    {t(option.description)}
+                  </span>
+                  {method === 'passkey' ? (
+                    <span className="no-js-only mt-1 block text-xs leading-5 text-destructive">
+                      {t('passkeyRequiresJavascript')}
+                    </span>
+                  ) : null}
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </a>
+            </li>
+          )
+        })}
+      </ul>
 
-      {!data.restartRequired && canSwitchAccount && data.loginId ? (
+      {canSwitchAccount && data.loginId ? (
         <ProgressiveForm
           action={loginMfaMethodPath}
           className="mt-6"
