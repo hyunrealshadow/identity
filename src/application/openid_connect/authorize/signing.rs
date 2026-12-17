@@ -1,4 +1,7 @@
-use identity_domain::key::{JwaSigningAlgorithm, JwsAlgorithm};
+use identity_domain::{
+    client::AccessTokenFormat,
+    key::{JwaSigningAlgorithm, JwsAlgorithm},
+};
 
 use crate::{
     error::codes::authorize,
@@ -8,6 +11,7 @@ use crate::{
             AccessTokenJwtInput, IdTokenJwtInput, JwtSigningError, SigningKeyLookupError,
             sign_access_token_jwt, sign_id_token_jwt,
         },
+        token_validation::protect_access_token,
     },
 };
 
@@ -61,10 +65,15 @@ impl AuthorizeService {
             .map_err(map_jwt_sign_error)
     }
 
-    pub(super) async fn sign_access_token(
+    pub(super) async fn issue_access_token(
         &self,
         input: AccessTokenJwtInput<'_>,
     ) -> Result<String, AppError> {
+        if self.provider_service.access_token_format(input.client) == AccessTokenFormat::Opaque {
+            return protect_access_token(&*self.data_protector, input.token_oid)
+                .await
+                .map_err(Into::into);
+        }
         sign_access_token_jwt(input, self.provider_service.access_token_ttl_seconds())
             .await
             .map_err(map_jwt_sign_error)

@@ -39,6 +39,7 @@ export function parseWholeNumber(
 
 export interface ProtocolDraft {
   oauthVersion: ProtocolSettings['oauthVersion']
+  defaultAccessTokenFormat: ProtocolSettings['defaultAccessTokenFormat']
   requirePushedAuthorizationRequests: boolean
   pushedAuthorizationRequestLifetimeSeconds: string
   deviceAuthorizationRequestLifetimeSeconds: string
@@ -62,6 +63,7 @@ export type ProtocolNumberField =
 export function protocolDraft(settings: ProtocolSettings): ProtocolDraft {
   return {
     oauthVersion: settings.oauthVersion,
+    defaultAccessTokenFormat: settings.defaultAccessTokenFormat,
     requirePushedAuthorizationRequests: settings.requirePushedAuthorizationRequests,
     pushedAuthorizationRequestLifetimeSeconds: String(
       settings.pushedAuthorizationRequestLifetimeSeconds,
@@ -115,6 +117,7 @@ export function protocolInput(
   return {
     input: {
       oauthVersion: draft.oauthVersion,
+      defaultAccessTokenFormat: draft.defaultAccessTokenFormat,
       requirePushedAuthorizationRequests: draft.requirePushedAuthorizationRequests,
       pushedAuthorizationRequestLifetimeSeconds: values.pushedAuthorizationRequestLifetimeSeconds!,
       deviceAuthorizationRequestLifetimeSeconds: values.deviceAuthorizationRequestLifetimeSeconds!,

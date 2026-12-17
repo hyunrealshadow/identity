@@ -119,6 +119,9 @@ async fn postgres_device_token_set_is_committed_once_under_concurrent_redemption
                     device_authorization_oid: Some(relation),
                     client_authentication_mode: None,
                     claims: None,
+                    auth_time: Some(1_700_000_000),
+                    acr: Some(identity_domain::authentication::AuthenticationContextClass::MultiFactor),
+                    amr: vec!["pwd".to_owned(), "otp".to_owned()],
                 }),
                 expires_at: Timestamp::now() + SignedDuration::from_mins(5),
             },
@@ -149,7 +152,10 @@ async fn postgres_device_token_set_is_committed_once_under_concurrent_redemption
         let outcomes = [first.unwrap(), second.unwrap()];
         assert_eq!(outcomes.iter().filter(|&&o|o==DeviceConsumeOutcome::Consumed).count(),1);
         assert_eq!(outcomes.iter().filter(|&&o|o==DeviceConsumeOutcome::NotRedeemable).count(),1);
-        assert_eq!(repo.consume_device_request_with_tokens(request.oid,records,Timestamp::now()).await.unwrap(),DeviceConsumeOutcome::NotRedeemable);
+        assert_eq!(repo.consume_device_request_with_tokens(request.oid,records.clone(),Timestamp::now()).await.unwrap(),DeviceConsumeOutcome::NotRedeemable);
+        // An opaque access token has no other source for its authentication.
+        let token = repo.find_by_oid(records[0].oid).await.unwrap().unwrap();
+        assert_eq!(token.data, records[0].data);
         let stored = repo.find_device_request_by_oid(request.oid).await.unwrap().unwrap();
         assert!(stored.completed_at.is_some());
         let ClientAuthorizationData::DeviceAuthorizationRequest(data) = stored.data else {panic!("wrong artifact kind")};

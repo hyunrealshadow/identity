@@ -234,6 +234,9 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
+                auth_time: None,
+                acr: None,
+                amr: Vec::new(),
             }),
             Timestamp::now() + SignedDuration::from_mins(10),
         )
@@ -254,7 +257,7 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
         .unwrap()
         .unwrap();
     let identity_jwt = service
-        .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
+        .issue_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
             resources: &[],
             token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
                 identity_record.oid.as_uuid(),
@@ -387,13 +390,16 @@ async fn removing_protocol_scopes_and_disabling_resource_enforces_live_ceilings(
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
+                auth_time: None,
+                acr: None,
+                amr: Vec::new(),
             }),
             Timestamp::now() + SignedDuration::from_mins(10),
         )
         .await
         .unwrap();
     let biz_jwt = service
-        .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
+        .issue_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
             resources: &["urn:orders".into()],
             token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
                 biz_record.oid.as_uuid(),

@@ -277,6 +277,46 @@ impl FromStr for OAuthProtocolVersion {
     }
 }
 
+/// How access tokens are presented to the client that receives them.
+///
+/// Both formats name the same server-side record and follow the same live
+/// authorization; only what a resource server can read locally differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccessTokenFormat {
+    /// RFC 9068 JWT that a resource server can verify on its own.
+    #[default]
+    Jwt,
+    /// A short protected reference that only this server can resolve. Its size
+    /// does not depend on the signing algorithm.
+    Opaque,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("invalid access token format")]
+pub struct ParseAccessTokenFormatError;
+
+impl AccessTokenFormat {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Jwt => "jwt",
+            Self::Opaque => "opaque",
+        }
+    }
+}
+
+impl FromStr for AccessTokenFormat {
+    type Err = ParseAccessTokenFormatError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "jwt" => Ok(Self::Jwt),
+            "opaque" => Ok(Self::Opaque),
+            _ => Err(ParseAccessTokenFormatError),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OpenIdConnectClientSettings {
     pub require_pushed_authorization_requests: bool,
@@ -285,6 +325,8 @@ pub struct OpenIdConnectClientSettings {
     pub allow_public_client_flow: bool,
     /// Inherits the global OAuth version when omitted.
     pub oauth_version: Option<OAuthProtocolVersion>,
+    /// Inherits the global access token format when omitted.
+    pub access_token_format: Option<AccessTokenFormat>,
     /// Allows browser requests from the origins of this client's registered
     /// HTTP(S) redirect URIs at CORS-enabled OAuth endpoints.
     pub cors_enabled: bool,
@@ -389,6 +431,9 @@ pub struct ClientProtocolSettings {
     /// OAuth rules for this client's authorization-code exchanges. `None`
     /// inherits the live global `openid_connect.oauth_version` setting.
     pub oauth_version: Option<OAuthProtocolVersion>,
+    /// Format of access tokens issued to this client. `None` inherits the live
+    /// global `openid_connect.default_access_token_format` setting.
+    pub access_token_format: Option<AccessTokenFormat>,
     /// Include the standard claims covered by the granted scopes in issued ID
     /// Tokens, matching implicit-flow behaviour.
     pub include_scoped_claims_in_id_token: bool,
@@ -674,6 +719,7 @@ impl OpenIdConnectClient {
             skip_consent: self.metadata.settings.skip_consent,
             cors_enabled: self.metadata.settings.cors_enabled,
             oauth_version: self.metadata.settings.oauth_version,
+            access_token_format: self.metadata.settings.access_token_format,
             include_scoped_claims_in_id_token: self
                 .metadata
                 .settings

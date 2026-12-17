@@ -12,6 +12,7 @@ import {
 import { useClientDetail, type ConsoleClient } from '../components/client-detail-shell'
 import { ClientEditForm, useClientEditable } from '../components/client-edit-form'
 import {
+  AccessTokenFormatRow,
   OAuthVersionRow,
   ParRow,
   ScopedClaimRows,
@@ -99,7 +100,8 @@ function ClientAdvanced({ client }: { client: ConsoleClient }) {
         <AuthenticationRequirementRows {...advanced} />
       </SettingsGroup>
 
-      <SettingsGroup title={t('clientsTokenClaimsSection')}>
+      <SettingsGroup title={t('clientsTokensSection')}>
+        <AccessTokenFormatRow {...settings} />
         <TokenProtectionRows {...advanced} />
         <ScopedClaimRows {...settings} />
       </SettingsGroup>

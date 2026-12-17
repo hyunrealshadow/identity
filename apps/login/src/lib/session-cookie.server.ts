@@ -3,6 +3,19 @@ import { deleteCookie, getCookie, setCookie } from '@tanstack/react-start/server
 
 const IV_LENGTH = 12
 const TAG_LENGTH = 16
+/** Browsers drop a cookie whose name and value exceed this, without an error. */
+const MAX_COOKIE_BYTES = 4096
+
+/**
+ * The value cannot be kept by a browser. Failing here keeps the caller from
+ * redirecting to a page that would find no session and start over.
+ */
+export class SessionCookieTooLargeError extends Error {
+  constructor(name: string, size: number) {
+    super(`Session cookie ${name} needs ${size} bytes, over the ${MAX_COOKIE_BYTES} byte limit`)
+    this.name = 'SessionCookieTooLargeError'
+  }
+}
 
 export interface SessionCookieConfig {
   name: string
@@ -80,13 +93,12 @@ export function createSessionCookie<T extends object>({
   return {
     data,
     update(value) {
+      const sealed = seal({ ...data, ...value }, password)
+      const size = name.length + sealed.length
+      if (size > MAX_COOKIE_BYTES) throw new SessionCookieTooLargeError(name, size)
       // Keep the in-request view in sync with what a later read would decode.
       Object.assign(data, value)
-      setCookie(
-        name,
-        seal({ ...data, ...value }, password),
-        cookieOptions(maxAge),
-      )
+      setCookie(name, sealed, cookieOptions(maxAge))
     },
     clear() {
       deleteCookie(name, cookieOptions(maxAge))

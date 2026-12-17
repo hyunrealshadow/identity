@@ -857,6 +857,9 @@ async fn a_withdrawal_between_code_consumption_and_issuance_blocks_the_token() {
                     device_authorization_oid: None,
                     client_authentication_mode: None,
                     claims: None,
+                    auth_time: None,
+                    acr: None,
+                    amr: Vec::new(),
                 }),
                 Timestamp::now() + SignedDuration::from_hours(1),
             )

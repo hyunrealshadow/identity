@@ -714,6 +714,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
         provider_service: provider_service(),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
+        data_protector: InMemoryDataProtector::new(),
     });
     assert!(
         user_info_service
@@ -1292,6 +1293,9 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
                     device_authorization_oid: None,
                     client_authentication_mode: Some(ClientAuthenticationMode::Confidential),
                     claims: None,
+                    auth_time: None,
+                    acr: None,
+                    amr: Vec::new(),
                 }),
                 Timestamp::now() + SignedDuration::from_hours(1),
             )
@@ -1308,7 +1312,7 @@ async fn ps_algorithms_sign_tokens_and_validate_userinfo() {
         let subject = identity_domain::protocol::identifier::user_subject(user_oid);
         let psid = Uuid::new_v4().to_string();
         let access_token = service
-            .sign_access_token(AccessTokenJwtInput {
+            .issue_access_token(AccessTokenJwtInput {
                 resources: &[],
                 token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
                     access_record.oid.as_uuid(),

@@ -64,6 +64,7 @@ const SETTINGS: Readonly<Record<string, SettingPresentation>> = {
   login_lifetime_minutes: { label: 'settingsLoginLifetime', unit: 'settingsUnitMinutes' },
   // Protocol
   oauth_version: { label: 'settingsOAuthVersion' },
+  default_access_token_format: { label: 'settingsAccessTokenFormat' },
   'pushed_authorization.require_pushed_authorization_requests': { label: 'settingsRequirePar' },
   'pushed_authorization.request_ttl_seconds': {
     ...PAR,

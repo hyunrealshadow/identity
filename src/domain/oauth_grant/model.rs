@@ -130,6 +130,11 @@ pub struct AccessTokenData {
     pub device_authorization_oid: Option<ClientAuthorizationOid>,
     pub client_authentication_mode: Option<ClientAuthenticationMode>,
     pub claims: Option<ClaimsRequest>,
+    /// Authentication the token was issued for. A JWT states the same values
+    /// itself; an opaque token has only this record.
+    pub auth_time: Option<i64>,
+    pub acr: Option<AuthenticationContextClass>,
+    pub amr: Vec<String>,
 }
 
 /// Whether the grant was issued to an unauthenticated public client or an
@@ -272,6 +277,9 @@ mod tests {
             device_authorization_oid: None,
             client_authentication_mode: None,
             claims: None,
+            auth_time: None,
+            acr: None,
+            amr: Vec::new(),
         };
         assert!(data.principal.is_machine());
         assert!(data.user_oid.is_none());

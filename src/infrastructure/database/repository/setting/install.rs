@@ -257,6 +257,7 @@ impl InstallRepository for PgInstallRepository {
             ]))),
             settings: Set(json!({
                 "skip_consent": true,
+                "access_token_format": login::ACCESS_TOKEN_FORMAT.as_str(),
                 "include_scoped_claims_in_id_token": false,
                 "include_scoped_claims_in_access_token": false
             })),

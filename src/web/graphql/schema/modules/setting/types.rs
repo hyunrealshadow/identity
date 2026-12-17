@@ -26,7 +26,9 @@ use identity_domain::authorization::ManagementScope;
 use uuid::Uuid;
 
 use crate::graphql::schema::{
-    access::access, management_guard::ManagementGuard, modules::client::types::ClientOAuthVersion,
+    access::access,
+    management_guard::ManagementGuard,
+    modules::client::types::{AccessTokenFormatValue, ClientOAuthVersion},
 };
 
 pub(crate) struct InstanceSettings {
@@ -118,6 +120,11 @@ impl ProtocolSettings {
     /// OAuth rules for clients without their own override.
     async fn oauth_version(&self) -> ClientOAuthVersion {
         self.view.settings.oauth_version.into()
+    }
+
+    /// Access token format for clients without their own override.
+    async fn default_access_token_format(&self) -> AccessTokenFormatValue {
+        self.view.settings.default_access_token_format.into()
     }
 
     async fn require_pushed_authorization_requests(&self) -> bool {
@@ -394,6 +401,7 @@ impl SessionSettings {
 #[derive(Clone, InputObject)]
 pub(crate) struct UpdateProtocolSettingsInput {
     pub oauth_version: ClientOAuthVersion,
+    pub default_access_token_format: AccessTokenFormatValue,
     pub require_pushed_authorization_requests: bool,
     pub pushed_authorization_request_lifetime_seconds: i32,
     pub device_authorization_request_lifetime_seconds: i32,
@@ -413,6 +421,7 @@ impl UpdateProtocolSettingsInput {
         UpdateSettingsCommand {
             settings: OpenIdConnectSettings {
                 oauth_version: self.oauth_version.into(),
+                default_access_token_format: self.default_access_token_format.into(),
                 pushed_authorization: PushedAuthorizationSettings {
                     require_pushed_authorization_requests: self
                         .require_pushed_authorization_requests,

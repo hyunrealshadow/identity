@@ -32,7 +32,7 @@ use crate::{
         },
         repository::setting::read_section,
     },
-    domain::client::GrantType,
+    domain::client::{AccessTokenFormat, GrantType},
     domain::oauth_grant::ResponseType,
     domain::protocol::{ApiScope, claim::StandardScopes},
 };
@@ -49,6 +49,10 @@ pub const LOGIN_SCOPE_NAMES: [&str; 9] = [
     ApiScope::SESSION_REVOKE,
     ApiScope::PASSWORD_CHANGE,
 ];
+
+/// The account center keeps its access token in a cookie, which browsers limit
+/// to about 4 KB. A post-quantum signed JWT alone exceeds that.
+pub const ACCESS_TOKEN_FORMAT: AccessTokenFormat = AccessTokenFormat::Opaque;
 
 /// Reconcile the installed Login client. Does nothing before installation.
 pub async fn ensure_login_client(db: &DatabaseConnection) -> Result<(), AppError> {
@@ -80,17 +84,24 @@ async fn ensure_login_client_in_transaction(db: &DatabaseTransaction) -> Result<
         GrantType::RefreshToken.as_str()
     ]);
     let response_types = json!([ResponseType::Code.to_string()]);
+    let access_token_format = json!(ACCESS_TOKEN_FORMAT.as_str());
     if let Some(row) = ClientOpenIdConnectEntity::find()
         .filter(ClientOpenIdConnectColumn::ClientId.eq(client.id))
         .one(db)
         .await
         .map_err(AppError::internal)?
         && (row.grant_types.as_ref() != Some(&grant_types)
-            || row.response_types.as_ref() != Some(&response_types))
+            || row.response_types.as_ref() != Some(&response_types)
+            || row.settings.get("access_token_format") != Some(&access_token_format))
     {
+        let mut settings = row.settings.clone();
+        if let Some(settings) = settings.as_object_mut() {
+            settings.insert("access_token_format".to_owned(), access_token_format);
+        }
         let mut active: client_openid_connect::ActiveModel = row.into();
         active.grant_types = Set(Some(grant_types));
         active.response_types = Set(Some(response_types));
+        active.settings = Set(settings);
         active.update(db).await.map_err(AppError::internal)?;
         changed = true;
     }

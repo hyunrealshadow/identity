@@ -163,6 +163,7 @@ async fn write_protocol(
     stored.cors_enabled = settings.cors_enabled;
     stored.allow_public_client_flow = settings.allow_public_client_flow;
     stored.oauth_version = settings.oauth_version;
+    stored.access_token_format = settings.access_token_format;
     stored.include_scoped_claims_in_id_token = settings.include_scoped_claims_in_id_token;
     stored.include_scoped_claims_in_access_token = settings.include_scoped_claims_in_access_token;
     let stored_json = encode_settings(&stored)?;

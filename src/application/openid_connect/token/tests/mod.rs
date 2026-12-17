@@ -83,6 +83,7 @@ mod exchange;
 mod fixtures;
 mod helpers;
 mod introspection;
+mod opaque_access_token;
 mod revocation;
 
 mod signing;

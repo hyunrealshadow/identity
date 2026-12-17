@@ -806,6 +806,7 @@ fn client_metadata(
             skip_consent,
             allow_public_client_flow: token_auth_method == TokenEndpointAuthMethod::None,
             oauth_version: Default::default(),
+            access_token_format: None,
             cors_enabled: false,
             include_scoped_claims_in_id_token: false,
             include_scoped_claims_in_access_token: false,

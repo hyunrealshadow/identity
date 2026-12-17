@@ -130,10 +130,26 @@ User-code lookup does not currently have a dedicated rate limiter.
 
 ### Token claims
 
-Access tokens are RFC 9068 JWTs (`typ: at+jwt`) carrying `iss`, `sub`, `aud`,
+Access tokens come in two formats. `openid_connect.default_access_token_format`
+selects the instance default, `jwt` unless changed, and the per-client setting
+`access_token_format` overrides it. A client without an override follows later
+changes of the default. Changing the format affects new tokens only; tokens
+already issued in the other format keep working until they expire or are revoked.
+
+- **JWT** tokens can be verified by any resource server from the JWKS. Their size
+  depends on the signing algorithm: an ML-DSA signature alone is over 3 KB.
+- **Opaque** tokens are a short protected reference to the token record and carry
+  no readable claims. UserInfo and the GraphQL API accept them. Introspection
+  answers only the client a token was issued to, so an external API under
+  another client cannot verify them and needs JWTs.
+
+The installed Login client always uses opaque tokens, because it keeps its token
+in a cookie; every start restores that setting.
+
+JWT access tokens follow RFC 9068 (`typ: at+jwt`), carrying `iss`, `sub`, `aud`,
 `exp`, `iat`, `jti`, `client_id`, `scope`, and, for user tokens, the OIDC
-authentication claims `sid`, `auth_time`, `acr`, and `amr`. The token record
-stays server-side, keyed by `jti`: Identity checks it for revocation and limits
+authentication claims `sid`, `auth_time`, `acr`, and `amr`. Either format has a
+token record that stays server-side, keyed by `jti`: Identity checks it for revocation and limits
 its scope to [live authorization](authorization.md#credential-authority) on every
 GraphQL, UserInfo, and introspection request. The OIDC `claims` request parameter is likewise kept
 with the token record for UserInfo rather than copied into the JWT. External
@@ -144,7 +160,7 @@ Per-client settings `include_scoped_claims_in_id_token` and
 `include_scoped_claims_in_access_token` default to `false`. Enabling them adds
 standard user claims covered by the granted `profile`, `email`, `phone`, and
 `address` scopes to tokens issued at the token endpoint. Machine access tokens
-have no user claims. UserInfo remains available independently; implicit-flow
+have no user claims, and neither do opaque tokens. UserInfo remains available independently; implicit-flow
 ID Token claim handling follows its own flow rules.
 
 Every signed token (access token, ID Token, signed UserInfo response, and

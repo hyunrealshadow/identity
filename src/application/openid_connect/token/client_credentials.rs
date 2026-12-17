@@ -168,6 +168,9 @@ impl TokenService {
                     device_authorization_oid: None,
                     client_authentication_mode: Some(ClientAuthenticationMode::Confidential),
                     claims: None,
+                    auth_time: None,
+                    acr: None,
+                    amr: Vec::new(),
                 }),
                 Timestamp::now()
                     + SignedDuration::from_secs(
@@ -181,7 +184,7 @@ impl TokenService {
             EventValue::Text(record.oid.as_uuid().to_string()),
         ));
         let access_token = self
-            .sign_access_token(AccessTokenJwtInput {
+            .issue_access_token(AccessTokenJwtInput {
                 resources: &resources,
                 token_oid: AccessTokenOid::from_uuid(record.oid.as_uuid()),
                 key_id: &key_id,

@@ -11,7 +11,7 @@ use crate::{
 };
 use identity_domain::{
     authorization::{AuthorityQueryRepository, catalog, catalog::ManagementScope},
-    client::{OAuthProtocolVersion, OpenIdConnectClient},
+    client::{AccessTokenFormat, OAuthProtocolVersion, OpenIdConnectClient},
     key::repository::KeyRepository,
     oauth_grant::AccessTokenPrincipal,
     protocol::{API_RESOURCE, ScopeSet, is_scope_pattern, scope_pattern_matches},
@@ -235,6 +235,15 @@ impl OpenIdProviderService {
             .settings
             .oauth_version
             .unwrap_or_else(|| self.settings.oidc.current().oauth_version)
+    }
+
+    /// Explicit client configuration takes precedence over the live global default.
+    pub fn access_token_format(&self, client: &OpenIdConnectClient) -> AccessTokenFormat {
+        client
+            .metadata()
+            .settings
+            .access_token_format
+            .unwrap_or_else(|| self.settings.oidc.current().default_access_token_format)
     }
 
     pub fn pushed_authorization_settings(&self) -> PushedAuthorizationSettings {

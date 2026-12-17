@@ -1,6 +1,7 @@
 import { parseDate } from '@internationalized/date'
 
 import type {
+  AccessTokenFormat,
   ClientGrantType,
   ClientOAuthVersion,
   ClientSettingsInput,
@@ -29,6 +30,8 @@ export interface ClientSettingsDraft {
   corsEnabled: boolean
   /** `null` inherits the instance's live OAuth version. */
   oauthVersion: ClientOAuthVersion | null
+  /** `null` inherits the instance's live access token format. */
+  accessTokenFormat: AccessTokenFormat | null
   includeScopedClaimsInIdToken: boolean
   includeScopedClaimsInAccessToken: boolean
 }
@@ -48,6 +51,7 @@ interface ClientSettingsSource {
   skipConsent: boolean
   corsEnabled: boolean
   oauthVersion?: ClientOAuthVersion | null
+  accessTokenFormat?: AccessTokenFormat | null
   includeScopedClaimsInIdToken?: boolean
   includeScopedClaimsInAccessToken?: boolean
 }
@@ -64,6 +68,7 @@ export function settingsForKind(kind: ClientKind): ClientSettingsDraft {
     skipConsent: false,
     corsEnabled: false,
     oauthVersion: null,
+    accessTokenFormat: null,
     includeScopedClaimsInIdToken: false,
     includeScopedClaimsInAccessToken: false,
   }
@@ -98,6 +103,7 @@ export function settingsDraftFromClient(
     skipConsent: client.skipConsent,
     corsEnabled: client.corsEnabled,
     oauthVersion: client.oauthVersion ?? null,
+    accessTokenFormat: client.accessTokenFormat ?? null,
     includeScopedClaimsInIdToken: client.includeScopedClaimsInIdToken ?? false,
     includeScopedClaimsInAccessToken:
       client.includeScopedClaimsInAccessToken ?? false,
@@ -132,6 +138,7 @@ export function settingsInput(draft: ClientSettingsDraft): ClientSettingsInput {
     skipConsent: draft.skipConsent,
     corsEnabled: draft.corsEnabled,
     oauthVersion: draft.oauthVersion,
+    accessTokenFormat: draft.accessTokenFormat,
     includeScopedClaimsInIdToken: draft.includeScopedClaimsInIdToken,
     includeScopedClaimsInAccessToken: draft.includeScopedClaimsInAccessToken,
   }

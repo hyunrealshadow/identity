@@ -11,7 +11,8 @@ use crate::{
     openid_connect::{
         jwt_checks::validate_required_exp_and_optional_window,
         token_validation::{
-            LiveAccessTokenCheck, LiveTokenError, LiveTokenPorts, verify_live_token_authorization,
+            LiveAccessTokenCheck, LiveTokenError, LiveTokenPorts, opaque_access_token_oid,
+            recorded_subject_and_audience, verify_live_token_authorization,
         },
     },
 };
@@ -45,6 +46,11 @@ impl TokenService {
         let mut access = false;
         let mut jwt_payload = None;
         let oid = if let Some(oid) = self.presented_refresh_token_oid(&params.token).await? {
+            oid
+        } else if let Some(oid) =
+            opaque_access_token_oid(&*self.data_protector, &params.token).await?
+        {
+            access = true;
             oid
         } else if let Some(payload) = self.verified_access_token_payload(&params.token).await? {
             if validate_required_exp_and_optional_window(&payload, Timestamp::now().as_second())
@@ -141,6 +147,11 @@ impl TokenService {
         } else {
             match &record.data {
                 ClientAuthorizationData::RefreshToken(data) => data.resources.clone(),
+                ClientAuthorizationData::AccessToken(data) => {
+                    recorded_subject_and_audience(record.client_oid, data)
+                        .map(|(_, audience)| audience)
+                        .unwrap_or_default()
+                }
                 _ => Vec::new(),
             }
         };
@@ -198,6 +209,19 @@ impl TokenService {
         });
         if access {
             response["token_type"] = json!("Bearer");
+        }
+        if jwt_payload.is_none()
+            && let ClientAuthorizationData::AccessToken(data) = &record.data
+        {
+            // An opaque token states nothing itself, so the response carries
+            // what a resource server would otherwise read from the JWT.
+            response["aud"] = json!(audience);
+            if let Some(auth_time) = data.auth_time {
+                response["auth_time"] = json!(auth_time);
+            }
+            if let Some(acr) = data.acr {
+                response["acr"] = json!(acr.as_str());
+            }
         }
         if let Some(payload) = jwt_payload {
             for name in ["sub", "aud", "exp", "iat", "nbf"] {

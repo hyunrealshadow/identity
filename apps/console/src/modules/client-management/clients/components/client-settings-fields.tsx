@@ -5,6 +5,7 @@ import {
 } from '#/components/settings-section'
 
 import type {
+  AccessTokenFormat,
   ClientGrantType,
   ClientOAuthVersion,
 } from '#/generated/graphql'
@@ -39,8 +40,8 @@ function RowError({ children }: { children?: string }) {
   ) : null
 }
 
-/** Sentinel for "use the instance's live OAuth version". */
-const INHERIT_OAUTH_VERSION = 'inherit'
+/** Sentinel for "use the instance's live setting". */
+const INHERIT = 'inherit'
 
 interface FieldsProps {
   draft: ClientSettingsDraft
@@ -232,17 +233,46 @@ export function OAuthVersionRow({ draft, onChange, isDisabled = false }: SwitchP
       action={
         <RowSelect
           label={t('clientsOAuthVersion')}
-          value={draft.oauthVersion ?? INHERIT_OAUTH_VERSION}
+          value={draft.oauthVersion ?? INHERIT}
           onChange={(value) =>
             set(
               'oauthVersion',
-              value === INHERIT_OAUTH_VERSION ? null : (value as ClientOAuthVersion),
+              value === INHERIT ? null : (value as ClientOAuthVersion),
             )
           }
           options={[
-            { id: INHERIT_OAUTH_VERSION, label: t('clientsOAuthVersionInherit') },
+            { id: INHERIT, label: t('clientsInheritSetting') },
             { id: 'OAUTH_2_0', label: 'OAuth 2.0' },
             { id: 'OAUTH_2_1', label: 'OAuth 2.1' },
+          ]}
+          isDisabled={isDisabled}
+        />
+      }
+    />
+  )
+}
+
+/** Whether APIs can read this client's access tokens or only this instance can. */
+export function AccessTokenFormatRow({ draft, onChange, isDisabled = false }: SwitchProps) {
+  const t = useTranslator()
+  return (
+    <SettingsRow
+      label={t('clientsAccessTokenFormat')}
+      description={t('clientsAccessTokenFormatHint')}
+      action={
+        <RowSelect
+          label={t('clientsAccessTokenFormat')}
+          value={draft.accessTokenFormat ?? INHERIT}
+          onChange={(value) =>
+            setter(draft, onChange)(
+              'accessTokenFormat',
+              value === INHERIT ? null : (value as AccessTokenFormat),
+            )
+          }
+          options={[
+            { id: INHERIT, label: t('clientsInheritSetting') },
+            { id: 'JWT', label: 'JWT' },
+            { id: 'OPAQUE', label: t('clientsAccessTokenOpaque') },
           ]}
           isDisabled={isDisabled}
         />

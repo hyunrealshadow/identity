@@ -12,6 +12,7 @@ import {
   type AccountReauthResult,
 } from './popup-reauth'
 import {
+  type GrantClaims,
   type OAuthFlowSession,
   type OAuthTokenSession,
   openOAuthFlowSession,
@@ -22,6 +23,7 @@ import {
   useMfaUiSession,
   storeAccountFlash,
 } from './oauth-session.server'
+import { SessionCookieTooLargeError } from './session-cookie.server'
 import { emitEvent, fetchWithSpan, withSpan } from './observability.server'
 import { loadApplicationUrl, loadOAuthClient } from './runtime-config.server'
 import {
@@ -44,7 +46,14 @@ const REAUTHENTICATION_SCOPES = {
 interface TokenResponse {
   access_token: string
   id_token?: string
+  scope?: string
   expires_in: number
+}
+
+/** An access token with the claims of the grant it was issued for. */
+export interface AccountToken {
+  token: string
+  claims: GrantClaims
 }
 
 interface TokenErrorResponse {
@@ -140,8 +149,7 @@ function popupRequest(authorizeUrl: URL): AccountReauthRequest {
 async function expiredAccount() {
   const stored = storedTokens((await useAuthorizationSession()).data)
   if (!stored || usable(stored)) return
-  const subject = tokenSubject(stored.id_token) ?? tokenSubject(stored.access_token)
-  if (!subject) return
+  const subject = stored.claims.sub
   const hint = (await useAccountHintSession()).data
   return { loginHint: hint.subject === subject ? hint.username : undefined }
 }
@@ -149,7 +157,7 @@ async function expiredAccount() {
 /** Remembers how the provider names the signed-in account. */
 export async function rememberAccountHint(username: string) {
   const stored = storedTokens((await useAuthorizationSession()).data)
-  const subject = tokenSubject(stored?.id_token) ?? tokenSubject(stored?.access_token)
+  const subject = stored?.claims.sub
   if (!subject) return
   const hint = await useAccountHintSession()
   if (hint.data.subject === subject && hint.data.username === username) return
@@ -459,17 +467,25 @@ async function finishAuthorizationInner(request: Request): Promise<CallbackOutco
 
   const authorization = await useAuthorizationSession()
   const mode = flow.data.mode ?? 'signin'
-  const existingSubject =
-    tokenSubject(authorization.data.id_token) ??
-    tokenSubject(authorization.data.access_token)
-  const grantedSubject =
-    tokenSubject(tokens.id_token) ?? tokenSubject(tokens.access_token)
+  const existingSubject = storedTokens(authorization.data)?.claims.sub
+  const granted = grantClaims(tokens)
+  if (!granted) {
+    await clearFailedAuthorization(flow)
+    return rejectedAuthorization({
+      request,
+      flowState,
+      flowReturnTo,
+      popupReauth,
+      error: 'server_error',
+      description: translate(requestLocale(), 'temporaryError'),
+    })
+  }
   // Signing in over an expired token may come back as another account, just
   // as an explicit switch does.
   const changingAccount =
     mode === 'signin' &&
     ((flow.data as SelectAccountFlow).select_account === true ||
-      (existingSubject !== undefined && existingSubject !== grantedSubject))
+      (existingSubject !== undefined && existingSubject !== granted.sub))
   const returnTo = flowReturnTo
   if (mode !== 'signin') {
     // Reauthentication and renewal act for the account that is already signed
@@ -477,60 +493,58 @@ async function finishAuthorizationInner(request: Request): Promise<CallbackOutco
     // provider happens to return for the login hint.
     if (
       !existingSubject ||
-      !grantedSubject ||
-      !constantTimeEqual(existingSubject, grantedSubject)
+      !constantTimeEqual(existingSubject, granted.sub)
     ) {
       await clearFailedAuthorization(flow)
-      if (popupReauth) {
-        return {
-          response: popupAuthorizationResponse({
-            state: flowState,
-            returnTo: flowReturnTo,
-            result: 'error',
-          }),
-          outcome: 'rejected',
-          reason: 'provider_error',
-        }
-      }
-      return {
-        response: authorizationFailureResponse(
-          request,
-          'invalid_request',
-          translate(requestLocale(), 'accountAuthenticationRequired'),
-        ),
-        outcome: 'rejected',
-        reason: 'provider_error',
-      }
-    }
-    if (mode === 'renew') {
-      await authorization.update(toStoredTokens(tokens))
-      await storeAccountFlash({ message: 'renewed' })
-    } else {
-      await authorization.update({
-        elevated_access_token: tokens.access_token,
-        elevated_expires_at: Date.now() + tokens.expires_in * 1000,
+      return rejectedAuthorization({
+        request,
+        flowState,
+        flowReturnTo,
+        popupReauth,
+        error: 'invalid_request',
+        description: translate(requestLocale(), 'accountAuthenticationRequired'),
       })
-      if (returnTo !== PASSWORD_CHANGE_CONTINUATION) {
-        await storeAccountFlash({ message: 'reauthenticated' })
-      }
     }
-  } else {
+  }
+  try {
+    await authorization.update(
+      mode === 'reauth'
+        ? {
+            elevated_access_token: tokens.access_token,
+            elevated_claims: granted,
+            elevated_expires_at: Date.now() + tokens.expires_in * 1000,
+          }
+        : {
+            ...toStoredTokens(tokens, granted),
+            ...(changingAccount ? NO_ELEVATION : {}),
+          },
+    )
+  } catch (error) {
+    if (!(error instanceof SessionCookieTooLargeError)) throw error
+    // Redirecting on would find no session and authorize again, endlessly.
+    emitEvent('login.session.store', { outcome: 'failed', reason: 'cookie_too_large' })
+    await clearFailedAuthorization(flow)
+    return rejectedAuthorization({
+      request,
+      flowState,
+      flowReturnTo,
+      popupReauth,
+      error: 'server_error',
+      description: translate(requestLocale(), 'sessionTooLarge'),
+    })
+  }
+  if (mode === 'renew') {
+    await storeAccountFlash({ message: 'renewed' })
+  } else if (mode === 'reauth') {
+    if (returnTo !== PASSWORD_CHANGE_CONTINUATION) {
+      await storeAccountFlash({ message: 'reauthenticated' })
+    }
+  } else if (changingAccount) {
     // The previous account stays usable until the new grant succeeds. Only
     // then is the old account's elevated access and account-specific UI state
     // cleared, so a canceled or failed switch cannot destroy it first.
-    if (changingAccount) {
-      await (await useMfaUiSession()).clear()
-      await (await useAccountFlashSession()).clear()
-    }
-    await authorization.update({
-      ...toStoredTokens(tokens),
-      ...(changingAccount
-        ? {
-            elevated_access_token: undefined,
-            elevated_expires_at: undefined,
-          }
-        : {}),
-    })
+    await (await useMfaUiSession()).clear()
+    await (await useAccountFlashSession()).clear()
   }
   await flow.clear()
 
@@ -544,11 +558,49 @@ async function finishAuthorizationInner(request: Request): Promise<CallbackOutco
   return { response, outcome: 'success' }
 }
 
-export function tokenSubject(token: string | undefined) {
-  const subject = tokenClaims(token)?.sub
-  return typeof subject === 'string' && subject.length > 0
-    ? subject
-    : undefined
+const NO_ELEVATION = {
+  elevated_access_token: undefined,
+  elevated_claims: undefined,
+  elevated_expires_at: undefined,
+}
+
+/** Ends a callback that granted nothing, in the popup or as a page. */
+function rejectedAuthorization(input: {
+  request: Request
+  flowState: string
+  flowReturnTo: string
+  popupReauth: boolean
+  error: string
+  description: string
+}): CallbackOutcome {
+  return {
+    response: input.popupReauth
+      ? popupAuthorizationResponse({
+          state: input.flowState,
+          returnTo: input.flowReturnTo,
+          result: 'error',
+        })
+      : authorizationFailureResponse(input.request, input.error, input.description),
+    outcome: 'rejected',
+    reason: 'provider_error',
+  }
+}
+
+/**
+ * Every grant requests `openid`, so its ID token names the account. The token
+ * came straight from the token endpoint, whose TLS connection authenticates it
+ * (OpenID Connect Core 3.1.3.7).
+ */
+export function grantClaims(tokens: TokenResponse): GrantClaims | undefined {
+  const claims = tokenClaims(tokens.id_token)
+  if (typeof claims?.sub !== 'string' || !claims.sub) return
+  return {
+    sub: claims.sub,
+    sid: typeof claims.sid === 'string' ? claims.sid : undefined,
+    scope: tokens.scope ?? '',
+    acr: typeof claims.acr === 'string' ? claims.acr : undefined,
+    auth_time: typeof claims.auth_time === 'number' ? claims.auth_time : undefined,
+  }
 }
 
 function tokenClaims(token: string | undefined) {
@@ -627,10 +679,7 @@ export async function clearAuthorizationCookie() {
 export async function finishLogout(applicationUrl: string) {
   emitEvent('logout.local.result', { outcome: 'success', category: 'audit' })
   const authorization = await useAuthorizationSession()
-  const idToken =
-    typeof authorization.data.id_token === 'string'
-      ? authorization.data.id_token
-      : undefined
+  const sessionId = storedTokens(authorization.data)?.claims.sid
   const oauthClient = await loadOAuthClient()
   await authorization.clear()
   await (await useAccountHintSession()).clear()
@@ -639,7 +688,7 @@ export async function finishLogout(applicationUrl: string) {
   const logoutUrl = providerLogoutUrl(
     applicationUrl,
     oauthClient.client_id,
-    idToken,
+    sessionId,
   )
   return new Response(null, {
     status: 303,
@@ -650,37 +699,39 @@ export async function finishLogout(applicationUrl: string) {
 export function providerLogoutUrl(
   applicationUrl: string,
   clientId: string,
-  idToken?: string,
+  sessionId?: string,
 ) {
   const logoutUrl = new URL('/openid/logout', publicIdentityApiUrl())
   const parameters = new URLSearchParams({
     client_id: clientId,
     post_logout_redirect_uri: new URL('/logout', applicationUrl).toString(),
   })
-  if (idToken) parameters.set('id_token_hint', idToken)
+  // Among several remembered accounts, the provider ends only this session.
+  if (sessionId) parameters.set('logout_hint', sessionId)
   logoutUrl.search = parameters.toString()
   return logoutUrl
 }
 
-export async function elevatedAccessToken() {
+export async function elevatedAccessToken(): Promise<AccountToken | undefined> {
   const session = await useAuthorizationSession()
   if (
     typeof session.data.elevated_access_token !== 'string' ||
+    !session.data.elevated_claims ||
     typeof session.data.elevated_expires_at !== 'number' ||
     session.data.elevated_expires_at <= Date.now() + 5_000
   ) {
     return
   }
-  return session.data.elevated_access_token
+  return {
+    token: session.data.elevated_access_token,
+    claims: session.data.elevated_claims,
+  }
 }
 
 export async function clearElevatedAuthorization() {
   await (
     await useAuthorizationSession()
-  ).update({
-    elevated_access_token: undefined,
-    elevated_expires_at: undefined,
-  })
+  ).update(NO_ELEVATION)
 }
 
 export async function mfaUiState() {
@@ -731,19 +782,24 @@ export async function storeRegeneratedRecoveryCodes(recoveryCodes: Array<string>
 }
 
 /** The account token, or nothing once it expired: the caller then renews it. */
-export async function accessToken() {
+export async function accessToken(): Promise<AccountToken | undefined> {
   const stored = storedTokens((await useAuthorizationSession()).data)
-  return stored && usable(stored) ? stored.access_token : undefined
+  return stored && usable(stored)
+    ? { token: stored.access_token, claims: stored.claims }
+    : undefined
 }
 
 function usable(tokens: OAuthTokenSession) {
   return tokens.expires_at > Date.now() + 30_000
 }
 
-function toStoredTokens(tokens: TokenResponse): OAuthTokenSession {
+function toStoredTokens(
+  tokens: TokenResponse,
+  claims: GrantClaims,
+): OAuthTokenSession {
   return {
     access_token: tokens.access_token,
-    id_token: tokens.id_token,
+    claims,
     expires_at: Date.now() + tokens.expires_in * 1000,
   }
 }
@@ -754,7 +810,7 @@ function storedTokens(
   if (
     typeof data.access_token !== 'string' ||
     typeof data.expires_at !== 'number' ||
-    (data.id_token !== undefined && typeof data.id_token !== 'string')
+    typeof data.claims?.sub !== 'string'
   ) {
     return
   }

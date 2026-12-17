@@ -8,7 +8,7 @@ import {
   SettingsSelect,
   SettingsSwitch,
 } from '#/components/settings-section'
-import type { ClientOAuthVersion } from '#/generated/graphql'
+import type { AccessTokenFormat, ClientOAuthVersion } from '#/generated/graphql'
 import { useTranslator, type MessageKey } from '#/lib/i18n'
 import { toast } from '#/lib/toast'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
@@ -216,6 +216,24 @@ function ProtocolSettingsForm({ settings }: { settings: ProtocolSettings }) {
           title={t('settingsTokensSection')}
           description={t('settingsTokensSectionHint')}
         >
+          <SettingsRow
+            label={t('settingsAccessTokenFormat')}
+            description={t('settingsAccessTokenFormatHint')}
+            action={
+              <SettingsSelect
+                label={t('settingsAccessTokenFormat')}
+                value={draft.defaultAccessTokenFormat}
+                onChange={(value) =>
+                  change('defaultAccessTokenFormat', value as AccessTokenFormat)
+                }
+                options={[
+                  { id: 'JWT', label: 'JWT' },
+                  { id: 'OPAQUE', label: t('settingsAccessTokenOpaque') },
+                ]}
+                isDisabled={disabled}
+              />
+            }
+          />
           {numberRow(
             'accessTokenLifetimeSeconds',
             'settingsAccessTokenLifetime',

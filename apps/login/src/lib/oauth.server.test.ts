@@ -116,14 +116,14 @@ describe('RP-initiated logout', () => {
       providerLogoutUrl(
         'https://login.example.com',
         'client-id',
-        'id-token',
+        'session-id',
       ).toString(),
     ).toBe(
-      'https://id.example.com/openid/logout?client_id=client-id&post_logout_redirect_uri=https%3A%2F%2Flogin.example.com%2Flogout&id_token_hint=id-token',
+      'https://id.example.com/openid/logout?client_id=client-id&post_logout_redirect_uri=https%3A%2F%2Flogin.example.com%2Flogout&logout_hint=session-id',
     )
   })
 
-  it('still ends the provider session when the local ID token is missing', () => {
+  it('still ends the provider session when the local session is unknown', () => {
     applyApplicationOrigins({ domain: 'https://id.example.com' })
 
     expect(

@@ -64,8 +64,9 @@ import {
   startPopupRenewal,
   startReauthorization,
   startSignIn,
-  tokenSubject,
+  grantClaims,
 } from './oauth.server'
+import { SessionCookieTooLargeError } from './session-cookie.server'
 
 function token(claims: Record<string, unknown>) {
   return `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`
@@ -73,7 +74,7 @@ function token(claims: Record<string, unknown>) {
 
 describe('expired account token', () => {
   const expired = () => ({
-    access_token: token({ sub: 'user' }), id_token: token({ sub: 'user' }), expires_at: 0,
+    access_token: 'opaque', claims: { sub: 'user', scope: 'openid' }, expires_at: 0,
   })
 
   beforeEach(() => {
@@ -333,12 +334,24 @@ describe('popup reauthentication retry', () => {
   })
 })
 
-describe('token subjects', () => {
-  it('reads the stable subject and ignores missing or malformed tokens', () => {
-    expect(tokenSubject(token({ sub: 'user-1' }))).toBe('user-1')
-    expect(tokenSubject(token({ sid: 'session-only' }))).toBeUndefined()
-    expect(tokenSubject('not-a-token')).toBeUndefined()
-    expect(tokenSubject(undefined)).toBeUndefined()
+describe('grant claims', () => {
+  const tokens = (id_token?: string) => ({
+    access_token: 'opaque', id_token, scope: 'openid user.read', expires_in: 3600,
+  })
+
+  it('keeps what Login needs and leaves the signed token behind', () => {
+    const id_token = token({
+      sub: 'user-1', sid: 'session-1', acr: 'aal2', auth_time: 100, email: 'a@example.com',
+    })
+    expect(grantClaims(tokens(id_token))).toEqual({
+      sub: 'user-1', sid: 'session-1', scope: 'openid user.read', acr: 'aal2', auth_time: 100,
+    })
+  })
+
+  it('refuses a grant that names no account', () => {
+    expect(grantClaims(tokens(token({ sid: 'session-only' })))).toBeUndefined()
+    expect(grantClaims(tokens('not-a-token'))).toBeUndefined()
+    expect(grantClaims(tokens())).toBeUndefined()
   })
 })
 
@@ -386,8 +399,27 @@ describe('OAuth callback errors', () => {
     expect(mocks.authorization.clear).not.toHaveBeenCalled()
     expect(mocks.authorization.update).toHaveBeenCalledWith({
       elevated_access_token: undefined,
+      elevated_claims: undefined,
       elevated_expires_at: undefined,
     })
+  })
+
+  it('stops at an error when the browser could not keep the session', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      access_token: 'too-large', id_token: token({ sub: 'user' }), expires_in: 3600,
+    })))
+    mocks.authorization.update.mockImplementationOnce(() => {
+      throw new SessionCookieTooLargeError('account', 5000)
+    })
+
+    const response = await finishAuthorization(new Request(
+      'https://identity.example/callback?code=authorization-code&state=expected-state',
+    ))
+
+    const location = new URL(response.headers.get('location')!)
+    expect(location.pathname).toBe('/authorization-error')
+    expect(location.searchParams.get('error')).toBe('server_error')
+    expect(location.searchParams.get('error_description')).toContain('access token format')
   })
 
   it('does not clear tokens for an untrusted state', async () => {
@@ -424,6 +456,7 @@ describe('OAuth callback errors', () => {
     mocks.flow.data.return_to = '/account/profile'
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       access_token: 'new-access',
+      id_token: token({ sub: 'user' }),
       expires_in: 3600,
     }), {
       status: 200,
@@ -468,7 +501,9 @@ describe('OAuth callback errors', () => {
   it('opens the password form after reauthentication without a resubmit notice', async () => {
     mocks.flow.data.mode = 'reauth'
     mocks.flow.data.return_to = '/account/security?confirm=change-password'
-    mocks.authorization.data = { access_token: token({ sub: 'user' }) }
+    mocks.authorization.data = {
+      access_token: 'opaque', claims: { sub: 'user', scope: 'openid' }, expires_at: Date.now() + 600_000,
+    }
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       access_token: 'elevated-token',
       id_token: token({ sub: 'user' }),
@@ -489,6 +524,7 @@ describe('OAuth callback errors', () => {
     )
     expect(mocks.authorization.update).toHaveBeenCalledWith({
       elevated_access_token: 'elevated-token',
+      elevated_claims: expect.objectContaining({ sub: 'user' }),
       elevated_expires_at: expect.any(Number),
     })
     expect(mocks.storeAccountFlash).not.toHaveBeenCalled()
@@ -504,7 +540,9 @@ describe('popup reauthentication callback', () => {
     mocks.flow.data.return_to = '/account/security?confirm=change-password'
     mocks.flow.data.popup = true
     mocks.flow.data.select_account = undefined
-    mocks.authorization.data = { access_token: token({ sub: 'user' }) }
+    mocks.authorization.data = {
+      access_token: 'opaque', claims: { sub: 'user', scope: 'openid' }, expires_at: Date.now() + 600_000,
+    }
   })
 
   afterEach(() => vi.unstubAllGlobals())
@@ -535,6 +573,7 @@ describe('popup reauthentication callback', () => {
     expect(html).not.toContain('authorization-code')
     expect(mocks.authorization.update).toHaveBeenCalledWith({
       elevated_access_token: 'elevated-token',
+      elevated_claims: expect.objectContaining({ sub: 'user' }),
       elevated_expires_at: expect.any(Number),
     })
   })

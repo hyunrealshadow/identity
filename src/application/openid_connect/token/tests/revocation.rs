@@ -198,6 +198,9 @@ async fn signed_access_token_revokes_only_its_record() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
+                auth_time: None,
+                acr: None,
+                amr: Vec::new(),
             }),
             Timestamp::now() + SignedDuration::from_hours(1),
         )
@@ -214,7 +217,7 @@ async fn signed_access_token_revokes_only_its_record() {
         .unwrap();
     let subject = identity_domain::protocol::identifier::user_subject(user_oid);
     let token = service
-        .sign_access_token(AccessTokenJwtInput {
+        .issue_access_token(AccessTokenJwtInput {
             resources: &[],
             token_oid: AccessTokenOid::from_uuid(record.oid.as_uuid()),
             key_id: &key_id,

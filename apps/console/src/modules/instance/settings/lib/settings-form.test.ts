@@ -13,6 +13,7 @@ import {
 
 const protocol = {
   oauthVersion: 'OAUTH_2_0' as const,
+  defaultAccessTokenFormat: 'JWT' as const,
   requirePushedAuthorizationRequests: false,
   pushedAuthorizationRequestLifetimeSeconds: 90,
   pushedAuthorizationRequestLifetimeRange: { min: 10, max: 600 },
@@ -83,10 +84,15 @@ describe('settings form', () => {
   })
 
   it('submits the edited section with the version it was read at', () => {
-    const draft = { ...protocolDraft(protocol), deviceAuthorizationPollingIntervalSeconds: '10' }
+    const draft = {
+      ...protocolDraft(protocol),
+      defaultAccessTokenFormat: 'OPAQUE' as const,
+      deviceAuthorizationPollingIntervalSeconds: '10',
+    }
     expect(protocolInput(protocol, draft)).toEqual({
       input: {
         oauthVersion: 'OAUTH_2_0',
+        defaultAccessTokenFormat: 'OPAQUE',
         requirePushedAuthorizationRequests: false,
         pushedAuthorizationRequestLifetimeSeconds: 90,
         deviceAuthorizationRequestLifetimeSeconds: 600,

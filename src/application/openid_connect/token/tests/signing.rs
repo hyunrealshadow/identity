@@ -535,6 +535,7 @@ pub(super) fn user_info_service_with_client_repo(
         provider_service: provider,
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
+        data_protector: InMemoryDataProtector::new(),
     })
 }
 
@@ -739,6 +740,9 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
             device_authorization_oid: None,
             client_authentication_mode: None,
             claims: None,
+            auth_time: None,
+            acr: None,
+            amr: Vec::new(),
         })
     };
     let expired_at = Timestamp::now() + SignedDuration::from_mins(30);
@@ -770,7 +774,7 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
             (&key_id, &private_key_pem, &client, &user, &amr);
         async move {
             token_service
-                .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
+                .issue_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
                     resources: &[],
                     token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
                         record_oid.as_uuid(),
@@ -858,6 +862,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
         authority_repo: Arc::new(
             TestAuthorityQueryRepository::default().with_management(management.clone()),
         ),
+        data_protector: InMemoryDataProtector::new(),
     });
 
     let client = AssignedScopesClientRepository {
@@ -890,13 +895,16 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
+                auth_time: None,
+                acr: None,
+                amr: Vec::new(),
             }),
             Timestamp::now() + SignedDuration::from_mins(30),
         )
         .await
         .unwrap();
     let token = token_service
-        .sign_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
+        .issue_access_token(crate::openid_connect::signing::AccessTokenJwtInput {
             resources: &[identity_domain::protocol::API_RESOURCE.to_owned()],
             token_oid: identity_domain::oauth_grant::AccessTokenOid::from_uuid(
                 record.oid.as_uuid(),

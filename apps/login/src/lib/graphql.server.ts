@@ -1,4 +1,5 @@
 import {
+  type AccountToken,
   accessToken,
   clearAuthorizationCookie,
   elevatedAccessToken,
@@ -70,7 +71,7 @@ export async function preflightIdentityGraphql(
     options?.authorization === 'elevated' ? await elevatedAccessToken() : undefined
   if (!standard && !elevated) throw new AccountSessionExpiredError()
 
-  let result = await evaluatePreflight(query, variables, elevated ?? standard ?? '')
+  let result = await evaluatePreflight(query, variables, (elevated ?? standard)!)
   // An elevation token is minted for a single purpose. After an MFA change it
   // can carry `user.*` only, so an unrelated operation's scope looks
   // forbidden even though reauthenticating for that purpose would grant it.
@@ -95,7 +96,7 @@ export async function identityGraphql<T>(
   const headers = forwardRequestContext(
     new Headers({
       accept: 'application/graphql-response+json, application/json',
-      authorization: `Bearer ${token}`,
+      authorization: `Bearer ${token.token}`,
       'content-type': 'application/json',
     }),
   )
@@ -159,20 +160,11 @@ function extractStepUpChallenge(
   return undefined
 }
 
-function tokenPreflightContext(token: string): PreflightContext | undefined {
-  let claims: Record<string, unknown>
-  try {
-    claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'))
-  } catch {
-    // Opaque tokens have no locally readable requirements context.
-    return
-  }
-  if (claims === null || typeof claims !== 'object' || Array.isArray(claims)) return
-  if (typeof claims.scope !== 'string') return
+function tokenPreflightContext({ claims }: AccountToken): PreflightContext {
   return {
     scopes: claims.scope.split(/\s+/).filter(Boolean),
-    acr: typeof claims.acr === 'string' ? claims.acr : undefined,
-    authTime: typeof claims.auth_time === 'number' ? claims.auth_time : undefined,
+    acr: claims.acr,
+    authTime: claims.auth_time,
     user: true,
   }
 }
@@ -181,10 +173,8 @@ function tokenPreflightContext(token: string): PreflightContext | undefined {
 export async function accountAccessContext(mfaEnabled?: boolean) {
   const standard = await graphqlAccessToken()
   const elevated = await graphqlAccessToken({ authorization: 'elevated' })
-  const context = (token?: string) => {
-    const parsed = token ? tokenPreflightContext(token) : undefined
-    return parsed ? { ...parsed, mfaEnabled } : undefined
-  }
+  const context = (token?: AccountToken) =>
+    token ? { ...tokenPreflightContext(token), mfaEnabled } : undefined
   return { default: context(standard), elevated: context(elevated) }
 }
 
@@ -192,10 +182,9 @@ export async function accountAccessContext(mfaEnabled?: boolean) {
 async function evaluatePreflight(
   query: string,
   variables: Record<string, unknown> | undefined,
-  token: string,
+  token: AccountToken,
 ): Promise<PreflightResult | undefined> {
   const context = tokenPreflightContext(token)
-  if (!context) return
   let result = preflightOperation(query, variables, context)
   if (result.status === 'unknown' && context.scopes.includes('user.read')) {
     const withoutMfa = preflightOperation(query, variables, { ...context, mfaEnabled: false })
@@ -205,7 +194,7 @@ async function evaluatePreflight(
       // the same authorization that will be used for the pending operation.
       const headers = forwardRequestContext(new Headers({
         accept: 'application/graphql-response+json, application/json',
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${token.token}`,
         'content-type': 'application/json',
       }))
       try {

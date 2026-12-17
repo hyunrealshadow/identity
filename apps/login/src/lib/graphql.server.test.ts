@@ -21,11 +21,24 @@ vi.mock('./request-context.server', () => ({
 
 vi.mock('./i18n.server', () => ({ requestLocale: () => 'zh-CN' }))
 
+/** A grant no local check turns away, so the request reaches the endpoint. */
+function grant(token: string) {
+  return {
+    token,
+    claims: {
+      sub: 'user',
+      scope: 'user.read user.write password.change',
+      acr: 'aal2',
+      auth_time: Math.floor(Date.now() / 1000),
+    },
+  }
+}
+
 beforeEach(() => {
   delete process.env.IDENTITY_BACKCHANNEL_API_URL
   delete process.env.IDENTITY_BACKCHANNEL_GRAPHQL_URL
   delete process.env.IDENTITY_BACKCHANNEL_ALLOW_HTTP
-  mocks.accessToken.mockResolvedValue('access-token')
+  mocks.accessToken.mockResolvedValue(grant('access-token'))
   mocks.elevatedAccessToken.mockResolvedValue(undefined)
   mocks.clearAuthorizationCookie.mockResolvedValue(undefined)
 })
@@ -67,10 +80,10 @@ describe('parseStepUpChallenge', () => {
 
 describe('identityGraphql', () => {
   function token(scopes: string, acr = 'aal2', age = 0) {
-    return `header.${Buffer.from(JSON.stringify({
-      sub: 'user', scope: scopes, acr,
-      auth_time: Math.floor(Date.now() / 1000) - age,
-    })).toString('base64url')}.signature`
+    return {
+      token: `opaque-${acr}-${age}`,
+      claims: { sub: 'user', scope: scopes, acr, auth_time: Math.floor(Date.now() / 1000) - age },
+    }
   }
 
   it('exports only safe claims for the browser using the same token selection', async () => {
@@ -81,8 +94,8 @@ describe('identityGraphql', () => {
     const context = await accountAccessContext(true)
     expect(context.default).toMatchObject({ scopes: ['user.read', 'user.write'], acr: 'aal1', user: true, mfaEnabled: true })
     expect(context.elevated).toMatchObject({ scopes: ['user.read', 'user.write', 'password.change'], acr: 'aal2' })
-    expect(JSON.stringify(context)).not.toContain(standard)
-    expect(JSON.stringify(context)).not.toContain(elevated)
+    expect(JSON.stringify(context)).not.toContain(standard.token)
+    expect(JSON.stringify(context)).not.toContain(elevated.token)
     expect(Object.keys(context.default!)).toEqual(['scopes', 'acr', 'authTime', 'user', 'mfaEnabled'])
   })
 
@@ -198,7 +211,7 @@ describe('identityGraphql', () => {
   })
 
   it('prefers a valid elevated token for elevated account mutations', async () => {
-    mocks.elevatedAccessToken.mockResolvedValue('elevated-token')
+    mocks.elevatedAccessToken.mockResolvedValue(grant('elevated-token'))
     const fetch = vi.fn().mockResolvedValue(jsonResponse({ data: { changed: true } }))
     vi.stubGlobal('fetch', fetch)
 

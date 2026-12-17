@@ -22,6 +22,21 @@ input AccessPolicy {
 }
 
 """
+Format of the access tokens a client receives. Omitting the input inherits
+the live global `openid_connect.default_access_token_format` setting.
+"""
+enum AccessTokenFormat {
+	"""
+	Signed JWT that a resource server can verify on its own.
+	"""
+	JWT
+	"""
+	Short reference that only this server can resolve.
+	"""
+	OPAQUE
+}
+
+"""
 Whether the account can verify its email address, and the verification
 in progress.
 """
@@ -659,6 +674,10 @@ type Client implements Node {
 	"""
 	oauthVersion: ClientOAuthVersion
 	"""
+	Format of this client's access tokens. `null` inherits the global setting.
+	"""
+	accessTokenFormat: AccessTokenFormat
+	"""
 	Whether issued ID Tokens carry the standard claims the granted scopes cover.
 	"""
 	includeScopedClaimsInIdToken: Boolean!
@@ -1052,6 +1071,10 @@ input ClientSettingsInput {
 	Omitting this inherits the live global OAuth version.
 	"""
 	oauthVersion: ClientOAuthVersion = null
+	"""
+	Omitting this inherits the live global access token format.
+	"""
+	accessTokenFormat: AccessTokenFormat = null
 	includeScopedClaimsInIdToken: Boolean! = false
 	includeScopedClaimsInAccessToken: Boolean! = false
 }
@@ -2372,6 +2395,10 @@ type ProtocolSettings {
 	OAuth rules for clients without their own override.
 	"""
 	oauthVersion: ClientOAuthVersion!
+	"""
+	Access token format for clients without their own override.
+	"""
+	defaultAccessTokenFormat: AccessTokenFormat!
 	requirePushedAuthorizationRequests: Boolean!
 	pushedAuthorizationRequestLifetimeSeconds: Int!
 	pushedAuthorizationRequestLifetimeRange: IntRange!
@@ -3270,6 +3297,7 @@ type UpdateProfilePayload {
 
 input UpdateProtocolSettingsInput {
 	oauthVersion: ClientOAuthVersion!
+	defaultAccessTokenFormat: AccessTokenFormat!
 	requirePushedAuthorizationRequests: Boolean!
 	pushedAuthorizationRequestLifetimeSeconds: Int!
 	deviceAuthorizationRequestLifetimeSeconds: Int!

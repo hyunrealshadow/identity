@@ -353,6 +353,7 @@ const zhCN = {
   revoke: '你可以随时在账号设置中撤销此应用的访问权限',
   enhancedNavigationError: '增强导航暂时不可用。你可以刷新页面，或禁用 JavaScript 后继续提交。',
   temporaryError: '请求暂时无法完成，请稍后重试',
+  sessionTooLarge: '登录凭据超出浏览器的存储上限，请联系管理员调整访问令牌格式',
   close: '关闭',
   loading: '加载中…',
 } satisfies Record<keyof typeof enUS, string>

@@ -893,6 +893,11 @@ export const schemaMetadata: SchemaMetadata = {
       ],
       "possibleTypes": [],
       "fields": {
+        "accessTokenFormat": {
+          "name": "accessTokenFormat",
+          "returnType": "AccessTokenFormat",
+          "policies": []
+        },
         "advancedSettings": {
           "name": "advancedSettings",
           "returnType": "ClientAdvancedSettings",
@@ -4591,6 +4596,11 @@ export const schemaMetadata: SchemaMetadata = {
         "authorizationCodeLifetimeSeconds": {
           "name": "authorizationCodeLifetimeSeconds",
           "returnType": "Int",
+          "policies": []
+        },
+        "defaultAccessTokenFormat": {
+          "name": "defaultAccessTokenFormat",
+          "returnType": "AccessTokenFormat",
           "policies": []
         },
         "deviceAuthorizationPollingIntervalRange": {

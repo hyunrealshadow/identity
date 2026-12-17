@@ -52,6 +52,7 @@ fragment ConsoleClientFields on Client {
   skipConsent
   corsEnabled
   oauthVersion
+  accessTokenFormat
   includeScopedClaimsInIdToken
   includeScopedClaimsInAccessToken
   advancedSettings {

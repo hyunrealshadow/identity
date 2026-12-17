@@ -421,6 +421,7 @@ pub fn build_services(
             provider_service: Arc::clone(&oidc_provider),
             session_repo: session_repo.clone(),
             authority_repo: authority_query.clone(),
+            data_protector: data_protector.clone(),
         }),
         dynamic_client_registration: DynamicClientRegistrationService::new(
             settings.setting::<OpenIdConnectSettings>(),

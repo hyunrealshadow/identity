@@ -488,7 +488,10 @@ cannot be redeemed twice.
 ### The account center holds no refresh token
 
 Login keeps its account-center tokens in an encrypted cookie that every tab and
-every Login replica reads. A single-use refresh token cannot be shared that way:
+every Login replica reads. Browsers limit a cookie to about 4 KB, so Login is
+issued opaque access tokens and stores only the claims it needs from the ID
+Token, never the token itself. If a session still does not fit, sign-in ends with
+an error instead of redirecting in a loop. A single-use refresh token cannot be shared that way:
 concurrent requests would present it twice and end the grant. Login therefore
 does not request `offline_access`. When its access token expires, the provider
 session renews it:
@@ -561,6 +564,9 @@ rules.
 - RP-initiated logout verifies `id_token_hint` when present, requires a
   `client_id` when a `post_logout_redirect_uri` is supplied, and accepts only a
   redirect URI registered for that client. `state` is appended to the redirect.
+- Without `id_token_hint`, a `logout_hint` holding the `sid` of a session this
+  browser remembers ends that session. A `sid` it does not remember ends nothing.
+  Any other value is ignored, and the current session ends.
 - Back-channel logout notifications are sent for clients configured with a
   back-channel URI. Each logout token is signed with the default signing key,
   typed `logout+jwt`, and carries `iss`, `aud`, `iat`, `exp` (two minutes after

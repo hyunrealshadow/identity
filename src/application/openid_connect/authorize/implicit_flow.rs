@@ -118,12 +118,15 @@ impl AuthorizeService {
                         device_authorization_oid: None,
                         client_authentication_mode: Some(front_channel_token_mode(&client)),
                         claims: claims.clone(),
+                        auth_time: Some(auth_time_val),
+                        acr: authentication.acr,
+                        amr: authentication.amr.to_vec(),
                     },
                 )
                 .await?;
             let subject = identity_domain::protocol::identifier::user_subject(user_oid);
             Some(
-                self.sign_access_token(AccessTokenJwtInput {
+                self.issue_access_token(AccessTokenJwtInput {
                     resources: &resources,
                     token_oid,
                     key_id: &signing_key_id,
@@ -289,12 +292,15 @@ impl AuthorizeService {
                         device_authorization_oid: None,
                         client_authentication_mode: Some(front_channel_token_mode(&client)),
                         claims: claims.clone(),
+                        auth_time: Some(auth_time_val),
+                        acr: authentication.acr,
+                        amr: authentication.amr.to_vec(),
                     },
                 )
                 .await?;
             let subject = identity_domain::protocol::identifier::user_subject(user_oid);
             Some(
-                self.sign_access_token(AccessTokenJwtInput {
+                self.issue_access_token(AccessTokenJwtInput {
                     resources: &resources,
                     token_oid,
                     key_id: &signing_key_id,

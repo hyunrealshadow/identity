@@ -14,6 +14,7 @@ use crate::{
         },
         protocol::{TokenEndpointAuthMethod, claim::JwtClaimNames},
     },
+    openid_connect::token_validation::opaque_access_token_oid,
 };
 
 impl TokenService {
@@ -196,7 +197,7 @@ impl TokenService {
     }
 
     /// The record a presented refresh token names, or `None` when the token is
-    /// not a refresh token of this server. Access tokens are JWTs, whose `.`
+    /// not a refresh token of this server. Access tokens in JWT form contain `.`
     /// separators never occur in a protected payload.
     pub(super) async fn presented_refresh_token_oid(
         &self,
@@ -230,6 +231,14 @@ impl TokenService {
         &self,
         token: &str,
     ) -> Result<Option<(ClientAuthorizationOid, Uuid)>, AppError> {
+        if let Some(oid) = opaque_access_token_oid(&*self.data_protector, token).await? {
+            return Ok(self
+                .grant_artifact_repo
+                .find_by_oid(oid)
+                .await
+                .map_err(token::error::RefreshTokenLookupFailed::map_source())?
+                .map(|record| (oid, record.client_oid.as_uuid())));
+        }
         Ok(self
             .verified_access_token_payload(token)
             .await?

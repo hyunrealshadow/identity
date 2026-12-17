@@ -697,6 +697,12 @@ struct AccessTokenDataWire {
     client_authentication_mode: Option<ClientAuthenticationModeWire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     claims: Option<ClaimsRequestWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth_time: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acr: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    amr: Vec<String>,
 }
 
 impl From<&AccessTokenData> for AccessTokenDataWire {
@@ -717,6 +723,9 @@ impl From<&AccessTokenData> for AccessTokenDataWire {
                 .map(|oid| oid.as_uuid().to_string()),
             client_authentication_mode: value.client_authentication_mode.map(Into::into),
             claims: value.claims.as_ref().map(ClaimsRequestWire::from),
+            auth_time: value.auth_time,
+            acr: value.acr.map(|acr| acr.as_str().to_owned()),
+            amr: value.amr.clone(),
         }
     }
 }
@@ -755,6 +764,9 @@ impl AccessTokenDataWire {
                 .map(ClientAuthorizationOid::from_uuid),
             client_authentication_mode: self.client_authentication_mode.map(Into::into),
             claims: self.claims.map(Into::into),
+            auth_time: self.auth_time,
+            acr: parse_acr(self.acr)?,
+            amr: self.amr,
         })
     }
 }
@@ -1357,6 +1369,9 @@ mod tests {
                 device_authorization_oid: Some(device_auth_oid),
                 client_authentication_mode: Some(ClientAuthenticationMode::Confidential),
                 claims: Some(sample_claims()),
+                auth_time: None,
+                acr: None,
+                amr: Vec::new(),
             }),
             ClientAuthorizationData::RefreshToken(RefreshTokenData {
                 resources: vec!["urn:orders".to_owned()],

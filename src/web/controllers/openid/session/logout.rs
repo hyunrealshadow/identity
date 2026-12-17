@@ -187,9 +187,9 @@ fn csp_origin_source(uri: &Url) -> Option<String> {
 /// Which remembered browser session a logout request ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LogoutTarget {
-    /// No `id_token_hint`: the browser's current (first active) session.
+    /// No hint: the browser's current (first active) session.
     Current,
-    /// A verified hint: only the session its `sid` names, if still active.
+    /// A hint: only the session its `sid` names, if still active.
     Hinted(Option<SessionOid>),
 }
 
@@ -206,6 +206,16 @@ fn session_for_logout(
             .iter()
             .find(|entry| entry.session.session_oid == session_oid),
         LogoutTarget::Hinted(None) => None,
+    }
+}
+
+/// `logout_hint` may carry the `sid` of the session to end. It only picks among
+/// the sessions this browser already presents, so it needs no signature. Any
+/// other value, such as a sign-in name, says nothing about a session.
+fn hinted_session(logout_hint: Option<&str>) -> LogoutTarget {
+    match logout_hint.and_then(parse_oidc_sid) {
+        Some(session_oid) => LogoutTarget::Hinted(Some(session_oid)),
+        None => LogoutTarget::Current,
     }
 }
 
@@ -256,7 +266,7 @@ async fn load_session(depot: &mut Depot, req: &mut Request) -> WebResult<()> {
             };
             LogoutTarget::Hinted(session_oid)
         }
-        None => LogoutTarget::Current,
+        None => hinted_session(params.logout_hint.as_deref()),
     };
     let session_to_revoke = session_for_logout(&active_entries, hinted).map(|entry| {
         (
@@ -336,8 +346,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        LogoutTarget, redirect_or_page_response, render_logout_page, session_cookie_without,
-        session_for_logout,
+        LogoutTarget, hinted_session, redirect_or_page_response, render_logout_page,
+        session_cookie_without, session_for_logout,
     };
     use crate::controllers::shared::{ActiveSessionEntry, SessionCookieEntry};
     use identity_domain::authentication::model::ActiveSession;
@@ -381,6 +391,22 @@ mod tests {
                 .is_none()
         );
         assert!(session_for_logout(&entries, LogoutTarget::Hinted(None)).is_none());
+    }
+
+    #[test]
+    fn logout_hint_selects_a_session_only_when_it_names_one() {
+        let session = SessionOid::generate();
+        let sid = identity_domain::protocol::identifier::session_id(session.as_uuid());
+
+        assert_eq!(
+            hinted_session(Some(&sid)),
+            LogoutTarget::Hinted(Some(session))
+        );
+        assert_eq!(
+            hinted_session(Some("alice@example.com")),
+            LogoutTarget::Current
+        );
+        assert_eq!(hinted_session(None), LogoutTarget::Current);
     }
 
     #[test]

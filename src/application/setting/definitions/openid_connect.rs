@@ -1,4 +1,7 @@
-use identity_domain::{client::OAuthProtocolVersion, key::JwaSigningAlgorithm};
+use identity_domain::{
+    client::{AccessTokenFormat, OAuthProtocolVersion},
+    key::JwaSigningAlgorithm,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::setting::{SettingRange, SettingSection, SettingValidationError};
@@ -90,6 +93,25 @@ mod oauth_version_wire {
     }
 }
 
+mod access_token_format_wire {
+    use identity_domain::client::AccessTokenFormat;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+
+    pub(super) fn serialize<S: Serializer>(
+        value: &AccessTokenFormat,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(value.as_str())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<AccessTokenFormat, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse().map_err(D::Error::custom)
+    }
+}
+
 mod default_signing_algorithm_wire {
     use identity_domain::key::JwaSigningAlgorithm;
     use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
@@ -121,6 +143,9 @@ pub struct OpenIdConnectSettings {
     /// Default protocol rules for clients without an explicit override.
     #[serde(with = "oauth_version_wire")]
     pub oauth_version: OAuthProtocolVersion,
+    /// Access token format for clients without an explicit override.
+    #[serde(with = "access_token_format_wire")]
+    pub default_access_token_format: AccessTokenFormat,
     pub dynamic_registration: DynamicRegistrationSettings,
     pub device_authorization: DeviceAuthorizationSettings,
     pub tokens: TokenLifetimeSettings,
@@ -167,7 +192,10 @@ impl SettingSection for OpenIdConnectSettings {
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::{client::OAuthProtocolVersion, key::JwaSigningAlgorithm};
+    use identity_domain::{
+        client::{AccessTokenFormat, OAuthProtocolVersion},
+        key::JwaSigningAlgorithm,
+    };
     use serde_json::json;
 
     use super::{
@@ -184,6 +212,7 @@ mod tests {
                 require_pushed_authorization_requests: true,
             },
             oauth_version: OAuthProtocolVersion::V2_1,
+            default_access_token_format: AccessTokenFormat::Opaque,
             dynamic_registration: DynamicRegistrationSettings { enabled: true },
             device_authorization: DeviceAuthorizationSettings {
                 request_ttl_seconds: 120,
@@ -208,6 +237,10 @@ mod tests {
             .collect::<Vec<_>>();
         for (key, value) in [
             ("openid_connect.oauth_version", json!("2.1")),
+            (
+                "openid_connect.default_access_token_format",
+                json!("opaque"),
+            ),
             ("openid_connect.dynamic_registration.enabled", json!(true)),
             (
                 "openid_connect.pushed_authorization.request_ttl_seconds",

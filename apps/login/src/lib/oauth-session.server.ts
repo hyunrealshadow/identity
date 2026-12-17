@@ -39,11 +39,26 @@ export interface OAuthFlowSession {
   }
 }
 
+/**
+ * What Login needs to know about a grant. It is read once from the token
+ * response: the access token may be opaque, and an ID token is too large to keep
+ * in a cookie when it carries a post-quantum signature.
+ */
+export interface GrantClaims {
+  sub: string
+  /** The provider session, which sign-out names as `logout_hint`. */
+  sid?: string
+  scope: string
+  acr?: string
+  auth_time?: number
+}
+
 export interface OAuthTokenSession {
   access_token: string
-  id_token?: string
+  claims: GrantClaims
   expires_at: number
   elevated_access_token?: string
+  elevated_claims?: GrantClaims
   elevated_expires_at?: number
 }
 

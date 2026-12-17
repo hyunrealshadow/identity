@@ -6,10 +6,10 @@ use identity_application::key::jwk_wire::PublicJwkWire;
 use identity_domain::{
     authorization::LocalizedText,
     client::{
-        Client, ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
-        ClientCredentialSummary, ClientCredentialType, ClientOid, ClientRepositoryError,
-        OAuthProtocolVersion, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
-        OpenIdConnectClientPlatformType, OpenIdConnectClientSettings,
+        AccessTokenFormat, Client, ClientCredentialData, ClientCredentialOid,
+        ClientCredentialRecord, ClientCredentialSummary, ClientCredentialType, ClientOid,
+        ClientRepositoryError, OAuthProtocolVersion, OpenIdConnectClientMetadata,
+        OpenIdConnectClientPlatform, OpenIdConnectClientPlatformType, OpenIdConnectClientSettings,
     },
     key::PublicJwk,
 };
@@ -52,6 +52,31 @@ impl From<OAuthProtocolVersionRowDto> for OAuthProtocolVersion {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AccessTokenFormatRowDto {
+    Jwt,
+    Opaque,
+}
+
+impl From<AccessTokenFormat> for AccessTokenFormatRowDto {
+    fn from(value: AccessTokenFormat) -> Self {
+        match value {
+            AccessTokenFormat::Jwt => Self::Jwt,
+            AccessTokenFormat::Opaque => Self::Opaque,
+        }
+    }
+}
+
+impl From<AccessTokenFormatRowDto> for AccessTokenFormat {
+    fn from(value: AccessTokenFormatRowDto) -> Self {
+        match value {
+            AccessTokenFormatRowDto::Jwt => Self::Jwt,
+            AccessTokenFormatRowDto::Opaque => Self::Opaque,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct ClientSettingsRowDto {
     #[serde(default)]
@@ -62,6 +87,8 @@ struct ClientSettingsRowDto {
     allow_public_client_flow: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     oauth_version: Option<OAuthProtocolVersionRowDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access_token_format: Option<AccessTokenFormatRowDto>,
     #[serde(default)]
     cors_enabled: bool,
     #[serde(default)]
@@ -77,6 +104,7 @@ impl From<&OpenIdConnectClientSettings> for ClientSettingsRowDto {
             skip_consent: value.skip_consent,
             allow_public_client_flow: value.allow_public_client_flow,
             oauth_version: value.oauth_version.map(Into::into),
+            access_token_format: value.access_token_format.map(Into::into),
             cors_enabled: value.cors_enabled,
             include_scoped_claims_in_id_token: value.include_scoped_claims_in_id_token,
             include_scoped_claims_in_access_token: value.include_scoped_claims_in_access_token,
@@ -91,6 +119,7 @@ impl From<ClientSettingsRowDto> for OpenIdConnectClientSettings {
             skip_consent: value.skip_consent,
             allow_public_client_flow: value.allow_public_client_flow,
             oauth_version: value.oauth_version.map(Into::into),
+            access_token_format: value.access_token_format.map(Into::into),
             cors_enabled: value.cors_enabled,
             include_scoped_claims_in_id_token: value.include_scoped_claims_in_id_token,
             include_scoped_claims_in_access_token: value.include_scoped_claims_in_access_token,
@@ -501,7 +530,7 @@ mod tests {
     use identity_domain::{
         authorization::LocalizedText,
         client::{
-            ClientCredentialData, ClientCredentialType, ClientRepositoryError,
+            AccessTokenFormat, ClientCredentialData, ClientCredentialType, ClientRepositoryError,
             OAuthProtocolVersion, OpenIdConnectClientPlatform, OpenIdConnectClientPlatformType,
             OpenIdConnectClientSettings, cors_origins_for_client,
         },
@@ -539,18 +568,21 @@ mod tests {
         assert_eq!(legacy, OpenIdConnectClientSettings::default());
         let encoded_default = encode_settings(&OpenIdConnectClientSettings::default()).unwrap();
         assert!(encoded_default.get("oauth_version").is_none());
+        assert!(encoded_default.get("access_token_format").is_none());
 
         let configured = OpenIdConnectClientSettings {
             require_pushed_authorization_requests: true,
             skip_consent: true,
             allow_public_client_flow: true,
             oauth_version: Some(OAuthProtocolVersion::V2_1),
+            access_token_format: Some(AccessTokenFormat::Opaque),
             cors_enabled: true,
             include_scoped_claims_in_id_token: true,
             include_scoped_claims_in_access_token: true,
         };
         let encoded = encode_settings(&configured).unwrap();
         assert_eq!(encoded["oauth_version"], json!("2.1"));
+        assert_eq!(encoded["access_token_format"], json!("opaque"));
         assert_eq!(decode_settings(encoded).unwrap(), configured);
     }
 

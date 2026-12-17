@@ -15,6 +15,7 @@ const baseSettings = settingsDraftFromClient({
   skipConsent: false,
   corsEnabled: false,
   oauthVersion: null,
+  accessTokenFormat: null,
   includeScopedClaimsInIdToken: false,
   includeScopedClaimsInAccessToken: false,
 })

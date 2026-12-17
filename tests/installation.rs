@@ -147,6 +147,23 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
         let count = db.query_one_raw(Statement::from_string(DbBackend::Postgres,
             "SELECT count(*) AS total FROM client".to_owned())).await.unwrap().unwrap();
         let before = count.try_get::<i64>("", "total").unwrap();
+        // The account center keeps its token in a cookie, so an installation
+        // made before the setting existed is moved to opaque tokens too.
+        let login_oid = read_section::<AppSettings, _>(&db).await.unwrap().login_client_id.unwrap();
+        let token_format = || async {
+            db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "SELECT o.settings->>'access_token_format' AS format FROM client c \
+                 JOIN client_openid_connect o ON o.client_id=c.id WHERE c.oid=$1", [login_oid.into()]))
+                .await.unwrap().unwrap().try_get::<Option<String>>("", "format").unwrap()
+        };
+        assert_eq!(token_format().await.as_deref(), Some("opaque"));
+        db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "UPDATE client_openid_connect SET settings = settings - 'access_token_format' \
+             WHERE client_id=(SELECT id FROM client WHERE oid=$1)", [login_oid.into()]))
+            .await.unwrap();
+        assert_eq!(token_format().await, None);
+        seed::login::ensure_login_client(&db).await.unwrap();
+        assert_eq!(token_format().await.as_deref(), Some("opaque"));
         console::ensure_console_client(&db, &console_seed).await.unwrap();
         console::ensure_console_client(&db, &console_seed).await.unwrap();
         assert_eq!(

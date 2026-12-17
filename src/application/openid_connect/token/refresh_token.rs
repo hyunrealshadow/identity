@@ -326,7 +326,7 @@ impl TokenService {
         let access_token_oid = Uuid::new_v4();
         let subject = identity_domain::protocol::identifier::user_subject(user_oid);
         let access_token = self
-            .sign_access_token(AccessTokenJwtInput {
+            .issue_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,
                 token_oid: AccessTokenOid::from_uuid(access_token_oid),
                 key_id: &signing_key_id,
@@ -390,6 +390,9 @@ impl TokenService {
                     refresh_token_oid: Some(refresh_record.oid),
                     client_authentication_mode: Some(issued_mode),
                     claims: None,
+                    auth_time: refresh_data.auth_time,
+                    acr: session_acr,
+                    amr: session_amr.clone(),
                 }),
                 expires_at: issued_at
                     + SignedDuration::from_secs(lifetimes.access_token_lifetime_seconds),

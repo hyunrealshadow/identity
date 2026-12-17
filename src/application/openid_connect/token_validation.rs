@@ -6,15 +6,15 @@ use identity_domain::{
     },
     authorization::{AuthorityQueryRepository, valid_resource_uri},
     client::{ClientOid, ClientRepository, ClientRepositoryError},
-    key::{JwaSigningAlgorithm, KeyData, KeyWithMaterial},
+    key::{DataProtectionError, JwaSigningAlgorithm, KeyData, KeyWithMaterial},
     oauth_grant::{
-        AccessTokenData, AccessTokenPrincipal, ClientAuthorizationOid, GrantArtifactRepository,
-        GrantArtifactRepositoryError,
+        AccessTokenData, AccessTokenOid, AccessTokenPrincipal, ClientAuthorizationOid,
+        GrantArtifactRepository, GrantArtifactRepositoryError,
     },
     protocol::{
-        ScopeSet,
+        API_RESOURCE, ScopeSet,
         claim::{JwtClaimNames, JwtTokenType},
-        identifier::{parse_client_id, parse_user_subject},
+        identifier::{client_id, parse_client_id, parse_user_subject, user_subject},
     },
     user::{
         UserOid,
@@ -29,6 +29,7 @@ use josekit::{
 use uuid::Uuid;
 
 use crate::{
+    data_protection::DataProtector,
     error::AppError,
     openid_connect::{
         jose::asymmetric_verifier_from_pem,
@@ -36,6 +37,60 @@ use crate::{
         rbac::{LiveScopePorts, ScopeSubject, current_scope},
     },
 };
+
+const ACCESS_TOKEN_PURPOSE: &str = "access-token";
+
+/// The opaque form of an access token: a protected reference to its record.
+pub(super) async fn protect_access_token(
+    protector: &dyn DataProtector,
+    token_oid: AccessTokenOid,
+) -> Result<String, DataProtectionError> {
+    protector
+        .protect(ACCESS_TOKEN_PURPOSE, token_oid.as_uuid().as_bytes())
+        .await
+}
+
+/// The record an opaque access token names, or `None` for any other value.
+/// JWTs contain `.`, which never occurs in a protected payload. Unreadable key
+/// material is an error rather than an unknown token.
+pub(super) async fn opaque_access_token_oid(
+    protector: &dyn DataProtector,
+    token: &str,
+) -> Result<Option<ClientAuthorizationOid>, DataProtectionError> {
+    if token.contains('.') {
+        return Ok(None);
+    }
+    match protector.unprotect(ACCESS_TOKEN_PURPOSE, token).await {
+        Ok(bytes) => Ok(Uuid::from_slice(&bytes)
+            .ok()
+            .map(ClientAuthorizationOid::from_uuid)),
+        Err(DataProtectionError::InvalidProtectedPayload) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The subject and audience a recorded access token stands for, equal to the
+/// `sub` and `aud` its JWT form states.
+pub(super) fn recorded_subject_and_audience(
+    client_oid: ClientOid,
+    data: &AccessTokenData,
+) -> Option<(String, Vec<String>)> {
+    let subject = match data.principal {
+        AccessTokenPrincipal::User => user_subject(data.user_oid?),
+        AccessTokenPrincipal::Client => client_id(client_oid),
+    };
+    let audience = if data.resources.is_empty() {
+        let scope = ScopeSet::parse(&data.scope).ok()?;
+        vec![if scope.has_api_scopes() || scope.has_management_scopes() {
+            API_RESOURCE.to_owned()
+        } else {
+            client_id(client_oid)
+        }]
+    } else {
+        data.resources.clone()
+    };
+    Some((subject, audience))
+}
 
 pub(super) fn decode_access_token_header_kid_alg(
     token: &str,

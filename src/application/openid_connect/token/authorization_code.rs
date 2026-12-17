@@ -300,6 +300,9 @@ impl TokenService {
                     device_authorization_oid: None,
                     client_authentication_mode: Some(client_authentication_mode),
                     claims: data.claims.clone(),
+                    auth_time: data.auth_time,
+                    acr: session_acr,
+                    amr: session_amr.clone(),
                 }),
                 Timestamp::now()
                     + SignedDuration::from_secs(lifetimes.access_token_lifetime_seconds),
@@ -312,7 +315,7 @@ impl TokenService {
         ));
         let subject = identity_domain::protocol::identifier::user_subject(user_oid);
         let access_token = self
-            .sign_access_token(AccessTokenJwtInput {
+            .issue_access_token(AccessTokenJwtInput {
                 resources: &selection.resources,
                 token_oid: AccessTokenOid::from_uuid(access_token_record.oid.as_uuid()),
                 key_id: &signing_key_id,

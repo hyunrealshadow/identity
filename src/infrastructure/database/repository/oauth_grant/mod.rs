@@ -499,6 +499,9 @@ mod tests {
             device_authorization_oid: None,
             client_authentication_mode: None,
             claims: None,
+            auth_time: None,
+            acr: None,
+            amr: Vec::new(),
         });
         assert_eq!(subject_user_oid(&machine), None);
 

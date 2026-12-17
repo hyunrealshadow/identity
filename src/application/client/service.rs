@@ -800,6 +800,7 @@ pub(crate) fn validate_settings(
         skip_consent: settings.skip_consent,
         cors_enabled: settings.cors_enabled,
         oauth_version: settings.oauth_version,
+        access_token_format: settings.access_token_format,
         include_scoped_claims_in_id_token: settings.include_scoped_claims_in_id_token,
         include_scoped_claims_in_access_token: settings.include_scoped_claims_in_access_token,
     })

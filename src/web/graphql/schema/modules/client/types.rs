@@ -13,8 +13,8 @@ pub(crate) use identity_domain::global_id::kind::Client as ClientGlobalId;
 use identity_domain::{
     authorization::ManagementScope,
     client::{
-        ClientCredentialSummary, ClientCredentialType, ClientOid, GrantType, OAuthProtocolVersion,
-        OpenIdConnectClient, OpenIdConnectClientPlatformType,
+        AccessTokenFormat, ClientCredentialSummary, ClientCredentialType, ClientOid, GrantType,
+        OAuthProtocolVersion, OpenIdConnectClient, OpenIdConnectClientPlatformType,
     },
     protocol::{SubjectType, TokenEndpointAuthMethod},
 };
@@ -77,6 +77,17 @@ pub(crate) enum ClientOAuthVersion {
     V2_0,
     #[graphql(name = "OAUTH_2_1")]
     V2_1,
+}
+
+/// Format of the access tokens a client receives. Omitting the input inherits
+/// the live global `openid_connect.default_access_token_format` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[graphql(name = "AccessTokenFormat", remote = "AccessTokenFormat")]
+pub(crate) enum AccessTokenFormatValue {
+    /// Signed JWT that a resource server can verify on its own.
+    Jwt,
+    /// Short reference that only this server can resolve.
+    Opaque,
 }
 
 /// How the `sub` claim is formed for this client's users.
@@ -315,6 +326,15 @@ impl ClientNode {
             .map(Into::into)
     }
 
+    /// Format of this client's access tokens. `null` inherits the global setting.
+    async fn access_token_format(&self) -> Option<AccessTokenFormatValue> {
+        self.record
+            .metadata()
+            .settings
+            .access_token_format
+            .map(Into::into)
+    }
+
     /// Whether issued ID Tokens carry the standard claims the granted scopes cover.
     async fn include_scoped_claims_in_id_token(&self) -> bool {
         self.record
@@ -471,6 +491,9 @@ pub(crate) struct ClientSettingsInput {
     /// Omitting this inherits the live global OAuth version.
     #[graphql(default)]
     pub oauth_version: Option<ClientOAuthVersion>,
+    /// Omitting this inherits the live global access token format.
+    #[graphql(default)]
+    pub access_token_format: Option<AccessTokenFormatValue>,
     #[graphql(default)]
     pub include_scoped_claims_in_id_token: bool,
     #[graphql(default)]
@@ -496,6 +519,7 @@ impl From<ClientSettingsInput> for ClientProtocolSettings {
             skip_consent: input.skip_consent,
             cors_enabled: input.cors_enabled,
             oauth_version: input.oauth_version.map(Into::into),
+            access_token_format: input.access_token_format.map(Into::into),
             include_scoped_claims_in_id_token: input.include_scoped_claims_in_id_token,
             include_scoped_claims_in_access_token: input.include_scoped_claims_in_access_token,
         }

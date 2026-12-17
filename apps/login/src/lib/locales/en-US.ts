@@ -351,6 +351,7 @@ const enUS = {
   revoke: 'You can revoke this application’s access at any time in account settings.',
   enhancedNavigationError: 'Enhanced navigation is temporarily unavailable. Refresh the page, or submit again with JavaScript disabled.',
   temporaryError: 'The request cannot be completed right now. Try again later.',
+  sessionTooLarge: 'The sign-in credential is larger than the browser can store. Ask an administrator to change the access token format.',
   close: 'Close',
   loading: 'Loading…',
 } as const

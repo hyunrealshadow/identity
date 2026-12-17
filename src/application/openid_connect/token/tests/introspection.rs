@@ -47,6 +47,9 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
+                auth_time: None,
+                acr: None,
+                amr: Vec::new(),
             }),
             Timestamp::now() + SignedDuration::from_hours(1),
         )
@@ -63,7 +66,7 @@ async fn signed_access_token_returns_claims_and_tampering_is_inactive() {
         .unwrap();
     let subject = identity_domain::protocol::identifier::user_subject(user_oid);
     let token = service
-        .sign_access_token(AccessTokenJwtInput {
+        .issue_access_token(AccessTokenJwtInput {
             resources: &[],
             token_oid: AccessTokenOid::from_uuid(record.oid.as_uuid()),
             key_id: &key_id,
@@ -227,6 +230,9 @@ async fn machine_access_token_introspects_with_the_client_subject() {
                 device_authorization_oid: None,
                 client_authentication_mode: None,
                 claims: None,
+                auth_time: None,
+                acr: None,
+                amr: Vec::new(),
             }),
             Timestamp::now() + SignedDuration::from_hours(1),
         )
@@ -243,7 +249,7 @@ async fn machine_access_token_introspects_with_the_client_subject() {
         .unwrap()
         .unwrap();
     let token = service
-        .sign_access_token(AccessTokenJwtInput {
+        .issue_access_token(AccessTokenJwtInput {
             resources: &resources,
             token_oid: AccessTokenOid::from_uuid(record.oid.as_uuid()),
             key_id: &key_id,
