@@ -728,7 +728,7 @@ export async function elevatedAccessToken(): Promise<AccountToken | undefined> {
   }
 }
 
-export async function clearElevatedAuthorization() {
+async function clearElevatedAuthorization() {
   await (
     await useAuthorizationSession()
   ).update(NO_ELEVATION)

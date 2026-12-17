@@ -552,6 +552,10 @@ guessing:
   session is rejected.
 - The pending operation is not replayed. The client restores the user's draft and
   the user submits again, so a step-up cannot silently repeat a write.
+- A step-up is not single-use. Its token serves every operation its scope covers
+  until the operation's freshness window passes. Switching accounts or signing
+  out drops it, and a password or TOTP change withdraws it with the account's
+  other tokens.
 - Explicit account switching uses `prompt=select_account`; ordinary sign-in omits
   `prompt`.
 

@@ -60,28 +60,40 @@ async function graphqlAccessToken(options?: GraphqlOptions) {
     : await accessToken()
 }
 
+/**
+ * The token to use for an operation, with the local check's verdict on it.
+ *
+ * An elevation serves any number of operations until it is no longer fresh
+ * enough, but it is scoped for the purpose it was obtained for. When it does
+ * not cover this operation, the ordinary token may, and otherwise still tells
+ * whether reauthenticating would help.
+ */
+async function authorizeOperation(
+  query: string,
+  variables: Record<string, unknown> | undefined,
+  options: GraphqlOptions | undefined,
+) {
+  const token = await graphqlAccessToken(options)
+  if (!token) return
+  const result = await evaluatePreflight(query, variables, token)
+  if (options?.authorization !== 'elevated' || !rejects(result)) return { token, result }
+  const standard = await accessToken()
+  if (!standard || standard.token === token.token) return { token, result }
+  const fallback = await evaluatePreflight(query, variables, standard)
+  return fallback.status === 'forbidden'
+    ? { token, result }
+    : { token: standard, result: fallback }
+}
+
 /** Check the selected API before opening a form, without submitting it. */
 export async function preflightIdentityGraphql(
   query: string,
   variables?: Record<string, unknown>,
   options?: GraphqlOptions,
 ) {
-  const standard = await accessToken()
-  const elevated =
-    options?.authorization === 'elevated' ? await elevatedAccessToken() : undefined
-  if (!standard && !elevated) throw new AccountSessionExpiredError()
-
-  let result = await evaluatePreflight(query, variables, (elevated ?? standard)!)
-  // An elevation token is minted for a single purpose. After an MFA change it
-  // can carry `user.*` only, so an unrelated operation's scope looks
-  // forbidden even though reauthenticating for that purpose would grant it.
-  // The ordinary token still answers whether the operation is reachable that
-  // way, so let it run the same check instead of reporting a dead end.
-  if (result?.status === 'forbidden' && elevated && standard) {
-    const fallback = await evaluatePreflight(query, variables, standard)
-    if (fallback && fallback.status !== 'forbidden') result = fallback
-  }
-  if (result) assertPreflightRejection(result)
+  const authorized = await authorizeOperation(query, variables, options)
+  if (!authorized) throw new AccountSessionExpiredError()
+  assertPreflightRejection(authorized.result)
 }
 
 export async function identityGraphql<T>(
@@ -89,10 +101,10 @@ export async function identityGraphql<T>(
   variables?: Record<string, unknown>,
   options?: GraphqlOptions,
 ) {
-  const token = await graphqlAccessToken(options)
-  if (!token) return
-  const preflight = await evaluatePreflight(query, variables, token)
-  if (preflight) assertPreflightRejection(preflight)
+  const authorized = await authorizeOperation(query, variables, options)
+  if (!authorized) return
+  const { token, result } = authorized
+  assertPreflightRejection(result)
   const headers = forwardRequestContext(
     new Headers({
       accept: 'application/graphql-response+json, application/json',
@@ -183,7 +195,7 @@ async function evaluatePreflight(
   query: string,
   variables: Record<string, unknown> | undefined,
   token: AccountToken,
-): Promise<PreflightResult | undefined> {
+): Promise<PreflightResult> {
   const context = tokenPreflightContext(token)
   let result = preflightOperation(query, variables, context)
   if (result.status === 'unknown' && context.scopes.includes('user.read')) {
@@ -215,8 +227,12 @@ async function evaluatePreflight(
   return result
 }
 
+function rejects(result: PreflightResult) {
+  return result.status === 'forbidden' || result.status === 'reauthentication'
+}
+
 function assertPreflightRejection(result: PreflightResult) {
-  if (result.status !== 'forbidden' && result.status !== 'reauthentication') return
+  if (!rejects(result)) return
   const authentication = result.status === 'reauthentication'
   emitEvent('graphql.access_preflight', {
     outcome: 'rejected', reason: result.status,

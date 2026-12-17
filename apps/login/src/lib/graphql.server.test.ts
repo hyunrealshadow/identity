@@ -136,6 +136,27 @@ describe('identityGraphql', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ['does not cover the operation', token('user.*', 'aal2', 10)],
+    ['is staler than the ordinary sign-in', token('user.read user.write password.change', 'aal2', 4000)],
+  ])('submits with the account token when the step-up token %s', async (_, elevated) => {
+    mocks.accessToken.mockResolvedValue(token('user.read password.change', 'aal2', 5))
+    mocks.elevatedAccessToken.mockResolvedValue(elevated)
+    const fetch = vi.fn(async (_url: URL, _init: RequestInit) =>
+      jsonResponse({ data: { security: { mfaEnabled: true }, changePassword: { changed: true } } }))
+    vi.stubGlobal('fetch', fetch)
+    await identityGraphql(
+      'mutation Change($input: ChangePasswordInput!) { changePassword(input: $input) { changed } }',
+      undefined,
+      { authorization: 'elevated' },
+    )
+    // Decided before the write: it is sent once, with the token that qualifies.
+    const writes = fetch.mock.calls.map(([, init]) => init)
+      .filter((init) => String(init.body).includes('mutation'))
+    expect(writes).toHaveLength(1)
+    expect(new Headers(writes[0].headers).get('authorization')).toBe('Bearer opaque-aal2-5')
+  })
+
   it('still denies an operation neither token can reach', async () => {
     mocks.accessToken.mockResolvedValue(token('user.read', 'aal2', 10))
     mocks.elevatedAccessToken.mockResolvedValue(token('user.read user.*', 'aal2', 10))

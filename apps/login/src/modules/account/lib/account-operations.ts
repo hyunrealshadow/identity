@@ -44,5 +44,14 @@ export function preflightAccountAction(action: string, access?: AccountAccessCon
   const operation = accountOperation(action)
   const context = operation && access?.[operation.authorization]
   if (!operation || !context) return { status: 'unknown', requiredScopes: [] }
-  return preflightOperation(operation.document, undefined, context)
+  const result = preflightOperation(operation.document, undefined, context)
+  // An elevation is scoped for one purpose; like the server, let the ordinary
+  // token answer for an operation the elevation does not cover.
+  if (
+    operation.authorization !== 'elevated' ||
+    (result.status !== 'forbidden' && result.status !== 'reauthentication') ||
+    !access.default
+  ) return result
+  const fallback = preflightOperation(operation.document, undefined, access.default)
+  return fallback.status === 'forbidden' ? result : fallback
 }

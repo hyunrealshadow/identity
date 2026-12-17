@@ -28,4 +28,13 @@ describe('browser account preflight from executable schema directives', () => {
     expect(preflightAccountAction(action, access(0)).status).toBe('allowed')
     expect(preflightAccountAction(action, access(3_601)).status).toBe('reauthentication')
   })
+  it('asks the ordinary sign-in about an operation the elevation does not cover', () => {
+    const elevated = { ...access(0).elevated, scopes: ['user.read', 'user.write'] }
+    const check = (age: number) =>
+      preflightAccountAction('change-password', { default: access(age).default, elevated }).status
+    expect(check(0)).toBe('allowed')
+    expect(check(3_601)).toBe('reauthentication')
+    expect(preflightAccountAction('update-username', { default: access(400).default, elevated }).status)
+      .toBe('allowed')
+  })
 })

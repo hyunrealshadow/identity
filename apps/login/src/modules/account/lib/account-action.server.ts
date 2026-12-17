@@ -15,7 +15,6 @@ import { AccountSessionExpiredError, GraphqlRequestError, identityGraphql, prefl
 import { translate, type Locale } from '#/lib/i18n'
 import { requestLocale } from '#/lib/i18n.server'
 import {
-  clearElevatedAuthorization,
   clearMfaUiState,
   completeTotpStateChange,
   finishLogout,
@@ -154,7 +153,6 @@ export async function executeAccountAction(
         },
         { authorization: 'elevated' },
       )
-      await clearElevatedAuthorization()
     } else if (action === 'update-email') {
       const result = await requireGraphql<{
         updateEmail: { verification: { email: string } | null }
@@ -167,7 +165,6 @@ export async function executeAccountAction(
         },
         { authorization: 'elevated' },
       )
-      await clearElevatedAuthorization()
       if (result.updateEmail.verification) {
         await storeAccountFlash({ message: 'verificationSent' })
         return { ok: true }
@@ -201,7 +198,6 @@ export async function executeAccountAction(
         },
         { authorization: 'elevated' },
       )
-      await clearElevatedAuthorization()
     } else if (action === 'begin-totp') {
       const result = await requireGraphql<{
         beginTotpEnrollment: {
@@ -271,7 +267,6 @@ export async function executeAccountAction(
         { authorization: 'elevated' },
       )
       await completeTotpStateChange(true)
-      await clearElevatedAuthorization()
     } else if (action === 'disable-totp') {
       await requireGraphql(
         accountOperations["disable-totp"].document,
@@ -279,7 +274,6 @@ export async function executeAccountAction(
         { authorization: 'elevated' },
       )
       await completeTotpStateChange(false)
-      await clearElevatedAuthorization()
     } else if (action === 'regenerate-recovery-codes') {
       const result = await requireGraphql<{
         regenerateRecoveryCodes: { recoveryCodes: Array<string> }
@@ -291,7 +285,6 @@ export async function executeAccountAction(
       await storeRegeneratedRecoveryCodes(
         result.regenerateRecoveryCodes.recoveryCodes,
       )
-      await clearElevatedAuthorization()
     } else {
       throw new AccountActionError(translate(locale, 'accountUnknownAction'))
     }

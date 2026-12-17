@@ -4,7 +4,6 @@ import { AccountSessionExpiredError, GraphqlRequestError } from '#/lib/graphql.s
 import { executeAccountAction } from '#/modules/account/lib/account-action.server'
 
 const mocks = vi.hoisted(() => ({
-  clearElevatedAuthorization: vi.fn(),
   clearMfaUiState: vi.fn(),
   completeTotpStateChange: vi.fn(),
   finishLogout: vi.fn(),
@@ -45,7 +44,6 @@ vi.mock('#/lib/i18n.server', () => ({
 }))
 
 vi.mock('#/lib/oauth.server', () => ({
-  clearElevatedAuthorization: mocks.clearElevatedAuthorization,
   clearMfaUiState: mocks.clearMfaUiState,
   completeTotpStateChange: mocks.completeTotpStateChange,
   finishLogout: mocks.finishLogout,
@@ -438,10 +436,9 @@ describe('executeAccountAction', () => {
       'NEWA-CODE',
       'NEWB-CODE',
     ])
-    expect(mocks.clearElevatedAuthorization).toHaveBeenCalledOnce()
   })
 
-  it('updates a username independently and clears elevated authorization', async () => {
+  it('updates a username independently', async () => {
     await expect(executeAccountAction({
       action: 'update-username',
       values: { username: 'alice' },
@@ -452,7 +449,6 @@ describe('executeAccountAction', () => {
       { input: { username: 'alice' } },
       { authorization: 'elevated' },
     )
-    expect(mocks.clearElevatedAuthorization).toHaveBeenCalledOnce()
   })
 
   it('updates an email independently and never sends the username', async () => {
@@ -467,7 +463,6 @@ describe('executeAccountAction', () => {
       { input: { email: 'alice@example.com' } },
       { authorization: 'elevated' },
     )
-    expect(mocks.clearElevatedAuthorization).toHaveBeenCalledOnce()
     expect(mocks.storeAccountFlash).toHaveBeenCalledWith({ message: 'saved' })
   })
 
