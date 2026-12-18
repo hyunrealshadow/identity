@@ -1,0 +1,15 @@
+//! Secrets at rest: owners keep a [`SecretRef`] in place of each secret and the
+//! secret itself is stored apart, sealed under a key encryption key held
+//! outside the database.
+
+pub mod error;
+pub mod format;
+pub mod model;
+pub mod sealed;
+
+pub use error::SecretError;
+pub use model::{
+    InvalidKekId, KekId, MAX_KEK_ID_LENGTH, ParseSecretFieldError, SecretOwner, SecretOwnerKind,
+    SecretPurpose, SecretRef, SecretScheme,
+};
+pub use sealed::{SealedSecret, SecretExpectation, SecretValue};
