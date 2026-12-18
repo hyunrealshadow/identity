@@ -24,6 +24,7 @@ pub mod login;
 pub mod role;
 pub mod role_permission;
 pub mod scope;
+pub mod secret;
 pub mod session;
 pub mod setting;
 pub mod user;

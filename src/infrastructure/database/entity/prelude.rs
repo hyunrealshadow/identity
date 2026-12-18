@@ -15,6 +15,7 @@ pub use super::key::Entity as Key;
 pub use super::key_jwk::Entity as KeyJwk;
 pub use super::login::Entity as Login;
 pub use super::scope::Entity as Scope;
+pub use super::secret::Entity as Secret;
 pub use super::session::Entity as Session;
 pub use super::setting::Entity as Setting;
 pub use super::user::Entity as User;
