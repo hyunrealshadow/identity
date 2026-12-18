@@ -17,6 +17,7 @@ pub mod observability;
 pub mod openid_connect;
 pub mod pagination;
 pub mod rbac;
+pub mod secret;
 pub mod setting;
 pub mod user;
 

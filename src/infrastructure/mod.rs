@@ -15,6 +15,7 @@ pub mod lifecycle;
 pub mod observability;
 pub mod openid_connect;
 pub mod resources;
+pub mod secret;
 pub mod services;
 pub mod settings;
 pub mod state;

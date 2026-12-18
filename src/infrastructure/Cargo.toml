@@ -66,6 +66,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 webauthn-rs = { version = "0.6.3", features = ["danger-allow-state-serialisation"] }
+zeroize = { workspace = true }
 
 [features]
 oidc-conformance = []

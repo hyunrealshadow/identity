@@ -2896,6 +2896,7 @@ dependencies = [
  "url",
  "uuid",
  "validator",
+ "zeroize",
 ]
 
 [[package]]
@@ -2995,6 +2996,7 @@ dependencies = [
  "webauthn-rs",
  "writeable",
  "x509-cert",
+ "zeroize",
 ]
 
 [[package]]

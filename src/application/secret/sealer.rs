@@ -1,0 +1,199 @@
+use std::sync::Arc;
+
+use domain::secret::{
+    KekId, SealedSecret, SecretError, SecretExpectation, SecretOwner, SecretPurpose, SecretRef,
+    SecretScheme, SecretValue,
+    format::{KEY_SIZE, NONCE_SIZE, TAG_SIZE, WRAPPED_DEK_SIZE, content_aad, wrap_aad},
+};
+use uuid::Builder;
+use zeroize::Zeroizing;
+
+/// Authenticated encryption under a caller-supplied key and nonce.
+pub trait SecretCipher: Send + Sync {
+    fn encrypt(
+        &self,
+        key: &[u8; KEY_SIZE],
+        nonce: &[u8; NONCE_SIZE],
+        plaintext: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, SecretError>;
+
+    /// Fails with [`SecretError::Corrupt`] when authentication fails.
+    fn decrypt(
+        &self,
+        key: &[u8; KEY_SIZE],
+        nonce: &[u8; NONCE_SIZE],
+        ciphertext: &[u8],
+        aad: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, SecretError>;
+}
+
+/// The key encryption keys this instance holds. It wraps and unwraps DEKs and
+/// never hands out a key encryption key, so a remote key service can stand in.
+pub trait KeyEncryptionKeyRing: Send + Sync {
+    /// The key new secrets are wrapped with.
+    fn active(&self) -> &KekId;
+
+    fn wrap(
+        &self,
+        kid: &KekId,
+        nonce: &[u8; NONCE_SIZE],
+        dek: &[u8; KEY_SIZE],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, SecretError>;
+
+    /// Fails with [`SecretError::KeyUnavailable`] for a key this instance does
+    /// not hold and [`SecretError::Corrupt`] when authentication fails.
+    fn unwrap(
+        &self,
+        kid: &KekId,
+        nonce: &[u8; NONCE_SIZE],
+        wrapped: &[u8],
+        aad: &[u8],
+    ) -> Result<Zeroizing<[u8; KEY_SIZE]>, SecretError>;
+}
+
+/// The system random source. A failure stops the operation.
+pub trait SecretRandom: Send + Sync {
+    fn fill(&self, buffer: &mut [u8]) -> Result<(), SecretError>;
+}
+
+/// Seals secrets for their owners and opens them for callers that know which
+/// owner and purpose they expect.
+pub struct SecretSealer {
+    kek: Arc<dyn KeyEncryptionKeyRing>,
+    cipher: Arc<dyn SecretCipher>,
+    random: Arc<dyn SecretRandom>,
+}
+
+impl SecretSealer {
+    pub fn new(
+        kek: Arc<dyn KeyEncryptionKeyRing>,
+        cipher: Arc<dyn SecretCipher>,
+        random: Arc<dyn SecretRandom>,
+    ) -> Self {
+        Self {
+            kek,
+            cipher,
+            random,
+        }
+    }
+
+    #[must_use]
+    pub fn active_kid(&self) -> &KekId {
+        self.kek.active()
+    }
+
+    /// Seals `plaintext` as a new secret of `owner` under a fresh reference,
+    /// DEK and nonces, wrapped with the active key encryption key.
+    pub fn seal(
+        &self,
+        owner: SecretOwner,
+        purpose: SecretPurpose,
+        plaintext: &[u8],
+    ) -> Result<SealedSecret, SecretError> {
+        if purpose.owner_kind() != owner.kind {
+            return Err(SecretError::OwnerMismatch);
+        }
+        let mut reference = [0_u8; 16];
+        self.random.fill(&mut reference)?;
+        let reference = SecretRef::from_uuid(Builder::from_random_bytes(reference).into_uuid());
+        let mut dek = Zeroizing::new([0_u8; KEY_SIZE]);
+        self.random.fill(dek.as_mut())?;
+        let dek_nonce = self.nonce()?;
+        let nonce = self.nonce()?;
+
+        let scheme = SecretScheme::CURRENT;
+        let kid = self.kek.active().clone();
+        let wrapped_dek =
+            self.kek
+                .wrap(&kid, &dek_nonce, &dek, &wrap_aad(scheme, reference, &kid))?;
+        let ciphertext = self.cipher.encrypt(
+            &dek,
+            &nonce,
+            plaintext,
+            &content_aad(scheme, reference, owner, purpose),
+        )?;
+        Ok(SealedSecret {
+            reference,
+            owner,
+            purpose,
+            scheme,
+            kid,
+            wrapped_dek,
+            dek_nonce,
+            nonce,
+            ciphertext,
+        })
+    }
+
+    /// Opens a loaded secret after checking it is exactly the one expected.
+    pub fn open(
+        &self,
+        expected: &SecretExpectation,
+        sealed: &SealedSecret,
+    ) -> Result<SecretValue, SecretError> {
+        expected.check(sealed)?;
+        let dek = self.unwrap_dek(sealed)?;
+        if sealed.ciphertext.len() < TAG_SIZE {
+            return Err(SecretError::Corrupt);
+        }
+        let plaintext = self.cipher.decrypt(
+            &dek,
+            &sealed.nonce,
+            &sealed.ciphertext,
+            &content_aad(
+                sealed.scheme,
+                sealed.reference,
+                sealed.owner,
+                sealed.purpose,
+            ),
+        )?;
+        Ok(SecretValue::new(plaintext))
+    }
+
+    /// Rewraps the DEK of a secret held under another key with the active key
+    /// encryption key and a fresh nonce. The content is left as it is. Returns
+    /// `None` when the secret already uses the active key.
+    pub fn rewrap(&self, sealed: &SealedSecret) -> Result<Option<SealedSecret>, SecretError> {
+        let active = self.kek.active();
+        if &sealed.kid == active {
+            return Ok(None);
+        }
+        let dek = self.unwrap_dek(sealed)?;
+        let dek_nonce = self.nonce()?;
+        let wrapped_dek = self.kek.wrap(
+            active,
+            &dek_nonce,
+            &dek,
+            &wrap_aad(sealed.scheme, sealed.reference, active),
+        )?;
+        Ok(Some(SealedSecret {
+            kid: active.clone(),
+            wrapped_dek,
+            dek_nonce,
+            ..sealed.clone()
+        }))
+    }
+
+    fn unwrap_dek(&self, sealed: &SealedSecret) -> Result<Zeroizing<[u8; KEY_SIZE]>, SecretError> {
+        match sealed.scheme {
+            SecretScheme::XChaCha20Poly1305Envelope1 => {}
+        }
+        if sealed.wrapped_dek.len() != WRAPPED_DEK_SIZE {
+            return Err(SecretError::Corrupt);
+        }
+        self.kek.unwrap(
+            &sealed.kid,
+            &sealed.dek_nonce,
+            &sealed.wrapped_dek,
+            &wrap_aad(sealed.scheme, sealed.reference, &sealed.kid),
+        )
+    }
+
+    fn nonce(&self) -> Result<[u8; NONCE_SIZE], SecretError> {
+        let mut nonce = [0_u8; NONCE_SIZE];
+        self.random.fill(&mut nonce)?;
+        Ok(nonce)
+    }
+}

@@ -19,19 +19,30 @@ pub fn encrypt(
     aad: &[u8],
 ) -> Result<([u8; 24], Vec<u8>), CryptoError> {
     let nonce = XNonce::generate();
+    let mut nonce_bytes = [0u8; 24];
+    nonce_bytes.copy_from_slice(&nonce);
+    let ciphertext = encrypt_with_nonce(key, &nonce_bytes, plaintext, aad)?;
+    Ok((nonce_bytes, ciphertext))
+}
+
+/// Encrypts under a nonce the caller drew. The caller must never repeat a
+/// nonce under the same key.
+pub fn encrypt_with_nonce(
+    key: &[u8; KEY_SIZE],
+    nonce: &[u8; 24],
+    plaintext: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     let cipher = XChaCha20Poly1305::new(key.into());
-    let ciphertext = cipher
+    cipher
         .encrypt(
-            &nonce,
+            nonce.into(),
             Payload {
                 msg: plaintext,
                 aad,
             },
         )
-        .map_err(|_| CryptoError::Encrypt)?;
-    let mut nonce_bytes = [0u8; 24];
-    nonce_bytes.copy_from_slice(&nonce);
-    Ok((nonce_bytes, ciphertext))
+        .map_err(|_| CryptoError::Encrypt)
 }
 
 pub fn decrypt(
