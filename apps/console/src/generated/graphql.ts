@@ -247,6 +247,8 @@ export type AuthorizationSource =
  * clear the field back to the provider default.
  */
 export type ClientAdvancedSettingsInput = {
+  /** Empty follows `idTokenSignedResponseAlgs`. */
+  accessTokenSignedResponseAlgs?: Array<string>;
   backchannelLogoutSessionRequired?: boolean;
   backchannelLogoutUri?: string | null | undefined;
   clientUri?: string | null | undefined;
@@ -1094,9 +1096,9 @@ export type ConsoleAccountThemeQueryVariables = Exact<{ [key: string]: never; }>
 
 export type ConsoleAccountThemeQuery = { account: { id: string, theme: string | null, locale: string | null, zoneInfo: string | null } | null };
 
-export type ConsoleClientAdvancedSettingsFieldsFragment = { frontchannelLogoutUri: string | null, frontchannelLogoutSessionRequired: boolean, backchannelLogoutUri: string | null, backchannelLogoutSessionRequired: boolean, logoUri: string | null, clientUri: string | null, policyUri: string | null, tosUri: string | null, contacts: Array<string>, subjectType: ClientSubjectType, sectorIdentifierUri: string | null, defaultMaxAge: number | null, requireAuthTime: boolean, defaultAcrValues: Array<string>, idTokenSignedResponseAlgs: Array<string>, idTokenEncryptedResponseAlgs: Array<string>, idTokenEncryptedResponseEncs: Array<string>, userinfoSignedResponseAlgs: Array<string>, userinfoEncryptedResponseAlgs: Array<string>, userinfoEncryptedResponseEncs: Array<string>, requestObjectSigningAlgs: Array<string>, requestObjectEncryptionAlgs: Array<string>, requestObjectEncryptionEncs: Array<string>, requestUris: Array<string>, tokenEndpointAuthSigningAlgs: Array<string>, initiateLoginUri: string | null };
+export type ConsoleClientAdvancedSettingsFieldsFragment = { frontchannelLogoutUri: string | null, frontchannelLogoutSessionRequired: boolean, backchannelLogoutUri: string | null, backchannelLogoutSessionRequired: boolean, logoUri: string | null, clientUri: string | null, policyUri: string | null, tosUri: string | null, contacts: Array<string>, subjectType: ClientSubjectType, sectorIdentifierUri: string | null, defaultMaxAge: number | null, requireAuthTime: boolean, defaultAcrValues: Array<string>, idTokenSignedResponseAlgs: Array<string>, accessTokenSignedResponseAlgs: Array<string>, idTokenEncryptedResponseAlgs: Array<string>, idTokenEncryptedResponseEncs: Array<string>, userinfoSignedResponseAlgs: Array<string>, userinfoEncryptedResponseAlgs: Array<string>, userinfoEncryptedResponseEncs: Array<string>, requestObjectSigningAlgs: Array<string>, requestObjectEncryptionAlgs: Array<string>, requestObjectEncryptionEncs: Array<string>, requestUris: Array<string>, tokenEndpointAuthSigningAlgs: Array<string>, initiateLoginUri: string | null };
 
-export type ConsoleClientFieldsFragment = { id: string, name: string, description: string, builtIn: boolean, enabled: boolean, postLogoutRedirectUris: Array<string>, grantTypes: Array<ClientGrantType>, allowPublicClientFlow: boolean, requirePushedAuthorizationRequests: boolean, skipConsent: boolean, corsEnabled: boolean, oauthVersion: ClientOAuthVersion | null, accessTokenFormat: AccessTokenFormat | null, includeScopedClaimsInIdToken: boolean, includeScopedClaimsInAccessToken: boolean, corsOrigins: Array<string>, version: string, createdAt: string, updatedAt: string | null, names: Array<{ locale: string, value: string }>, descriptions: Array<{ locale: string, value: string }>, platforms: Array<{ platform: ClientPlatformType, redirectUris: Array<string> }>, advancedSettings: { frontchannelLogoutUri: string | null, frontchannelLogoutSessionRequired: boolean, backchannelLogoutUri: string | null, backchannelLogoutSessionRequired: boolean, logoUri: string | null, clientUri: string | null, policyUri: string | null, tosUri: string | null, contacts: Array<string>, subjectType: ClientSubjectType, sectorIdentifierUri: string | null, defaultMaxAge: number | null, requireAuthTime: boolean, defaultAcrValues: Array<string>, idTokenSignedResponseAlgs: Array<string>, idTokenEncryptedResponseAlgs: Array<string>, idTokenEncryptedResponseEncs: Array<string>, userinfoSignedResponseAlgs: Array<string>, userinfoEncryptedResponseAlgs: Array<string>, userinfoEncryptedResponseEncs: Array<string>, requestObjectSigningAlgs: Array<string>, requestObjectEncryptionAlgs: Array<string>, requestObjectEncryptionEncs: Array<string>, requestUris: Array<string>, tokenEndpointAuthSigningAlgs: Array<string>, initiateLoginUri: string | null } };
+export type ConsoleClientFieldsFragment = { id: string, name: string, description: string, builtIn: boolean, enabled: boolean, postLogoutRedirectUris: Array<string>, grantTypes: Array<ClientGrantType>, allowPublicClientFlow: boolean, requirePushedAuthorizationRequests: boolean, skipConsent: boolean, corsEnabled: boolean, oauthVersion: ClientOAuthVersion | null, accessTokenFormat: AccessTokenFormat | null, includeScopedClaimsInIdToken: boolean, includeScopedClaimsInAccessToken: boolean, corsOrigins: Array<string>, version: string, createdAt: string, updatedAt: string | null, names: Array<{ locale: string, value: string }>, descriptions: Array<{ locale: string, value: string }>, platforms: Array<{ platform: ClientPlatformType, redirectUris: Array<string> }>, advancedSettings: { frontchannelLogoutUri: string | null, frontchannelLogoutSessionRequired: boolean, backchannelLogoutUri: string | null, backchannelLogoutSessionRequired: boolean, logoUri: string | null, clientUri: string | null, policyUri: string | null, tosUri: string | null, contacts: Array<string>, subjectType: ClientSubjectType, sectorIdentifierUri: string | null, defaultMaxAge: number | null, requireAuthTime: boolean, defaultAcrValues: Array<string>, idTokenSignedResponseAlgs: Array<string>, accessTokenSignedResponseAlgs: Array<string>, idTokenEncryptedResponseAlgs: Array<string>, idTokenEncryptedResponseEncs: Array<string>, userinfoSignedResponseAlgs: Array<string>, userinfoEncryptedResponseAlgs: Array<string>, userinfoEncryptedResponseEncs: Array<string>, requestObjectSigningAlgs: Array<string>, requestObjectEncryptionAlgs: Array<string>, requestObjectEncryptionEncs: Array<string>, requestUris: Array<string>, tokenEndpointAuthSigningAlgs: Array<string>, initiateLoginUri: string | null } };
 
 export type ConsoleClientsQueryVariables = Exact<{
   filter?: ClientFilter | null | undefined;
@@ -1115,7 +1117,7 @@ export type ConsoleClientQueryVariables = Exact<{
 }>;
 
 
-export type ConsoleClientQuery = { client: { id: string, name: string, description: string, builtIn: boolean, enabled: boolean, postLogoutRedirectUris: Array<string>, grantTypes: Array<ClientGrantType>, allowPublicClientFlow: boolean, requirePushedAuthorizationRequests: boolean, skipConsent: boolean, corsEnabled: boolean, oauthVersion: ClientOAuthVersion | null, accessTokenFormat: AccessTokenFormat | null, includeScopedClaimsInIdToken: boolean, includeScopedClaimsInAccessToken: boolean, corsOrigins: Array<string>, version: string, createdAt: string, updatedAt: string | null, names: Array<{ locale: string, value: string }>, descriptions: Array<{ locale: string, value: string }>, platforms: Array<{ platform: ClientPlatformType, redirectUris: Array<string> }>, advancedSettings: { frontchannelLogoutUri: string | null, frontchannelLogoutSessionRequired: boolean, backchannelLogoutUri: string | null, backchannelLogoutSessionRequired: boolean, logoUri: string | null, clientUri: string | null, policyUri: string | null, tosUri: string | null, contacts: Array<string>, subjectType: ClientSubjectType, sectorIdentifierUri: string | null, defaultMaxAge: number | null, requireAuthTime: boolean, defaultAcrValues: Array<string>, idTokenSignedResponseAlgs: Array<string>, idTokenEncryptedResponseAlgs: Array<string>, idTokenEncryptedResponseEncs: Array<string>, userinfoSignedResponseAlgs: Array<string>, userinfoEncryptedResponseAlgs: Array<string>, userinfoEncryptedResponseEncs: Array<string>, requestObjectSigningAlgs: Array<string>, requestObjectEncryptionAlgs: Array<string>, requestObjectEncryptionEncs: Array<string>, requestUris: Array<string>, tokenEndpointAuthSigningAlgs: Array<string>, initiateLoginUri: string | null } } | null };
+export type ConsoleClientQuery = { client: { id: string, name: string, description: string, builtIn: boolean, enabled: boolean, postLogoutRedirectUris: Array<string>, grantTypes: Array<ClientGrantType>, allowPublicClientFlow: boolean, requirePushedAuthorizationRequests: boolean, skipConsent: boolean, corsEnabled: boolean, oauthVersion: ClientOAuthVersion | null, accessTokenFormat: AccessTokenFormat | null, includeScopedClaimsInIdToken: boolean, includeScopedClaimsInAccessToken: boolean, corsOrigins: Array<string>, version: string, createdAt: string, updatedAt: string | null, names: Array<{ locale: string, value: string }>, descriptions: Array<{ locale: string, value: string }>, platforms: Array<{ platform: ClientPlatformType, redirectUris: Array<string> }>, advancedSettings: { frontchannelLogoutUri: string | null, frontchannelLogoutSessionRequired: boolean, backchannelLogoutUri: string | null, backchannelLogoutSessionRequired: boolean, logoUri: string | null, clientUri: string | null, policyUri: string | null, tosUri: string | null, contacts: Array<string>, subjectType: ClientSubjectType, sectorIdentifierUri: string | null, defaultMaxAge: number | null, requireAuthTime: boolean, defaultAcrValues: Array<string>, idTokenSignedResponseAlgs: Array<string>, accessTokenSignedResponseAlgs: Array<string>, idTokenEncryptedResponseAlgs: Array<string>, idTokenEncryptedResponseEncs: Array<string>, userinfoSignedResponseAlgs: Array<string>, userinfoEncryptedResponseAlgs: Array<string>, userinfoEncryptedResponseEncs: Array<string>, requestObjectSigningAlgs: Array<string>, requestObjectEncryptionAlgs: Array<string>, requestObjectEncryptionEncs: Array<string>, requestUris: Array<string>, tokenEndpointAuthSigningAlgs: Array<string>, initiateLoginUri: string | null } } | null };
 
 export type ConsoleClientCredentialsQueryVariables = Exact<{
   id: string | number;
@@ -1236,7 +1238,7 @@ export type ConsoleClientEndpointsQuery = { instanceMetadata: { issuer: string, 
 export type ConsoleClientMetadataOptionsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ConsoleClientMetadataOptionsQuery = { clientMetadataOptions: { subjectTypes: Array<string>, acrValues: Array<string>, idTokenSigningAlgs: Array<string>, idTokenEncryptionAlgs: Array<string>, idTokenEncryptionEncs: Array<string>, userinfoSigningAlgs: Array<string>, userinfoEncryptionAlgs: Array<string>, userinfoEncryptionEncs: Array<string>, requestObjectSigningAlgs: Array<string>, requestObjectEncryptionAlgs: Array<string>, requestObjectEncryptionEncs: Array<string>, tokenEndpointAuthSigningAlgs: Array<string>, activeSigningAlgs: Array<string>, activeRequestObjectEncryptionAlgs: Array<string> } };
+export type ConsoleClientMetadataOptionsQuery = { clientMetadataOptions: { subjectTypes: Array<string>, acrValues: Array<string>, idTokenSigningAlgs: Array<string>, accessTokenSigningAlgs: Array<string>, idTokenEncryptionAlgs: Array<string>, idTokenEncryptionEncs: Array<string>, userinfoSigningAlgs: Array<string>, userinfoEncryptionAlgs: Array<string>, userinfoEncryptionEncs: Array<string>, requestObjectSigningAlgs: Array<string>, requestObjectEncryptionAlgs: Array<string>, requestObjectEncryptionEncs: Array<string>, tokenEndpointAuthSigningAlgs: Array<string>, activeSigningAlgs: Array<string>, activeRequestObjectEncryptionAlgs: Array<string> } };
 
 export type ConsoleResourcesQueryVariables = Exact<{
   filter?: ResourceFilter | null | undefined;
@@ -1940,6 +1942,7 @@ export const ConsoleClientAdvancedSettingsFieldsFragmentDoc = new TypedDocumentS
   requireAuthTime
   defaultAcrValues
   idTokenSignedResponseAlgs
+  accessTokenSignedResponseAlgs
   idTokenEncryptedResponseAlgs
   idTokenEncryptedResponseEncs
   userinfoSignedResponseAlgs
@@ -2006,6 +2009,7 @@ export const ConsoleClientFieldsFragmentDoc = new TypedDocumentString(`
   requireAuthTime
   defaultAcrValues
   idTokenSignedResponseAlgs
+  accessTokenSignedResponseAlgs
   idTokenEncryptedResponseAlgs
   idTokenEncryptedResponseEncs
   userinfoSignedResponseAlgs
@@ -2413,6 +2417,7 @@ export const ConsoleClientDocument = new TypedDocumentString(`
   requireAuthTime
   defaultAcrValues
   idTokenSignedResponseAlgs
+  accessTokenSignedResponseAlgs
   idTokenEncryptedResponseAlgs
   idTokenEncryptedResponseEncs
   userinfoSignedResponseAlgs
@@ -2689,6 +2694,7 @@ export const ConsoleClientMetadataOptionsDocument = new TypedDocumentString(`
     subjectTypes
     acrValues
     idTokenSigningAlgs
+    accessTokenSigningAlgs
     idTokenEncryptionAlgs
     idTokenEncryptionEncs
     userinfoSigningAlgs

@@ -87,7 +87,8 @@ impl AuthorizeService {
         }
 
         let issuer = self.provider_service.issuer()?;
-        let (signing_key_id, signing_key_pem, signing_alg) = self.load_signing_key_impl().await?;
+        let (signing_key_id, signing_key_pem, signing_alg) =
+            self.load_access_token_signing_key_impl(&client).await?;
         let audience = identity_domain::protocol::identifier::client_id(client_id);
         let auth_time_val = authentication
             .auth_time
@@ -251,7 +252,8 @@ impl AuthorizeService {
             .await?;
 
         let issuer = self.provider_service.issuer()?;
-        let (signing_key_id, signing_key_pem, signing_alg) = self.load_signing_key_impl().await?;
+        let (signing_key_id, signing_key_pem, signing_alg) =
+            self.load_access_token_signing_key_impl(&client).await?;
         let audience = identity_domain::protocol::identifier::client_id(client_id);
         let scope =
             ScopeSet::parse(&request.scope).map_err(authorize::error::ScopeInvalid::map_source())?;

@@ -146,12 +146,7 @@ impl TokenService {
         }
         let (scope, resources) = (selection.scope, selection.resources);
         let issuer = self.provider_service.issuer()?;
-        let configured_signing_key = self
-            .load_configured_signing_key(client.metadata().id_token_signed_response_algs.as_deref())
-            .await?;
-        let (key_id, private_key_pem, alg) = self
-            .load_access_token_signing_key(&configured_signing_key)
-            .await?;
+        let (key_id, private_key_pem, alg) = self.load_access_token_signing_key(&client).await?;
         let record = self
             .grant_artifact_repo
             .create(

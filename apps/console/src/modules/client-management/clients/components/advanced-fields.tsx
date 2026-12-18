@@ -755,6 +755,32 @@ export function AuthenticationRequirementRows(props: OptionProps) {
   )
 }
 
+/**
+ * How JWT access tokens are signed. Left empty they follow the ID Token, which
+ * the row says so the shared choice is never hidden.
+ */
+export function AccessTokenSigningRow(props: OptionProps) {
+  const { options } = props
+  return (
+    <ChoiceRow
+      {...props}
+      field="accessTokenSignedResponseAlgs"
+      ordered
+      autoHint="clientsAutoFollowIdTokenSigning"
+      label="clientsAccessTokenSigning"
+      description="clientsAccessTokenSigningHint"
+      supported={options?.accessTokenSigningAlgs}
+      keyed={options?.activeSigningAlgs}
+      resolves
+      missingKey={{
+        message: 'clientsAccessTokenSigningNoKey',
+        contact: 'clientsAccessTokenSigningNoKeyContact',
+        manage: 'signing-keys',
+      }}
+    />
+  )
+}
+
 /** ID Token and UserInfo signing and encryption. */
 export function TokenProtectionRows(props: OptionProps) {
   const { options, clientKeys } = props

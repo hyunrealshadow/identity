@@ -748,6 +748,11 @@ type ClientAdvancedSettings {
 	"""
 	defaultAcrValues: [String!]!
 	idTokenSignedResponseAlgs: [String!]!
+	"""
+	Signing algorithms for JWT access tokens, in order of preference.
+	Empty follows `idTokenSignedResponseAlgs`.
+	"""
+	accessTokenSignedResponseAlgs: [String!]!
 	idTokenEncryptedResponseAlgs: [String!]!
 	idTokenEncryptedResponseEncs: [String!]!
 	userinfoSignedResponseAlgs: [String!]!
@@ -781,6 +786,10 @@ input ClientAdvancedSettingsInput {
 	requireAuthTime: Boolean! = false
 	defaultAcrValues: [String!]! = []
 	idTokenSignedResponseAlgs: [String!]! = []
+	"""
+	Empty follows `idTokenSignedResponseAlgs`.
+	"""
+	accessTokenSignedResponseAlgs: [String!]! = []
 	idTokenEncryptedResponseAlgs: [String!]! = []
 	idTokenEncryptedResponseEncs: [String!]! = []
 	userinfoSignedResponseAlgs: [String!]! = []
@@ -926,6 +935,10 @@ type ClientMetadataOptions {
 	subjectTypes: [String!]!
 	acrValues: [String!]!
 	idTokenSigningAlgs: [String!]!
+	"""
+	Signing algorithms for JWT access tokens; never `none`.
+	"""
+	accessTokenSigningAlgs: [String!]!
 	idTokenEncryptionAlgs: [String!]!
 	idTokenEncryptionEncs: [String!]!
 	userinfoSigningAlgs: [String!]!

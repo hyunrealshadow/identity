@@ -311,7 +311,7 @@ impl TokenService {
 
         let issuer = self.provider_service.issuer()?;
         let (signing_key_id, signing_key_pem, signing_alg) = self
-            .load_access_token_signing_key(&configured_signing_key)
+            .load_access_token_signing_key(authenticated_client)
             .await?;
         let access_token_audience = if ScopeSet::parse(&scope)
             .map(|scope| scope.has_api_scopes())

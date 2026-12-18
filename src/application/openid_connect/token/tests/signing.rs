@@ -404,6 +404,55 @@ pub(super) async fn id_token_key_selection_uses_client_algorithm_and_published_b
 }
 
 #[tokio::test]
+pub(super) async fn access_token_key_follows_its_own_algorithm_or_else_the_id_token() {
+    let rsa = key_for_algorithm("RS256");
+    let ec = key_for_algorithm("ES256");
+    let rsa_binding = key_jwk_binding(&rsa, "RS256", Uuid::new_v4());
+    let ec_binding = key_jwk_binding(&ec, "ES256", Uuid::new_v4());
+    let mut service =
+        fixtures::build_token_service(Arc::new(MockGrantArtifactRepository::new()), Uuid::new_v4());
+    service.crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(
+        vec![rsa, ec],
+        vec![rsa_binding, ec_binding],
+    ));
+    let client_with = |id_token: Option<&str>, access_token: Option<&str>| {
+        let algorithms = |alg: Option<&str>| alg.map(|alg| vec![alg.parse().unwrap()]);
+        let mut metadata = test_metadata(None, None);
+        metadata.id_token_signed_response_algs = algorithms(id_token);
+        metadata.settings.access_token_signed_response_algs =
+            algorithms(access_token).unwrap_or_default();
+        OpenIdConnectClient::new(
+            test_client(ClientOid::generate()),
+            metadata,
+            test_platforms(),
+            test_scopes(),
+        )
+        .unwrap()
+    };
+    let access_alg = |client: OpenIdConnectClient| {
+        let service = &service;
+        async move {
+            service
+                .load_access_token_signing_key(&client)
+                .await
+                .unwrap()
+                .2
+                .as_str()
+                .to_owned()
+        }
+    };
+
+    // Without its own choice the access token matches the ID Token.
+    assert_eq!(access_alg(client_with(Some("ES256"), None)).await, "ES256");
+    assert_eq!(access_alg(client_with(Some("RS256"), None)).await, "RS256");
+    // Its own choice wins, whatever the ID Token uses.
+    assert_eq!(
+        access_alg(client_with(Some("RS256"), Some("ES256"))).await,
+        "ES256"
+    );
+}
+
+#[tokio::test]
 pub(super) async fn require_auth_time_never_invents_an_authentication_timestamp() {
     let user_oid = Uuid::new_v4();
     let user = test_user(user_oid);

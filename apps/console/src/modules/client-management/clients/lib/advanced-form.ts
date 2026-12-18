@@ -30,6 +30,7 @@ export interface ClientAdvancedDraft {
   requireAuthTime: boolean
   defaultAcrValues: string[]
   idTokenSignedResponseAlgs: string[]
+  accessTokenSignedResponseAlgs: string[]
   idTokenEncryptedResponseAlgs: string[]
   idTokenEncryptedResponseEncs: string[]
   userinfoSignedResponseAlgs: string[]
@@ -61,6 +62,7 @@ export interface ClientAdvancedSource {
   requireAuthTime: boolean
   defaultAcrValues: readonly string[]
   idTokenSignedResponseAlgs: readonly string[]
+  accessTokenSignedResponseAlgs: readonly string[]
   idTokenEncryptedResponseAlgs: readonly string[]
   idTokenEncryptedResponseEncs: readonly string[]
   userinfoSignedResponseAlgs: readonly string[]
@@ -95,6 +97,7 @@ export function advancedDraftFromClient(source: ClientAdvancedSource): ClientAdv
     requireAuthTime: source.requireAuthTime,
     defaultAcrValues: [...source.defaultAcrValues],
     idTokenSignedResponseAlgs: [...source.idTokenSignedResponseAlgs],
+    accessTokenSignedResponseAlgs: [...source.accessTokenSignedResponseAlgs],
     idTokenEncryptedResponseAlgs: [...source.idTokenEncryptedResponseAlgs],
     idTokenEncryptedResponseEncs: [...source.idTokenEncryptedResponseEncs],
     userinfoSignedResponseAlgs: [...source.userinfoSignedResponseAlgs],
@@ -141,6 +144,7 @@ export function advancedInput(draft: ClientAdvancedDraft): ClientAdvancedSetting
     requireAuthTime: draft.requireAuthTime,
     defaultAcrValues: [...draft.defaultAcrValues],
     idTokenSignedResponseAlgs: [...draft.idTokenSignedResponseAlgs],
+    accessTokenSignedResponseAlgs: [...draft.accessTokenSignedResponseAlgs],
     idTokenEncryptedResponseAlgs: [...draft.idTokenEncryptedResponseAlgs],
     idTokenEncryptedResponseEncs: [...draft.idTokenEncryptedResponseEncs],
     userinfoSignedResponseAlgs: [...draft.userinfoSignedResponseAlgs],
@@ -197,6 +201,7 @@ const FIELD_NAMES = new Set<string>(
       defaultAcrValues: [],
       requestUris: [],
       idTokenSignedResponseAlgs: [],
+      accessTokenSignedResponseAlgs: [],
       idTokenEncryptedResponseAlgs: [],
       idTokenEncryptedResponseEncs: [],
       userinfoSignedResponseAlgs: [],

@@ -301,9 +301,8 @@ impl TokenService {
         let configured_signing_key = self
             .load_configured_signing_key(client.metadata().id_token_signed_response_algs.as_deref())
             .await?;
-        let (signing_key_id, signing_key_pem, signing_alg) = self
-            .load_access_token_signing_key(&configured_signing_key)
-            .await?;
+        let (signing_key_id, signing_key_pem, signing_alg) =
+            self.load_access_token_signing_key(client).await?;
         let access_token_audience = if usable_scope.has_api_scopes() {
             API_RESOURCE
         } else {

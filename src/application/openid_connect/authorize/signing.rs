@@ -47,11 +47,12 @@ impl AuthorizeService {
             .map_err(map_signing_key_error)
     }
 
-    pub(super) async fn load_signing_key_impl(
+    pub(super) async fn load_access_token_signing_key_impl(
         &self,
+        client: &OpenIdConnectClient,
     ) -> Result<(String, String, JwaSigningAlgorithm), AppError> {
         self.crypto
-            .load_default_signing_key()
+            .load_client_access_token_signing_key(client)
             .await
             .map_err(map_signing_key_error)
     }

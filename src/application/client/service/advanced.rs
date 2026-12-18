@@ -253,6 +253,12 @@ pub(crate) fn validate_advanced_settings(
             &current.id_token_signed_response_algs,
             "id_token_signed_response_algs",
         )?,
+        access_token_signed_response_algs: listed(
+            settings.access_token_signed_response_algs,
+            &options.access_token_signing_algs,
+            &current.access_token_signed_response_algs,
+            "access_token_signed_response_algs",
+        )?,
         id_token_encrypted_response_algs,
         id_token_encrypted_response_encs,
         userinfo_signed_response_algs: listed(
@@ -352,6 +358,7 @@ mod tests {
             subject_types: names(&["public", "pairwise"]),
             acr_values: AuthenticationContextClass::ALL.to_vec(),
             id_token_signing_algs: names(&["ES256", "PS256"]),
+            access_token_signing_algs: names(&["ES256", "PS256"]),
             id_token_encryption_algs: names(&["RSA-OAEP", "RSA-OAEP-256", "ECDH-ES"]),
             id_token_encryption_encs: names(&["A128CBC-HS256", "A256GCM"]),
             userinfo_signing_algs: names(&["ES256", "PS256"]),
@@ -402,13 +409,24 @@ mod tests {
                 ClientErrorCode::UnsupportedAlgorithm.code(),
                 "{alg}"
             );
+            assert_eq!(
+                rejected(ClientAdvancedSettings {
+                    access_token_signed_response_algs: vec!["ES256".into(), alg.into()],
+                    ..Default::default()
+                }),
+                ClientErrorCode::UnsupportedAlgorithm.code(),
+                "{alg}"
+            );
         }
-        validate(ClientAdvancedSettings {
+        let accepted = validate(ClientAdvancedSettings {
             id_token_signed_response_algs: vec!["PS256".into(), "ES256".into()],
+            access_token_signed_response_algs: vec!["ES256".into()],
             userinfo_signed_response_algs: vec!["ES256".into()],
             ..Default::default()
         })
         .unwrap();
+        // Access tokens keep their own order, independent of ID tokens.
+        assert_eq!(accepted.access_token_signed_response_algs, ["ES256"]);
     }
 
     #[test]

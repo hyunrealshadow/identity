@@ -23,6 +23,8 @@ pub struct ClientMetadataOptions {
     pub subject_types: Vec<String>,
     pub acr_values: Vec<AuthenticationContextClass>,
     pub id_token_signing_algs: Vec<String>,
+    /// JWT access tokens are always signed, so `none` is never offered.
+    pub access_token_signing_algs: Vec<String>,
     pub id_token_encryption_algs: Vec<String>,
     pub id_token_encryption_encs: Vec<String>,
     pub userinfo_signing_algs: Vec<String>,
@@ -53,6 +55,12 @@ impl ClientMetadataOptions {
             subject_types: names(&capabilities.subject_types_supported),
             acr_values: capabilities.acr_values_supported.clone(),
             id_token_signing_algs: names(&capabilities.id_token_signing_alg_values_supported),
+            access_token_signing_algs: capabilities
+                .id_token_signing_alg_values_supported
+                .iter()
+                .filter(|algorithm| **algorithm != JwsAlgorithm::None)
+                .map(ToString::to_string)
+                .collect(),
             id_token_encryption_algs: names(&capabilities.id_token_encryption_alg_values_supported),
             id_token_encryption_encs: names(&capabilities.id_token_encryption_enc_values_supported),
             userinfo_signing_algs: names(&capabilities.id_token_signing_alg_values_supported),
@@ -137,10 +145,10 @@ impl OpenIdProviderService {
     /// supported set, so provider signing lists every asymmetric algorithm.
     #[must_use]
     pub fn client_metadata_options(&self) -> ClientMetadataOptions {
-        let signing = names(&append_conformance_none_alg(
-            supported_asymmetric_jws_algorithms(),
-        ));
+        let asymmetric = supported_asymmetric_jws_algorithms();
+        let signing = names(&append_conformance_none_alg(asymmetric.clone()));
         let mut options = ClientMetadataOptions::from_capabilities(&self.capabilities);
+        options.access_token_signing_algs = names(&asymmetric);
         options.id_token_signing_algs = signing.clone();
         options.userinfo_signing_algs = signing;
         options

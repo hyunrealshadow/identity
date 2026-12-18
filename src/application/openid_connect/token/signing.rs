@@ -72,10 +72,10 @@ impl TokenService {
 
     pub(super) async fn load_access_token_signing_key(
         &self,
-        configured_signing_key: &(String, String, JwsAlgorithm),
+        client: &OpenIdConnectClient,
     ) -> Result<(String, String, JwaSigningAlgorithm), AppError> {
         self.crypto
-            .load_access_token_signing_key(configured_signing_key)
+            .load_client_access_token_signing_key(client)
             .await
             .map_err(map_signing_key_error)
     }

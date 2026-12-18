@@ -90,6 +90,7 @@ impl ClientQuery {
             subject_types: options.subject_types,
             acr_values: options.acr_values.iter().map(ToString::to_string).collect(),
             id_token_signing_algs: options.id_token_signing_algs,
+            access_token_signing_algs: options.access_token_signing_algs,
             id_token_encryption_algs: options.id_token_encryption_algs,
             id_token_encryption_encs: options.id_token_encryption_encs,
             userinfo_signing_algs: options.userinfo_signing_algs,
@@ -111,6 +112,8 @@ pub(crate) struct ClientMetadataOptions {
     subject_types: Vec<String>,
     acr_values: Vec<String>,
     id_token_signing_algs: Vec<String>,
+    /// Signing algorithms for JWT access tokens; never `none`.
+    access_token_signing_algs: Vec<String>,
     id_token_encryption_algs: Vec<String>,
     id_token_encryption_encs: Vec<String>,
     userinfo_signing_algs: Vec<String>,

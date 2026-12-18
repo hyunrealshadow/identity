@@ -14,6 +14,7 @@ fragment ConsoleClientAdvancedSettingsFields on ClientAdvancedSettings {
   requireAuthTime
   defaultAcrValues
   idTokenSignedResponseAlgs
+  accessTokenSignedResponseAlgs
   idTokenEncryptedResponseAlgs
   idTokenEncryptedResponseEncs
   userinfoSignedResponseAlgs
@@ -329,6 +330,7 @@ query ConsoleClientMetadataOptions {
     subjectTypes
     acrValues
     idTokenSigningAlgs
+    accessTokenSigningAlgs
     idTokenEncryptionAlgs
     idTokenEncryptionEncs
     userinfoSigningAlgs

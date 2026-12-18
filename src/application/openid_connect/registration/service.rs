@@ -807,6 +807,8 @@ fn client_metadata(
             allow_public_client_flow: token_auth_method == TokenEndpointAuthMethod::None,
             oauth_version: Default::default(),
             access_token_format: None,
+            // Dynamic registration has no parameter for it; the ID Token choice applies.
+            access_token_signed_response_algs: Vec::new(),
             cors_enabled: false,
             include_scoped_claims_in_id_token: false,
             include_scoped_claims_in_access_token: false,

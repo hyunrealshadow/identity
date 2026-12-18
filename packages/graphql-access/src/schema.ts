@@ -1062,6 +1062,11 @@ export const schemaMetadata: SchemaMetadata = {
       "interfaces": [],
       "possibleTypes": [],
       "fields": {
+        "accessTokenSignedResponseAlgs": {
+          "name": "accessTokenSignedResponseAlgs",
+          "returnType": "String",
+          "policies": []
+        },
         "backchannelLogoutSessionRequired": {
           "name": "backchannelLogoutSessionRequired",
           "returnType": "Boolean",
@@ -1339,6 +1344,11 @@ export const schemaMetadata: SchemaMetadata = {
       "interfaces": [],
       "possibleTypes": [],
       "fields": {
+        "accessTokenSigningAlgs": {
+          "name": "accessTokenSigningAlgs",
+          "returnType": "String",
+          "policies": []
+        },
         "acrValues": {
           "name": "acrValues",
           "returnType": "String",

@@ -89,6 +89,8 @@ struct ClientSettingsRowDto {
     oauth_version: Option<OAuthProtocolVersionRowDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     access_token_format: Option<AccessTokenFormatRowDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    access_token_signed_response_algs: Vec<String>,
     #[serde(default)]
     cors_enabled: bool,
     #[serde(default)]
@@ -105,6 +107,11 @@ impl From<&OpenIdConnectClientSettings> for ClientSettingsRowDto {
             allow_public_client_flow: value.allow_public_client_flow,
             oauth_version: value.oauth_version.map(Into::into),
             access_token_format: value.access_token_format.map(Into::into),
+            access_token_signed_response_algs: value
+                .access_token_signed_response_algs
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
             cors_enabled: value.cors_enabled,
             include_scoped_claims_in_id_token: value.include_scoped_claims_in_id_token,
             include_scoped_claims_in_access_token: value.include_scoped_claims_in_access_token,
@@ -112,18 +119,25 @@ impl From<&OpenIdConnectClientSettings> for ClientSettingsRowDto {
     }
 }
 
-impl From<ClientSettingsRowDto> for OpenIdConnectClientSettings {
-    fn from(value: ClientSettingsRowDto) -> Self {
-        Self {
+impl TryFrom<ClientSettingsRowDto> for OpenIdConnectClientSettings {
+    type Error = ClientRepositoryError;
+
+    fn try_from(value: ClientSettingsRowDto) -> Result<Self, Self::Error> {
+        Ok(Self {
             require_pushed_authorization_requests: value.require_pushed_authorization_requests,
             skip_consent: value.skip_consent,
             allow_public_client_flow: value.allow_public_client_flow,
             oauth_version: value.oauth_version.map(Into::into),
             access_token_format: value.access_token_format.map(Into::into),
+            access_token_signed_response_algs: parse_algorithms(
+                "access_token_signed_response_algs",
+                Some(value.access_token_signed_response_algs),
+            )?
+            .unwrap_or_default(),
             cors_enabled: value.cors_enabled,
             include_scoped_claims_in_id_token: value.include_scoped_claims_in_id_token,
             include_scoped_claims_in_access_token: value.include_scoped_claims_in_access_token,
-        }
+        })
     }
 }
 
@@ -131,8 +145,8 @@ pub(super) fn decode_settings(
     raw: Value,
 ) -> Result<OpenIdConnectClientSettings, ClientRepositoryError> {
     from_value::<ClientSettingsRowDto>(raw)
-        .map(Into::into)
-        .map_err(|_| ClientRepositoryError::CorruptRecord)
+        .map_err(|_| ClientRepositoryError::CorruptRecord)?
+        .try_into()
 }
 
 pub(super) fn encode_settings(
@@ -569,6 +583,11 @@ mod tests {
         let encoded_default = encode_settings(&OpenIdConnectClientSettings::default()).unwrap();
         assert!(encoded_default.get("oauth_version").is_none());
         assert!(encoded_default.get("access_token_format").is_none());
+        assert!(
+            encoded_default
+                .get("access_token_signed_response_algs")
+                .is_none()
+        );
 
         let configured = OpenIdConnectClientSettings {
             require_pushed_authorization_requests: true,
@@ -576,6 +595,10 @@ mod tests {
             allow_public_client_flow: true,
             oauth_version: Some(OAuthProtocolVersion::V2_1),
             access_token_format: Some(AccessTokenFormat::Opaque),
+            access_token_signed_response_algs: vec![
+                "ML-DSA-65".parse().unwrap(),
+                "ES256".parse().unwrap(),
+            ],
             cors_enabled: true,
             include_scoped_claims_in_id_token: true,
             include_scoped_claims_in_access_token: true,
@@ -583,7 +606,15 @@ mod tests {
         let encoded = encode_settings(&configured).unwrap();
         assert_eq!(encoded["oauth_version"], json!("2.1"));
         assert_eq!(encoded["access_token_format"], json!("opaque"));
+        assert_eq!(
+            encoded["access_token_signed_response_algs"],
+            json!(["ML-DSA-65", "ES256"])
+        );
         assert_eq!(decode_settings(encoded).unwrap(), configured);
+        assert!(
+            decode_settings(json!({ "access_token_signed_response_algs": ["NOT_AN_ALG"] }))
+                .is_err()
+        );
     }
 
     #[test]

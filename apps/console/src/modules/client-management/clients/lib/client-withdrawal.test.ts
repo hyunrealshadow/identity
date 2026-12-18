@@ -36,6 +36,7 @@ const baseAdvanced = advancedDraftFromClient({
   requireAuthTime: false,
   defaultAcrValues: [],
   idTokenSignedResponseAlgs: [],
+  accessTokenSignedResponseAlgs: [],
   idTokenEncryptedResponseAlgs: [],
   idTokenEncryptedResponseEncs: [],
   userinfoSignedResponseAlgs: [],

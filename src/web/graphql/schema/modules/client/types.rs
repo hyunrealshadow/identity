@@ -570,6 +570,9 @@ pub(crate) struct ClientAdvancedSettingsNode {
     /// lets the request decide.
     default_acr_values: Vec<String>,
     id_token_signed_response_algs: Vec<String>,
+    /// Signing algorithms for JWT access tokens, in order of preference.
+    /// Empty follows `idTokenSignedResponseAlgs`.
+    access_token_signed_response_algs: Vec<String>,
     id_token_encrypted_response_algs: Vec<String>,
     id_token_encrypted_response_encs: Vec<String>,
     userinfo_signed_response_algs: Vec<String>,
@@ -602,6 +605,7 @@ impl From<&ClientAdvancedSettings> for ClientAdvancedSettingsNode {
             require_auth_time: value.require_auth_time,
             default_acr_values: value.default_acr_values,
             id_token_signed_response_algs: value.id_token_signed_response_algs,
+            access_token_signed_response_algs: value.access_token_signed_response_algs,
             id_token_encrypted_response_algs: value.id_token_encrypted_response_algs,
             id_token_encrypted_response_encs: value.id_token_encrypted_response_encs,
             userinfo_signed_response_algs: value.userinfo_signed_response_algs,
@@ -651,6 +655,9 @@ pub(crate) struct ClientAdvancedSettingsInput {
     pub default_acr_values: Vec<String>,
     #[graphql(default, validator(max_items = 16, list, chars_max_length = 32))]
     pub id_token_signed_response_algs: Vec<String>,
+    /// Empty follows `idTokenSignedResponseAlgs`.
+    #[graphql(default, validator(max_items = 16, list, chars_max_length = 32))]
+    pub access_token_signed_response_algs: Vec<String>,
     #[graphql(default, validator(max_items = 16, list, chars_max_length = 32))]
     pub id_token_encrypted_response_algs: Vec<String>,
     #[graphql(default, validator(max_items = 16, list, chars_max_length = 32))]
@@ -693,6 +700,7 @@ impl From<ClientAdvancedSettingsInput> for ClientAdvancedSettings {
             require_auth_time: input.require_auth_time,
             default_acr_values: input.default_acr_values,
             id_token_signed_response_algs: input.id_token_signed_response_algs,
+            access_token_signed_response_algs: input.access_token_signed_response_algs,
             id_token_encrypted_response_algs: input.id_token_encrypted_response_algs,
             id_token_encrypted_response_encs: input.id_token_encrypted_response_encs,
             userinfo_signed_response_algs: input.userinfo_signed_response_algs,

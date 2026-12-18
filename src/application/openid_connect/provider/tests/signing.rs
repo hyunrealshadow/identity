@@ -216,6 +216,16 @@ async fn discovery_follows_active_keys_while_client_options_do_not() {
         );
     }
     assert_eq!(options.userinfo_signing_algs, options.id_token_signing_algs);
+    // Access tokens offer the same asymmetric algorithms but are never unsigned.
+    assert_eq!(
+        options.access_token_signing_algs,
+        options
+            .id_token_signing_algs
+            .iter()
+            .filter(|algorithm| *algorithm != "none")
+            .cloned()
+            .collect::<Vec<_>>()
+    );
 
     // Without an encryption key discovery offers no request object
     // encryption, but the client options stay the same.

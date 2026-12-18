@@ -549,6 +549,9 @@ fn advanced_from_metadata(metadata: &OpenIdConnectClientMetadata) -> ClientAdvan
         id_token_signed_response_algs: list_to_strings(
             metadata.id_token_signed_response_algs.as_deref(),
         ),
+        access_token_signed_response_algs: list_to_strings(Some(
+            &metadata.settings.access_token_signed_response_algs,
+        )),
         id_token_encrypted_response_algs: list_to_strings(
             metadata.id_token_encrypted_response_algs.as_deref(),
         ),
@@ -602,7 +605,24 @@ async fn write_advanced(
     if current == next {
         return Ok(());
     }
+    // Kept with the other client settings rather than in a column of its own.
+    let settings =
+        if current.access_token_signed_response_algs == next.access_token_signed_response_algs {
+            None
+        } else {
+            let mut settings = decode_settings(row.settings.clone())?;
+            settings.access_token_signed_response_algs = next
+                .access_token_signed_response_algs
+                .iter()
+                .map(|value| value.parse())
+                .collect::<Result<_, _>>()
+                .map_err(|_| ClientRepositoryError::CorruptRecord)?;
+            Some(encode_settings(&settings)?)
+        };
     let mut active: client_openid_connect::ActiveModel = row.into();
+    if let Some(settings) = settings {
+        active.settings = Set(settings);
+    }
 
     macro_rules! assign {
         ($field:ident, $column:ident, $encode:expr) => {

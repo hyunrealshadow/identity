@@ -20,6 +20,7 @@ const stored: ClientAdvancedSource = {
   requireAuthTime: false,
   defaultAcrValues: ['aal2'],
   idTokenSignedResponseAlgs: ['PS256', 'ES256'],
+  accessTokenSignedResponseAlgs: [],
   idTokenEncryptedResponseAlgs: [],
   idTokenEncryptedResponseEncs: [],
   userinfoSignedResponseAlgs: [],

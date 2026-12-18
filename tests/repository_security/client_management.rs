@@ -11,11 +11,11 @@ use identity_domain::{
         ResourceRepository, ScopeOid, SetClientScopesTransaction,
     },
     client::{
-        AddClientCredentialTransaction, ClientAdvancedSettings, ClientCredentialData,
-        ClientCredentialOid, ClientCredentialRepository, ClientOid, ClientPlatform,
-        ClientProtocolSettings, ClientRepository, ClientRepositoryError, ClientStateTransaction,
-        CreateClientSecretTransaction, CreateClientTransaction, GrantType, NewClientSecret,
-        OpenIdConnectClientPlatformType, RevokeClientCredentialTransaction,
+        AccessTokenFormat, AddClientCredentialTransaction, ClientAdvancedSettings,
+        ClientCredentialData, ClientCredentialOid, ClientCredentialRepository, ClientOid,
+        ClientPlatform, ClientProtocolSettings, ClientRepository, ClientRepositoryError,
+        ClientStateTransaction, CreateClientSecretTransaction, CreateClientTransaction, GrantType,
+        NewClientSecret, OpenIdConnectClientPlatformType, RevokeClientCredentialTransaction,
         UpdateClientTransaction,
     },
     protocol::{SubjectType, TokenEndpointAuthMethod},
@@ -398,6 +398,52 @@ async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_ch
             .unwrap();
         assert!(!withdrawn(&db, artifact).await);
         assert_eq!(resaved.advanced_settings(), linked_advanced);
+
+        // The access token signing choice lives in the settings document that
+        // the protocol settings also write; one update keeps both.
+        let signed = repo
+            .update_client(UpdateClientTransaction {
+                settings: Some(ClientProtocolSettings {
+                    access_token_format: Some(AccessTokenFormat::Jwt),
+                    ..web_settings("https://app.example.test/callback")
+                }),
+                ..update(
+                    resaved.client().version,
+                    ClientAdvancedSettings {
+                        access_token_signed_response_algs: vec![
+                            "ES256".to_owned(),
+                            "ML-DSA-65".to_owned(),
+                        ],
+                        ..linked_advanced.clone()
+                    },
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            signed.advanced_settings().access_token_signed_response_algs,
+            ["ES256", "ML-DSA-65"]
+        );
+        assert_eq!(
+            signed.protocol_settings().access_token_format,
+            Some(AccessTokenFormat::Jwt)
+        );
+        assert!(!withdrawn(&db, artifact).await);
+        // Clearing it returns the client to following its ID Token.
+        let resaved = repo
+            .update_client(update(signed.client().version, linked_advanced.clone()))
+            .await
+            .unwrap();
+        assert!(
+            resaved
+                .advanced_settings()
+                .access_token_signed_response_algs
+                .is_empty()
+        );
+        assert_eq!(
+            resaved.protocol_settings().access_token_format,
+            Some(AccessTokenFormat::Jwt)
+        );
 
         // The runtime sees the authentication requirements; tightening request
         // rules cancels pending flows while keeping issued access tokens live.

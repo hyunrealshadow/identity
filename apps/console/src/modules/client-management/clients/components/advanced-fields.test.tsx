@@ -7,7 +7,12 @@ import { renderWithLocale } from '#/test/render'
 import type { ClientMetadataOptions } from '../hooks/use-client-metadata-options'
 import { advancedDraftFromClient, type ClientAdvancedDraft } from '../lib/advanced-form'
 import type { ClientKeyCoverage } from '../hooks/use-client-key-coverage'
-import { ClientAssertionRow, RequestObjectRows, TokenProtectionRows } from './advanced-fields'
+import {
+  AccessTokenSigningRow,
+  ClientAssertionRow,
+  RequestObjectRows,
+  TokenProtectionRows,
+} from './advanced-fields'
 
 const mocks = vi.hoisted(() => ({ permissions: null as EffectivePermissions | null }))
 vi.mock('@tanstack/react-router', () => ({
@@ -47,6 +52,7 @@ function draft(idTokenSignedResponseAlgs: string[]): ClientAdvancedDraft {
       requireAuthTime: false,
       defaultAcrValues: [],
       idTokenSignedResponseAlgs: [],
+      accessTokenSignedResponseAlgs: [],
       idTokenEncryptedResponseAlgs: [],
       idTokenEncryptedResponseEncs: [],
       userinfoSignedResponseAlgs: [],
@@ -91,6 +97,36 @@ function chip(value: string) {
   if (!element) throw new Error(`no reorderable chip for ${value}`)
   return element
 }
+
+describe('access token signing', () => {
+  beforeEach(() => {
+    mocks.permissions = permissions([])
+  })
+
+  function renderAccessRow(selected: string[]) {
+    return renderWithLocale(
+      <AccessTokenSigningRow
+        draft={{ ...draft(['RS256']), accessTokenSignedResponseAlgs: selected }}
+        onChange={vi.fn()}
+        errors={{}}
+        options={{ ...options, accessTokenSigningAlgs: ['RS256', 'ES256'] }}
+      />,
+    )
+  }
+
+  it('says it follows the ID Token while nothing is chosen', () => {
+    renderAccessRow([])
+
+    expect(screen.getByText('Same as ID Token signing.')).toBeTruthy()
+  })
+
+  it('names the algorithm its own choice resolves to', () => {
+    renderAccessRow(['ES256'])
+
+    expect(screen.queryByText('Same as ID Token signing.')).toBeNull()
+    expect(screen.getByText('Currently uses ES256')).toBeTruthy()
+  })
+})
 
 describe('issued signature algorithms', () => {
   beforeEach(() => {

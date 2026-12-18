@@ -137,7 +137,11 @@ changes of the default. Changing the format affects new tokens only; tokens
 already issued in the other format keep working until they expire or are revoked.
 
 - **JWT** tokens can be verified by any resource server from the JWKS. Their size
-  depends on the signing algorithm: an ML-DSA signature alone is over 3 KB.
+  depends on the signing algorithm: an ML-DSA signature alone is over 3 KB. The
+  per-client `access_token_signed_response_algs` lists the algorithms to sign
+  with, in order of preference, never `none`. Left empty, access tokens follow
+  the client's ID Token signing choice, so both use the same key until an
+  administrator separates them. Dynamic registration has no parameter for it.
 - **Opaque** tokens are a short protected reference to the token record and carry
   no readable claims. UserInfo and the GraphQL API accept them. Introspection
   answers only the client a token was issued to, so an external API under

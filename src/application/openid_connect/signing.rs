@@ -186,6 +186,24 @@ impl OidcTokenCrypto {
         }
     }
 
+    /// The key a JWT access token for `client` is signed with: its own
+    /// algorithm preference, or else the ID Token's, so both stay aligned
+    /// until an administrator separates them.
+    pub async fn load_client_access_token_signing_key(
+        &self,
+        client: &OpenIdConnectClient,
+    ) -> Result<(String, String, JwaSigningAlgorithm), SigningKeyLookupError> {
+        let metadata = client.metadata();
+        let own = &metadata.settings.access_token_signed_response_algs;
+        let requested = if own.is_empty() {
+            metadata.id_token_signed_response_algs.as_deref()
+        } else {
+            Some(own.as_slice())
+        };
+        let configured = self.load_configured_signing_key(requested).await?;
+        self.load_access_token_signing_key(&configured).await
+    }
+
     pub async fn load_access_token_signing_key(
         &self,
         configured_signing_key: &(String, String, JwsAlgorithm),

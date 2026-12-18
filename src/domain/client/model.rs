@@ -327,6 +327,9 @@ pub struct OpenIdConnectClientSettings {
     pub oauth_version: Option<OAuthProtocolVersion>,
     /// Inherits the global access token format when omitted.
     pub access_token_format: Option<AccessTokenFormat>,
+    /// Signing algorithms for JWT access tokens, in order of preference.
+    /// Empty follows the client's ID Token signing algorithms.
+    pub access_token_signed_response_algs: Vec<JwsAlgorithm>,
     /// Allows browser requests from the origins of this client's registered
     /// HTTP(S) redirect URIs at CORS-enabled OAuth endpoints.
     pub cors_enabled: bool,
@@ -471,6 +474,8 @@ pub struct ClientAdvancedSettings {
     pub require_auth_time: bool,
     pub default_acr_values: Vec<String>,
     pub id_token_signed_response_algs: Vec<String>,
+    /// Empty follows `id_token_signed_response_algs`.
+    pub access_token_signed_response_algs: Vec<String>,
     pub id_token_encrypted_response_algs: Vec<String>,
     pub id_token_encrypted_response_encs: Vec<String>,
     pub userinfo_signed_response_algs: Vec<String>,
@@ -771,6 +776,9 @@ impl OpenIdConnectClient {
                 .map(ToString::to_string)
                 .collect(),
             id_token_signed_response_algs: names(metadata.id_token_signed_response_algs.as_ref()),
+            access_token_signed_response_algs: names(Some(
+                &metadata.settings.access_token_signed_response_algs,
+            )),
             id_token_encrypted_response_algs: names(
                 metadata.id_token_encrypted_response_algs.as_ref(),
             ),

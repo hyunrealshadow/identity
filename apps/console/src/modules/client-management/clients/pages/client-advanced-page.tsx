@@ -2,6 +2,7 @@ import { AsyncState } from '#/components/async-state'
 import { SettingsGroup, SettingsGroupSkeleton } from '#/components/settings-section'
 import { useTranslator } from '#/lib/i18n'
 import {
+  AccessTokenSigningRow,
   AuthenticationRequirementRows,
   ClientAssertionRow,
   InitiateLoginRow,
@@ -102,6 +103,7 @@ function ClientAdvanced({ client }: { client: ConsoleClient }) {
 
       <SettingsGroup title={t('clientsTokensSection')}>
         <AccessTokenFormatRow {...settings} />
+        <AccessTokenSigningRow {...advanced} />
         <TokenProtectionRows {...advanced} />
         <ScopedClaimRows {...settings} />
       </SettingsGroup>
