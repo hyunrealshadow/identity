@@ -1,4 +1,5 @@
 use super::*;
+use identity_domain::secret::{Sealed, SecretRef, held};
 
 pub(super) struct TestUserRepo {
     pub(super) user: Arc<Mutex<User>>,
@@ -148,23 +149,17 @@ impl UserCredentialRepository for TestCredentialRepo {
     async fn consume_totp_counter(
         &self,
         _credential_oid: UserCredentialOid,
+        _seed: SecretRef,
         _counter: u64,
     ) -> Result<bool, UserCredentialRepositoryError> {
         Ok(true)
     }
 
-    async fn replace_by_user_oid(
-        &self,
-        _user_oid: UserOid,
-        _replacements: Vec<(CredentialType, Vec<CredentialData>)>,
-    ) -> Result<(), UserCredentialRepositoryError> {
-        Ok(())
-    }
-
     async fn enable_totp_if_disabled(
         &self,
         _user_oid: UserOid,
-        otp: OtpCredentialData,
+        credential_oid: UserCredentialOid,
+        otp: Sealed<OtpCredentialData>,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
         _enrolling_login: Option<LoginOid>,
     ) -> Result<bool, UserCredentialRepositoryError> {
@@ -176,9 +171,9 @@ impl UserCredentialRepository for TestCredentialRepo {
             return Ok(false);
         }
         credentials.push(UserCredential {
-            oid: UserCredentialOid::generate(),
+            oid: credential_oid,
             r#type: CredentialType::Otp,
-            data: CredentialData::Otp(otp),
+            data: CredentialData::Otp(held(otp)),
         });
         credentials.extend(recovery_codes.into_iter().map(|code| UserCredential {
             oid: UserCredentialOid::generate(),

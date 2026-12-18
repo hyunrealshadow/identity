@@ -146,14 +146,9 @@ pub(super) async fn disable_totp(
         .await
         .map_err(failure)?
         .ok_or(UserCredentialRepositoryError::CredentialNotFound)?;
-    let deleted = UserCredentialEntity::delete_many()
-        .filter(UserCredentialColumn::UserId.eq(user_id))
-        .filter(UserCredentialColumn::Type.eq(CredentialType::Otp.as_ref()))
-        .exec(&txn)
+    let deleted = super::delete_otp_credentials(&txn, user_id)
         .await
-        .map_err(failure)?
-        .rows_affected
-        > 0;
+        .map_err(|error| UserCredentialRepositoryError::DeleteFailed(Box::new(error)))?;
     if deleted {
         clear_recovery_codes_without_mfa(&txn, user_id).await?;
         withdraw_user_authority_in_txn(&txn, user_id)

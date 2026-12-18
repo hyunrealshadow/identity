@@ -15,8 +15,10 @@ use crate::{
     data_protection::DataProtector,
     error::{AppError, codes::auth},
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
+    secret::SecretSealer,
     user::{
-        CredentialType, OtpAlgorithm, OtpCredentialData, RecoveryCodeCredentialData, UserOid,
+        CredentialType, OtpAlgorithm, OtpCredentialData, RecoveryCodeCredentialData,
+        UserCredentialOid, UserOid,
         security_notification::{SecurityEvent, SecurityNotifier, notify},
     },
 };
@@ -191,6 +193,7 @@ pub struct MfaService {
     generator: Arc<dyn TotpEnrollmentGenerator>,
     data_protector: Arc<dyn DataProtector>,
     hasher: Arc<dyn PasswordHasher>,
+    sealer: Arc<SecretSealer>,
     events: Arc<dyn EventSink>,
     notifier: Option<Arc<SecurityNotifier>>,
 }
@@ -203,6 +206,7 @@ impl MfaService {
         generator: Arc<dyn TotpEnrollmentGenerator>,
         data_protector: Arc<dyn DataProtector>,
         hasher: Arc<dyn PasswordHasher>,
+        sealer: Arc<SecretSealer>,
     ) -> Self {
         Self {
             credential_repo,
@@ -210,6 +214,7 @@ impl MfaService {
             generator,
             data_protector,
             hasher,
+            sealer,
             events: Arc::new(NoopEventSink),
             notifier: None,
         }
@@ -396,11 +401,19 @@ impl MfaService {
         };
         let mut otp_credential = pending.credential;
         otp_credential.last_used_counter = Some(counter);
+        // The seed is sealed for the credential it will be stored as, before
+        // the repository's transaction starts.
+        let credential_oid = UserCredentialOid::generate();
+        let otp_credential = self
+            .sealer
+            .seal_record(credential_oid.as_uuid(), otp_credential)
+            .map_err(AppError::internal)?;
         let recovery_codes = pending.recovery_codes;
         if !self
             .credential_repo
             .enable_totp_if_disabled(
                 user_oid,
+                credential_oid,
                 otp_credential,
                 pending.recovery_credentials,
                 enrolling_login,
@@ -666,6 +679,7 @@ mod tests {
 
     use async_trait::async_trait;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use identity_domain::secret::{Sealed, SecretRef, held};
     use identity_domain::{authentication::LoginOid, key::DataProtectionError};
 
     use super::{
@@ -839,32 +853,17 @@ mod tests {
         async fn consume_totp_counter(
             &self,
             _credential_oid: UserCredentialOid,
+            _seed: SecretRef,
             _counter: u64,
         ) -> Result<bool, UserCredentialRepositoryError> {
             Ok(true)
         }
 
-        async fn replace_by_user_oid(
-            &self,
-            _user_oid: UserOid,
-            replacements: Vec<(CredentialType, Vec<CredentialData>)>,
-        ) -> Result<(), UserCredentialRepositoryError> {
-            let mut credentials = self.credentials.lock().unwrap();
-            for (credential_type, values) in replacements {
-                credentials.retain(|credential| credential.r#type != credential_type);
-                credentials.extend(values.into_iter().map(|data| UserCredential {
-                    oid: UserCredentialOid::generate(),
-                    r#type: credential_type,
-                    data,
-                }));
-            }
-            Ok(())
-        }
-
         async fn enable_totp_if_disabled(
             &self,
             _user_oid: UserOid,
-            otp: OtpCredentialData,
+            credential_oid: UserCredentialOid,
+            otp: Sealed<OtpCredentialData>,
             recovery_codes: Vec<RecoveryCodeCredentialData>,
             _enrolling_login: Option<LoginOid>,
         ) -> Result<bool, UserCredentialRepositoryError> {
@@ -888,9 +887,9 @@ mod tests {
                 Vec::new()
             };
             credentials.push(UserCredential {
-                oid: UserCredentialOid::generate(),
+                oid: credential_oid,
                 r#type: CredentialType::Otp,
-                data: CredentialData::Otp(otp),
+                data: CredentialData::Otp(held(otp)),
             });
             credentials.extend(recovery_codes.into_iter().map(|data| UserCredential {
                 oid: UserCredentialOid::generate(),
@@ -959,6 +958,7 @@ mod tests {
             Arc::new(TestGenerator),
             Arc::new(TestProtector),
             Arc::new(SaltedHasher),
+            crate::secret::testing::test_sealer(),
         );
         let user_oid = UserOid::generate();
         let enrollment = service
@@ -1006,6 +1006,7 @@ mod tests {
             Arc::new(TestGenerator),
             Arc::new(TestProtector),
             Arc::new(SaltedHasher),
+            crate::secret::testing::test_sealer(),
         );
         let user_oid = UserOid::generate();
         let enrollment = service
@@ -1038,6 +1039,7 @@ mod tests {
             Arc::new(TestGenerator),
             Arc::new(TestProtector),
             Arc::new(SaltedHasher),
+            crate::secret::testing::test_sealer(),
         );
         let user_oid = UserOid::generate();
         let enrollment = service

@@ -16,6 +16,7 @@ fn fixture() -> (MfaService, Arc<TestCredentialRepo>, UserOid) {
             Arc::new(TestGenerator),
             Arc::new(TestProtector),
             Arc::new(SaltedHasher),
+            crate::secret::testing::test_sealer(),
         ),
         repo,
         UserOid::generate(),

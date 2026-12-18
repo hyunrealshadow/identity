@@ -184,6 +184,7 @@ pub fn build_services(
             totp.clone(),
             data_protector.clone(),
             password_hasher.clone(),
+            settings.secret_sealer(),
         )
         .with_events(Arc::clone(&events))
         .with_notifier(Arc::clone(&security_notifier)),
@@ -249,6 +250,7 @@ pub fn build_services(
             login_repo.clone(),
             password_hasher.clone(),
             totp.clone(),
+            settings.secret_sealer(),
             LoginSettings {
                 password: settings.setting(),
                 sign_in: settings.setting(),

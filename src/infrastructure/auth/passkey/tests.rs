@@ -11,10 +11,11 @@ use identity_domain::{
         EmailVerificationOutcome, EmailVerificationRequest, InvitationAcceptance, LoginOid,
         NewAccount, RegistrationOutcome, SessionOid,
     },
+    secret::{Sealed, SecretRef},
     user::{
-        CredentialData, CredentialType, OtpCredentialData, PasskeyOid, PasskeyRecord,
-        PasskeySummary, Password, RecoveryCodeCredentialData, User, UserCredential,
-        UserCredentialOid, UserInvitationStatus, UserOid,
+        CredentialType, OtpCredentialData, PasskeyOid, PasskeyRecord, PasskeySummary, Password,
+        RecoveryCodeCredentialData, User, UserCredential, UserCredentialOid, UserInvitationStatus,
+        UserOid,
         repository::{UserCredentialRepository, UserCredentialRepositoryError},
     },
 };
@@ -52,21 +53,16 @@ impl UserCredentialRepository for MemoryRepo {
     async fn consume_totp_counter(
         &self,
         _credential_oid: UserCredentialOid,
+        _seed: SecretRef,
         _counter: u64,
     ) -> Result<bool, UserCredentialRepositoryError> {
         Ok(true)
     }
-    async fn replace_by_user_oid(
-        &self,
-        _user_oid: UserOid,
-        _replacements: Vec<(CredentialType, Vec<CredentialData>)>,
-    ) -> Result<(), UserCredentialRepositoryError> {
-        Ok(())
-    }
     async fn enable_totp_if_disabled(
         &self,
         _user_oid: UserOid,
-        _otp: OtpCredentialData,
+        _credential_oid: UserCredentialOid,
+        _otp: Sealed<OtpCredentialData>,
         _recovery_codes: Vec<RecoveryCodeCredentialData>,
         _enrolling_login: Option<LoginOid>,
     ) -> Result<bool, UserCredentialRepositoryError> {

@@ -8,6 +8,7 @@ use crate::{
     authentication::{password::PasswordHasher, totp::TotpVerifier},
     error::{AppError, codes::auth},
     observability::{EventSink, NoopEventSink},
+    secret::SecretSealer,
     setting::{EmailRuntimeSettings, PasswordSettings, SessionSettings, Setting, SignInSettings},
     user::{CredentialType, User, UserOid, security_notification::SecurityNotifier},
 };
@@ -119,6 +120,7 @@ pub struct LoginService {
     login_repo: Arc<dyn LoginRepository>,
     password_hasher: Arc<dyn PasswordHasher>,
     totp_verifier: Arc<dyn TotpVerifier>,
+    sealer: Arc<SecretSealer>,
     settings: LoginSettings,
     events: Arc<dyn EventSink>,
     passkeys: Option<Arc<PasskeyService>>,
@@ -136,6 +138,7 @@ impl LoginService {
         self
     }
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         user_repo: Arc<dyn UserRepository>,
         credential_repo: Arc<dyn UserCredentialRepository>,
@@ -143,6 +146,7 @@ impl LoginService {
         login_repo: Arc<dyn LoginRepository>,
         password_hasher: Arc<dyn PasswordHasher>,
         totp_verifier: Arc<dyn TotpVerifier>,
+        sealer: Arc<SecretSealer>,
         settings: LoginSettings,
     ) -> Self {
         Self {
@@ -152,6 +156,7 @@ impl LoginService {
             login_repo,
             password_hasher,
             totp_verifier,
+            sealer,
             settings,
             breach_checker: Arc::new(UnavailableBreachChecker),
             passkeys: None,

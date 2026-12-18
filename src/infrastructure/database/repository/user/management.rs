@@ -7,6 +7,7 @@ use identity_domain::{
     authorization::{ManagementAuthority, ManagementScope},
     email::EmailDeliveryReport,
     pagination::{PageItem, SortKey},
+    secret::SecretOwnerKind,
     user::{
         Password, RequiredAction, User, UserInvitationStatus, UserOid,
         repository::{
@@ -31,7 +32,7 @@ use super::{
         encode_password, encode_temporary_password, required_actions_value,
         stored_required_actions, to_domain, update_theme_preference, user_attribute_changes,
     },
-    credential::prune_password_history,
+    credential::{delete_credential_secrets_of_user, prune_password_history},
     support::{
         apply_profile, authorization_data, filtered_users, identifier_exists, insert_password,
         invalidate_access_in_txn, keeps_recoverable_administrator, revoke_sessions, storage,
@@ -60,6 +61,7 @@ use crate::database::{
         },
         keyset::{KeysetOrder, KeysetRows, KeysetSelect},
         oauth_grant::withdrawal::withdraw_artifacts,
+        secret::rows as secret_rows,
         shared::lock_user_credentials,
     },
     timestamp::DbTimestamp,
@@ -645,7 +647,19 @@ impl PgUserRepository {
             .filter(user_credential::Column::Type.is_in(["otp", "recovery_code", "passkey"]))
             .exec_with_returning(&txn)
             .await
-            .map_err(storage)?
+            .map_err(storage)?;
+        // A removed TOTP authenticator takes its sealed seed with it.
+        secret_rows::delete_owned_by_many(
+            &txn,
+            SecretOwnerKind::UserCredential,
+            &removed
+                .iter()
+                .map(|credential| credential.oid)
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .map_err(storage_any)?;
+        let removed = removed
             .into_iter()
             .map(|credential| credential.r#type)
             .collect::<Vec<_>>();
@@ -840,6 +854,10 @@ impl PgUserRepository {
                 .label(model.name.clone()),
         )
         .await?;
+        // The cascade deletes the credentials; their secrets go first.
+        delete_credential_secrets_of_user(&txn, model.id)
+            .await
+            .map_err(storage_any)?;
         UserEntity::delete_by_id(model.id)
             .exec(&txn)
             .await

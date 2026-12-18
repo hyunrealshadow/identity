@@ -41,6 +41,16 @@ fn id_row(id: i64) -> BTreeMap<String, Value> {
     BTreeMap::from([("id".to_owned(), id.into())])
 }
 
+fn deleted_otp_row() -> BTreeMap<String, Value> {
+    let mut row = deleted_passkey_row();
+    row.insert("type".to_owned(), Value::from("otp"));
+    row.insert(
+        "data".to_owned(),
+        Value::from(serde_json::json!({ "secret": { "secret_ref": Uuid::new_v4() }, "digits": 6 })),
+    );
+    row
+}
+
 fn deleted_passkey_row() -> BTreeMap<String, Value> {
     let now = jiff::Timestamp::now().to_db();
     BTreeMap::from([
@@ -135,6 +145,9 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
             if kind == CredentialType::Passkey {
                 query_results.insert(1, vec![deleted_passkey_row()]);
             } else {
+                // The deleted authenticator is returned so its seed is
+                // deleted with it.
+                query_results.insert(1, vec![deleted_otp_row()]);
                 exec_results.push(MockExecResult {
                     rows_affected: 1,
                     last_insert_id: 0,
@@ -182,11 +195,16 @@ async fn mfa_removal_is_locked_and_clears_recovery_codes_only_after_the_last_met
                 log.find("pg_advisory_xact_lock").unwrap() < log.find("DELETE FROM").unwrap(),
                 "{log}"
             );
+            // A TOTP authenticator's seed is deleted with it.
+            let seed = usize::from(kind == CredentialType::Otp);
             assert_eq!(
                 log.matches("DELETE FROM").count(),
-                if remains { 1 } else { 2 },
+                if remains { 1 } else { 2 } + seed,
                 "{log}"
             );
+            if kind == CredentialType::Otp {
+                assert!(log.contains(r#"DELETE FROM \"secret\""#), "{log}");
+            }
             assert!(
                 log.contains("otp") && log.contains("passkey") && log.contains("expires_at"),
                 "{log}"

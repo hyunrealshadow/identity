@@ -6,6 +6,7 @@
 
 use identity_domain::{
     audit::{AuditChanges, AuditField},
+    secret::{HeldSecret, Sealed, SealedSecret, SecretRef},
     user::{
         Argon2Options, Argon2Password, Argon2Variant, Argon2Version, CredentialData,
         CredentialType, MfaMethod, OpaquePasskeyKey, OtpAlgorithm, OtpCredentialData,
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::database::entity::user;
+use crate::database::{entity::user, repository::secret::reference::SecretRefJson};
 
 // ─── User Row Mapping & Preferences ──────────────────────────────────────────
 
@@ -307,9 +308,10 @@ enum OtpAlgorithmRowDto {
     Sha512,
 }
 
+/// A TOTP credential as stored: its seed is a reference to a sealed secret.
 #[derive(Serialize, Deserialize)]
 struct OtpRowDto {
-    secret: String,
+    secret: SecretRefJson,
     digits: u8,
     #[serde(default = "default_otp_period")]
     period: u32,
@@ -323,10 +325,10 @@ fn default_otp_period() -> u32 {
     30
 }
 
-impl From<&OtpCredentialData> for OtpRowDto {
-    fn from(otp: &OtpCredentialData) -> Self {
+impl OtpRowDto {
+    fn new<S>(otp: &OtpCredentialData<S>, seed: SecretRef) -> Self {
         Self {
-            secret: otp.secret.clone(),
+            secret: seed.into(),
             digits: otp.digits,
             period: otp.period,
             algorithm: match otp.algorithm {
@@ -339,10 +341,10 @@ impl From<&OtpCredentialData> for OtpRowDto {
     }
 }
 
-impl From<OtpRowDto> for OtpCredentialData {
+impl From<OtpRowDto> for OtpCredentialData<SecretRef> {
     fn from(dto: OtpRowDto) -> Self {
         Self {
-            secret: dto.secret,
+            secret: dto.secret.into(),
             digits: dto.digits,
             period: dto.period,
             algorithm: match dto.algorithm {
@@ -409,11 +411,17 @@ pub(crate) fn decode_password(value: Value) -> Result<Password, UserCredentialRe
         .map_err(corrupt)
 }
 
-pub(crate) fn encode_otp(otp: &OtpCredentialData) -> Result<Value, UserCredentialRepositoryError> {
-    serde_json::to_value(OtpRowDto::from(otp)).map_err(corrupt)
+/// The stored form of a TOTP credential whose seed is sealed as `otp.secret`.
+pub(crate) fn encode_otp(
+    otp: &Sealed<OtpCredentialData>,
+) -> Result<Value, UserCredentialRepositoryError> {
+    serde_json::to_value(OtpRowDto::new(otp, otp.secret.reference)).map_err(corrupt)
 }
 
-pub(crate) fn decode_otp(value: Value) -> Result<OtpCredentialData, UserCredentialRepositoryError> {
+/// A stored TOTP credential, naming the sealed secret that holds its seed.
+pub(crate) fn decode_otp(
+    value: Value,
+) -> Result<OtpCredentialData<SecretRef>, UserCredentialRepositoryError> {
     serde_json::from_value::<OtpRowDto>(value)
         .map(OtpCredentialData::from)
         .map_err(corrupt)
@@ -431,18 +439,6 @@ pub(crate) fn decode_recovery_code(
     serde_json::from_value::<RecoveryCodeRowDto>(value)
         .map(RecoveryCodeCredentialData::from)
         .map_err(corrupt)
-}
-
-pub(crate) fn encode_passkey_data(
-    data: &PasskeyCredentialData,
-) -> Result<Value, UserCredentialRepositoryError> {
-    let key: Value = serde_json::from_slice(data.key.as_bytes()).map_err(corrupt)?;
-    serde_json::to_value(PasskeyRowDto {
-        name: data.name.as_str().to_owned(),
-        credential_id: data.credential_id.as_str().to_owned(),
-        key,
-    })
-    .map_err(corrupt)
 }
 
 pub(crate) fn encode_passkey_record(
@@ -504,24 +500,27 @@ pub(crate) fn decode_passkey_summary(
     })
 }
 
-pub(crate) fn encode_credential_data(
-    data: &CredentialData,
-) -> Result<Value, UserCredentialRepositoryError> {
-    match data {
-        CredentialData::Password(value) => encode_password(value),
-        CredentialData::Otp(value) => encode_otp(value),
-        CredentialData::RecoveryCode(value) => encode_recovery_code(value),
-        CredentialData::Passkey(value) => encode_passkey_data(value),
-    }
-}
-
+/// A stored credential. `secrets` are the secrets stored for it; a TOTP
+/// credential holds the one its seed references, if it is among them.
 pub(crate) fn decode_credential_data(
     credential_type: CredentialType,
     value: Value,
+    secrets: Vec<SealedSecret>,
 ) -> Result<CredentialData, UserCredentialRepositoryError> {
     match credential_type {
         CredentialType::Password => decode_password(value).map(CredentialData::Password),
-        CredentialType::Otp => decode_otp(value).map(CredentialData::Otp),
+        CredentialType::Otp => decode_otp(value).map(|otp| {
+            let seed = otp.secret;
+            let sealed = secrets.into_iter().find(|sealed| sealed.reference == seed);
+            let held = HeldSecret::new(seed, sealed);
+            CredentialData::Otp(OtpCredentialData {
+                secret: held,
+                digits: otp.digits,
+                period: otp.period,
+                algorithm: otp.algorithm,
+                last_used_counter: otp.last_used_counter,
+            })
+        }),
         CredentialType::RecoveryCode | CredentialType::EmailOtp => {
             decode_recovery_code(value).map(CredentialData::RecoveryCode)
         }
@@ -540,8 +539,8 @@ mod tests {
 
     use super::{
         decode_credential_data, decode_otp, decode_passkey_record, decode_password,
-        decode_recovery_code, encode_otp, encode_passkey_record, encode_password,
-        encode_recovery_code, encode_temporary_password,
+        decode_recovery_code, encode_passkey_record, encode_password, encode_recovery_code,
+        encode_temporary_password,
     };
 
     #[test]
@@ -570,28 +569,39 @@ mod tests {
     }
 
     #[test]
-    fn otp_jsonb_round_trips_full_and_minimal_legacy_defaults() {
+    fn otp_jsonb_holds_a_seed_reference_and_fills_defaults() {
+        let seed = Uuid::new_v4();
         let full = json!({
-            "secret": "JBSWY3DPEHPK3PXP",
+            "secret": {"secret_ref": seed},
             "digits": 6,
             "period": 60,
             "algorithm": "SHA512",
             "last_used_counter": 42
         });
-        let decoded = decode_otp(full.clone()).unwrap();
+        let decoded = decode_otp(full).unwrap();
+        assert_eq!(decoded.secret.as_uuid(), seed);
         assert_eq!(decoded.algorithm, OtpAlgorithm::Sha512);
         assert_eq!(decoded.period, 60);
         assert_eq!(decoded.last_used_counter, Some(42));
-        assert_eq!(encode_otp(&decoded).unwrap(), full);
 
         let minimal = json!({
-            "secret": "JBSWY3DPEHPK3PXP",
+            "secret": {"secret_ref": seed},
             "digits": 6
         });
         let minimal_decoded = decode_otp(minimal).unwrap();
         assert_eq!(minimal_decoded.period, 30);
         assert_eq!(minimal_decoded.algorithm, OtpAlgorithm::Sha256);
         assert_eq!(minimal_decoded.last_used_counter, None);
+    }
+
+    #[test]
+    fn otp_jsonb_with_a_plaintext_seed_is_corrupt() {
+        let plaintext = json!({"secret": "JBSWY3DPEHPK3PXP", "digits": 6});
+
+        assert!(matches!(
+            decode_otp(plaintext),
+            Err(UserCredentialRepositoryError::CorruptedData { .. })
+        ));
     }
 
     #[test]
@@ -637,8 +647,12 @@ mod tests {
 
     #[test]
     fn corrupt_credential_jsonb_maps_to_corrupted_data() {
-        let err = decode_credential_data(CredentialType::Password, json!({"unexpected": true}))
-            .unwrap_err();
+        let err = decode_credential_data(
+            CredentialType::Password,
+            json!({"unexpected": true}),
+            Vec::new(),
+        )
+        .unwrap_err();
         assert!(matches!(
             err,
             UserCredentialRepositoryError::CorruptedData { .. }

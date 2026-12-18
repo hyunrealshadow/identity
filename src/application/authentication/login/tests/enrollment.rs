@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::secret::testing::test_sealer;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use identity_domain::{
     authentication::{
@@ -255,6 +256,7 @@ fn enrollment_service(user: User, login: Login) -> (LoginService, Arc<TestCreden
         Arc::new(RandomSecretGenerator),
         Arc::new(EncodingProtector),
         Arc::new(crate::authentication::mfa::test_hasher::SaltedHasher),
+        test_sealer(),
     ));
     let service = service.with_mfa_enrollment(LoginMfaEnrollmentDependencies {
         mfa,
@@ -338,7 +340,10 @@ async fn enrollment_resumes_the_same_secret_and_completes_aal2() {
     let CredentialData::Otp(otp) = &enrolled.data else {
         panic!("the enrolled credential must be TOTP")
     };
-    assert_eq!(otp.secret, first.secret);
+    let opened = test_sealer()
+        .open_record(enrolled.oid.as_uuid(), otp.clone())
+        .unwrap();
+    assert_eq!(opened.secret, first.secret);
     let enrolled_codes = credentials
         .find_by_user_oid_and_type(
             UserUserOid::from_uuid(Uuid::nil()),
@@ -457,17 +462,24 @@ async fn factor_enrolled_elsewhere_moves_the_login_to_a_challenge() {
     let login = aal2_login(&user);
     let (service, credentials) = enrollment_service(user, login.clone());
     sign_in_with_password(&service, login.oid).await;
+    let elsewhere = UserCredentialOid::generate();
     assert!(
         credentials
             .enable_totp_if_disabled(
                 UserUserOid::from_uuid(Uuid::nil()),
-                OtpCredentialData {
-                    secret: "elsewhere".to_owned(),
-                    digits: 6,
-                    period: 30,
-                    algorithm: OtpAlgorithm::Sha256,
-                    last_used_counter: None,
-                },
+                elsewhere,
+                test_sealer()
+                    .seal_record(
+                        elsewhere.as_uuid(),
+                        OtpCredentialData {
+                            secret: "elsewhere".to_owned(),
+                            digits: 6,
+                            period: 30,
+                            algorithm: OtpAlgorithm::Sha256,
+                            last_used_counter: None,
+                        },
+                    )
+                    .unwrap(),
                 Vec::new(),
                 None,
             )

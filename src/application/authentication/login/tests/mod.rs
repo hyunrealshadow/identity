@@ -28,6 +28,7 @@ use crate::{
         totp::{TotpError, TotpVerifier},
     },
     openid_connect::tests::fixtures::mocks::session::MockSessionRepository,
+    secret::testing::{stored, test_sealer},
     setting::{EmailRuntimeSettings, PasswordSettings, Setting},
     user::{
         Argon2Options, Argon2Password, Argon2Variant, Argon2Version, CredentialData,
@@ -198,21 +199,20 @@ fn otp_service(login_repo: Arc<TestLoginRepo>, user: User) -> (LoginService, Arc
         Arc::new(TestUserRepo {
             user: Arc::clone(&user),
         }),
-        Arc::new(TestCredentialRepo::new(vec![UserCredential {
-            oid: UserCredentialOid::generate(),
-            r#type: CredentialType::Otp,
-            data: CredentialData::Otp(OtpCredentialData {
+        Arc::new(TestCredentialRepo::new(vec![otp_credential(
+            OtpCredentialData {
                 secret: "secret".to_owned(),
                 digits: 6,
                 period: 30,
                 algorithm: OtpAlgorithm::Sha1,
                 last_used_counter: None,
-            }),
-        }])),
+            },
+        )])),
         Arc::new(TestSessionRepo),
         login_repo,
         Arc::new(StubPasswordHasher),
         Arc::new(AlwaysInvalidTotp),
+        test_sealer(),
         fixed_hash_options(HashOptions::Argon2(Argon2Options {
             variant: Argon2Variant::Argon2id,
             version: Argon2Version::Argon2013,
@@ -258,20 +258,26 @@ fn sign_in_service(user: User, logins: Vec<Login>, mfa: bool) -> LoginService {
     service
 }
 
+/// A TOTP credential holding `otp`, its seed sealed as storage holds it.
+pub(super) fn otp_credential(otp: OtpCredentialData) -> UserCredential {
+    let oid = UserCredentialOid::generate();
+    UserCredential {
+        oid,
+        r#type: CredentialType::Otp,
+        data: CredentialData::Otp(stored(&test_sealer(), oid.as_uuid(), otp)),
+    }
+}
+
 /// A password credential, plus a TOTP authenticator when `mfa` is set.
 fn sign_in_credentials(mfa: bool) -> Vec<UserCredential> {
     let mut credentials = if mfa {
-        vec![UserCredential {
-            oid: UserCredentialOid::generate(),
-            r#type: CredentialType::Otp,
-            data: CredentialData::Otp(OtpCredentialData {
-                secret: "secret".to_owned(),
-                digits: 6,
-                period: 30,
-                algorithm: OtpAlgorithm::Sha1,
-                last_used_counter: None,
-            }),
-        }]
+        vec![otp_credential(OtpCredentialData {
+            secret: "secret".to_owned(),
+            digits: 6,
+            period: 30,
+            algorithm: OtpAlgorithm::Sha1,
+            last_used_counter: None,
+        })]
     } else {
         Vec::new()
     };

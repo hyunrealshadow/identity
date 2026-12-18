@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use sea_orm::{
     ActiveValue::{NotSet, Set},
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    sea_query::{Expr, ExprTrait},
 };
 use uuid::Uuid;
 
@@ -170,13 +171,33 @@ pub async fn load_owned_by_many<C: ConnectionTrait>(
         .collect()
 }
 
+/// Joins each owner row of `Owner` to the secrets stored for it with
+/// `purpose`, matching the owner's `oid` column. An owner keeps one reference
+/// per purpose; callers pick the joined row whose oid is that reference.
+pub fn held_for<Owner: EntityTrait>(
+    owner_oid: Owner::Column,
+    kind: SecretOwnerKind,
+    purpose: SecretPurpose,
+) -> sea_orm::RelationDef {
+    Owner::belongs_to(SecretEntity)
+        .from(owner_oid)
+        .to(secret::Column::OwnerOid)
+        .on_condition(move |_, secret_table| {
+            sea_orm::Condition::all()
+                .add(Expr::col((secret_table.clone(), secret::Column::OwnerKind)).eq(kind.as_ref()))
+                .add(Expr::col((secret_table, secret::Column::Purpose)).eq(purpose.as_ref()))
+        })
+        .into()
+}
+
 fn owned_by(owner: SecretOwner) -> sea_orm::Condition {
     sea_orm::Condition::all()
         .add(secret::Column::OwnerKind.eq(owner.kind.as_ref()))
         .add(secret::Column::OwnerOid.eq(owner.oid))
 }
 
-pub(super) fn decode(row: secret::Model) -> Result<SealedSecret, SecretRowError> {
+/// Reads a stored row as a sealed secret.
+pub fn decode(row: secret::Model) -> Result<SealedSecret, SecretRowError> {
     let reference = SecretRef::from_uuid(row.oid);
     let malformed = |_| SecretRowError::Malformed(reference);
     Ok(SealedSecret {

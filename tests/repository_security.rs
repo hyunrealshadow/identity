@@ -767,9 +767,11 @@ async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
                 let repo = PgUserCredentialRepository::new(db.clone());
                 let recovery = vec![RecoveryCodeCredentialData { secret: password("recovery") }];
                 if credential == "totp" {
-                    let enabled = repo
-                        .enable_totp_if_disabled(
-                            UserOid::from_uuid(user),
+                    let credential = UserCredentialOid::generate();
+                    let otp = identity_infrastructure::secret::ephemeral_secret_sealer()
+                        .unwrap()
+                        .seal_record(
+                            credential.as_uuid(),
                             OtpCredentialData {
                                 secret: "JBSWY3DPEHPK3PXP".to_owned(),
                                 digits: 6,
@@ -777,6 +779,13 @@ async fn credential_enrolled_during_sign_in_keeps_that_interaction() {
                                 algorithm: OtpAlgorithm::Sha256,
                                 last_used_counter: Some(1),
                             },
+                        )
+                        .unwrap();
+                    let enabled = repo
+                        .enable_totp_if_disabled(
+                            UserOid::from_uuid(user),
+                            credential,
+                            otp,
                             recovery,
                             Some(identity_domain::authentication::LoginOid::from_uuid(enrolling)),
                         )

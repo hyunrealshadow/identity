@@ -1,5 +1,6 @@
 use super::*;
 use crate::authentication::password_policy::BreachedPasswordChecker;
+use crate::secret::testing::test_sealer;
 
 fn password_change_service() -> (LoginService, UserUserOid) {
     let user = test_user();
@@ -35,6 +36,7 @@ fn password_change_service() -> (LoginService, UserUserOid) {
         login_repo,
         Arc::new(RecordingPasswordHasher),
         Arc::new(AlwaysInvalidTotp),
+        test_sealer(),
         fixed_hash_options(options),
     );
 

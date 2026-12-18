@@ -1,11 +1,10 @@
 use async_trait::async_trait;
 use identity_domain::{
-    audit::{AuditAction, AuditActor, AuditChanges, AuditField, AuditRecord},
-    authorization::owner::OwnerProtectionError,
+    audit::{AuditAction, AuditActor, AuditField, AuditRecord},
+    secret::{Sealed, SealedSecret, SecretOwnerKind, SecretPurpose, SecretRef},
     user::{
-        CredentialData, CredentialType, OtpCredentialData, PasskeyOid, PasskeyRecord,
-        PasskeySummary, Password, RecoveryCodeCredentialData, UserCredential, UserCredentialOid,
-        UserOid,
+        CredentialType, OtpCredentialData, PasskeyOid, PasskeyRecord, PasskeySummary, Password,
+        RecoveryCodeCredentialData, UserCredential, UserCredentialOid, UserOid,
         repository::{
             PasswordReplacement, UserCredentialRepository, UserCredentialRepositoryError,
         },
@@ -13,29 +12,29 @@ use identity_domain::{
 };
 use jiff::Timestamp;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
-    sea_query::{CaseStatement, Expr, ExprTrait, Func},
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, JoinType,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, TransactionTrait,
+    sea_query::{CaseStatement, Expr, ExprTrait, Func, extension::postgres::PgExpr},
 };
 use uuid::Uuid;
 
 use super::codec::{
-    decode_credential_data, decode_password, encode_credential_data, encode_otp, encode_password,
-    encode_recovery_code,
+    decode_credential_data, decode_password, encode_otp, encode_password, encode_recovery_code,
 };
 use crate::database::{
     entity::{
+        secret::Entity as SecretEntity,
         user::{Column as UserColumn, Entity as UserEntity},
-        user_credential::{self, Column as UserCredentialColumn, Entity as UserCredentialEntity},
+        user_credential::{
+            self, Column as UserCredentialColumn, Entity as UserCredentialEntity,
+            Relation as UserCredentialRelation,
+        },
     },
     query::{json_field, json_text, jsonb_exists, jsonb_set},
     repository::audit,
+    repository::secret::rows as secret_rows,
     repository::{
-        authorization::lifecycle::{
-            RecoverableAdminError, ensure_recoverable_authorization_administrator,
-            lock_owner_lifecycle, withdraw_user_authority_for_enrollment_in_txn,
-            withdraw_user_authority_in_txn,
-        },
+        authorization::lifecycle::withdraw_user_authority_for_enrollment_in_txn,
         shared::{lock_user_credentials, unexpired_credential},
     },
     timestamp::{DbTimestamp, ToDb},
@@ -44,7 +43,9 @@ use crate::database::{
 mod mfa;
 mod passkey;
 mod password_change;
+mod secrets;
 pub(crate) use password_change::prune_password_history;
+pub(crate) use secrets::{delete_credential_secrets_of_user, delete_otp_credentials};
 
 /// The live password whose stored hash is still `expected`, whether or not it
 /// is marked temporary.
@@ -73,17 +74,6 @@ pub struct PgUserCredentialRepository {
     db: DatabaseConnection,
 }
 
-/// The audit attribute of a stored credential type.
-const fn credential_audit_field(credential_type: CredentialType) -> AuditField {
-    match credential_type {
-        CredentialType::Password => AuditField::Password,
-        CredentialType::Otp => AuditField::Totp,
-        CredentialType::RecoveryCode => AuditField::RecoveryCodes,
-        CredentialType::Passkey => AuditField::Passkey,
-        CredentialType::EmailOtp => AuditField::Email,
-    }
-}
-
 impl PgUserCredentialRepository {
     #[must_use]
     pub fn new(db: DatabaseConnection) -> Self {
@@ -102,37 +92,49 @@ impl UserCredentialRepository for PgUserCredentialRepository {
         if credential_type == CredentialType::EmailOtp {
             return Ok(Vec::new());
         }
-        let rows = UserEntity::find()
+        // One statement reads each credential with the secrets stored for it,
+        // so a TOTP seed is always the one its credential referenced.
+        let rows = UserCredentialEntity::find()
+            .join(JoinType::InnerJoin, UserCredentialRelation::User.def())
             .filter(UserColumn::Oid.eq(user_oid.as_uuid()))
-            .inner_join(UserCredentialEntity)
             .filter(UserCredentialColumn::Type.eq(credential_type.as_ref()))
             .filter(
                 Condition::any()
                     .add(UserCredentialColumn::ExpiresAt.is_null())
                     .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
             )
-            .select_only()
-            .columns([
-                UserCredentialColumn::Id,
-                UserCredentialColumn::Oid,
-                UserCredentialColumn::UserId,
-                UserCredentialColumn::Type,
-                UserCredentialColumn::Data,
-                UserCredentialColumn::CreatedAt,
-                UserCredentialColumn::UpdatedAt,
-                UserCredentialColumn::ExpiresAt,
-            ])
-            .into_model::<user_credential::Model>()
+            .join(
+                JoinType::LeftJoin,
+                secret_rows::held_for::<UserCredentialEntity>(
+                    UserCredentialColumn::Oid,
+                    SecretOwnerKind::UserCredential,
+                    SecretPurpose::OtpSeed,
+                ),
+            )
+            .select_also(SecretEntity)
+            .order_by_asc(UserCredentialColumn::Id)
             .all(&self.db)
             .await
             .map_err(|e| UserCredentialRepositoryError::QueryFailed(Box::new(e)))?;
 
-        rows.into_iter()
-            .map(|m| {
+        let mut credentials: Vec<(user_credential::Model, Vec<SealedSecret>)> = Vec::new();
+        for (credential, secret) in rows {
+            let secret = secret
+                .map(secret_rows::decode)
+                .transpose()
+                .map_err(|e| UserCredentialRepositoryError::QueryFailed(Box::new(e)))?;
+            match credentials.last_mut() {
+                Some((last, secrets)) if last.id == credential.id => secrets.extend(secret),
+                _ => credentials.push((credential, secret.into_iter().collect())),
+            }
+        }
+        credentials
+            .into_iter()
+            .map(|(m, secrets)| {
                 Ok(UserCredential {
                     oid: UserCredentialOid::from_uuid(m.oid),
                     r#type: credential_type,
-                    data: decode_credential_data(credential_type, m.data)?,
+                    data: decode_credential_data(credential_type, m.data, secrets)?,
                 })
             })
             .collect()
@@ -303,6 +305,7 @@ impl UserCredentialRepository for PgUserCredentialRepository {
     async fn consume_totp_counter(
         &self,
         credential_oid: UserCredentialOid,
+        seed: SecretRef,
         counter: u64,
     ) -> Result<bool, UserCredentialRepositoryError> {
         let counter = i64::try_from(counter)
@@ -327,6 +330,15 @@ impl UserCredentialRepository for PgUserCredentialRepository {
                     .add(UserCredentialColumn::ExpiresAt.is_null())
                     .add(UserCredentialColumn::ExpiresAt.gt(Timestamp::now().to_db())),
             )
+            // `data -> 'secret' ->> 'secret_ref'`: the seed the credential holds.
+            .filter(
+                json_field(
+                    (user_credential::Entity, UserCredentialColumn::Data),
+                    "secret",
+                )
+                .cast_json_field("secret_ref")
+                .eq(seed.as_uuid().to_string()),
+            )
             .filter(
                 Expr::expr(Func::coalesce([
                     json_text(
@@ -344,135 +356,24 @@ impl UserCredentialRepository for PgUserCredentialRepository {
         Ok(result.rows_affected == 1)
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "replace_by_user_oid"))]
-    async fn replace_by_user_oid(
-        &self,
-        user_oid: UserOid,
-        replacements: Vec<(CredentialType, Vec<CredentialData>)>,
-    ) -> Result<(), UserCredentialRepositoryError> {
-        let replaced_types: Vec<CredentialType> = replacements
-            .iter()
-            .map(|(credential_type, _)| *credential_type)
-            .collect();
-        let touches_login_credential = replacements.iter().any(|(credential_type, _)| {
-            matches!(
-                credential_type,
-                CredentialType::Password | CredentialType::Passkey
-            )
-        });
-        let replacements = replacements
-            .into_iter()
-            .map(|(credential_type, data)| {
-                if data
-                    .iter()
-                    .any(|value| value.credential_type() != credential_type)
-                {
-                    return Err(UserCredentialRepositoryError::CredentialTypeMismatch(
-                        credential_type,
-                    ));
-                }
-                let serialized = data
-                    .iter()
-                    .map(encode_credential_data)
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok((credential_type.as_ref().to_owned(), serialized))
-            })
-            .collect::<Result<Vec<_>, UserCredentialRepositoryError>>()?;
-        let txn = self
-            .db
-            .begin()
-            .await
-            .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
-        if touches_login_credential {
-            lock_owner_lifecycle(&txn)
-                .await
-                .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
-        }
-        lock_user_credentials(&txn, user_oid)
-            .await
-            .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
-        let user = UserEntity::find()
-            .filter(UserColumn::Oid.eq(user_oid.as_uuid()))
-            .one(&txn)
-            .await
-            .map_err(|e| UserCredentialRepositoryError::QueryFailed(Box::new(e)))?
-            .ok_or(UserCredentialRepositoryError::CredentialNotFound)?;
-        let mut authority_changed = false;
-        for (credential_type, serialized) in replacements {
-            let affects_authority =
-                matches!(credential_type.as_str(), "password" | "passkey" | "otp");
-            let deleted = UserCredentialEntity::delete_many()
-                .filter(UserCredentialColumn::UserId.eq(user.id))
-                .filter(UserCredentialColumn::Type.eq(&credential_type))
-                .exec(&txn)
-                .await
-                .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?
-                .rows_affected
-                > 0;
-            if affects_authority && (deleted || !serialized.is_empty()) {
-                authority_changed = true;
-            }
-            for value in serialized {
-                user_credential::ActiveModel {
-                    oid: Set(Uuid::new_v4()),
-                    user_id: Set(user.id),
-                    r#type: Set(credential_type.clone()),
-                    data: Set(value),
-                    expires_at: Set(None),
-                    created_at: Set(Timestamp::now().into()),
-                    ..Default::default()
-                }
-                .insert(&txn)
-                .await
-                .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
-            }
-        }
-        if touches_login_credential {
-            match ensure_recoverable_authorization_administrator(&txn).await {
-                Ok(()) => {}
-                Err(RecoverableAdminError::LastRecoverableAdministrator) => {
-                    return Err(UserCredentialRepositoryError::ReplaceFailed(Box::new(
-                        OwnerProtectionError::LastOwnerProtected,
-                    )));
-                }
-                Err(RecoverableAdminError::Storage(error)) => {
-                    return Err(UserCredentialRepositoryError::ReplaceFailed(Box::new(
-                        error,
-                    )));
-                }
-            }
-        }
-        if authority_changed {
-            withdraw_user_authority_in_txn(&txn, user.id)
-                .await
-                .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
-        }
-        let mut replaced = AuditChanges::new();
-        for credential_type in &replaced_types {
-            replaced.secret(credential_audit_field(*credential_type));
-        }
-        audit::record(
-            &txn,
-            AuditRecord::success(AuditAction::AccountCredentialReplace, user_oid.as_uuid())
-                .default_actor(AuditActor::user(user_oid.as_uuid()))
-                .changes(replaced),
-        )
-        .await
-        .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
-        txn.commit()
-            .await
-            .map_err(|e| UserCredentialRepositoryError::ReplaceFailed(Box::new(e)))?;
-        Ok(())
-    }
-
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "enable_totp_if_disabled"))]
     async fn enable_totp_if_disabled(
         &self,
         user_oid: UserOid,
-        otp: OtpCredentialData,
+        credential_oid: UserCredentialOid,
+        otp: Sealed<OtpCredentialData>,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
         enrolling_login: Option<identity_domain::authentication::LoginOid>,
     ) -> Result<bool, UserCredentialRepositoryError> {
+        // The seed must be sealed for the credential it is stored as.
+        if otp.secret.owner != SecretPurpose::OtpSeed.owner(credential_oid.as_uuid())
+            || otp.secret.purpose != SecretPurpose::OtpSeed
+        {
+            return Err(UserCredentialRepositoryError::CorruptedData {
+                reason: "the TOTP seed is not sealed for this credential".to_owned(),
+            });
+        }
+        let seed = otp.secret.clone();
         let otp = encode_otp(&otp)?;
         let txn = self
             .db
@@ -510,14 +411,15 @@ impl UserCredentialRepository for PgUserCredentialRepository {
             return Ok(false);
         }
         mfa::install_recovery_codes(&txn, user.id, &recovery_codes).await?;
-        UserCredentialEntity::delete_many()
-            .filter(UserCredentialColumn::UserId.eq(user.id))
-            .filter(UserCredentialColumn::Type.eq(CredentialType::Otp.as_ref()))
-            .exec(&txn)
+        // An expired authenticator gives way to the new one, seed and all.
+        delete_otp_credentials(&txn, user.id)
+            .await
+            .map_err(|error| UserCredentialRepositoryError::ReplaceFailed(Box::new(error)))?;
+        secret_rows::insert(&txn, &seed, Timestamp::now())
             .await
             .map_err(|error| UserCredentialRepositoryError::ReplaceFailed(Box::new(error)))?;
         user_credential::ActiveModel {
-            oid: Set(Uuid::new_v4()),
+            oid: Set(credential_oid.as_uuid()),
             user_id: Set(user.id),
             r#type: Set(CredentialType::Otp.to_string()),
             data: Set(otp),
@@ -694,10 +596,12 @@ impl UserCredentialRepository for PgUserCredentialRepository {
 mod tests {
     use std::collections::BTreeMap;
 
-    use identity_domain::user::{
-        CredentialData, CredentialType, OtpAlgorithm, OtpCredentialData, UserCredentialOid,
-        UserOid,
-        repository::{UserCredentialRepository, UserCredentialRepositoryError},
+    use identity_domain::{
+        secret::SecretRef,
+        user::{
+            CredentialType, UserCredentialOid, UserOid,
+            repository::{UserCredentialRepository, UserCredentialRepositoryError},
+        },
     };
     use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
@@ -705,7 +609,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::PgUserCredentialRepository;
-    use crate::database::entity::user_credential;
+    use crate::database::entity::{secret, user_credential};
 
     #[tokio::test]
     async fn consume_totp_counter_reports_a_replay_when_no_row_is_updated() {
@@ -718,7 +622,7 @@ mod tests {
         let repo = PgUserCredentialRepository::new(db);
 
         let consumed = repo
-            .consume_totp_counter(UserCredentialOid::generate(), 42)
+            .consume_totp_counter(UserCredentialOid::generate(), SecretRef::generate(), 42)
             .await
             .unwrap();
 
@@ -726,44 +630,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn replacements_reject_data_that_does_not_match_the_declared_type() {
-        let db = MockDatabase::new(DatabaseBackend::Postgres).into_connection();
-        let repo = PgUserCredentialRepository::new(db);
-        let otp = OtpCredentialData {
-            secret: "secret".to_owned(),
-            algorithm: OtpAlgorithm::Sha1,
-            digits: 6,
-            period: 30,
-            last_used_counter: None,
-        };
-
-        let error = repo
-            .replace_by_user_oid(
-                UserOid::generate(),
-                vec![(CredentialType::Password, vec![CredentialData::Otp(otp)])],
-            )
-            .await
-            .unwrap_err();
-
-        assert!(matches!(
-            error,
-            UserCredentialRepositoryError::CredentialTypeMismatch(CredentialType::Password)
-        ));
-    }
-
-    #[tokio::test]
     async fn corrupt_credential_payload_is_not_treated_as_missing() {
         let db = MockDatabase::new(DatabaseBackend::Postgres)
-            .append_query_results([[user_credential::Model {
-                id: 1,
-                oid: Uuid::new_v4(),
-                user_id: 1,
-                r#type: "password".to_owned(),
-                data: json!({"unexpected": true}),
-                expires_at: None,
-                created_at: Timestamp::now().into(),
-                updated_at: None,
-            }]])
+            .append_query_results([[(
+                user_credential::Model {
+                    id: 1,
+                    oid: Uuid::new_v4(),
+                    user_id: 1,
+                    r#type: "password".to_owned(),
+                    data: json!({"unexpected": true}),
+                    expires_at: None,
+                    created_at: Timestamp::now().into(),
+                    updated_at: None,
+                },
+                None::<secret::Model>,
+            )]])
             .into_connection();
         let repo = PgUserCredentialRepository::new(db);
 

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     error::{AppError, codes::auth},
-    user::{CredentialData, CredentialType, OtpCredentialData},
+    user::{CredentialData, CredentialType},
 };
 use identity_domain::authentication::{AMR_OTP, Login, LoginFailureReason, LoginOid, LoginStatus};
 use tracing::error;
@@ -50,19 +50,26 @@ impl LoginService {
             .ok_or_else(|| auth::error::CredentialTypeUnsupported::new("otp"))?;
 
         let otp_credential_oid = otp_cred.oid;
-        let otp_data: OtpCredentialData = match otp_cred.data {
+        let stored = match otp_cred.data {
             CredentialData::Otp(o) => o,
             _ => {
                 return Err(auth::error::CredentialTypeUnsupported::new("otp").into());
             }
         };
+        // A seed that cannot be opened is a server fault: it neither counts
+        // as a wrong code nor lets the sign-in fall back to another factor.
+        let seed = stored.secret.reference;
+        let otp_data = self
+            .sealer
+            .open_record(otp_credential_oid.as_uuid(), stored)
+            .map_err(AppError::internal)?;
 
         // Verify and atomically consume the matching TOTP time-step. The
         // conditional JSONB update prevents concurrent replay across nodes.
         let valid = match self.totp_verifier.verify(&otp_data, code)? {
             Some(counter) => {
                 self.credential_repo
-                    .consume_totp_counter(otp_credential_oid, counter)
+                    .consume_totp_counter(otp_credential_oid, seed, counter)
                     .await?
             }
             None => false,

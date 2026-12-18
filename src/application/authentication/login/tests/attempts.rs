@@ -309,3 +309,58 @@ async fn identify_audits_locked_and_disabled_accounts_against_the_account() {
         )]
     );
 }
+
+#[tokio::test]
+async fn otp_seed_that_cannot_be_opened_fails_without_counting_as_a_wrong_code() {
+    let user = test_user();
+    let login = test_login(user.oid, 0);
+    let login_oid = login.oid;
+    let login_repo = Arc::new(TestLoginRepo {
+        state: Arc::new(Mutex::new(TestLoginRepoState {
+            logins: vec![login],
+            ..Default::default()
+        })),
+    });
+    let (mut service, user_state) = otp_service(Arc::clone(&login_repo), user);
+    // The credential references a seed that is not there to be opened.
+    service.credential_repo = Arc::new(TestCredentialRepo::new(vec![UserCredential {
+        oid: UserCredentialOid::generate(),
+        r#type: CredentialType::Otp,
+        data: CredentialData::Otp(crate::secret::testing::stored_without_secret(
+            OtpCredentialData {
+                secret: "secret".to_owned(),
+                digits: 6,
+                period: 30,
+                algorithm: OtpAlgorithm::Sha1,
+                last_used_counter: None,
+            },
+        )),
+    }]));
+
+    let error = service
+        .challenge(
+            login_oid,
+            CredentialType::Otp,
+            "000000",
+            SessionContext {
+                browser_session_oids: Vec::new(),
+                device_name: None,
+                device_type: None,
+                os_name: None,
+                os_version: None,
+                browser_name: None,
+                browser_version: None,
+                user_agent: None,
+                ip_address: None,
+            },
+        )
+        .await
+        .expect_err("a seed that cannot be opened fails the sign-in");
+
+    assert_eq!(error.kind(), crate::error::kind::ErrorKind::Internal);
+    assert_eq!(
+        login_repo.state.lock().unwrap().logins[0].failed_attempts,
+        0
+    );
+    assert_eq!(user_state.lock().unwrap().failed_attempts, 0);
+}

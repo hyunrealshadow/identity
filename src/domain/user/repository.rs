@@ -9,9 +9,10 @@ use crate::{
     authentication::{DeliveryPolicy, LoginOid, SessionOid},
     authorization::{ManagementAuthority, ManagementAuthorizationError},
     pagination::{Page, PageWindow},
+    secret::{Sealed, SecretRef},
     user::{
-        CredentialData, CredentialType, InvitationIssue, MfaMethod, OtpCredentialData, PasskeyOid,
-        PasskeyRecord, PasskeySummary, Password, RecoveryCodeCredentialData, RequiredActions, User,
+        CredentialType, InvitationIssue, MfaMethod, OtpCredentialData, PasskeyOid, PasskeyRecord,
+        PasskeySummary, Password, RecoveryCodeCredentialData, RequiredActions, User,
         UserCredential, UserCredentialOid, UserInvitationStatus, UserOid, UserTheme,
     },
 };
@@ -574,19 +575,14 @@ pub trait UserCredentialRepository: Send + Sync {
     }
 
     /// Atomically stores `counter` in the OTP credential's JSONB data only if
-    /// it is greater than the previously consumed counter.
+    /// the credential still holds the seed `seed` that verified the code and
+    /// `counter` is greater than the previously consumed counter.
     async fn consume_totp_counter(
         &self,
         credential_oid: UserCredentialOid,
+        seed: SecretRef,
         counter: u64,
     ) -> Result<bool, UserCredentialRepositoryError>;
-
-    /// Atomically replaces one or more credential groups owned by the user.
-    async fn replace_by_user_oid(
-        &self,
-        user_oid: UserOid,
-        replacements: Vec<(CredentialType, Vec<CredentialData>)>,
-    ) -> Result<(), UserCredentialRepositoryError>;
 
     /// Enables TOTP only when disabled, preserving existing recovery codes or
     /// installing the prepared batch if absent, within the same transaction.
@@ -594,10 +590,14 @@ pub trait UserCredentialRepository: Send + Sync {
     /// The change withdraws the user's existing authority. `enrolling_login`
     /// names a sign-in interaction that is completing with this authenticator;
     /// its pending request stays usable so that sign-in can continue.
+    ///
+    /// The credential is stored as `credential_oid`, the OID its seed was
+    /// sealed for.
     async fn enable_totp_if_disabled(
         &self,
         user_oid: UserOid,
-        otp: OtpCredentialData,
+        credential_oid: UserCredentialOid,
+        otp: Sealed<OtpCredentialData>,
         recovery_codes: Vec<RecoveryCodeCredentialData>,
         enrolling_login: Option<LoginOid>,
     ) -> Result<bool, UserCredentialRepositoryError>;

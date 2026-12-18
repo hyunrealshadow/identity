@@ -407,3 +407,124 @@ async fn postgres_a_stored_key_holds_only_a_reference_to_its_sealed_private_key(
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_a_totp_seed_is_stored_sealed_and_deleted_with_its_credential() {
+    use identity_domain::user::{
+        Argon2Options, Argon2Password, Argon2Variant, Argon2Version, CredentialData,
+        CredentialType, OtpAlgorithm, OtpCredentialData, Password, RecoveryCodeCredentialData,
+        UserCredentialOid, UserOid, repository::UserCredentialRepository,
+    };
+    use identity_infrastructure::database::{
+        entity::{secret, user_credential},
+        repository::user::PgUserCredentialRepository,
+    };
+    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+
+    isolated(|db| async move {
+        let sealer = sealer("v1", &[("v1", 0x11)]);
+        let (_, user) = super::user(&db, "totp").await;
+        let user = UserOid::from_uuid(user);
+        let otp = OtpCredentialData {
+            secret: "JBSWY3DPEHPK3PXP".to_owned(),
+            digits: 6,
+            period: 30,
+            algorithm: OtpAlgorithm::Sha1,
+            last_used_counter: Some(1),
+        };
+        let recovery = RecoveryCodeCredentialData {
+            secret: Password::Argon2(Argon2Password {
+                hash: "recovery".to_owned(),
+                salt: "salt".to_owned(),
+                options: Argon2Options {
+                    variant: Argon2Variant::Argon2id,
+                    version: Argon2Version::Argon2013,
+                    time_cost: 1,
+                    memory_cost: 8,
+                    parallelism: 1,
+                },
+            }),
+        };
+        let credential = UserCredentialOid::generate();
+        let repository = PgUserCredentialRepository::new(db.clone());
+        assert!(
+            repository
+                .enable_totp_if_disabled(
+                    user,
+                    credential,
+                    sealer
+                        .seal_record(credential.as_uuid(), otp.clone())
+                        .unwrap(),
+                    vec![recovery],
+                    None,
+                )
+                .await
+                .unwrap()
+        );
+
+        // The credential keeps a reference; the seed is sealed apart, for it.
+        let row = user_credential::Entity::find()
+            .filter(user_credential::Column::Oid.eq(credential.as_uuid()))
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!row.data.to_string().contains(&otp.secret));
+        let reference = row.data["secret"]["secret_ref"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .expect("the credential refers to its seed");
+        let stored_seed = secret::Entity::find()
+            .filter(secret::Column::Oid.eq(reference))
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("the seed is stored as a secret");
+        assert_eq!(stored_seed.owner_kind, "user_credential");
+        assert_eq!(stored_seed.owner_oid, credential.as_uuid());
+        assert_eq!(stored_seed.purpose, "otp_seed");
+
+        // Read back, it opens to the seed for this credential only.
+        let [found] = repository
+            .find_by_user_oid_and_type(user, CredentialType::Otp)
+            .await
+            .unwrap()
+            .try_into()
+            .expect("one authenticator");
+        let CredentialData::Otp(stored) = found.data else {
+            panic!("a TOTP credential")
+        };
+        assert_eq!(
+            sealer
+                .open_record(credential.as_uuid(), stored.clone())
+                .unwrap(),
+            otp
+        );
+        assert!(sealer.open_record(Uuid::new_v4(), stored.clone()).is_err());
+
+        // A code verified with another seed is not consumed.
+        assert!(
+            !repository
+                .consume_totp_counter(credential, SecretRef::generate(), 5)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repository
+                .consume_totp_counter(credential, stored.secret.reference, 5)
+                .await
+                .unwrap()
+        );
+
+        // Disabling TOTP deletes the seed with the credential.
+        assert!(repository.disable_totp(user).await.unwrap());
+        let left = secret::Entity::find()
+            .filter(secret::Column::OwnerOid.eq(credential.as_uuid()))
+            .count(&db)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+    })
+    .await;
+}

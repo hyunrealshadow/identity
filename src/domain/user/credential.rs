@@ -2,7 +2,10 @@ use std::{fmt, str::FromStr};
 
 use strum::{AsRefStr, Display};
 
-use crate::global_id::{GlobalId, kind};
+use crate::{
+    global_id::{GlobalId, kind},
+    secret::{HoldsSecret, SecretPurpose, Stored},
+};
 
 pub type UserCredentialOid = GlobalId<kind::UserCredential>;
 pub type PasskeyOid = GlobalId<kind::Passkey>;
@@ -132,9 +135,12 @@ impl FromStr for OtpAlgorithm {
     }
 }
 
+/// A TOTP authenticator. `S` is how its seed is held: the base32 seed itself
+/// while it is generated or verified, sealed for storage, and the stored
+/// secret it references once read back.
 #[derive(Clone, PartialEq, Eq)]
-pub struct OtpCredentialData {
-    pub secret: String,
+pub struct OtpCredentialData<S = String> {
+    pub secret: S,
     pub digits: u8,
     pub period: u32,
     pub algorithm: OtpAlgorithm,
@@ -142,7 +148,24 @@ pub struct OtpCredentialData {
     pub last_used_counter: Option<u64>,
 }
 
-impl fmt::Debug for OtpCredentialData {
+impl<S> HoldsSecret<S> for OtpCredentialData<S> {
+    type Holding<T> = OtpCredentialData<T>;
+
+    fn try_map_secrets<T, E>(
+        self,
+        mut map: impl FnMut(SecretPurpose, S) -> Result<T, E>,
+    ) -> Result<OtpCredentialData<T>, E> {
+        Ok(OtpCredentialData {
+            secret: map(SecretPurpose::OtpSeed, self.secret)?,
+            digits: self.digits,
+            period: self.period,
+            algorithm: self.algorithm,
+            last_used_counter: self.last_used_counter,
+        })
+    }
+}
+
+impl<S> fmt::Debug for OtpCredentialData<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("OtpCredentialData")
@@ -311,7 +334,7 @@ pub struct UserCredential {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CredentialData {
     Password(Password),
-    Otp(OtpCredentialData),
+    Otp(Stored<OtpCredentialData>),
     RecoveryCode(RecoveryCodeCredentialData),
     Passkey(PasskeyCredentialData),
 }
@@ -340,14 +363,20 @@ mod tests {
     #[test]
     fn debug_output_never_carries_secret_material() {
         let passkey_oid = PasskeyOid::from_uuid(Uuid::nil());
-        let credentials = [
-            CredentialData::Otp(OtpCredentialData {
+        let otp = format!(
+            "{:?}",
+            OtpCredentialData {
                 secret: "TOTP-SECRET-MATERIAL".to_owned(),
                 digits: 6,
                 period: 30,
                 algorithm: OtpAlgorithm::Sha256,
                 last_used_counter: Some(7),
-            }),
+            }
+        );
+        assert!(!otp.contains("MATERIAL"), "{otp}");
+        assert!(otp.contains("[REDACTED]"), "{otp}");
+
+        let credentials = [
             CredentialData::Password(Password::Argon2(Argon2Password {
                 hash: "PASSWORD-HASH-MATERIAL".to_owned(),
                 salt: "PASSWORD-SALT-MATERIAL".to_owned(),
