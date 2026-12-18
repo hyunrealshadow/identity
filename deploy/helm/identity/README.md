@@ -122,12 +122,21 @@ kubectl -n identity create secret generic identity-database \
 kubectl -n identity create secret generic identity-login-session \
   --from-literal=session-secret='replace-with-at-least-32-random-bytes'
 
+kubectl -n identity create secret generic identity-key-encryption \
+  --from-literal=primary="$(openssl rand -base64 32)"
+
 kubectl -n identity create secret tls identity-tls \
   --cert=identity.crt --key=identity.key
 
 kubectl -n identity create secret generic identity-internal-ca \
   --from-file=ca.crt=identity-ca.crt
 ```
+
+`identity-key-encryption` holds the key encryption keys that seal secrets
+stored in the database, one entry per key id named in
+`identity.keyEncryption.keys`; `identity.keyEncryption.activeKey` seals new
+secrets. Back it up apart from the database: without it no stored secret can
+be opened. Never reuse a key id for a different key.
 
 The two Identity TLS-related Secrets above are needed only when
 `identity.tls.enabled=true`. The CA Secret contains only the issuer certificate

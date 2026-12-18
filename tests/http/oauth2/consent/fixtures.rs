@@ -61,6 +61,7 @@ pub(super) fn consent_test_config() -> AppConfig {
         openid_connect: Default::default(),
         settings: SettingsConfig::default(),
         install: Default::default(),
+        key_encryption: Default::default(),
     }
 }
 

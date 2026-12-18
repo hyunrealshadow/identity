@@ -62,6 +62,7 @@ pub struct AppServices {
     pub console_runtime: ConsoleRuntimeService,
     pub client_key_coverage: ClientKeyCoverageService,
     pub workload_authenticator: Arc<dyn WorkloadAuthenticator>,
+    pub secret_sealer: Arc<identity_application::secret::SecretSealer>,
     pub data_protector: Arc<dyn DataProtector>,
     pub app_settings: Setting<AppSettings>,
     pub session_settings: Setting<SessionSettings>,
@@ -220,6 +221,12 @@ impl AppServices {
     #[must_use]
     pub fn workload_authenticator(&self) -> &Arc<dyn WorkloadAuthenticator> {
         &self.workload_authenticator
+    }
+
+    #[must_use]
+    /// Seals and opens secrets at rest.
+    pub fn secret_sealer(&self) -> &Arc<identity_application::secret::SecretSealer> {
+        &self.secret_sealer
     }
 
     #[must_use]

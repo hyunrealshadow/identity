@@ -24,6 +24,14 @@ internal:
       static_tokens:
         - environment: IDENTITY_WORKLOAD_TOKEN
 
+# Key encryption keys seal the secrets stored in the database. Each key is
+# standard base64 of 32 random bytes, e.g. `openssl rand -base64 32`.
+key_encryption:
+  active_key: conformance
+  keys:
+    conformance:
+      environment: IDENTITY_KEY_ENCRYPTION_KEY
+
 database:
   uri: {{ get_env(name="DATABASE_URL", default="postgres://identity:identity@localhost:5432/identity_conformance") }}
   enable_logging: false

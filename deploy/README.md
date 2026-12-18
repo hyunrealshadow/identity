@@ -53,10 +53,14 @@ Compose service name rather than the public DNS name.
    `deploy/secrets/console-workload-token`, for example with
    `openssl rand -base64 32`. Reusing the same token across workloads is
    rejected.
-3. Place the Identity server certificate, private key, and issuing CA at
+3. Create the key encryption key that seals secrets stored in the database at
+   `deploy/secrets/identity-key-encryption-key` with
+   `openssl rand -base64 32`. Back it up apart from the database; without it
+   no stored secret can be opened.
+4. Place the Identity server certificate, private key, and issuing CA at
    `deploy/secrets/identity.crt`, `deploy/secrets/identity.key`, and
    `deploy/secrets/identity-ca.crt`.
-4. Start the stack from the repository root:
+5. Start the stack from the repository root:
 
    ```sh
    docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d

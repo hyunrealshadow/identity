@@ -36,6 +36,8 @@ services:
         target: login_workload_token
       - source: console_workload_token
         target: console_workload_token
+      - source: identity_key_encryption_key
+        target: identity_key_encryption_key
       - source: identity_tls_cert
         target: identity_tls_cert
       - source: identity_tls_key
@@ -149,6 +151,8 @@ configs:
 secrets:
   login_workload_token:
     file: ./secrets/login-workload-token
+  identity_key_encryption_key:
+    file: ./secrets/identity-key-encryption-key
   console_workload_token:
     file: ./secrets/console-workload-token
   identity_tls_cert:

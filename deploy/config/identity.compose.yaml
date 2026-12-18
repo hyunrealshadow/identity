@@ -36,6 +36,12 @@ internal:
       static_tokens:
         - file: /run/secrets/console_workload_token
 
+key_encryption:
+  active_key: primary
+  keys:
+    primary:
+      file: /run/secrets/identity_key_encryption_key
+
 database:
   uri: {{ get_env(name="DATABASE_URL") }}
   enable_logging: false

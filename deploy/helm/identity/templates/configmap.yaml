@@ -97,6 +97,13 @@ data:
             token_file: /var/run/secrets/identity-issuer/token
             {{- end }}
         {{- end }}
+    key_encryption:
+      active_key: {{ .Values.identity.keyEncryption.activeKey | quote }}
+      keys:
+        {{- range .Values.identity.keyEncryption.keys }}
+        {{ . | quote }}:
+          file: {{ printf "/etc/identity/key-encryption/%s" . | quote }}
+        {{- end }}
     database:
       uri: {{ "{{ get_env(name=\"DATABASE_URL\") }}" }}
       enable_logging: false

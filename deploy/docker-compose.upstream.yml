@@ -8,6 +8,8 @@ services:
         target: login_workload_token
       - source: console_workload_token
         target: console_workload_token
+      - source: identity_key_encryption_key
+        target: identity_key_encryption_key
 
   login:
     environment: !override

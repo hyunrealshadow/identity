@@ -24,6 +24,16 @@ identity:
   database:
     existingSecret: identity-database
     urlKey: url
+  keyEncryption:
+    # Secret holding the key encryption keys that seal secrets stored in the
+    # database: one entry per key id, each standard base64 of 32 random bytes.
+    existingSecret: identity-key-encryption
+    # Key id that seals new secrets; it must be one of `keys`.
+    activeKey: primary
+    # Every key id still needed to open stored secrets. Remove an old id only
+    # after nothing is sealed with it any more.
+    keys:
+      - primary
   workload:
     audience: identity-internal
     expirationSeconds: 3600

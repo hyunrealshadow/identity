@@ -46,6 +46,14 @@ internal:
       static_tokens:
         - file: {{ get_env(name="IDENTITY_WORKLOAD_TOKEN_FILE", default="config/secrets/login-workload-token") }}
 
+# Key encryption keys seal the secrets stored in the database. Each key is
+# standard base64 of 32 random bytes, e.g. `openssl rand -base64 32`.
+key_encryption:
+  active_key: test
+  keys:
+    test:
+      environment: IDENTITY_KEY_ENCRYPTION_KEY
+
 # Worker Configuration
 workers:
   # specifies the worker mode. Options:

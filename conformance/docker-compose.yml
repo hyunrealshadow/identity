@@ -18,6 +18,7 @@ services:
       APP_ENV: conformance
       LOGIN_URL: ${LOGIN_URL:-https://localhost:3000}
       IDENTITY_WORKLOAD_TOKEN: ${IDENTITY_WORKLOAD_TOKEN:-conformance-workload-token-disposable-only}
+      IDENTITY_KEY_ENCRYPTION_KEY: ${IDENTITY_KEY_ENCRYPTION_KEY:-Y29uZm9ybWFuY2Uta2V5LWRpc3Bvc2FibGUtb25seSE=}
       DATABASE_URL: postgres://identity:identity@db:5432/identity_conformance
       HOST: https://identity:5150
       TLS_DOMAIN: identity

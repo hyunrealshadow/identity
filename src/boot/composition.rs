@@ -102,7 +102,8 @@ pub fn services_from_db(
     settings: &AppRuntimeSettings,
 ) -> Result<AppServices, Error> {
     let workload_authenticator = build_workload_authenticator(&WorkloadsConfig::default())?;
-    build_services(db, settings, workload_authenticator, None)
+    let secret_sealer = identity_infrastructure::secret::ephemeral_secret_sealer()?;
+    build_services(db, settings, workload_authenticator, secret_sealer, None)
 }
 
 /// Compose every application service. Stateless dependencies are built once
@@ -112,6 +113,7 @@ pub fn build_services(
     db: DatabaseConnection,
     settings: &AppRuntimeSettings,
     workload_authenticator: Arc<dyn WorkloadAuthenticator>,
+    secret_sealer: Arc<identity_application::secret::SecretSealer>,
     console_installation: Option<ConsoleClientSeedConfig>,
 ) -> Result<AppServices, Error> {
     let remote_fetcher: Arc<
@@ -454,6 +456,7 @@ pub fn build_services(
         ),
         client_key_coverage: ClientKeyCoverageService::new(client_credential_repo.clone()),
         workload_authenticator,
+        secret_sealer,
         data_protector,
         app_settings: settings.setting(),
         session_settings: settings.setting(),

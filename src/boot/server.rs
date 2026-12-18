@@ -374,6 +374,7 @@ mod tests {
             openid_connect: Default::default(),
             settings: SettingsConfig::default(),
             install: Default::default(),
+            key_encryption: Default::default(),
         };
         config.server.tls.termination = termination;
         config

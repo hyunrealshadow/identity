@@ -98,6 +98,7 @@ async fn exports_spans_and_logs_to_the_configured_collector() {
         openid_connect: Default::default(),
         settings: Default::default(),
         install: Default::default(),
+        key_encryption: Default::default(),
     };
     config.logger.enable = false;
     config.observability.console = Some(false);

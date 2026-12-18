@@ -17,6 +17,7 @@ pub type ConfigResult<T> = Result<T, Box<dyn Error + Send + Sync + 'static>>;
 mod console;
 mod endpoints;
 mod install;
+mod key_encryption;
 mod logging;
 mod observability;
 mod openid_connect;
@@ -30,6 +31,7 @@ pub use endpoints::{
     GraphqlConfig, GraphqlServerConfig, HealthChecksConfig, HealthConfig, HealthServerConfig,
 };
 pub use install::InstallConfig;
+pub use key_encryption::KeyEncryptionConfig;
 pub use logging::{LogFormat, LoggerConfig};
 pub use openid_connect::{DynamicClientRegistrationConfig, OpenIdConnectConfig};
 pub use secret::{SecretSource, SecretSourceConfig};
@@ -74,6 +76,8 @@ pub struct AppConfig {
     pub install: InstallConfig,
     #[serde(default)]
     pub openid_connect: OpenIdConnectConfig,
+    #[serde(default)]
+    pub key_encryption: KeyEncryptionConfig,
 }
 
 impl AppConfig {
@@ -87,6 +91,7 @@ impl AppConfig {
         config.console.validated_origin().map_err(invalid_config)?;
         config.validate_https_contract()?;
         config.observability.validate()?;
+        config.key_encryption.validate()?;
 
         Ok((config, environment))
     }

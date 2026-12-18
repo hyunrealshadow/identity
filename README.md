@@ -79,12 +79,15 @@ in PowerShell, use `$env:NAME = "value"` for environment variables.
 ### 1. Start Identity
 
 Set your database connection and generate one workload token for Login and a
-different one for Console. Keep each value available for its terminal.
+different one for Console. Keep each value available for its terminal. Also
+generate a key encryption key and keep it: the secrets Identity stores in the
+database cannot be opened without it.
 
 ```sh
 export DATABASE_URL='postgres://identity:replace-with-password@localhost:5432/identity'
 export IDENTITY_WORKLOAD_TOKEN="$(openssl rand -base64 32)"
 export IDENTITY_CONSOLE_WORKLOAD_TOKEN="$(openssl rand -base64 32)"
+export IDENTITY_KEY_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 
 cargo run --locked --bin identity
 ```
@@ -179,7 +182,7 @@ only apply where the selected template uses them.
 
 | Configuration | Where it lives |
 | --- | --- |
-| Listeners, TLS, database, workload authentication, GraphQL limits, observability | Startup YAML |
+| Listeners, TLS, database, workload authentication, key encryption keys, GraphQL limits, observability | Startup YAML |
 | Issuer (`app.domain`), Login origin (`app.login_domain`), client metadata, password hashing, OAuth policies | PostgreSQL runtime settings and records |
 | Runtime settings refresh | `settings.refresh_interval_secs` in YAML; 30 seconds by default |
 | Login, consent, and device UI URLs | Derived from the installed Login origin |

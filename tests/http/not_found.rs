@@ -24,6 +24,7 @@ fn config() -> AppConfig {
         openid_connect: Default::default(),
         settings: Default::default(),
         install: Default::default(),
+        key_encryption: Default::default(),
     }
 }
 

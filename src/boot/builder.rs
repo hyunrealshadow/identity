@@ -40,6 +40,7 @@ pub struct AppBuilder {
     runtime_settings: Option<Arc<AppRuntimeSettings>>,
     install_lock: Option<SessionLockGuard>,
     services: Option<Arc<AppServices>>,
+    secret_sealer: Arc<identity_application::secret::SecretSealer>,
 }
 
 impl AppBuilder {
@@ -47,6 +48,10 @@ impl AppBuilder {
     pub fn from_config() -> AppResult<Self> {
         super::server::ensure_rustls_crypto_provider();
         let (config, environment) = AppConfig::load()?;
+        // Read the key encryption keys before anything else so a missing or
+        // malformed key stops startup at once.
+        let secret_sealer =
+            identity_infrastructure::secret::secret_sealer(config.key_encryption.key_ring()?);
         Ok(Self {
             config,
             environment,
@@ -56,6 +61,7 @@ impl AppBuilder {
             runtime_settings: None,
             install_lock: None,
             services: None,
+            secret_sealer,
         })
     }
 
@@ -127,6 +133,7 @@ impl AppBuilder {
             db,
             settings.as_ref(),
             workload_authenticator,
+            Arc::clone(&self.secret_sealer),
             console_seed_config(&self.config)?,
         )?));
         Ok(self)
