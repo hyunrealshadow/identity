@@ -1,3 +1,4 @@
+use crate::key::sealing::stored_without_secret;
 use std::time::{Duration, SystemTime};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -42,80 +43,6 @@ pub(super) struct InMemoryDataProtector;
 impl InMemoryDataProtector {
     pub(super) fn new() -> Arc<Self> {
         Arc::new(Self)
-    }
-}
-
-pub(super) fn signing_algorithm_detector() -> Arc<dyn SigningAlgorithmDetector> {
-    Arc::new(InMemorySigningAlgorithmDetector)
-}
-
-struct InMemorySigningAlgorithmDetector;
-
-impl SigningAlgorithmDetector for InMemorySigningAlgorithmDetector {
-    fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
-        let KeyData::Asymmetric(data) = &key.data else {
-            return vec![];
-        };
-
-        if let Some(algorithm) = data
-            .certificate
-            .as_deref()
-            .and_then(|value| value.parse().ok())
-        {
-            return vec![algorithm];
-        }
-
-        let pem = data.private_key.as_bytes();
-        [
-            (
-                JwaSigningAlgorithm::Ps256,
-                PS256.signer_from_pem(pem).is_ok(),
-            ),
-            (
-                preferred_rsa_algorithm(pem),
-                RS256.signer_from_pem(pem).is_ok(),
-            ),
-            (
-                JwaSigningAlgorithm::Es256,
-                ES256.signer_from_pem(pem).is_ok(),
-            ),
-            (
-                JwaSigningAlgorithm::Es384,
-                ES384.signer_from_pem(pem).is_ok(),
-            ),
-            (
-                JwaSigningAlgorithm::Es512,
-                ES512.signer_from_pem(pem).is_ok(),
-            ),
-            (
-                JwaSigningAlgorithm::Es256k,
-                ES256K.signer_from_pem(pem).is_ok(),
-            ),
-            (
-                JwaSigningAlgorithm::EdDsa,
-                EdDSA.signer_from_pem(pem).is_ok(),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(algorithm, supported)| supported.then_some(algorithm))
-        .collect()
-    }
-}
-
-fn preferred_rsa_algorithm(pem: &[u8]) -> JwaSigningAlgorithm {
-    let key_len = josekit::jwk::alg::rsa::RsaKeyPair::from_pem(pem)
-        .map(|key| key.key_len())
-        .or_else(|_| RsaPssKeyPair::from_pem(pem, None, None, None).map(|key| key.key_len()));
-    let Ok(key_len) = key_len else {
-        return JwaSigningAlgorithm::Rs256;
-    };
-    let bits = key_len * 8;
-    if bits >= 4096 {
-        JwaSigningAlgorithm::Rs512
-    } else if bits >= 3072 {
-        JwaSigningAlgorithm::Rs384
-    } else {
-        JwaSigningAlgorithm::Rs256
     }
 }
 
@@ -189,14 +116,18 @@ pub(super) fn key_repo_with_keys_and_bindings(
 ) -> MockKeyRepository {
     let mut mock = MockKeyRepository::new();
     let k = keys.clone();
-    mock.expect_find_by_oid()
-        .returning(move |oid| Ok(k.iter().find(|key| key.descriptor.oid == oid).cloned()));
+    mock.expect_find_by_oid().returning(move |oid| {
+        Ok(k.iter()
+            .find(|key| key.descriptor.oid == oid)
+            .cloned()
+            .map(stored_without_secret))
+    });
     let k = keys.clone();
     mock.expect_list_active_asymmetric()
-        .returning(move || Ok(k.clone()));
+        .returning(move || Ok(k.iter().cloned().map(stored_without_secret).collect()));
     let k = keys;
     mock.expect_list_decryptable_symmetric()
-        .returning(move || Ok(k.clone()));
+        .returning(move || Ok(k.iter().cloned().map(stored_without_secret).collect()));
     let b = bindings.clone();
     mock.expect_list_active_jwks()
         .returning(move || Ok(b.clone()));
@@ -358,13 +289,14 @@ pub(super) fn build_token_service_with_client_repo(
     };
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
 
+    let (stored_keys, stored_bindings) = (vec![key.clone()], vec![binding]);
     TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo,
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
-            vec![key.clone()],
-            vec![binding],
+            stored_keys.clone(),
+            stored_bindings.clone(),
         )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: User {
@@ -440,9 +372,9 @@ pub(super) fn build_token_service_with_client_repo(
             },
         ])),
         provider_service: provider_service(),
-        signing_algorithm_detector: signing_algorithm_detector(),
         data_protector: InMemoryDataProtector::new(),
     })
+    .with_runtime_key_ring(opened_key_ring(&stored_keys, &stored_bindings))
 }
 
 pub(super) fn build_client_assertion_with_algorithm(
@@ -533,4 +465,14 @@ pub(super) fn build_client_secret_assertion_with_algorithm(
         .unwrap(),
         other => panic!("unsupported test alg: {other}"),
     }
+}
+
+/// Stores `keys` and `bindings`, and gives `crypto` the ring opened from them.
+pub(super) fn use_keys(
+    crypto: &mut OidcTokenCrypto,
+    keys: Vec<KeyWithMaterial>,
+    bindings: Vec<KeyJwk>,
+) {
+    crypto.runtime_key_ring = Some(opened_key_ring(&keys, &bindings));
+    crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(keys, bindings));
 }

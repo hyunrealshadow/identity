@@ -789,7 +789,7 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
         let now = Timestamp::now();
         let rotated = KeyRotationMaterialGeneratorImpl::default()
             .generate(
-                &KeyWithMaterial {
+                &super::stored(&KeyWithMaterial {
                     descriptor: KeyDescriptor {
                         oid: KeyOid::generate(),
                         key_type: KeyType::Asymmetric,
@@ -805,7 +805,7 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
                         updated_at: None,
                     },
                     data: KeyData::Asymmetric(data.clone()),
-                },
+                }),
                 now,
                 now + jiff::SignedDuration::from_hours(24 * 90),
             )
@@ -937,7 +937,6 @@ mod request_encryption {
 
 #[test]
 fn signing_algorithms_from_the_public_key_match_those_of_the_private_key() {
-    use identity_application::openid_connect::provider::SigningAlgorithmDetector;
     use identity_domain::key::{
         AsymmetricKeyData, KeyData, KeyDescriptor, KeyOid, KeyType, KeyUse, KeyWithMaterial,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
@@ -1002,7 +1001,10 @@ fn signing_algorithms_from_the_public_key_match_those_of_the_private_key() {
             data: KeyData::Asymmetric(data),
         };
         assert_eq!(
-            crate::crypto::signing_algorithm::SigningAlgorithmDetectorImpl.detect(&stored),
+            identity_application::openid_connect::provider::key_signing_algorithms(
+                &crate::crypto::signing_algorithm::SigningAlgorithmDetectorImpl,
+                &stored
+            ),
             from_private,
             "{name}"
         );

@@ -8,7 +8,7 @@ use identity_domain::{
     client::ClientCredentialRepository,
     client::OpenIdConnectClient,
     key::{
-        JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyJwk, KeyWithMaterial,
+        JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyJwk, StoredKey,
         repository::{KeyRepository, KeyRepositoryError},
     },
     oauth_grant::ClaimsRequest,
@@ -33,7 +33,6 @@ use crate::{
         client_encryption::{ClientEncryptionError, encrypt_for_client},
         dto::scoped_standard_claims,
         jose::{asymmetric_signer_from_pem, front_channel_hash},
-        provider::SigningAlgorithmDetector,
     },
 };
 
@@ -53,20 +52,15 @@ pub(crate) fn find_signing_binding_by_kid<'a>(
 pub(crate) struct OidcTokenCrypto {
     pub key_repo: Arc<dyn KeyRepository>,
     pub credential_repo: Option<Arc<dyn ClientCredentialRepository>>,
-    pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub runtime_key_ring: Option<Arc<dyn RuntimeKeyRingProvider>>,
 }
 
 impl OidcTokenCrypto {
     #[must_use]
-    pub fn new(
-        key_repo: Arc<dyn KeyRepository>,
-        signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
-    ) -> Self {
+    pub fn new(key_repo: Arc<dyn KeyRepository>) -> Self {
         Self {
             key_repo,
             credential_repo: None,
-            signing_algorithm_detector,
             runtime_key_ring: None,
         }
     }
@@ -119,47 +113,44 @@ impl OidcTokenCrypto {
         &self,
         requested: Option<JwaSigningAlgorithm>,
     ) -> Result<(String, String, JwaSigningAlgorithm), SigningKeyLookupError> {
-        if let Some(provider) = &self.runtime_key_ring {
-            let ring = provider.current_value();
-            if let Some(key) = ring
-                .signing_key()
-                .filter(|key| requested.is_none_or(|alg| key.algorithm == alg))
-            {
-                return Ok((
-                    key.key_id.clone(),
-                    key.private_key_pem.clone(),
-                    key.algorithm,
-                ));
-            }
-            if requested.is_none() {
-                return Err(SigningKeyLookupError::NoSigningKey);
-            }
+        // Keys are opened only by the runtime key ring; a request never
+        // opens a stored key.
+        let Some(provider) = &self.runtime_key_ring else {
+            return Err(SigningKeyLookupError::NoSigningKey);
+        };
+        let ring = provider.current_value();
+        if let Some(key) = ring
+            .signing_key()
+            .filter(|key| requested.is_none_or(|alg| key.algorithm == alg))
+        {
+            return Ok((
+                key.key_id.clone(),
+                key.private_key_pem.clone(),
+                key.algorithm,
+            ));
         }
+        let Some(requested) = requested else {
+            return Err(SigningKeyLookupError::NoSigningKey);
+        };
 
-        let keys = self.key_repo.list_active_asymmetric().await?;
-        for key in keys {
+        for key in ring.asymmetric_keys() {
             let KeyData::Asymmetric(data) = &key.data else {
                 continue;
             };
-            let candidates = match requested {
-                Some(alg) => {
-                    if asymmetric_signer_from_pem(alg.as_str(), data.private_key.as_bytes())
-                        .is_err()
-                    {
-                        continue;
-                    }
-                    vec![alg]
-                }
-                None => self.signing_algorithm_detector.detect(&key),
-            };
-            for alg in candidates {
-                if let Some(binding) = self
-                    .key_repo
-                    .find_active_jwk_by_key_oid_and_algorithm(key.descriptor.oid, alg)
-                    .await?
-                {
-                    return Ok((format_key_id(binding.oid), data.private_key.clone(), alg));
-                }
+            if asymmetric_signer_from_pem(requested.as_str(), data.private_key.as_bytes()).is_err()
+            {
+                continue;
+            }
+            if let Some(binding) = self
+                .key_repo
+                .find_active_jwk_by_key_oid_and_algorithm(key.descriptor.oid, requested)
+                .await?
+            {
+                return Ok((
+                    format_key_id(binding.oid),
+                    data.private_key.clone(),
+                    requested,
+                ));
             }
         }
         Err(SigningKeyLookupError::NoSigningKey)
@@ -220,7 +211,7 @@ impl OidcTokenCrypto {
         &self,
         kid: &str,
         alg: JwaSigningAlgorithm,
-    ) -> Result<Option<KeyWithMaterial>, SigningKeyLookupError> {
+    ) -> Result<Option<StoredKey>, SigningKeyLookupError> {
         let bindings = self.key_repo.list_active_jwks().await?;
         let Some(binding) = find_signing_binding_by_kid(&bindings, kid, alg) else {
             return Ok(None);

@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use identity_application::{
     error::AppError,
+    secret::SecretSealer,
     setting::{
         EmailDeliverySettings, EmailPolicySettings, EmailRuntimeSettings, EmailTemplatesSettings,
         OpenIdConnectSettings, Setting, SettingSection,
@@ -23,19 +24,35 @@ pub struct AppRuntimeSettings {
     store: Arc<SettingsStore>,
     cors_origins: Arc<CachedCorsOrigins>,
     key_ring: Arc<CachedRuntimeKeyRingProvider>,
+    secret_sealer: Arc<SecretSealer>,
 }
 
 impl AppRuntimeSettings {
-    pub async fn from_db(db: DatabaseConnection) -> Result<Self, AppError> {
+    /// Loads the runtime settings and opens the stored keys with
+    /// `secret_sealer`, which every service of this instance then shares.
+    pub async fn from_db(
+        db: DatabaseConnection,
+        secret_sealer: Arc<SecretSealer>,
+    ) -> Result<Self, AppError> {
         let registry = Arc::new(application_setting_registry());
         let store = Arc::new(SettingsStore::new(db.clone(), Arc::clone(&registry)).await?);
         let oidc_settings = store.setting::<OpenIdConnectSettings>();
         Ok(Self {
             store,
             cors_origins: Arc::new(CachedCorsOrigins::new(db.clone()).await?),
-            key_ring: Arc::new(CachedRuntimeKeyRingProvider::new(db, oidc_settings).await?),
+            key_ring: Arc::new(
+                CachedRuntimeKeyRingProvider::new(db, oidc_settings, Arc::clone(&secret_sealer))
+                    .await?,
+            ),
+            secret_sealer,
             registry,
         })
+    }
+
+    /// Seals and opens this instance's secrets at rest.
+    #[must_use]
+    pub fn secret_sealer(&self) -> Arc<SecretSealer> {
+        Arc::clone(&self.secret_sealer)
     }
 
     #[must_use]

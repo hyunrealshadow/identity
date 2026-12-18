@@ -36,6 +36,51 @@ impl fmt::Debug for SealedSecret {
     }
 }
 
+/// A secret as an owner record holds it: the reference the owner keeps and
+/// the stored secret it names, if one was found. Opening it checks the
+/// stored secret against the owner, never the other way round.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HeldSecret {
+    pub reference: SecretRef,
+    pub sealed: Option<SealedSecret>,
+}
+
+impl HeldSecret {
+    #[must_use]
+    pub const fn new(reference: SecretRef, sealed: Option<SealedSecret>) -> Self {
+        Self { reference, sealed }
+    }
+
+    /// What opening it must find: this reference, for `owner` and `purpose`.
+    #[must_use]
+    pub const fn expectation(
+        &self,
+        owner: SecretOwner,
+        purpose: SecretPurpose,
+    ) -> SecretExpectation {
+        SecretExpectation::new(self.reference, owner, purpose)
+    }
+}
+
+impl From<SealedSecret> for HeldSecret {
+    fn from(sealed: SealedSecret) -> Self {
+        Self {
+            reference: sealed.reference,
+            sealed: Some(sealed),
+        }
+    }
+}
+
+impl fmt::Debug for HeldSecret {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HeldSecret")
+            .field("reference", &self.reference)
+            .field("found", &self.sealed.is_some())
+            .finish()
+    }
+}
+
 /// What a caller expects of a secret, taken from the owner record it read and
 /// the field it holds. A stored secret is never trusted to say who owns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

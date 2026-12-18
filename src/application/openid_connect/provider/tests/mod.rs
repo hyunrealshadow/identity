@@ -1,3 +1,4 @@
+use crate::key::sealing::stored_without_secret;
 use std::{io::Error as IoError, sync::Arc};
 
 use jiff::Timestamp;
@@ -62,11 +63,15 @@ fn key_repo_with_keys_and_bindings(
 ) -> MockKeyRepository {
     let mut mock = MockKeyRepository::new();
     let k = keys.clone();
-    mock.expect_find_by_oid()
-        .returning(move |oid| Ok(k.iter().find(|key| key.descriptor.oid == oid).cloned()));
+    mock.expect_find_by_oid().returning(move |oid| {
+        Ok(k.iter()
+            .find(|key| key.descriptor.oid == oid)
+            .cloned()
+            .map(stored_without_secret))
+    });
     let k = keys;
     mock.expect_list_active_asymmetric()
-        .returning(move || Ok(k.clone()));
+        .returning(move || Ok(k.iter().cloned().map(stored_without_secret).collect()));
     mock.expect_list_decryptable_symmetric()
         .returning(|| Ok(vec![]));
     mock.expect_list_active_jwks()
@@ -91,12 +96,8 @@ fn key_repo_failing() -> MockKeyRepository {
 struct TestSigningAlgorithmDetector;
 
 impl SigningAlgorithmDetector for TestSigningAlgorithmDetector {
-    fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
-        let KeyData::Asymmetric(data) = &key.data else {
-            return vec![];
-        };
-
-        match data.private_key.as_str() {
+    fn detect(&self, public_key_pem: &str) -> Vec<JwaSigningAlgorithm> {
+        match public_key_pem {
             "rsa" => vec![
                 JwaSigningAlgorithm::Rs256,
                 JwaSigningAlgorithm::Rs384,
@@ -136,7 +137,7 @@ fn make_asymmetric_key(private_key_pem: String) -> KeyWithMaterial {
             updated_at: None,
         },
         data: KeyData::Asymmetric(AsymmetricKeyData {
-            public_key: String::new(),
+            public_key: private_key_pem.clone(),
             private_key: private_key_pem,
             certificate: None,
         }),

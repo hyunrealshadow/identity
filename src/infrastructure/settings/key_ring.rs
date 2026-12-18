@@ -3,12 +3,22 @@ use std::{collections::HashMap, sync::Arc};
 use async_trait::async_trait;
 use identity_application::{
     error::AppError,
-    key::runtime::{RuntimeKeyRing, RuntimeKeyRingProvider, RuntimeSigningKey},
+    key::{
+        runtime::{RuntimeKeyRing, RuntimeKeyRingProvider, RuntimeSigningKey},
+        sealing::open_key,
+    },
     observability::{BusinessEvent, EventValue, event_sink},
-    openid_connect::provider::SigningAlgorithmDetector,
+    openid_connect::provider::{SigningAlgorithmDetector, key_signing_algorithms},
+    secret::SecretSealer,
     setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
 };
-use identity_domain::key::{DataProtectionKeyRing, JwkAlgorithm, KeyData, KeyRepository};
+use identity_domain::{
+    key::{
+        DataProtectionKeyRing, JwkAlgorithm, KeyData, KeyOid, KeyRepository, KeyWithMaterial,
+        StoredKey,
+    },
+    secret::{SecretError, SecretRef},
+};
 use sea_orm::DatabaseConnection;
 
 use super::cache::ReloadableCache;
@@ -21,20 +31,35 @@ pub struct CachedRuntimeKeyRingProvider {
     key_repo: Arc<dyn KeyRepository>,
     signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     oidc_settings: Setting<OpenIdConnectSettings>,
+    sealer: Arc<SecretSealer>,
     cache: ReloadableCache<RuntimeKeyRing>,
 }
 
+/// How a load treats a key whose secret cannot be opened.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unopenable {
+    /// At startup: the instance must not serve without every key it stores.
+    Fail,
+    /// On refresh: leave the key out, report it and keep serving the rest.
+    Exclude,
+}
+
 impl CachedRuntimeKeyRingProvider {
+    /// Loads and opens every usable key. Fails when a key cannot be opened,
+    /// so an instance without the key encryption keys its data needs never
+    /// becomes ready.
     pub async fn new(
         db: DatabaseConnection,
         oidc_settings: Setting<OpenIdConnectSettings>,
+        sealer: Arc<SecretSealer>,
     ) -> Result<Self, AppError> {
         let provider = Self::from_repository(
             Arc::new(PgKeyRepository::new(db)),
             Arc::new(SigningAlgorithmDetectorImpl),
             oidc_settings,
+            sealer,
         );
-        provider.refresh().await?;
+        provider.reload(Unopenable::Fail).await?;
         Ok(provider)
     }
 
@@ -42,11 +67,13 @@ impl CachedRuntimeKeyRingProvider {
         key_repo: Arc<dyn KeyRepository>,
         signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
         oidc_settings: Setting<OpenIdConnectSettings>,
+        sealer: Arc<SecretSealer>,
     ) -> Self {
         Self {
             key_repo,
             signing_algorithm_detector,
             oidc_settings,
+            sealer,
             cache: ReloadableCache::new(RuntimeKeyRing::new(
                 DataProtectionKeyRing::new(vec![]),
                 None,
@@ -54,9 +81,57 @@ impl CachedRuntimeKeyRingProvider {
         }
     }
 
-    async fn load(&self) -> Result<RuntimeKeyRing, AppError> {
-        let symmetric_keys = self.key_repo.list_decryptable_symmetric().await?;
-        let asymmetric_keys = self.key_repo.list_active_asymmetric().await?;
+    /// Opens `keys`, reusing what the current ring opened from the same
+    /// stored secret. Returns the opened keys and the secret each came from.
+    fn open_all(
+        &self,
+        current: &RuntimeKeyRing,
+        keys: Vec<StoredKey>,
+        unopenable: Unopenable,
+        opened_from: &mut HashMap<KeyOid, SecretRef>,
+    ) -> Result<Vec<KeyWithMaterial>, AppError> {
+        let mut opened = Vec::with_capacity(keys.len());
+        for key in keys {
+            let oid = key.descriptor.oid;
+            let reference = key.data.secret().reference;
+            let result = match current.opened(oid, reference) {
+                Some(reused) => Ok(KeyWithMaterial {
+                    descriptor: key.descriptor,
+                    data: reused.data.clone(),
+                }),
+                None => open_key(&self.sealer, key),
+            };
+            match result {
+                Ok(key) => {
+                    opened_from.insert(oid, reference);
+                    opened.push(key);
+                }
+                Err(error) => {
+                    report_unopenable(oid, error);
+                    if unopenable == Unopenable::Fail {
+                        return Err(AppError::internal_at("key.ring.open", error));
+                    }
+                }
+            }
+        }
+        Ok(opened)
+    }
+
+    async fn load(&self, unopenable: Unopenable) -> Result<RuntimeKeyRing, AppError> {
+        let current = self.cache.current();
+        let mut opened_from = HashMap::new();
+        let symmetric_keys = self.open_all(
+            &current,
+            self.key_repo.list_decryptable_symmetric().await?,
+            unopenable,
+            &mut opened_from,
+        )?;
+        let asymmetric_keys = self.open_all(
+            &current,
+            self.key_repo.list_active_asymmetric().await?,
+            unopenable,
+            &mut opened_from,
+        )?;
         let mut signing_key = None;
 
         let has_asymmetric = asymmetric_keys
@@ -71,12 +146,14 @@ impl CachedRuntimeKeyRingProvider {
             }
 
             let mut candidates = Vec::new();
-            for (index, key) in asymmetric_keys.into_iter().enumerate() {
+            for (index, key) in asymmetric_keys.iter().enumerate() {
                 let KeyData::Asymmetric(data) = &key.data else {
                     continue;
                 };
                 // A key signs only with the algorithms it publishes a binding for.
-                for algorithm in self.signing_algorithm_detector.detect(&key) {
+                for algorithm in
+                    key_signing_algorithms(self.signing_algorithm_detector.as_ref(), key)
+                {
                     if let Some(binding) =
                         bindings.get(&(key.descriptor.oid, JwkAlgorithm::from(algorithm)))
                     {
@@ -89,7 +166,6 @@ impl CachedRuntimeKeyRingProvider {
                     }
                 }
             }
-
             let preferred = self.oidc_settings.current().default_signing_algorithm;
             let selected = if let Some(preferred_alg) = preferred {
                 if let Some(matched) = candidates
@@ -123,15 +199,20 @@ impl CachedRuntimeKeyRingProvider {
             }
         }
 
-        Ok(RuntimeKeyRing::new(
-            DataProtectionKeyRing::new(symmetric_keys),
-            signing_key,
-        ))
+        Ok(
+            RuntimeKeyRing::new(DataProtectionKeyRing::new(symmetric_keys), signing_key)
+                .with_asymmetric_keys(asymmetric_keys)
+                .with_opened_from(opened_from),
+        )
     }
 
     #[tracing::instrument(skip_all, name = "key.ring.refresh")]
     async fn refresh(&self) -> Result<(), AppError> {
-        if let Some((previous, next)) = self.cache.refresh_with(|| self.load()).await? {
+        self.reload(Unopenable::Exclude).await
+    }
+
+    async fn reload(&self, unopenable: Unopenable) -> Result<(), AppError> {
+        if let Some((previous, next)) = self.cache.refresh_with(|| self.load(unopenable)).await? {
             let previous_signing_key = previous.signing_key().map(|key| key.key_id.as_str());
             let next_signing_key = next.signing_key().map(|key| key.key_id.as_str());
             if previous_signing_key != next_signing_key {
@@ -143,6 +224,33 @@ impl CachedRuntimeKeyRingProvider {
             }
         }
         Ok(())
+    }
+}
+
+/// A stored key the ring could not open. Only its OID and the reason are
+/// reported, never anything of the key.
+fn report_unopenable(oid: KeyOid, error: SecretError) {
+    tracing::error!(
+        key_oid = %oid.as_uuid(),
+        reason = %error,
+        "stored key cannot be opened"
+    );
+    event_sink().emit(
+        BusinessEvent::business("key.ring.open")
+            .outcome("failure")
+            .reason(secret_error_reason(error))
+            .attribute("key_oid", EventValue::Text(oid.as_uuid().to_string())),
+    );
+}
+
+fn secret_error_reason(error: SecretError) -> &'static str {
+    match error {
+        SecretError::NotFound => "secret_missing",
+        SecretError::OwnerMismatch => "secret_owner_mismatch",
+        SecretError::KeyUnavailable => "key_encryption_key_unavailable",
+        SecretError::Corrupt => "secret_corrupt",
+        SecretError::UnsupportedScheme => "secret_scheme_unsupported",
+        SecretError::RandomUnavailable | SecretError::EncryptionFailed => "secret_unavailable",
     }
 }
 
@@ -181,51 +289,99 @@ mod tests {
     use arc_swap::ArcSwap;
     use async_trait::async_trait;
     use identity_application::{
-        key::runtime::RuntimeKeyRingProvider, openid_connect::provider::SigningAlgorithmDetector,
+        key::{runtime::RuntimeKeyRingProvider, sealing::seal_key_data},
+        openid_connect::provider::SigningAlgorithmDetector,
+        secret::SecretSealer,
     };
-    use identity_domain::key::{
-        AsymmetricKeyData, CreateKeyJwkInput, CreateKeyTransaction, JwaSigningAlgorithm,
-        JwkAlgorithm, KeyData, KeyDescriptor, KeyFilter, KeyJwk, KeyJwkOid, KeyOid, KeyPageData,
-        KeyQuery, KeyRepository, KeyRepositoryError, KeyRotationResult, KeyType, KeyUse,
-        KeyWithMaterial, PublicJwk, RevokeKeyTransaction, RotateKeyTransaction, RotationMaterial,
-        SetDefaultSigningAlgorithmTransaction, SymmetricKeyAlgorithm, SymmetricKeyData,
+    use identity_domain::{
+        key::{
+            AsymmetricKeyData, CreateKeyJwkInput, CreateKeyTransaction, JwaSigningAlgorithm,
+            JwkAlgorithm, KeyData, KeyDescriptor, KeyFilter, KeyJwk, KeyJwkOid, KeyOid,
+            KeyPageData, KeyQuery, KeyRepository, KeyRepositoryError, KeyRotationResult, KeyType,
+            KeyUse, KeyWithMaterial, PublicJwk, RevokeKeyTransaction, RotateKeyTransaction,
+            RotationMaterial, SealedKeyData, SetDefaultSigningAlgorithmTransaction, StoredKey,
+            SymmetricKeyAlgorithm, SymmetricKeyData,
+        },
+        secret::{HeldSecret, SecretRef},
     };
     use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
 
-    use super::CachedRuntimeKeyRingProvider;
+    use super::{CachedRuntimeKeyRingProvider, Unopenable};
+    use crate::secret::ephemeral_secret_sealer;
 
     struct StubKeyRepository {
-        symmetric: Vec<KeyWithMaterial>,
-        asymmetric: Vec<KeyWithMaterial>,
+        symmetric: Mutex<Vec<StoredKey>>,
+        asymmetric: Mutex<Vec<StoredKey>>,
         active: Mutex<Vec<KeyJwk>>,
         list_calls: AtomicUsize,
     }
 
+    impl StubKeyRepository {
+        fn new(symmetric: Vec<StoredKey>, asymmetric: Vec<StoredKey>, active: Vec<KeyJwk>) -> Self {
+            Self {
+                symmetric: Mutex::new(symmetric),
+                asymmetric: Mutex::new(asymmetric),
+                active: Mutex::new(active),
+                list_calls: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    /// `key` as the store holds it: its secret sealed by `sealer`.
+    fn stored(sealer: &SecretSealer, key: &KeyWithMaterial) -> StoredKey {
+        let sealed: SealedKeyData =
+            seal_key_data(sealer, key.descriptor.oid, key.data.clone()).unwrap();
+        KeyWithMaterial {
+            descriptor: key.descriptor.clone(),
+            data: sealed
+                .try_map_secret(|secret| {
+                    Ok::<_, std::convert::Infallible>(HeldSecret::from(secret))
+                })
+                .unwrap_or_else(|never| match never {}),
+        }
+    }
+
+    /// `key` with its secret reference kept and its sealed secret gone.
+    fn without_secret(key: &StoredKey) -> StoredKey {
+        let reference = key.data.secret().reference;
+        key.clone()
+            .try_map_secret(|_| Ok::<_, std::convert::Infallible>(HeldSecret::new(reference, None)))
+            .unwrap_or_else(|never| match never {})
+    }
+
+    fn settings(
+        algorithm: Option<JwaSigningAlgorithm>,
+    ) -> identity_application::setting::Setting<identity_application::setting::OpenIdConnectSettings>
+    {
+        identity_application::setting::Setting::fixed(
+            identity_application::setting::OpenIdConnectSettings {
+                default_signing_algorithm: algorithm,
+                ..Default::default()
+            },
+        )
+    }
+
     #[async_trait]
     impl KeyRepository for StubKeyRepository {
-        async fn find_by_oid(
-            &self,
-            _oid: KeyOid,
-        ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
+        async fn find_by_oid(&self, _oid: KeyOid) -> Result<Option<StoredKey>, KeyRepositoryError> {
             Ok(None)
         }
 
-        async fn list_active_asymmetric(&self) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
-            Ok(self.asymmetric.clone())
+        async fn list_active_asymmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+            Ok(self.asymmetric.lock().unwrap().clone())
         }
 
-        async fn list_decryptable_symmetric(
-            &self,
-        ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
-            Ok(self.symmetric.clone())
+        async fn list_decryptable_symmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+            Ok(self.symmetric.lock().unwrap().clone())
         }
 
         async fn create(
             &self,
-            _data: &KeyData,
+            _oid: KeyOid,
+            _data: &SealedKeyData,
             _expires_at: Option<Timestamp>,
-        ) -> Result<KeyWithMaterial, KeyRepositoryError> {
+        ) -> Result<StoredKey, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -233,7 +389,7 @@ mod tests {
             &self,
             _oid: KeyOid,
             _certificate_pem: &str,
-        ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
+        ) -> Result<Option<StoredKey>, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -241,7 +397,7 @@ mod tests {
             &self,
             _oid: KeyOid,
             _revoked_at: Timestamp,
-        ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
+        ) -> Result<Option<StoredKey>, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -316,7 +472,7 @@ mod tests {
         async fn list_due_for_rotation(
             &self,
             _now: Timestamp,
-        ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
+        ) -> Result<Vec<StoredKey>, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -333,12 +489,18 @@ mod tests {
     struct StubDetector;
 
     impl SigningAlgorithmDetector for StubDetector {
-        fn detect(&self, _key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
+        fn detect(&self, _public_key_pem: &str) -> Vec<JwaSigningAlgorithm> {
             vec![JwaSigningAlgorithm::Rs256, JwaSigningAlgorithm::Ps256]
         }
     }
 
     fn asymmetric_key(created_at: Timestamp) -> KeyWithMaterial {
+        labelled_asymmetric_key(created_at, "pub")
+    }
+
+    /// An asymmetric key whose public key is `label`, which detectors here
+    /// read in place of a real key.
+    fn labelled_asymmetric_key(created_at: Timestamp, label: &str) -> KeyWithMaterial {
         KeyWithMaterial {
             descriptor: KeyDescriptor {
                 oid: KeyOid::generate(),
@@ -355,8 +517,8 @@ mod tests {
                 updated_at: None,
             },
             data: KeyData::Asymmetric(AsymmetricKeyData {
-                public_key: "pub".to_owned(),
-                private_key: "priv".to_owned(),
+                public_key: label.to_owned(),
+                private_key: format!("private of {label}"),
                 certificate: None,
             }),
         }
@@ -413,22 +575,18 @@ mod tests {
         let first_binding = jwk_binding(first_asym.descriptor.oid, JwaSigningAlgorithm::Rs256);
         let second_binding = jwk_binding(second_asym.descriptor.oid, JwaSigningAlgorithm::Ps256);
 
-        let key_repo = Arc::new(StubKeyRepository {
-            symmetric: vec![symmetric_key(now)],
-            asymmetric: vec![first_asym.clone(), second_asym.clone()],
-            active: Mutex::new(vec![first_binding.clone(), second_binding.clone()]),
-            list_calls: AtomicUsize::new(0),
-        });
+        let sealer = ephemeral_secret_sealer().unwrap();
+        let key_repo = Arc::new(StubKeyRepository::new(
+            vec![stored(&sealer, &symmetric_key(now))],
+            vec![stored(&sealer, &first_asym), stored(&sealer, &second_asym)],
+            vec![first_binding.clone(), second_binding.clone()],
+        ));
 
         let provider = CachedRuntimeKeyRingProvider::from_repository(
             key_repo.clone(),
             Arc::new(StubDetector),
-            identity_application::setting::Setting::fixed(
-                identity_application::setting::OpenIdConnectSettings {
-                    default_signing_algorithm: Some(JwaSigningAlgorithm::Rs256),
-                    ..Default::default()
-                },
-            ),
+            settings(Some(JwaSigningAlgorithm::Rs256)),
+            sealer,
         );
         provider.refresh().await.unwrap();
         let first_ring = provider.current_value();
@@ -463,31 +621,28 @@ mod tests {
     #[tokio::test]
     async fn configured_default_algorithm_is_preserved_over_newer_keys_and_switches_on_update() {
         let now = Timestamp::now();
-        let es256_newer = asymmetric_key(now);
-        let mldsa_older = asymmetric_key(now - SignedDuration::from_mins(5));
+        let es256_newer = labelled_asymmetric_key(now, "es256");
+        let mldsa_older = labelled_asymmetric_key(now - SignedDuration::from_mins(5), "ml-dsa-65");
         let es256_binding = jwk_binding(es256_newer.descriptor.oid, JwaSigningAlgorithm::Es256);
         let mldsa_binding = jwk_binding(mldsa_older.descriptor.oid, JwaSigningAlgorithm::MlDsa65);
 
-        struct PerKeyDetector(HashMap<KeyOid, Vec<JwaSigningAlgorithm>>);
+        struct PerKeyDetector(HashMap<&'static str, Vec<JwaSigningAlgorithm>>);
         impl SigningAlgorithmDetector for PerKeyDetector {
-            fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
-                self.0.get(&key.descriptor.oid).cloned().unwrap_or_default()
+            fn detect(&self, public_key_pem: &str) -> Vec<JwaSigningAlgorithm> {
+                self.0.get(public_key_pem).cloned().unwrap_or_default()
             }
         }
 
         let detector = Arc::new(PerKeyDetector(HashMap::from([
-            (es256_newer.descriptor.oid, vec![JwaSigningAlgorithm::Es256]),
-            (
-                mldsa_older.descriptor.oid,
-                vec![JwaSigningAlgorithm::MlDsa65],
-            ),
+            ("es256", vec![JwaSigningAlgorithm::Es256]),
+            ("ml-dsa-65", vec![JwaSigningAlgorithm::MlDsa65]),
         ])));
-        let key_repo = Arc::new(StubKeyRepository {
-            symmetric: vec![symmetric_key(now)],
-            asymmetric: vec![es256_newer.clone(), mldsa_older.clone()],
-            active: Mutex::new(vec![es256_binding.clone(), mldsa_binding.clone()]),
-            list_calls: AtomicUsize::new(0),
-        });
+        let sealer = ephemeral_secret_sealer().unwrap();
+        let key_repo = Arc::new(StubKeyRepository::new(
+            vec![stored(&sealer, &symmetric_key(now))],
+            vec![stored(&sealer, &es256_newer), stored(&sealer, &mldsa_older)],
+            vec![es256_binding.clone(), mldsa_binding.clone()],
+        ));
         let slot = Arc::new(ArcSwap::from_pointee(
             identity_application::setting::OpenIdConnectSettings {
                 default_signing_algorithm: Some(JwaSigningAlgorithm::MlDsa65),
@@ -500,6 +655,7 @@ mod tests {
             key_repo.clone(),
             detector.clone(),
             oidc_settings,
+            sealer,
         );
         provider.refresh().await.unwrap();
         assert_eq!(
@@ -531,6 +687,104 @@ mod tests {
         assert_eq!(
             provider.current_value().signing_key().map(|k| k.algorithm),
             Some(JwaSigningAlgorithm::MlDsa65)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_ring_holds_the_opened_keys_and_reuses_them_while_their_secret_is_unchanged() {
+        let now = Timestamp::now();
+        let signing = asymmetric_key(now);
+        let protection = symmetric_key(now);
+        let binding = jwk_binding(signing.descriptor.oid, JwaSigningAlgorithm::Rs256);
+        let sealer = ephemeral_secret_sealer().unwrap();
+        let stored_signing = stored(&sealer, &signing);
+        let stored_protection = stored(&sealer, &protection);
+        let key_repo = Arc::new(StubKeyRepository::new(
+            vec![stored_protection.clone()],
+            vec![stored_signing.clone()],
+            vec![binding],
+        ));
+        let provider = CachedRuntimeKeyRingProvider::from_repository(
+            key_repo.clone(),
+            Arc::new(StubDetector),
+            settings(Some(JwaSigningAlgorithm::Rs256)),
+            sealer,
+        );
+        provider.reload(Unopenable::Fail).await.unwrap();
+        let ring = provider.current_value();
+        assert_eq!(ring.asymmetric_keys(), std::slice::from_ref(&signing));
+        assert_eq!(
+            ring.signing_key().map(|key| key.private_key_pem.as_str()),
+            Some("private of pub")
+        );
+        assert_eq!(ring.data_protection().keys().len(), 1);
+
+        // The same secret is not opened again: with its sealed form gone,
+        // the ring still holds what it opened before.
+        *key_repo.asymmetric.lock().unwrap() = vec![without_secret(&stored_signing)];
+        *key_repo.symmetric.lock().unwrap() = vec![without_secret(&stored_protection)];
+        provider.refresh().await.unwrap();
+        assert!(Arc::ptr_eq(&ring, &provider.current_value()));
+    }
+
+    #[tokio::test]
+    async fn startup_fails_when_a_stored_key_cannot_be_opened() {
+        let now = Timestamp::now();
+        let sealer = ephemeral_secret_sealer().unwrap();
+        let other_sealer = ephemeral_secret_sealer().unwrap();
+        let signing = asymmetric_key(now);
+        let key_repo = Arc::new(StubKeyRepository::new(
+            vec![],
+            vec![stored(&other_sealer, &signing)],
+            vec![jwk_binding(
+                signing.descriptor.oid,
+                JwaSigningAlgorithm::Rs256,
+            )],
+        ));
+        let provider = CachedRuntimeKeyRingProvider::from_repository(
+            key_repo,
+            Arc::new(StubDetector),
+            settings(Some(JwaSigningAlgorithm::Rs256)),
+            sealer,
+        );
+
+        assert!(provider.reload(Unopenable::Fail).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn refresh_leaves_out_a_key_it_cannot_open_and_keeps_the_rest() {
+        let now = Timestamp::now();
+        let sealer = ephemeral_secret_sealer().unwrap();
+        let kept = asymmetric_key(now);
+        let replaced = asymmetric_key(now - SignedDuration::from_mins(5));
+        let kept_binding = jwk_binding(kept.descriptor.oid, JwaSigningAlgorithm::Rs256);
+        let replaced_binding = jwk_binding(replaced.descriptor.oid, JwaSigningAlgorithm::Rs256);
+        let stored_kept = stored(&sealer, &kept);
+        let key_repo = Arc::new(StubKeyRepository::new(
+            vec![],
+            vec![stored_kept.clone(), stored(&sealer, &replaced)],
+            vec![kept_binding, replaced_binding],
+        ));
+        let provider = CachedRuntimeKeyRingProvider::from_repository(
+            key_repo.clone(),
+            Arc::new(StubDetector),
+            settings(Some(JwaSigningAlgorithm::Rs256)),
+            Arc::clone(&sealer),
+        );
+        provider.reload(Unopenable::Fail).await.unwrap();
+        assert_eq!(provider.current_value().asymmetric_keys().len(), 2);
+
+        // The second key now refers to a secret that is not there.
+        let mut unopenable = stored(&sealer, &replaced);
+        unopenable.data = unopenable
+            .data
+            .map_secret_ref(|_| HeldSecret::new(SecretRef::generate(), None));
+        *key_repo.asymmetric.lock().unwrap() = vec![stored_kept, unopenable];
+        provider.refresh().await.unwrap();
+
+        assert_eq!(
+            provider.current_value().asymmetric_keys(),
+            std::slice::from_ref(&kept)
         );
     }
 }

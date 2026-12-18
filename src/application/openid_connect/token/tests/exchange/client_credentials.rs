@@ -135,10 +135,11 @@ async fn client_credentials_uses_client_id_token_algorithm_for_access_token() {
     let requested_rsa_key = key_for_algorithm("RS256");
     let ec_binding = key_jwk_binding(&default_ec_key, "ES256", Uuid::new_v4());
     let rsa_binding = key_jwk_binding(&requested_rsa_key, "RS256", Uuid::new_v4());
-    service.crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(
+    use_keys(
+        &mut service.crypto,
         vec![default_ec_key, requested_rsa_key],
         vec![ec_binding, rsa_binding.clone()],
-    ));
+    );
 
     let response = service
         .exchange_client_credentials({

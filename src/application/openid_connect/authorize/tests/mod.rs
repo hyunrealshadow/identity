@@ -9,8 +9,8 @@ use identity_domain::{
         ClientRepository, OpenIdConnectClient,
     },
     key::{
-        JwaSigningAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid, KeyType, KeyUse,
-        KeyWithMaterial, PublicJwk,
+        KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid, KeyType, KeyUse, KeyWithMaterial,
+        PublicJwk,
         material::{AsymmetricKeyData, SymmetricKeyAlgorithm, SymmetricKeyData},
     },
     user::{User, UserOid},
@@ -36,7 +36,7 @@ use crate::{
     data_protection::{
         DATA_PROTECTION_KEY_SIZE, DataProtectionCipher, DataProtector, DataProtectorImpl,
     },
-    openid_connect::provider::{OpenIdProviderService, SigningAlgorithmDetector},
+    openid_connect::provider::OpenIdProviderService,
     setting::{AppSettings, InstallationSettings},
 };
 

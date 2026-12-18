@@ -4,14 +4,14 @@ mod material;
 mod rotation;
 
 use async_trait::async_trait;
-pub(crate) use codec::encode_key_data;
 use identity_domain::key::{
-    CreateKeyJwkInput, CreateKeyTransaction, JwaSigningAlgorithm, KeyData, KeyDescriptor,
-    KeyFilter, KeyJwk, KeyOid, KeyPageData, KeyQuery, KeyRepository, KeyRepositoryError,
-    KeyRotationResult, KeyWithMaterial, RevokeKeyTransaction, RotateKeyTransaction,
-    RotationMaterial, SetDefaultSigningAlgorithmTransaction,
+    CreateKeyJwkInput, CreateKeyTransaction, JwaSigningAlgorithm, KeyDescriptor, KeyFilter, KeyJwk,
+    KeyOid, KeyPageData, KeyQuery, KeyRepository, KeyRepositoryError, KeyRotationResult,
+    RevokeKeyTransaction, RotateKeyTransaction, RotationMaterial, SealedKeyData,
+    SetDefaultSigningAlgorithmTransaction, StoredKey,
 };
 use jiff::Timestamp;
+pub(crate) use material::insert_sealed_key;
 use sea_orm::DatabaseConnection;
 
 pub struct PgKeyRepository {
@@ -27,34 +27,32 @@ impl PgKeyRepository {
 
 #[async_trait]
 impl KeyRepository for PgKeyRepository {
-    async fn find_by_oid(
-        &self,
-        oid: KeyOid,
-    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
+    async fn find_by_oid(&self, oid: KeyOid) -> Result<Option<StoredKey>, KeyRepositoryError> {
         self.find_by_oid_impl(oid).await
     }
 
-    async fn list_active_asymmetric(&self) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
+    async fn list_active_asymmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError> {
         self.list_active_asymmetric_impl().await
     }
 
-    async fn list_decryptable_symmetric(&self) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
+    async fn list_decryptable_symmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError> {
         self.list_decryptable_symmetric_impl().await
     }
 
     async fn create(
         &self,
-        data: &KeyData,
+        oid: KeyOid,
+        data: &SealedKeyData,
         expires_at: Option<Timestamp>,
-    ) -> Result<KeyWithMaterial, KeyRepositoryError> {
-        self.create_impl(data, expires_at).await
+    ) -> Result<StoredKey, KeyRepositoryError> {
+        self.create_impl(oid, data, expires_at).await
     }
 
     async fn update_certificate_by_oid(
         &self,
         oid: KeyOid,
         certificate_pem: &str,
-    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
+    ) -> Result<Option<StoredKey>, KeyRepositoryError> {
         self.update_certificate_by_oid_impl(oid, certificate_pem)
             .await
     }
@@ -63,7 +61,7 @@ impl KeyRepository for PgKeyRepository {
         &self,
         oid: KeyOid,
         revoked_at: Timestamp,
-    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
+    ) -> Result<Option<StoredKey>, KeyRepositoryError> {
         self.revoke_by_oid_impl(oid, revoked_at).await
     }
 
@@ -134,7 +132,7 @@ impl KeyRepository for PgKeyRepository {
     async fn list_due_for_rotation(
         &self,
         now: Timestamp,
-    ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
+    ) -> Result<Vec<StoredKey>, KeyRepositoryError> {
         self.list_due_for_rotation_impl(now).await
     }
 

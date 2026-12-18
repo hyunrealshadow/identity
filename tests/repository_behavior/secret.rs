@@ -324,3 +324,77 @@ async fn postgres_malformed_secret_rows_are_reported_not_skipped() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_a_stored_key_holds_only_a_reference_to_its_sealed_private_key() {
+    use identity_application::key::sealing::{open_key, seal_key_data};
+    use identity_domain::key::{
+        AsymmetricKeyAlgorithm, KeyData, KeyOid, KeyRepository,
+        generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
+    };
+    use identity_infrastructure::{
+        crypto::key::AsymmetricKeyGeneratorImpl,
+        database::{
+            entity::{key, secret},
+            repository::key::PgKeyRepository,
+        },
+    };
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    isolated(|db| async move {
+        let sealer = sealer("v1", &[("v1", 0x11)]);
+        let generated = AsymmetricKeyGeneratorImpl
+            .generate(&AsymmetricKeySpec {
+                algorithm: AsymmetricKeyAlgorithm::Ed25519,
+                signing: None,
+            })
+            .unwrap();
+        let data = KeyData::Asymmetric(generated.clone());
+        let oid = KeyOid::generate();
+        let repository = PgKeyRepository::new(db.clone());
+        repository
+            .create(
+                oid,
+                &seal_key_data(&sealer, oid, data.clone()).unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let row = key::Entity::find()
+            .filter(key::Column::Oid.eq(oid.as_uuid()))
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let reference = row.data["private_key"]["secret_ref"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .expect("the key row refers to its private key");
+        assert_eq!(row.data["public_key"], generated.public_key.as_str());
+        assert!(!row.data.to_string().contains("PRIVATE KEY"));
+
+        let secret = secret::Entity::find()
+            .filter(secret::Column::Oid.eq(reference))
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("the private key is stored as a secret");
+        assert_eq!(secret.owner_kind, "key");
+        assert_eq!(secret.owner_oid, oid.as_uuid());
+        assert_eq!(secret.purpose, "key_private");
+        assert!(
+            !secret
+                .ciphertext
+                .windows(b"PRIVATE KEY".len())
+                .any(|window| window == b"PRIVATE KEY")
+        );
+
+        // Only the key encryption key it was sealed under opens it.
+        let stored = repository.find_by_oid(oid).await.unwrap().unwrap();
+        assert_eq!(open_key(&sealer, stored.clone()).unwrap().data, data);
+        assert!(open_key(&self::sealer("v2", &[("v2", 0x22)]), stored).is_err());
+    })
+    .await;
+}

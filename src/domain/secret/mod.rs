@@ -14,4 +14,4 @@ pub use model::{
     SecretPurpose, SecretRef, SecretScheme,
 };
 pub use repository::{KekUsage, SecretRepository, SecretRepositoryError};
-pub use sealed::{SealedSecret, SecretExpectation, SecretValue};
+pub use sealed::{HeldSecret, SealedSecret, SecretExpectation, SecretValue};

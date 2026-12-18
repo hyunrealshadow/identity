@@ -53,7 +53,10 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
         )
         .await
         .unwrap();
-        let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
+        let settings = Arc::new(AppRuntimeSettings::from_db(
+            db.clone(),
+            identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        ).await.unwrap());
         let services = Arc::new(identity_boot::composition::services_from_db(db.clone(), settings.as_ref()).unwrap());
         let i18n = build_i18n().unwrap();
         let state = AppState::new(
@@ -185,7 +188,8 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
         assert_eq!(count.try_get::<i64>("", "total").unwrap(), before,
             "startup must not create another Console client");
         // Reload from persisted rows, with no process public-address config.
-        let reloaded = AppRuntimeSettings::from_db(db.clone()).await.unwrap();
+        // The restarted instance holds the same key encryption keys.
+        let reloaded = AppRuntimeSettings::from_db(db.clone(), settings.secret_sealer()).await.unwrap();
         let restarted = identity_boot::composition::services_from_db(db.clone(), &reloaded).unwrap();
         assert_eq!(serde_json::to_value(restarted.console_runtime().runtime_config("test").unwrap().unwrap()).unwrap(), console);
         let response = TestClient::post("http://localhost/internal/installation")

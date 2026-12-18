@@ -1,9 +1,10 @@
-use identity_application::key::asymmetric::KeyJwkGenerator;
+use std::collections::HashSet;
+
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
     key::{
-        GeneratedKeyJwk, JwaSigningAlgorithm, KEY_LIFETIME, KEY_ROTATION_AGE, KeyData, KeyOid,
-        KeyType, KeyWithMaterial, RotationMaterial, repository::KeyRepositoryError,
+        GeneratedKeyJwk, JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME, KEY_ROTATION_AGE, KeyOid,
+        KeyType, RotationMaterial, SealedKeyData, StoredKey, repository::KeyRepositoryError,
     },
 };
 use jiff::{SignedDuration, Timestamp};
@@ -15,20 +16,17 @@ use uuid::Uuid;
 
 use super::{
     PgKeyRepository,
-    codec::{encode_key_data, encode_public_jwk, to_key_with_material},
+    codec::encode_public_jwk,
+    material::{insert_sealed_key, stored_keys},
 };
-use crate::{
-    crypto::key_jwk::KeyJwkGeneratorImpl,
-    database::{
-        entity::{
-            key,
-            key::{Column as KeyColumn, Entity as KeyEntity},
-            key_jwk,
-        },
-        query::advisory_transaction_lock,
-        repository::audit,
-        timestamp::{DbTimestamp, ToDb},
+use crate::database::{
+    entity::{
+        key::{Column as KeyColumn, Entity as KeyEntity},
+        key_jwk,
     },
+    query::advisory_transaction_lock,
+    repository::{audit, sql_support::begin_snapshot},
+    timestamp::{DbTimestamp, ToDb},
 };
 
 #[derive(FromQueryResult)]
@@ -65,7 +63,8 @@ impl PgKeyRepository {
     pub(super) async fn list_due_for_rotation_impl(
         &self,
         now: Timestamp,
-    ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
+    ) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
         let due = KeyEntity::find()
             .filter(KeyColumn::Type.is_in([
                 KeyType::Asymmetric.to_string(),
@@ -74,12 +73,11 @@ impl PgKeyRepository {
             .filter(KeyColumn::RevokedAt.is_null())
             .filter(KeyColumn::RotatedAt.is_null())
             .filter(KeyColumn::CreatedAt.lte((now - KEY_ROTATION_AGE).to_db()))
-            .all(&self.db)
+            .all(&txn)
             .await
-            .map_err(storage)?
-            .into_iter()
-            .map(to_key_with_material)
-            .collect::<Result<Vec<_>, _>>()?;
+            .map_err(storage)?;
+        let due = stored_keys(&txn, due).await?;
+        txn.commit().await.map_err(storage)?;
         // The successor serves the same use.
         self.with_published_use(due).await
     }
@@ -139,31 +137,34 @@ pub(super) async fn insert_successor<C: ConnectionTrait>(
     material: RotationMaterial,
     now: Timestamp,
 ) -> Result<Uuid, DbErr> {
-    // The successor signs with the algorithms its predecessor published. A key
-    // that publishes none is not a signing key and keeps the material's own.
+    // The successor signs with exactly the algorithms its predecessor
+    // published; its material was generated for them from the predecessor's
+    // descriptor.
     let published = key_jwk::Entity::find()
         .filter(key_jwk::Column::KeyOid.eq(previous.oid))
         .all(txn)
         .await?
         .into_iter()
         .filter_map(|binding| binding.algorithm.parse::<JwaSigningAlgorithm>().ok())
-        .collect::<Vec<_>>();
-    let jwks = match (&material.data, published.is_empty()) {
-        (KeyData::Asymmetric(data), false) => KeyJwkGeneratorImpl
-            .generate_for(
-                &data.private_key,
-                "pending",
-                data.certificate.as_deref(),
-                &published,
-            )
-            .map_err(|error| DbErr::Custom(error.to_string()))?,
-        _ => material.jwks,
-    };
+        .collect::<HashSet<_>>();
+    let offered = material
+        .jwks
+        .iter()
+        .filter_map(|jwk| match jwk.algorithm {
+            JwkAlgorithm::Signing(algorithm) => Some(algorithm),
+            JwkAlgorithm::Encryption(_) => None,
+        })
+        .collect::<HashSet<_>>();
+    if !published.is_empty() && offered != published {
+        return Err(DbErr::Custom(
+            "successor does not publish its predecessor's signing algorithms".to_owned(),
+        ));
+    }
     let next_oid = insert_key(
         txn,
-        &previous.r#type,
-        material.data,
-        jwks,
+        material.oid,
+        &material.data,
+        material.jwks,
         Some(previous.oid),
         now,
     )
@@ -184,31 +185,18 @@ pub(super) async fn insert_successor<C: ConnectionTrait>(
     Ok(next_oid)
 }
 
-/// Store one key and its JWK bindings, each binding with its own `kid`.
+/// Store one key, its sealed secret and its JWK bindings, each binding with
+/// its own `kid`.
 pub(super) async fn insert_key<C: ConnectionTrait>(
     txn: &C,
-    key_type: &str,
-    data: KeyData,
+    oid: KeyOid,
+    data: &SealedKeyData,
     jwks: Vec<GeneratedKeyJwk>,
     rotated_from: Option<Uuid>,
     now: Timestamp,
 ) -> Result<Uuid, DbErr> {
-    let oid = Uuid::new_v4();
-    let data = encode_key_data(&data).map_err(|error| DbErr::Custom(error.to_string()))?;
-    key::ActiveModel {
-        oid: Set(oid),
-        r#type: Set(key_type.to_owned()),
-        data: Set(data),
-        expires_at: Set((now + KEY_LIFETIME).into()),
-        revoked_at: Set(None),
-        rotated_from_oid: Set(rotated_from),
-        rotated_at: Set(None),
-        created_at: Set(now.into()),
-        updated_at: Set(None),
-        ..Default::default()
-    }
-    .insert(txn)
-    .await?;
+    insert_sealed_key(txn, oid, data, Some(now + KEY_LIFETIME), rotated_from, now).await?;
+    let oid = oid.as_uuid();
     for generated in jwks {
         let binding_oid = Uuid::new_v4();
         let mut jwk = generated.jwk;

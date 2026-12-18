@@ -8,6 +8,7 @@ use crate::openid_connect::token::tests::fixtures::{
     AssignedScopesClientRepository, TestAuthorityQueryRepository,
     TestManagementAuthorityRepository, UserInfoAlgorithmClientRepository,
     key_repo_with_keys_and_bindings, mock_grant_artifact_repo, sessions_of, sessions_with,
+    use_keys,
 };
 
 pub(super) fn expected_at_hash(access_token: &str) -> String {
@@ -223,13 +224,14 @@ pub(super) fn build_token_service_with_key(
         &key_data_algorithm(&key),
         key.descriptor.oid.as_uuid(),
     );
+    let (stored_keys, stored_bindings) = (vec![key.clone()], vec![binding]);
     TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo,
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
-            vec![key.clone()],
-            vec![binding],
+            stored_keys.clone(),
+            stored_bindings.clone(),
         )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
@@ -251,9 +253,9 @@ pub(super) fn build_token_service_with_key(
             },
         }])),
         provider_service: provider_service(),
-        signing_algorithm_detector: signing_algorithm_detector(),
         data_protector: InMemoryDataProtector::new(),
     })
+    .with_runtime_key_ring(opened_key_ring(&stored_keys, &stored_bindings))
 }
 
 pub(super) fn build_token_service_with_scoped_claims(
@@ -271,14 +273,15 @@ pub(super) fn build_token_service_with_scoped_claims(
         key.descriptor.oid.as_uuid(),
     );
     let user = test_user(user_oid);
+    let (stored_keys, stored_bindings) = (vec![key.clone()], vec![binding]);
     (
         TokenService::new(TokenServiceDependencies {
             session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
             authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             grant_artifact_repo: repo,
             key_repo: Arc::new(key_repo_with_keys_and_bindings(
-                vec![key.clone()],
-                vec![binding],
+                stored_keys.clone(),
+                stored_bindings.clone(),
             )),
             user_repo: Arc::new(InMemoryUserRepository { user: user.clone() }),
             client_repo: Arc::new(ScopedClaimsClientRepository),
@@ -298,9 +301,9 @@ pub(super) fn build_token_service_with_scoped_claims(
                 },
             }])),
             provider_service: provider_service(),
-            signing_algorithm_detector: signing_algorithm_detector(),
             data_protector: InMemoryDataProtector::new(),
-        }),
+        })
+        .with_runtime_key_ring(opened_key_ring(&stored_keys, &stored_bindings)),
         public_key,
     )
 }
@@ -349,7 +352,6 @@ pub(super) async fn signing_key_provider_avoids_hot_path_repository_queries() {
         client_repo: Arc::new(InMemoryClientRepository),
         credential_repo: Arc::new(cred_repo_with(vec![])),
         provider_service: provider_service(),
-        signing_algorithm_detector: signing_algorithm_detector(),
         data_protector: InMemoryDataProtector::new(),
     })
     .with_runtime_key_ring(provider);
@@ -368,10 +370,11 @@ pub(super) async fn id_token_key_selection_uses_client_algorithm_and_published_b
     let user_oid = Uuid::new_v4();
     let mut service =
         fixtures::build_token_service(Arc::new(MockGrantArtifactRepository::new()), user_oid);
-    service.crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(
+    use_keys(
+        &mut service.crypto,
         vec![rsa, ec],
         vec![rsa_binding, ec_binding.clone()],
-    ));
+    );
 
     let (kid, _, alg) = service
         .load_configured_signing_key(Some(&[JwsAlgorithm::Asymmetric(
@@ -411,10 +414,11 @@ pub(super) async fn access_token_key_follows_its_own_algorithm_or_else_the_id_to
     let ec_binding = key_jwk_binding(&ec, "ES256", Uuid::new_v4());
     let mut service =
         fixtures::build_token_service(Arc::new(MockGrantArtifactRepository::new()), Uuid::new_v4());
-    service.crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(
+    use_keys(
+        &mut service.crypto,
         vec![rsa, ec],
         vec![rsa_binding, ec_binding],
-    ));
+    );
     let client_with = |id_token: Option<&str>, access_token: Option<&str>| {
         let algorithms = |alg: Option<&str>| alg.map(|alg| vec![alg.parse().unwrap()]);
         let mut metadata = test_metadata(None, None);
@@ -576,11 +580,17 @@ pub(super) fn user_info_service_with_client_repo(
         client_repo,
         credential_repo: Arc::new(cred_repo_with(vec![])),
         grant_artifact_repo: repo,
-        key_service: Arc::new(AsymmetricKeyService::new(
-            Arc::new(key_repo_with_keys_and_bindings(vec![key], vec![binding])),
-            Arc::new(TestAsymmetricKeyGenerator),
-            test_key_jwk_generator(),
-        )),
+        key_service: Arc::new(
+            AsymmetricKeyService::new(
+                Arc::new(key_repo_with_keys_and_bindings(
+                    vec![key.clone()],
+                    vec![binding.clone()],
+                )),
+                Arc::new(TestAsymmetricKeyGenerator),
+                test_key_jwk_generator(),
+            )
+            .with_runtime_key_ring(opened_key_ring(&[key], &[binding])),
+        ),
         provider_service: provider,
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),

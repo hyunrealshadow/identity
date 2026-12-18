@@ -24,13 +24,16 @@ struct RotateKeysResponse {
 #[handler]
 async fn rotate_keys(depot: &mut Depot, res: &mut Response) -> JsonWebResult<()> {
     let ctx = app_state(depot)?;
-    let key = ctx
-        .services()
+    let services = ctx.services();
+    let key = services
         .key()
-        .generate_and_store(GenerateAsymmetricKeyInput {
-            algorithm: AsymmetricKeyAlgorithm::Rsa2048,
-            certificate: None,
-        })
+        .generate_and_store(
+            services.secret_sealer(),
+            GenerateAsymmetricKeyInput {
+                algorithm: AsymmetricKeyAlgorithm::Rsa2048,
+                certificate: None,
+            },
+        )
         .await?;
 
     let key_id = key.descriptor.oid.encode();

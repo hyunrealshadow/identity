@@ -69,11 +69,6 @@ impl DataProtectionCipher for TestCipher {
     }
 }
 
-pub(in crate::openid_connect) fn test_signing_algorithm_detector()
--> Arc<dyn SigningAlgorithmDetector> {
-    Arc::new(TestSigningAlgorithmDetector)
-}
-
 pub(in crate::openid_connect) fn test_data_protector() -> Arc<dyn DataProtector> {
     let raw_key = STANDARD.encode([0x42u8; 32]);
     let provider = StaticRuntimeKeyRingProvider {
@@ -122,17 +117,6 @@ impl RuntimeKeyRingProvider for StaticRuntimeKeyRingProvider {
     }
 }
 
-struct TestSigningAlgorithmDetector;
-
-impl SigningAlgorithmDetector for TestSigningAlgorithmDetector {
-    fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
-        match key.data {
-            KeyData::Asymmetric(_) => vec![JwaSigningAlgorithm::Rs256],
-            KeyData::Symmetric(_) => vec![],
-        }
-    }
-}
-
 pub(in crate::openid_connect) fn build_test_service(
     client_repo: Arc<dyn ClientRepository>,
     credential_repo: Arc<dyn ClientCredentialRepository>,
@@ -152,7 +136,6 @@ pub(in crate::openid_connect) fn build_test_service(
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
         provider_service: provider_service(),
-        signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
         remote_fetcher: test_remote_fetcher(),
     })

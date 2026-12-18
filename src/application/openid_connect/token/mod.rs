@@ -7,10 +7,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    application::{
-        error::AppError,
-        openid_connect::provider::{OpenIdProviderService, SigningAlgorithmDetector},
-    },
+    application::{error::AppError, openid_connect::provider::OpenIdProviderService},
     data_protection::DataProtector,
     domain::{
         authentication::repository::SessionRepository,

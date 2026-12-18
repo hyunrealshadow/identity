@@ -21,8 +21,8 @@ use std::{collections::HashSet, sync::Arc};
 
 use identity_domain::key::{
     AsymmetricKeyAlgorithm, JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME, KeyData, KeyOid,
-    KeyRepository, KeyWithMaterial, REQUEST_ENCRYPTION_KEY_ALGORITHMS,
-    SetDefaultSigningAlgorithmTransaction,
+    KeyRepository, REQUEST_ENCRYPTION_KEY_ALGORITHMS, SealedKeyData,
+    SetDefaultSigningAlgorithmTransaction, StoredKey,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 pub use identity_domain::key::{
@@ -36,8 +36,9 @@ use serde::Serialize;
 
 use super::{
     asymmetric::{CertificateGenerator, KeyJwkGenerator},
-    rotation::KeyRotationMaterialGenerator,
+    rotation::{KeyRotationMaterialGenerator, successor_material},
     runtime::RuntimeKeyRingProvider,
+    sealing::seal_key_data,
 };
 use crate::{
     authorization::ManagementAuthority,
@@ -45,6 +46,7 @@ use crate::{
     error::{AppError, codes::instance},
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     pagination::{Cursor, Page, PageInput, cursor_kind, paginate},
+    secret::SecretSealer,
     setting::{AppSettings, Setting, runtime::RefreshableSetting},
 };
 
@@ -173,6 +175,7 @@ pub struct KeyManagementDependencies {
     pub app: Setting<AppSettings>,
     pub runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
     pub data_protector: Arc<dyn DataProtector>,
+    pub sealer: Arc<SecretSealer>,
 }
 
 pub struct KeyManagementService {
@@ -185,6 +188,7 @@ pub struct KeyManagementService {
     runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
     settings_refresher: Option<Arc<dyn RefreshableSetting>>,
     data_protector: Arc<dyn DataProtector>,
+    sealer: Arc<SecretSealer>,
     events: Arc<dyn EventSink>,
 }
 
@@ -200,6 +204,7 @@ impl KeyManagementService {
             app,
             runtime_key_ring,
             data_protector,
+            sealer,
         } = deps;
         Self {
             repository,
@@ -211,6 +216,7 @@ impl KeyManagementService {
             runtime_key_ring,
             settings_refresher: None,
             data_protector,
+            sealer,
             events: Arc::new(NoopEventSink),
         }
     }
@@ -356,11 +362,13 @@ impl KeyManagementService {
                 data.certificate.as_deref(),
                 &[algorithm],
             )?;
+            let oid = KeyOid::generate();
             let record = self
                 .repository
                 .create_managed(CreateKeyTransaction {
                     authority: authority.clone(),
-                    data: KeyData::Asymmetric(data),
+                    oid,
+                    data: self.seal(oid, KeyData::Asymmetric(data))?,
                     jwks,
                     set_as_default: command.set_as_default.then_some(algorithm),
                     now,
@@ -400,11 +408,13 @@ impl KeyManagementService {
                 .jwk_generator
                 .generate_for_encryption(&data.private_key, "pending")?;
             let now = Timestamp::now();
+            let oid = KeyOid::generate();
             let record = self
                 .repository
                 .create_managed(CreateKeyTransaction {
                     authority: authority.clone(),
-                    data: KeyData::Asymmetric(data),
+                    oid,
+                    data: self.seal(oid, KeyData::Asymmetric(data))?,
                     jwks,
                     set_as_default: None,
                     now,
@@ -416,6 +426,10 @@ impl KeyManagementService {
         .await;
         self.emit_created(&result);
         result
+    }
+
+    fn seal(&self, oid: KeyOid, data: KeyData) -> Result<SealedKeyData, AppError> {
+        seal_key_data(&self.sealer, oid, data).map_err(AppError::internal)
     }
 
     fn emit_created(&self, result: &Result<ManagedKeyView, AppError>) {
@@ -471,8 +485,9 @@ impl KeyManagementService {
                 .find_by_oid(command.key_oid)
                 .await?
                 .ok_or(instance::error::KeyNotFound)?;
-            // The successor serves the same use, which only `find` knows.
-            let previous = KeyWithMaterial {
+            // The successor serves the same use and publishes the same
+            // algorithms, which only `find` knows.
+            let previous = StoredKey {
                 descriptor: self
                     .repository
                     .find(command.key_oid)
@@ -483,9 +498,8 @@ impl KeyManagementService {
             // Generation happens outside the transaction; the repository
             // re-checks that the key is still in use before storing it.
             let now = Timestamp::now();
-            let material = self
-                .generator
-                .generate(&previous, now, now + KEY_LIFETIME)?;
+            let material =
+                successor_material(self.generator.as_ref(), &self.sealer, &previous, now)?;
             let rotated = self
                 .repository
                 .rotate(RotateKeyTransaction {

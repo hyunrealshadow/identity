@@ -418,6 +418,7 @@ impl PgKeyRepository {
     ) -> Result<KeyDescriptor, KeyRepositoryError> {
         let CreateKeyTransaction {
             authority,
+            oid,
             data,
             jwks,
             set_as_default,
@@ -437,8 +438,7 @@ impl PgKeyRepository {
             None if adds_signing_key => implicit_signing_algorithm(&txn, now).await?,
             None => None,
         };
-        let key_type = data.key_type().to_string();
-        let oid = insert_key(&txn, &key_type, data, jwks, None, now)
+        let oid = insert_key(&txn, oid, &data, jwks, None, now)
             .await
             .map_err(storage)?;
         append_guarded_audit(

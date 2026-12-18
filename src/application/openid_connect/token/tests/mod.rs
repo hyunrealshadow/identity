@@ -31,7 +31,6 @@ use uuid::Uuid;
 use self::fixtures::{
     InMemoryClientRepository, InMemoryDataProtector, InMemoryUserRepository,
     MockGrantArtifactRepository, ScopedClaimsClientRepository, cred_repo_with, provider_service,
-    signing_algorithm_detector,
 };
 use super::{
     AuthorizationCodeGrantParams, ClientCredentialsGrantParams, DeviceCodeGrantParams,
@@ -41,7 +40,7 @@ use crate::{
     application::{
         error::AppError,
         key::asymmetric::{AsymmetricKeyService, GeneratedKeyJwk, KeyJwkGenerator},
-        openid_connect::provider::{OpenIdProviderService, SigningAlgorithmDetector},
+        openid_connect::provider::OpenIdProviderService,
     },
     domain::{
         client::{
@@ -67,8 +66,10 @@ use crate::{
     },
     key::runtime::{RuntimeKeyRing, RuntimeKeyRingProvider, RuntimeSigningKey},
     openid_connect::{
+        signing::OidcTokenCrypto,
         tests::fixtures::{
             client::{test_client, test_metadata, test_platforms, test_scopes},
+            key_ring::opened_key_ring,
             mocks::MockKeyRepository,
         },
         user_info::{UserInfoService, UserInfoServiceDependencies},

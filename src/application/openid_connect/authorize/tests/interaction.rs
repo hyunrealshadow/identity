@@ -232,7 +232,6 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
                     mock_user_consent_repo_with_state,
                 },
                 stub_key_repo, stub_user_repo, test_data_protector,
-                test_signing_algorithm_detector,
             },
         },
         openid_connect::remote::test_remote_fetcher,
@@ -254,7 +253,6 @@ async fn ensure_account_selection_allowed_rejects_forced_login_and_reauthenticat
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
         provider_service: provider_service(),
-        signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
         remote_fetcher: test_remote_fetcher(),
     });

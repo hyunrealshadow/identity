@@ -7,8 +7,8 @@ use thiserror::Error;
 use crate::{
     authorization::{ManagementAuthority, ManagementAuthorizationError},
     key::{
-        GeneratedKeyJwk, JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyOid,
-        KeyStatus, KeyUse, KeyWithMaterial, PublicJwk,
+        GeneratedKeyJwk, JwaSigningAlgorithm, JwkAlgorithm, KeyDescriptor, KeyJwk, KeyOid,
+        KeyStatus, KeyUse, PublicJwk, SealedKeyData, StoredKey,
     },
     pagination::{Page, PageWindow, TimestampOidKey},
 };
@@ -34,15 +34,21 @@ pub struct CreateKeyJwkInput {
     pub jwk: PublicJwk,
 }
 
+/// A successor key, its secret sealed for the OID it is stored under. A
+/// successor of a signing key publishes exactly the algorithms its
+/// predecessor publishes.
 pub struct RotationMaterial {
-    pub data: KeyData,
+    pub oid: KeyOid,
+    pub data: SealedKeyData,
     pub jwks: Vec<GeneratedKeyJwk>,
 }
 
-/// A new, independent key. Its JWK bindings receive their `kid` on insert.
+/// A new, independent key, its secret sealed for `oid`. Its JWK bindings
+/// receive their `kid` on insert.
 pub struct CreateKeyTransaction {
     pub authority: ManagementAuthority,
-    pub data: KeyData,
+    pub oid: KeyOid,
+    pub data: SealedKeyData,
     pub jwks: Vec<GeneratedKeyJwk>,
     pub set_as_default: Option<JwaSigningAlgorithm>,
     pub now: Timestamp,
@@ -127,34 +133,35 @@ pub trait KeyRepository: Send + Sync {
     /// The key with its material. Read on every token verification, so it does
     /// not load the published bindings: `key_use` cannot tell a request
     /// encryption key from a signing key here. Use [`Self::find`] for that.
-    async fn find_by_oid(&self, oid: KeyOid)
-    -> Result<Option<KeyWithMaterial>, KeyRepositoryError>;
+    async fn find_by_oid(&self, oid: KeyOid) -> Result<Option<StoredKey>, KeyRepositoryError>;
 
     /// Lists unrevoked, unexpired asymmetric keys, newest first. As with
     /// [`Self::find_by_oid`], only their bindings tell what each one may do.
-    async fn list_active_asymmetric(&self) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError>;
+    async fn list_active_asymmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError>;
 
     /// Lists unrevoked symmetric keys, including expired keys retained to
     /// decrypt payloads created before their encryption lifetime ended.
-    async fn list_decryptable_symmetric(&self) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError>;
+    async fn list_decryptable_symmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError>;
 
+    /// Stores a key whose secret is sealed for `oid`.
     async fn create(
         &self,
-        data: &KeyData,
+        oid: KeyOid,
+        data: &SealedKeyData,
         expires_at: Option<Timestamp>,
-    ) -> Result<KeyWithMaterial, KeyRepositoryError>;
+    ) -> Result<StoredKey, KeyRepositoryError>;
 
     async fn update_certificate_by_oid(
         &self,
         oid: KeyOid,
         certificate_pem: &str,
-    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError>;
+    ) -> Result<Option<StoredKey>, KeyRepositoryError>;
 
     async fn revoke_by_oid(
         &self,
         oid: KeyOid,
         revoked_at: Timestamp,
-    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError>;
+    ) -> Result<Option<StoredKey>, KeyRepositoryError>;
 
     async fn create_jwk_batch(
         &self,
@@ -200,7 +207,7 @@ pub trait KeyRepository: Send + Sync {
     async fn list_due_for_rotation(
         &self,
         now: Timestamp,
-    ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError>;
+    ) -> Result<Vec<StoredKey>, KeyRepositoryError>;
 
     /// Inserts the successor, its JWK bindings and marks the predecessor in
     /// one transaction. A competing instance returns false after rechecking.

@@ -11,6 +11,8 @@ mod not_found;
 mod oauth2;
 #[path = "http/openid.rs"]
 mod openid;
+#[path = "http/sealed_key.rs"]
+mod sealed_key;
 
 #[cfg(feature = "oidc-conformance")]
 #[path = "http/conformance.rs"]

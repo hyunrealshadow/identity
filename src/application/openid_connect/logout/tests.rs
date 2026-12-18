@@ -1,3 +1,5 @@
+use crate::key::sealing::stored_without_secret;
+use crate::openid_connect::tests::fixtures::key_ring::opened_key_ring;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -34,14 +36,14 @@ use crate::{
             OpenIdConnectClientSettings, UpdateClientTransaction,
         },
         key::{
-            AsymmetricKeyData, JwaSigningAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid,
-            KeyOid, KeyType, KeyUse, KeyWithMaterial, PublicJwk,
+            AsymmetricKeyData, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid, KeyType, KeyUse,
+            KeyWithMaterial, PublicJwk,
         },
         pagination::Page,
     },
     observability::{BusinessEvent, EventSink},
     openid_connect::{
-        provider::{OpenIdProviderSettings, SigningAlgorithmDetector},
+        provider::OpenIdProviderSettings,
         tests::fixtures::mocks::{MockKeyRepository, session::MockSessionRepository},
     },
     setting::{AppSettings, InstallationSettings, Setting},
@@ -98,8 +100,6 @@ struct SigningMaterial {
     binding: KeyJwk,
     public_key: String,
 }
-
-struct TestSigningAlgorithmDetector;
 
 #[async_trait]
 impl ClientRepository for FakeClientRepository {
@@ -223,12 +223,6 @@ impl ClientRepository for FakeClientRepository {
         _policy: &LoginRotationPolicy,
     ) -> Result<u64, ClientRepositoryError> {
         unimplemented!()
-    }
-}
-
-impl SigningAlgorithmDetector for TestSigningAlgorithmDetector {
-    fn detect(&self, _key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm> {
-        vec![JwaSigningAlgorithm::Rs256]
     }
 }
 
@@ -404,13 +398,13 @@ fn service_with_clients_and_signing(
 
     let mut key_repo = MockKeyRepository::new();
     let k = signing.key.clone();
-    key_repo
-        .expect_find_by_oid()
-        .returning(move |oid| Ok((oid == k.descriptor.oid).then(|| k.clone())));
+    key_repo.expect_find_by_oid().returning(move |oid| {
+        Ok((oid == k.descriptor.oid).then(|| stored_without_secret(k.clone())))
+    });
     let k = signing.key.clone();
     key_repo
         .expect_list_active_asymmetric()
-        .returning(move || Ok(vec![k.clone()]));
+        .returning(move || Ok(vec![stored_without_secret(k.clone())]));
     key_repo
         .expect_list_decryptable_symmetric()
         .returning(|| Ok(vec![]));
@@ -453,9 +447,12 @@ fn service_with_clients_and_signing(
             ),
         ),
         key_repo: Arc::new(key_repo),
-        signing_algorithm_detector: Arc::new(TestSigningAlgorithmDetector),
         backchannel_sender: Arc::new(NoopBackChannelLogoutSender),
-    });
+    })
+    .with_runtime_key_ring(opened_key_ring(
+        std::slice::from_ref(&signing.key),
+        std::slice::from_ref(&signing.binding),
+    ));
     (service, signing)
 }
 

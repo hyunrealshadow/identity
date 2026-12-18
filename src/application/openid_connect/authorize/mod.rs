@@ -9,10 +9,7 @@ use crate::{
     application::{
         data_protection::DataProtector,
         error::AppError,
-        openid_connect::{
-            provider::{OpenIdProviderService, SigningAlgorithmDetector},
-            remote::RemoteDocumentFetcher,
-        },
+        openid_connect::{provider::OpenIdProviderService, remote::RemoteDocumentFetcher},
     },
     domain::{
         authentication::repository::LoginRepository,

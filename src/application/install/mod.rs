@@ -1,9 +1,15 @@
 use std::{fmt, sync::Arc};
 
 use async_trait::async_trait;
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use identity_domain::{
-    key::{AsymmetricKeyData, generator::AsymmetricKeySpec},
+    key::{
+        GeneratedKeyJwk, KeyData, KeyOid, SealedKeyData, SymmetricKeyAlgorithm, SymmetricKeyData,
+        generator::AsymmetricKeySpec,
+    },
     user::normalization::{
         EmailNormalizationError, normalize_email as normalization_normalize_email,
     },
@@ -12,6 +18,7 @@ use jiff::{SignedDuration, Timestamp};
 use rand::{RngExt, rng};
 use url::Url;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     application::{
@@ -30,8 +37,13 @@ use crate::{
         AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KEY_LIFETIME,
         generator::AsymmetricKeyGenerator,
     },
-    key::{asymmetric::CertificateGenerator, runtime::RuntimeKeyRingProvider},
+    key::{
+        asymmetric::{CertificateGenerator, KeyJwkGenerator},
+        runtime::RuntimeKeyRingProvider,
+        sealing::seal_key_data,
+    },
     observability::{BusinessEvent, EventValue, error_outcome, event_sink},
+    secret::SecretSealer,
     setting::{
         AppSettings, InstallationSettings, OpenIdConnectSettings, PasswordSettings, Setting,
         SettingChanges,
@@ -80,6 +92,8 @@ pub struct InstallService {
     pub settings_refresher: Arc<dyn RefreshableSetting>,
     pub key_generator: Arc<dyn AsymmetricKeyGenerator>,
     pub certificate_generator: Arc<dyn CertificateGenerator>,
+    pub jwk_generator: Arc<dyn KeyJwkGenerator>,
+    pub sealer: Arc<SecretSealer>,
     pub repository: Arc<dyn InstallRepository>,
     pub runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
     pub cors_origins: Option<Arc<dyn RefreshableSetting>>,
@@ -103,10 +117,14 @@ pub struct InstallationData {
     pub console_client_id: Uuid,
     pub client_secret: String,
     pub client_secret_lifetime: SignedDuration,
-    pub key_oid: Uuid,
-    pub key_data: AsymmetricKeyData,
-    /// The only algorithm the first signing key publishes and signs with.
-    pub signing_algorithm: JwaSigningAlgorithm,
+    /// The first signing key, sealed for `key_oid`, and the bindings it
+    /// publishes: the chosen algorithm only.
+    pub key_oid: KeyOid,
+    pub key_data: SealedKeyData,
+    pub key_jwks: Vec<GeneratedKeyJwk>,
+    /// The first data protection key, sealed for `data_protection_key_oid`.
+    pub data_protection_key_oid: KeyOid,
+    pub data_protection_key: SealedKeyData,
     /// The installation settings, written in the same transaction.
     pub settings: SettingChanges,
 }
@@ -128,7 +146,8 @@ impl fmt::Debug for InstallationData {
             .field("client_secret_lifetime", &self.client_secret_lifetime)
             .field("key_oid", &self.key_oid)
             .field("key_data", &self.key_data)
-            .field("signing_algorithm", &self.signing_algorithm)
+            .field("key_jwks", &self.key_jwks.len())
+            .field("data_protection_key_oid", &self.data_protection_key_oid)
             .field("settings", &self.settings)
             .finish()
     }
@@ -210,7 +229,28 @@ impl InstallService {
         rng().fill(&mut client_secret_bytes);
         let client_secret = URL_SAFE_NO_PAD.encode(client_secret_bytes);
         let user_oid = Uuid::new_v4();
-        let key_oid = Uuid::new_v4();
+        let key_oid = KeyOid::generate();
+        // The first key signs with the chosen algorithm only.
+        let key_jwks = self.jwk_generator.generate_for(
+            &key_data.private_key,
+            &key_oid.as_uuid().to_string(),
+            key_data.certificate.as_deref(),
+            &[input.signing_algorithm],
+        )?;
+        let key_data = seal_key_data(&self.sealer, key_oid, KeyData::Asymmetric(key_data))
+            .map_err(AppError::internal)?;
+        let data_protection_key_oid = KeyOid::generate();
+        let mut data_protection_key_bytes = Zeroizing::new([0_u8; 32]);
+        rng().fill(data_protection_key_bytes.as_mut_slice());
+        let data_protection_key = seal_key_data(
+            &self.sealer,
+            data_protection_key_oid,
+            KeyData::Symmetric(SymmetricKeyData {
+                key: STANDARD.encode(data_protection_key_bytes.as_slice()),
+                algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
+            }),
+        )
+        .map_err(AppError::internal)?;
         let console_domain = input.console_url.to_string();
         let settings = SettingChanges::default()
             .set_section(&AppSettings {
@@ -247,7 +287,9 @@ impl InstallService {
                 client_secret_lifetime: self.client_secret_lifetime,
                 key_oid,
                 key_data,
-                signing_algorithm: input.signing_algorithm,
+                key_jwks,
+                data_protection_key_oid,
+                data_protection_key,
                 settings,
             })
             .await?;

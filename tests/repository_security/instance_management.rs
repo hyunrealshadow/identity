@@ -8,16 +8,18 @@ use identity_application::{
     authorization::ManagementAuthority,
     error::AppError,
     key::{
-        asymmetric::{AsymmetricKeyService, KeyJwkGenerator},
+        asymmetric::{AsymmetricKeyService, GeneratedKeyJwk, KeyJwkGenerator},
         management::{
             CreateKeyTransaction, CreateRequestEncryptionKeyCommand, CreateSigningKeyCommand,
             KeyLifecycleCommand, KeyManagementDependencies, KeyManagementService, ManagedKeyFilter,
             ManagedKeyQuery, ManagedKeyStatus, ManagedKeyUse, RevokeKeyTransaction,
             RotateKeyTransaction,
         },
-        rotation::KeyRotationMaterialGenerator,
+        rotation::successor_material,
         runtime::{RuntimeKeyRing, RuntimeKeyRingProvider},
+        sealing::seal_key_data,
     },
+    secret::SecretSealer,
     setting::{
         AppSettings, EmailDeliverySettings, EmailSecret, OpenIdConnectSettings, Setting,
         SettingChanges, SignInSettings, SmtpAuthentication,
@@ -292,19 +294,53 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
     .await;
 }
 
-async fn symmetric_key(db: &DatabaseConnection) -> KeyOid {
+/// Seals secrets for the keys these tests store. The repository never opens
+/// them, so a key that lives only in this process is enough.
+fn sealer() -> Arc<SecretSealer> {
+    identity_infrastructure::secret::ephemeral_secret_sealer().unwrap()
+}
+
+/// Stores `data` as a new key, sealed.
+async fn stored_key(db: &DatabaseConnection, data: KeyData) -> KeyOid {
+    let oid = KeyOid::generate();
     PgKeyRepository::new(db.clone())
         .create(
-            &KeyData::Symmetric(SymmetricKeyData {
-                key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
-                algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
-            }),
+            oid,
+            &seal_key_data(&sealer(), oid, data).unwrap(),
             Some(Timestamp::now() + SignedDuration::from_hours(24 * 90)),
         )
         .await
         .unwrap()
         .descriptor
         .oid
+}
+
+async fn symmetric_key(db: &DatabaseConnection) -> KeyOid {
+    stored_key(
+        db,
+        KeyData::Symmetric(SymmetricKeyData {
+            key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
+            algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
+        }),
+    )
+    .await
+}
+
+/// A managed key created from `data` and the `jwks` it publishes.
+fn create_transaction(
+    authority: &ManagementAuthority,
+    data: KeyData,
+    jwks: Vec<GeneratedKeyJwk>,
+) -> CreateKeyTransaction {
+    let oid = KeyOid::generate();
+    CreateKeyTransaction {
+        authority: authority.clone(),
+        oid,
+        data: seal_key_data(&sealer(), oid, data).unwrap(),
+        jwks,
+        set_as_default: None,
+        now: Timestamp::now(),
+    }
 }
 
 async fn rotate(
@@ -315,9 +351,13 @@ async fn rotate(
     let repo = PgKeyRepository::new(db.clone());
     let key = repo.find_by_oid(oid).await.unwrap().unwrap();
     let now = Timestamp::now();
-    let material = KeyRotationMaterialGeneratorImpl::default()
-        .generate(&key, now, now + identity_domain::key::KEY_LIFETIME)
-        .unwrap();
+    let material = successor_material(
+        &KeyRotationMaterialGeneratorImpl::default(),
+        &sealer(),
+        &key,
+        now,
+    )
+    .unwrap();
     repo.rotate(RotateKeyTransaction {
         authority: authority.clone(),
         key_oid: oid,
@@ -363,6 +403,7 @@ fn key_management(repo: Arc<PgKeyRepository>) -> KeyManagementService {
         app,
         runtime_key_ring: Arc::new(EmptyKeyRing),
         data_protector: Arc::new(PlainProtector),
+        sealer: sealer(),
     })
 }
 
@@ -719,13 +760,13 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
         // Rotate and revoke replaces the key in use and ends it at once.
         let current = rotated.successor.oid;
         let now = Timestamp::now();
-        let material = KeyRotationMaterialGeneratorImpl::default()
-            .generate(
-                &repo.find_by_oid(current).await.unwrap().unwrap(),
-                now,
-                now + identity_domain::key::KEY_LIFETIME,
-            )
-            .unwrap();
+        let material = successor_material(
+            &KeyRotationMaterialGeneratorImpl::default(),
+            &sealer(),
+            &repo.find_by_oid(current).await.unwrap().unwrap(),
+            now,
+        )
+        .unwrap();
         let replaced = repo
             .rotate(RotateKeyTransaction {
                 authority: owner.clone(),
@@ -769,15 +810,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
                 signing: None,
             })
             .unwrap();
-        let signing = PgKeyRepository::new(db.clone())
-            .create(
-                &KeyData::Asymmetric(data),
-                Some(Timestamp::now() + SignedDuration::from_hours(24 * 90)),
-            )
-            .await
-            .unwrap()
-            .descriptor
-            .oid;
+        let signing = stored_key(&db, KeyData::Asymmetric(data)).await;
 
         let rotated = rotate(&db, &owner, signing).await.unwrap();
         assert_eq!(rotated.successor.key_use, ManagedKeyUse::Signing);
@@ -809,13 +842,11 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
             .generate(&ed25519.private_key, "pending", None)
             .unwrap();
         let added = repo
-            .create_managed(CreateKeyTransaction {
-                authority: creator.clone(),
-                data: KeyData::Asymmetric(ed25519),
+            .create_managed(create_transaction(
+                &creator,
+                KeyData::Asymmetric(ed25519),
                 jwks,
-                set_as_default: None,
-                now: Timestamp::now(),
-            })
+            ))
             .await
             .unwrap();
         assert_eq!(added.status(Timestamp::now()), ManagedKeyStatus::Active);
@@ -862,13 +893,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
             )
             .unwrap();
         let ps256 = repo
-            .create_managed(CreateKeyTransaction {
-                authority: creator.clone(),
-                data: KeyData::Asymmetric(rsa),
-                jwks,
-                set_as_default: None,
-                now: Timestamp::now(),
-            })
+            .create_managed(create_transaction(&creator, KeyData::Asymmetric(rsa), jwks))
             .await
             .unwrap();
         let signing_algorithms =

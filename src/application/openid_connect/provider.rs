@@ -24,7 +24,7 @@ mod discovery;
 mod signing;
 pub use capabilities::OpenIdProviderCapabilities;
 pub use client_options::{ActiveKeyAlgorithms, ClientMetadataOptions};
-pub use signing::SigningAlgorithmDetector;
+pub use signing::{SigningAlgorithmDetector, key_signing_algorithms};
 #[cfg(test)]
 mod tests;
 

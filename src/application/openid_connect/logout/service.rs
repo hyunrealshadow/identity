@@ -29,7 +29,6 @@ use crate::{
     },
     key::runtime::RuntimeKeyRingProvider,
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
-    openid_connect::provider::SigningAlgorithmDetector,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -112,7 +111,6 @@ pub struct LogoutServiceDependencies {
     pub client_repo: Arc<dyn ClientRepository>,
     pub provider_service: Arc<OpenIdProviderService>,
     pub key_repo: Arc<dyn KeyRepository>,
-    pub signing_algorithm_detector: Arc<dyn SigningAlgorithmDetector>,
     pub backchannel_sender: Arc<dyn BackChannelLogoutSender>,
     pub session_repo: Arc<dyn SessionRepository>,
 }
@@ -146,7 +144,7 @@ impl LogoutService {
         Self {
             client_repo: deps.client_repo,
             provider_service: deps.provider_service,
-            crypto: OidcTokenCrypto::new(deps.key_repo, deps.signing_algorithm_detector),
+            crypto: OidcTokenCrypto::new(deps.key_repo),
             backchannel_sender: deps.backchannel_sender,
             session_repo: deps.session_repo,
             events: Arc::new(NoopEventSink),

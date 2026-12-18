@@ -102,8 +102,7 @@ pub fn services_from_db(
     settings: &AppRuntimeSettings,
 ) -> Result<AppServices, Error> {
     let workload_authenticator = build_workload_authenticator(&WorkloadsConfig::default())?;
-    let secret_sealer = identity_infrastructure::secret::ephemeral_secret_sealer()?;
-    build_services(db, settings, workload_authenticator, secret_sealer, None)
+    build_services(db, settings, workload_authenticator, None)
 }
 
 /// Compose every application service. Stateless dependencies are built once
@@ -113,7 +112,6 @@ pub fn build_services(
     db: DatabaseConnection,
     settings: &AppRuntimeSettings,
     workload_authenticator: Arc<dyn WorkloadAuthenticator>,
-    secret_sealer: Arc<identity_application::secret::SecretSealer>,
     console_installation: Option<ConsoleClientSeedConfig>,
 ) -> Result<AppServices, Error> {
     let remote_fetcher: Arc<
@@ -126,6 +124,7 @@ pub fn build_services(
     let key_repo = Arc::new(PgKeyRepository::new(db.clone()));
     let signing_algorithm_detector = Arc::new(SigningAlgorithmDetectorImpl);
     let key_jwk_generator = Arc::new(KeyJwkGeneratorImpl);
+    let secret_sealer = settings.secret_sealer();
     let data_protector = Arc::new(DataProtectorImpl::new(
         settings.key_ring(),
         Arc::new(XChaCha20DataProtectionCipher),
@@ -216,7 +215,6 @@ pub fn build_services(
         user_repo: user_repo.clone(),
         key_repo: key_repo.clone(),
         provider_service: Arc::clone(&oidc_provider),
-        signing_algorithm_detector: signing_algorithm_detector.clone(),
         data_protector: data_protector.clone(),
         remote_fetcher: Arc::clone(&remote_fetcher),
         authority_repo: authority_query.clone(),
@@ -288,6 +286,7 @@ pub fn build_services(
         key_rotation: KeyRotationService::new(
             key_repo.clone(),
             rotation_material.clone(),
+            Arc::clone(&secret_sealer),
             settings.key_ring(),
         ),
         key_management: KeyManagementService::new(KeyManagementDependencies {
@@ -299,6 +298,7 @@ pub fn build_services(
             app: settings.setting(),
             runtime_key_ring: settings.key_ring(),
             data_protector: data_protector.clone(),
+            sealer: Arc::clone(&secret_sealer),
         })
         .with_settings_refresher(settings.store())
         .with_events(Arc::clone(&events)),
@@ -322,6 +322,8 @@ pub fn build_services(
             settings_refresher: settings.store(),
             key_generator: key_generator.clone(),
             certificate_generator: Arc::new(CertificateGeneratorImpl),
+            jwk_generator: key_jwk_generator.clone(),
+            sealer: Arc::clone(&secret_sealer),
             repository: Arc::new(
                 PgInstallRepository::new(db.clone())
                     .with_console_client_config(console_installation),
@@ -396,7 +398,6 @@ pub fn build_services(
             client_repo: client_repo.clone(),
             credential_repo: client_credential_repo.clone(),
             provider_service: Arc::clone(&oidc_provider),
-            signing_algorithm_detector: signing_algorithm_detector.clone(),
             data_protector: data_protector.clone(),
             session_repo: session_repo.clone(),
             authority_repo: authority_query.clone(),
@@ -408,7 +409,6 @@ pub fn build_services(
             client_repo: client_repo.clone(),
             provider_service: Arc::clone(&oidc_provider),
             key_repo: key_repo.clone(),
-            signing_algorithm_detector: signing_algorithm_detector.clone(),
             backchannel_sender,
             session_repo: session_repo.clone(),
         })

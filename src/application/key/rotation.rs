@@ -1,24 +1,54 @@
 use std::sync::Arc;
 
+use identity_domain::key::{GeneratedKeyJwk, KeyData, KeyOid, KeyRepository, StoredKey};
 pub use identity_domain::key::{KEY_LIFETIME, KEY_ROTATION_AGE, RotationMaterial};
-use identity_domain::key::{KeyRepository, KeyWithMaterial};
 use jiff::Timestamp;
 use tracing::{error, info};
 
-use crate::{error::AppError, key::runtime::RuntimeKeyRingProvider};
+use crate::{
+    error::AppError,
+    key::{runtime::RuntimeKeyRingProvider, sealing::seal_key_data},
+    secret::SecretSealer,
+};
 
+/// A successor's material before it is sealed.
+pub struct GeneratedKeyMaterial {
+    pub data: KeyData,
+    pub jwks: Vec<GeneratedKeyJwk>,
+}
+
+/// Generates a key's successor from its public parts alone: the predecessor
+/// stays sealed. A successor of a signing key publishes the algorithms the
+/// predecessor publishes, as `previous.descriptor.algorithms` lists them.
 pub trait KeyRotationMaterialGenerator: Send + Sync {
     fn generate(
         &self,
-        previous: &KeyWithMaterial,
+        previous: &StoredKey,
         not_before: Timestamp,
         not_after: Timestamp,
-    ) -> Result<RotationMaterial, AppError>;
+    ) -> Result<GeneratedKeyMaterial, AppError>;
+}
+
+/// Generates and seals the successor of `previous` under a new OID.
+pub fn successor_material(
+    generator: &dyn KeyRotationMaterialGenerator,
+    sealer: &SecretSealer,
+    previous: &StoredKey,
+    now: Timestamp,
+) -> Result<RotationMaterial, AppError> {
+    let generated = generator.generate(previous, now, now + KEY_LIFETIME)?;
+    let oid = KeyOid::generate();
+    Ok(RotationMaterial {
+        oid,
+        data: seal_key_data(sealer, oid, generated.data).map_err(AppError::internal)?,
+        jwks: generated.jwks,
+    })
 }
 
 pub struct KeyRotationService {
     repository: Arc<dyn KeyRepository>,
     generator: Arc<dyn KeyRotationMaterialGenerator>,
+    sealer: Arc<SecretSealer>,
     runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
 }
 
@@ -26,11 +56,13 @@ impl KeyRotationService {
     pub fn new(
         repository: Arc<dyn KeyRepository>,
         generator: Arc<dyn KeyRotationMaterialGenerator>,
+        sealer: Arc<SecretSealer>,
         runtime_key_ring: Arc<dyn RuntimeKeyRingProvider>,
     ) -> Self {
         Self {
             repository,
             generator,
+            sealer,
             runtime_key_ring,
         }
     }
@@ -41,14 +73,15 @@ impl KeyRotationService {
         let mut first_error = None;
         for previous in self.repository.list_due_for_rotation(now).await? {
             let previous_oid = previous.descriptor.oid;
-            let result = match self.generator.generate(&previous, now, now + KEY_LIFETIME) {
-                Ok(material) => self
-                    .repository
-                    .rotate_if_due(previous_oid, material, now)
-                    .await
-                    .map_err(AppError::from),
-                Err(error) => Err(error),
-            };
+            let result =
+                match successor_material(self.generator.as_ref(), &self.sealer, &previous, now) {
+                    Ok(material) => self
+                        .repository
+                        .rotate_if_due(previous_oid, material, now)
+                        .await
+                        .map_err(AppError::from),
+                    Err(error) => Err(error),
+                };
             match result {
                 Ok(changed) => {
                     rotated += u64::from(changed);

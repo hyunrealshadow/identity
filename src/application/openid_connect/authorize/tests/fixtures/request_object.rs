@@ -1,3 +1,5 @@
+use crate::key::sealing::stored_without_secret;
+use crate::openid_connect::tests::fixtures::key_ring::opened_key_ring;
 use crate::openid_connect::tests::fixtures::{
     rbac::TestAuthorityQueryRepository, sessions::own_sessions,
 };
@@ -62,7 +64,6 @@ pub(in crate::openid_connect) fn authorize_service_with_public_key(
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
         provider_service: provider_service(),
-        signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
         remote_fetcher: test_remote_fetcher(),
     })
@@ -120,13 +121,13 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
     };
     let mut key_repo = MockKeyRepository::new();
     let found_key = key.clone();
-    key_repo
-        .expect_find_by_oid()
-        .returning(move |oid| Ok((oid == key_oid).then(|| found_key.clone())));
+    key_repo.expect_find_by_oid().returning(move |oid| {
+        Ok((oid == key_oid).then(|| stored_without_secret(found_key.clone())))
+    });
     let available_key = key.clone();
     key_repo
         .expect_list_active_asymmetric()
-        .returning(move || Ok(vec![available_key.clone()]));
+        .returning(move || Ok(vec![stored_without_secret(available_key.clone())]));
     key_repo
         .expect_list_decryptable_symmetric()
         .returning(|| Ok(vec![]));
@@ -164,6 +165,7 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
         jwk: public_jwk,
         created_at: Timestamp::now(),
     };
+    let key_ring = opened_key_ring(std::slice::from_ref(&key), std::slice::from_ref(&binding));
     key_repo
         .expect_list_active_jwks()
         .returning(move || Ok(vec![binding.clone()]));
@@ -183,10 +185,10 @@ pub(in crate::openid_connect) fn authorize_service_with_request_object_encryptio
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(key_repo),
         provider_service: provider_service(),
-        signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
         remote_fetcher: test_remote_fetcher(),
     })
+    .with_runtime_key_ring(key_ring)
 }
 
 pub(in crate::openid_connect) fn authorize_service_with_request_uri(
@@ -209,7 +211,6 @@ pub(in crate::openid_connect) fn authorize_service_with_request_uri(
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
         provider_service: provider_service(),
-        signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
         remote_fetcher: test_remote_fetcher(),
     })

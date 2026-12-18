@@ -1,4 +1,7 @@
+use crate::key::runtime::RuntimeKeyRingProvider;
+use crate::key::sealing::stored_without_secret;
 use crate::openid_connect::authorize::AuthorizationApproval;
+use crate::openid_connect::tests::fixtures::key_ring::opened_key_ring;
 use crate::openid_connect::tests::fixtures::{
     rbac::TestAuthorityQueryRepository, sessions::own_sessions,
 };
@@ -177,7 +180,6 @@ fn default_authorize_service_with_request_repo() -> AuthorizeServiceWithRequestR
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
         provider_service: provider_service(),
-        signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
         remote_fetcher: test_remote_fetcher(),
     });
@@ -185,7 +187,12 @@ fn default_authorize_service_with_request_repo() -> AuthorizeServiceWithRequestR
     (service, state)
 }
 
-fn hybrid_key_repo(private_key: &[u8], key_oid: KeyOid, binding_oid: Uuid) -> MockKeyRepository {
+/// The stored key and the ring opened from it.
+fn hybrid_key_repo(
+    private_key: &[u8],
+    key_oid: KeyOid,
+    binding_oid: Uuid,
+) -> (MockKeyRepository, Arc<dyn RuntimeKeyRingProvider>) {
     let key = KeyWithMaterial {
         descriptor: KeyDescriptor {
             oid: key_oid,
@@ -208,13 +215,14 @@ fn hybrid_key_repo(private_key: &[u8], key_oid: KeyOid, binding_oid: Uuid) -> Mo
         }),
     };
     let binding = hybrid_binding(key_oid, binding_oid);
+    let key_ring = opened_key_ring(std::slice::from_ref(&key), std::slice::from_ref(&binding));
 
     let mut key_repo = MockKeyRepository::new();
     let k = key;
     key_repo.expect_find_by_oid().returning(move |_| Ok(None));
     key_repo
         .expect_list_active_asymmetric()
-        .returning(move || Ok(vec![k.clone()]));
+        .returning(move || Ok(vec![stored_without_secret(k.clone())]));
     key_repo
         .expect_list_decryptable_symmetric()
         .returning(|| Ok(vec![]));
@@ -233,7 +241,7 @@ fn hybrid_key_repo(private_key: &[u8], key_oid: KeyOid, binding_oid: Uuid) -> Mo
                 .cloned())
         });
 
-    key_repo
+    (key_repo, key_ring)
 }
 
 /// Approval by the session that [`own_sessions`] knows for `user_oid`.
@@ -923,7 +931,7 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
     let key_oid = KeyOid::from_uuid(Uuid::new_v4());
     let binding_oid = Uuid::new_v4();
     let service = {
-        let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
+        let (key_repo, key_ring) = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
             authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             session_repo: own_sessions(),
@@ -935,10 +943,10 @@ async fn approve_code_id_token_hybrid_returns_fragment_with_code_and_id_token_ha
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
             provider_service: provider_service(),
-            signing_algorithm_detector: test_signing_algorithm_detector(),
             data_protector: test_data_protector(),
             remote_fetcher: test_remote_fetcher(),
         })
+        .with_runtime_key_ring(key_ring)
     };
 
     let mut request_params = params("openid profile");
@@ -994,7 +1002,7 @@ async fn approve_implicit_flow_returns_session_state() {
     let key_oid = KeyOid::from_uuid(Uuid::new_v4());
     let service = {
         let binding_oid = Uuid::new_v4();
-        let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
+        let (key_repo, key_ring) = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
             authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             session_repo: own_sessions(),
@@ -1006,10 +1014,10 @@ async fn approve_implicit_flow_returns_session_state() {
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
             provider_service: provider_service(),
-            signing_algorithm_detector: test_signing_algorithm_detector(),
             data_protector: test_data_protector(),
             remote_fetcher: test_remote_fetcher(),
         })
+        .with_runtime_key_ring(key_ring)
     };
 
     let mut request_params = params("openid profile");
@@ -1045,7 +1053,7 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
     let key_oid = KeyOid::from_uuid(Uuid::new_v4());
     let service = {
         let binding_oid = Uuid::new_v4();
-        let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
+        let (key_repo, key_ring) = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
             authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             session_repo: own_sessions(),
@@ -1057,10 +1065,10 @@ async fn approve_code_id_token_token_hybrid_returns_code_tokens_and_hashes() {
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
             provider_service: provider_service(),
-            signing_algorithm_detector: test_signing_algorithm_detector(),
             data_protector: test_data_protector(),
             remote_fetcher: test_remote_fetcher(),
         })
+        .with_runtime_key_ring(key_ring)
     };
 
     let mut request_params = params("openid profile");
@@ -1119,7 +1127,7 @@ async fn approve_code_token_hybrid_returns_code_and_access_token_without_nonce()
     let key_oid = KeyOid::from_uuid(Uuid::new_v4());
     let service = {
         let binding_oid = Uuid::new_v4();
-        let key_repo = hybrid_key_repo(&private_key, key_oid, binding_oid);
+        let (key_repo, key_ring) = hybrid_key_repo(&private_key, key_oid, binding_oid);
         AuthorizeService::new(AuthorizeServiceDependencies {
             authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             session_repo: own_sessions(),
@@ -1131,10 +1139,10 @@ async fn approve_code_token_hybrid_returns_code_and_access_token_without_nonce()
             user_repo: Arc::new(user_repo_with(hybrid_user(user_oid))),
             key_repo: Arc::new(key_repo),
             provider_service: provider_service(),
-            signing_algorithm_detector: test_signing_algorithm_detector(),
             data_protector: test_data_protector(),
             remote_fetcher: test_remote_fetcher(),
         })
+        .with_runtime_key_ring(key_ring)
     };
 
     let mut request_params = params("openid profile");

@@ -24,7 +24,7 @@ fn make_asymmetric_key(private_key_pem: String) -> KeyWithMaterial {
             updated_at: None,
         },
         data: KeyData::Asymmetric(AsymmetricKeyData {
-            public_key: String::new(),
+            public_key: private_key_pem.clone(),
             private_key: private_key_pem,
             certificate: None,
         }),

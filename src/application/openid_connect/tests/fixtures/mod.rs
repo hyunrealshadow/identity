@@ -1,4 +1,5 @@
 pub(in crate::openid_connect) mod client;
+pub(in crate::openid_connect) mod key_ring;
 #[cfg(test)]
 pub(crate) mod mocks;
 

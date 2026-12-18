@@ -1,12 +1,16 @@
 use std::collections::HashMap;
 
-use identity_domain::key::{
-    CreateKeyJwkInput, JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyJwk, KeyOid, KeyType, KeyUse,
-    KeyWithMaterial, repository::KeyRepositoryError,
+use identity_domain::{
+    key::{
+        CreateKeyJwkInput, JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyJwk, KeyOid, KeyType,
+        KeyUse, SealedKeyData, StoredKey, key_secret_owner, repository::KeyRepositoryError,
+    },
+    secret::{SealedSecret, SecretRef},
 };
 use jiff::Timestamp;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
 use uuid::Uuid;
@@ -15,8 +19,12 @@ use super::{
     PgKeyRepository,
     codec::{
         decode_key_data, encode_key_data, encode_public_jwk, normalize_jwk_kid, to_key_jwk,
-        to_key_with_material, validate_jwk_algorithm,
+        to_stored_key, validate_jwk_algorithm,
     },
+};
+use crate::database::repository::{
+    secret::rows::{self, SecretRowError},
+    sql_support::begin_snapshot,
 };
 use crate::database::{
     entity::{
@@ -32,6 +40,74 @@ use crate::database::{
 
 fn storage(error: impl std::error::Error + Send + Sync + 'static) -> KeyRepositoryError {
     KeyRepositoryError::Storage(Box::new(error))
+}
+
+/// The keys `models` store, each with the sealed secret its row references.
+/// Read on the caller's connection, so a snapshot sees keys and secrets
+/// alike.
+pub(super) async fn stored_keys<C: ConnectionTrait>(
+    connection: &C,
+    models: Vec<key::Model>,
+) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+    let references = models
+        .iter()
+        .map(|model| decode_key_data(&model.data).map(|data| *data.secret()))
+        .collect::<Result<Vec<SecretRef>, _>>()?;
+    let secrets: HashMap<SecretRef, SealedSecret> =
+        rows::load_by_references(connection, &references)
+            .await
+            .map_err(storage)?
+            .into_iter()
+            .map(|sealed| (sealed.reference, sealed))
+            .collect();
+    models
+        .into_iter()
+        .map(|model| to_stored_key(model, &secrets))
+        .collect()
+}
+
+pub(super) fn secret_row_error(error: SecretRowError) -> DbErr {
+    match error {
+        SecretRowError::Storage(error) => error,
+        other => DbErr::Custom(other.to_string()),
+    }
+}
+
+/// Stores a key row and its sealed secret on the caller's transaction. The
+/// secret must have been sealed for this key and the purpose of its type.
+pub(crate) async fn insert_sealed_key<C: ConnectionTrait>(
+    connection: &C,
+    oid: KeyOid,
+    data: &SealedKeyData,
+    expires_at: Option<Timestamp>,
+    rotated_from: Option<Uuid>,
+    now: Timestamp,
+) -> Result<(), DbErr> {
+    let sealed = data.secret();
+    if sealed.owner != key_secret_owner(oid) || sealed.purpose != data.secret_purpose() {
+        return Err(DbErr::Custom(
+            "key secret is sealed for another key or purpose".to_owned(),
+        ));
+    }
+    let encoded = encode_key_data(&data.map_secret_ref(|sealed| sealed.reference))
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    key::ActiveModel {
+        oid: Set(oid.as_uuid()),
+        r#type: Set(data.key_type().to_string()),
+        data: Set(encoded),
+        expires_at: Set(encode_nonnullable_expiry(expires_at)),
+        revoked_at: Set(None),
+        rotated_from_oid: Set(rotated_from),
+        rotated_at: Set(None),
+        created_at: Set(now.into()),
+        updated_at: Set(None),
+        ..Default::default()
+    }
+    .insert(connection)
+    .await?;
+    rows::insert(connection, sealed, now)
+        .await
+        .map_err(secret_row_error)
 }
 
 impl PgKeyRepository {
@@ -51,19 +127,25 @@ impl PgKeyRepository {
     pub(super) async fn find_by_oid_impl(
         &self,
         oid: KeyOid,
-    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
-        self.find_model_by_oid(oid)
-            .await?
-            .map(to_key_with_material)
-            .transpose()
+    ) -> Result<Option<StoredKey>, KeyRepositoryError> {
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
+        let models = KeyEntity::find()
+            .filter(KeyColumn::Oid.eq(oid.as_uuid()))
+            .all(&txn)
+            .await
+            .map_err(storage)?;
+        let key = stored_keys(&txn, models).await?.pop();
+        txn.commit().await.map_err(storage)?;
+        Ok(key)
     }
 
-    /// Sets the use of each key from the bindings it publishes, which is what
-    /// tells a signing key from a request encryption key.
+    /// Sets the use and published algorithms of each key from the bindings it
+    /// publishes, which is what tells a signing key from a request encryption
+    /// key.
     pub(super) async fn with_published_use(
         &self,
-        mut keys: Vec<KeyWithMaterial>,
-    ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
+        mut keys: Vec<StoredKey>,
+    ) -> Result<Vec<StoredKey>, KeyRepositoryError> {
         let asymmetric = keys
             .iter()
             .filter(|key| key.descriptor.key_type == KeyType::Asymmetric)
@@ -91,6 +173,12 @@ impl PgKeyRepository {
                 .remove(&key.descriptor.oid.as_uuid())
                 .unwrap_or_default();
             key.descriptor.key_use = KeyUse::of(key.descriptor.key_type, &algorithms);
+            if key.descriptor.key_type == KeyType::Asymmetric {
+                key.descriptor.algorithms = algorithms
+                    .iter()
+                    .map(|algorithm| algorithm.as_str().to_owned())
+                    .collect();
+            }
         }
         Ok(keys)
     }
@@ -98,55 +186,53 @@ impl PgKeyRepository {
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_active_asymmetric"))]
     pub(super) async fn list_active_asymmetric_impl(
         &self,
-    ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
-        KeyEntity::find()
+    ) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
+        let models = KeyEntity::find()
             .filter(KeyColumn::Type.eq(KeyType::Asymmetric.to_string()))
             .filter(KeyColumn::RevokedAt.is_null())
             .filter(KeyColumn::ExpiresAt.gt(Timestamp::now().to_db()))
             .order_by_desc(KeyColumn::CreatedAt)
             .order_by_desc(KeyColumn::Oid)
-            .all(&self.db)
+            .all(&txn)
             .await
-            .map_err(storage)?
-            .into_iter()
-            .map(to_key_with_material)
-            .collect()
+            .map_err(storage)?;
+        let keys = stored_keys(&txn, models).await?;
+        txn.commit().await.map_err(storage)?;
+        Ok(keys)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_decryptable_symmetric"))]
     pub(super) async fn list_decryptable_symmetric_impl(
         &self,
-    ) -> Result<Vec<KeyWithMaterial>, KeyRepositoryError> {
-        KeyEntity::find()
+    ) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+        let txn = begin_snapshot(&self.db).await.map_err(storage)?;
+        let models = KeyEntity::find()
             .filter(KeyColumn::Type.eq(KeyType::Symmetric.to_string()))
             .filter(KeyColumn::RevokedAt.is_null())
-            .all(&self.db)
+            .all(&txn)
             .await
-            .map_err(storage)?
-            .into_iter()
-            .map(to_key_with_material)
-            .collect()
+            .map_err(storage)?;
+        let keys = stored_keys(&txn, models).await?;
+        txn.commit().await.map_err(storage)?;
+        Ok(keys)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "create"))]
     pub(super) async fn create_impl(
         &self,
-        data: &KeyData,
+        oid: KeyOid,
+        data: &SealedKeyData,
         expires_at: Option<Timestamp>,
-    ) -> Result<KeyWithMaterial, KeyRepositoryError> {
-        let now = Timestamp::now();
-        let active = key::ActiveModel {
-            oid: Set(Uuid::new_v4()),
-            r#type: Set(data.key_type().to_string()),
-            data: Set(encode_key_data(data)?),
-            expires_at: Set(encode_nonnullable_expiry(expires_at)),
-            revoked_at: Set(None),
-            created_at: Set(now.into()),
-            updated_at: Set(None),
-            ..Default::default()
-        };
-
-        to_key_with_material(active.insert(&self.db).await.map_err(storage)?)
+    ) -> Result<StoredKey, KeyRepositoryError> {
+        let txn = self.db.begin().await.map_err(storage)?;
+        insert_sealed_key(&txn, oid, data, expires_at, None, Timestamp::now())
+            .await
+            .map_err(storage)?;
+        txn.commit().await.map_err(storage)?;
+        self.find_by_oid_impl(oid)
+            .await?
+            .ok_or(KeyRepositoryError::NotFound)
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "update_certificate_by_oid"))]
@@ -154,7 +240,7 @@ impl PgKeyRepository {
         &self,
         oid: KeyOid,
         certificate_pem: &str,
-    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
+    ) -> Result<Option<StoredKey>, KeyRepositoryError> {
         let Some(model) = self.find_model_by_oid(oid).await? else {
             return Ok(None);
         };
@@ -169,27 +255,21 @@ impl PgKeyRepository {
             }
         };
 
+        // Only the certificate changes; the reference to the sealed private
+        // key is written back as it was.
         let now = Timestamp::now();
-        let updated = KeyEntity::update_many()
+        KeyEntity::update_many()
             .col_expr(KeyColumn::Data, Expr::value(encode_key_data(&data)?))
             .col_expr(KeyColumn::UpdatedAt, Expr::value(Some(now.to_db())))
             .filter(KeyColumn::Id.eq(model.id))
+            .filter(Expr::col(KeyColumn::Data).eq(model.data))
             .filter(KeyColumn::Type.eq(KeyType::Asymmetric.to_string()))
             .filter(KeyColumn::RevokedAt.is_null())
             .filter(KeyColumn::ExpiresAt.gt(now.to_db()))
-            .exec_with_returning(&self.db)
+            .exec(&self.db)
             .await
-            .map_err(storage)?
-            .into_iter()
-            .next();
-        match updated {
-            Some(model) => to_key_with_material(model).map(Some),
-            None => self
-                .find_model_by_oid(oid)
-                .await?
-                .map(to_key_with_material)
-                .transpose(),
-        }
+            .map_err(storage)?;
+        self.find_by_oid_impl(oid).await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "revoke_by_oid"))]
@@ -197,8 +277,8 @@ impl PgKeyRepository {
         &self,
         oid: KeyOid,
         revoked_at: Timestamp,
-    ) -> Result<Option<KeyWithMaterial>, KeyRepositoryError> {
-        let updated = KeyEntity::update_many()
+    ) -> Result<Option<StoredKey>, KeyRepositoryError> {
+        KeyEntity::update_many()
             .col_expr(KeyColumn::RevokedAt, Expr::value(Some(revoked_at.to_db())))
             .col_expr(
                 KeyColumn::UpdatedAt,
@@ -206,19 +286,10 @@ impl PgKeyRepository {
             )
             .filter(KeyColumn::Oid.eq(oid.as_uuid()))
             .filter(KeyColumn::RevokedAt.is_null())
-            .exec_with_returning(&self.db)
+            .exec(&self.db)
             .await
-            .map_err(storage)?
-            .into_iter()
-            .next();
-        match updated {
-            Some(model) => to_key_with_material(model).map(Some),
-            None => self
-                .find_model_by_oid(oid)
-                .await?
-                .map(to_key_with_material)
-                .transpose(),
-        }
+            .map_err(storage)?;
+        self.find_by_oid_impl(oid).await
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "create_jwk_batch"))]

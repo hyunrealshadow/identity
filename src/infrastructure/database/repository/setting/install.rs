@@ -1,12 +1,10 @@
 use async_trait::async_trait;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
     authorization::{GroupMembershipOid, OWNER_PRESET},
     user::normalization::{normalize_email, normalize_username},
 };
 use jiff::Timestamp;
-use rand::{RngExt, rng};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     QueryFilter, QuerySelect, QueryTrait, Set, TransactionTrait,
@@ -26,41 +24,37 @@ use crate::{
             codes::{common, install},
         },
         install::{InstallRepository, InstallationData},
-        key::{asymmetric::KeyJwkGenerator, rotation::KEY_LIFETIME},
+        key::rotation::KEY_LIFETIME,
         setting::InstallationSettings,
         user::CredentialType,
     },
     database::{
         query::advisory_transaction_lock,
-        repository::audit,
+        repository::{audit, key::insert_sealed_key},
         seed::{console, console::ConsoleClientSeedConfig, login, rbac},
     },
     domain::{
         client::ClientCredentialData,
         client::GrantType,
-        key::{KeyData, KeyType, SymmetricKeyAlgorithm, SymmetricKeyData},
         oauth_grant::ResponseType,
         protocol::{API_RESOURCE, SubjectType, TokenEndpointAuthMethod},
     },
-    infrastructure::{
-        crypto::key_jwk::KeyJwkGeneratorImpl,
-        database::{
-            entity::{
-                client, client_openid_connect, client_openid_connect_credential,
-                client_openid_connect_platform, client_scope,
-                client_scope::Entity as ClientScopeEntity,
-                group_membership, key, key_jwk,
-                key_jwk::Entity as KeyJwkEntity,
-                resource::{Column as ResourceColumn, Entity as ResourceEntity},
-                scope::{Column as ScopeColumn, Entity as ScopeEntity},
-                user,
-                user::{Column as UserColumn, Entity as UserEntity},
-                user_credential,
-            },
-            repository::{
-                client::serialize_credential_data,
-                setting::{read_section, write_settings},
-            },
+    infrastructure::database::{
+        entity::{
+            client, client_openid_connect, client_openid_connect_credential,
+            client_openid_connect_platform, client_scope,
+            client_scope::Entity as ClientScopeEntity,
+            group_membership, key_jwk,
+            key_jwk::Entity as KeyJwkEntity,
+            resource::{Column as ResourceColumn, Entity as ResourceEntity},
+            scope::{Column as ScopeColumn, Entity as ScopeEntity},
+            user,
+            user::{Column as UserColumn, Entity as UserEntity},
+            user_credential,
+        },
+        repository::{
+            client::serialize_credential_data,
+            setting::{read_section, write_settings},
         },
     },
 };
@@ -101,9 +95,6 @@ impl InstallRepository for PgInstallRepository {
             normalize_email(&data.email).map_err(|_| install::error::EmailInvalid.into_error())?;
         let password_json =
             super::super::user::encode_password(&data.password).map_err(AppError::internal)?;
-        let key_json =
-            super::super::key::encode_key_data(&KeyData::Asymmetric(data.key_data.clone()))
-                .map_err(AppError::internal)?;
 
         let txn = self.db.begin().await.map_err(AppError::internal)?;
 
@@ -332,29 +323,18 @@ impl InstallRepository for PgInstallRepository {
         .await
         .map_err(AppError::internal)?;
 
-        key::ActiveModel {
-            oid: Set(key_oid),
-            r#type: Set(KeyType::Asymmetric.to_string()),
-            data: Set(key_json),
-            expires_at: Set((now + KEY_LIFETIME).into()),
-            revoked_at: Set(None),
-            created_at: Set(now.into()),
-            updated_at: Set(None),
-            ..Default::default()
-        }
-        .insert(&txn)
+        insert_sealed_key(
+            &txn,
+            key_oid,
+            &data.key_data,
+            Some(now + KEY_LIFETIME),
+            None,
+            now,
+        )
         .await
         .map_err(AppError::internal)?;
 
-        // The first key signs with the chosen algorithm only.
-        let jwks = KeyJwkGeneratorImpl
-            .generate_for(
-                &data.key_data.private_key,
-                &key_oid.to_string(),
-                data.key_data.certificate.as_deref(),
-                &[data.signing_algorithm],
-            )
-            .map_err(AppError::internal)?;
+        let jwks = data.key_jwks;
         let jwk_models = jwks
             .into_iter()
             .map(|generated| {
@@ -363,7 +343,7 @@ impl InstallRepository for PgInstallRepository {
                 ))
                 .map(|jwk| key_jwk::ActiveModel {
                     oid: Set(Uuid::new_v4()),
-                    key_oid: Set(key_oid),
+                    key_oid: Set(key_oid.as_uuid()),
                     algorithm: Set(generated.algorithm.as_str().to_owned()),
                     jwk: Set(jwk),
                     created_at: Set(now.into()),
@@ -377,26 +357,15 @@ impl InstallRepository for PgInstallRepository {
             .await
             .map_err(AppError::internal)?;
 
-        let mut sym_key_bytes = [0u8; 32];
-        rng().fill(&mut sym_key_bytes[..]);
-        let sym_key_b64 = STANDARD.encode(sym_key_bytes);
-        let sym_key_json =
-            super::super::key::encode_key_data(&KeyData::Symmetric(SymmetricKeyData {
-                key: sym_key_b64,
-                algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
-            }))
-            .map_err(AppError::internal)?;
-        let symmetric_key_oid = Uuid::new_v4();
-        key::ActiveModel {
-            oid: Set(symmetric_key_oid),
-            r#type: Set(KeyType::Symmetric.to_string()),
-            data: Set(sym_key_json),
-            expires_at: Set((now + KEY_LIFETIME).into()),
-            revoked_at: Set(None),
-            created_at: Set(now.into()),
-            ..Default::default()
-        }
-        .insert(&txn)
+        let symmetric_key_oid = data.data_protection_key_oid;
+        insert_sealed_key(
+            &txn,
+            symmetric_key_oid,
+            &data.data_protection_key,
+            Some(now + KEY_LIFETIME),
+            None,
+            now,
+        )
         .await
         .map_err(AppError::internal)?;
 
@@ -406,8 +375,8 @@ impl InstallRepository for PgInstallRepository {
         let created = [
             (AuditAction::ClientCreate, Some(client_oid)),
             (AuditAction::ClientCreate, console_client_oid),
-            (AuditAction::KeyCreate, Some(key_oid)),
-            (AuditAction::KeyCreate, Some(symmetric_key_oid)),
+            (AuditAction::KeyCreate, Some(key_oid.as_uuid())),
+            (AuditAction::KeyCreate, Some(symmetric_key_oid.as_uuid())),
         ];
         for (action, oid) in created {
             if let Some(oid) = oid {

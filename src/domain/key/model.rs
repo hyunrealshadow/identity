@@ -137,10 +137,11 @@ impl KeyDescriptor {
     }
 }
 
-/// Full key aggregate carrying secret/private material for internal runtime crypto
-/// and rotation successor generation.
+/// A key with its material. With the default `S` the secret is plaintext, for
+/// runtime cryptography only; see [`super::material::StoredKey`] for a key as
+/// read from storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyWithMaterial {
+pub struct KeyWithMaterial<S = String> {
     pub descriptor: KeyDescriptor,
-    pub data: KeyData,
+    pub data: KeyData<S>,
 }

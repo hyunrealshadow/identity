@@ -979,38 +979,50 @@ async fn existing_session_sign_in_is_audited_with_its_completion() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn scheduled_key_rotation_is_audited_as_the_system() {
-    use identity_application::key::rotation::KeyRotationMaterialGenerator;
-    use identity_domain::key::KeyRepository;
+    use identity_application::key::{rotation::successor_material, sealing::seal_key_data};
+    use identity_domain::key::{
+        KeyData, KeyOid, KeyRepository, SymmetricKeyAlgorithm, SymmetricKeyData,
+    };
     use identity_infrastructure::{
         crypto::key_rotation::KeyRotationMaterialGeneratorImpl,
-        database::repository::key::PgKeyRepository,
+        database::repository::key::PgKeyRepository, secret::ephemeral_secret_sealer,
     };
 
     common::isolated(|db| async move {
-        let key = Uuid::new_v4();
-        let data = serde_json::json!({
-            "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            "algorithm": "x_cha_cha20_poly1305",
-        })
-        .to_string();
+        let sealer = ephemeral_secret_sealer().unwrap();
+        let repo = PgKeyRepository::new(db.clone());
+        let oid = KeyOid::generate();
+        let data = KeyData::Symmetric(SymmetricKeyData {
+            key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
+            algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
+        });
+        repo.create(
+            oid,
+            &seal_key_data(&sealer, oid, data).unwrap(),
+            Some(Timestamp::now() + SignedDuration::from_hours(24 * 30)),
+        )
+        .await
+        .unwrap();
+        let key = oid.as_uuid();
+        // Created long enough ago to be due.
         sql(
             &db,
-            &format!(
-                "INSERT INTO key(oid,type,data,expires_at,created_at) \
-             VALUES('{key}','symmetric','{data}',now()+interval '30 days',now()-interval '61 days')"
-            ),
+            &format!("UPDATE key SET created_at = now() - interval '61 days' WHERE oid = '{key}'"),
         )
         .await;
-        let repo = PgKeyRepository::new(db.clone());
         let now = Timestamp::now();
         let due = repo.list_due_for_rotation(now).await.unwrap();
         let previous = due
             .iter()
             .find(|candidate| candidate.descriptor.oid.as_uuid() == key)
             .unwrap();
-        let material = KeyRotationMaterialGeneratorImpl::default()
-            .generate(previous, now, now + identity_domain::key::KEY_LIFETIME)
-            .unwrap();
+        let material = successor_material(
+            &KeyRotationMaterialGeneratorImpl::default(),
+            &sealer,
+            previous,
+            now,
+        )
+        .unwrap();
 
         assert!(
             repo.rotate_if_due(previous.descriptor.oid, material, now)

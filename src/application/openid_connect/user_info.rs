@@ -455,7 +455,7 @@ impl UserInfoService {
         &self,
         algorithms: &[JwsAlgorithm],
     ) -> Result<(JwaSigningAlgorithm, String, String), AppError> {
-        let keys = self.key_service.list_available().await?;
+        let keys = self.key_service.opened_keys();
         let bindings = self.key_service.list_available_jwks().await?;
 
         for requested in algorithms {

@@ -107,9 +107,11 @@ pub(super) fn decode_access_token_header_kid_alg(
     Some((alg, kid))
 }
 
-pub(super) fn verify_jwt_with_key_and_expected_issuer(
+/// Verifies with the key's public key only, so a stored key need not be
+/// opened.
+pub(super) fn verify_jwt_with_key_and_expected_issuer<S>(
     token: &str,
-    key: &KeyWithMaterial,
+    key: &KeyWithMaterial<S>,
     alg: JwaSigningAlgorithm,
     expected_issuer: &str,
 ) -> Option<(JwtPayload, JwsHeader)> {

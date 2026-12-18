@@ -595,6 +595,7 @@ async fn exchange_authorization_code_rejects_reused_code() {
         KeyData::Symmetric(_) => unreachable!("test signing key must be asymmetric"),
     };
     let binding = key_jwk_binding(&key, &key_data_algorithm(&key), Uuid::new_v4());
+    let key_ring = opened_key_ring(std::slice::from_ref(&key), std::slice::from_ref(&binding));
     let key_repo = Arc::new(key_repo_with_keys_and_bindings(
         vec![key.clone()],
         vec![binding],
@@ -623,9 +624,9 @@ async fn exchange_authorization_code_rejects_reused_code() {
             },
         }])),
         provider_service: provider_service(),
-        signing_algorithm_detector: signing_algorithm_detector(),
         data_protector: InMemoryDataProtector::new(),
-    });
+    })
+    .with_runtime_key_ring(key_ring);
 
     let record = repo
         .create(
@@ -968,13 +969,14 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
         KeyData::Symmetric(_) => unreachable!(),
     };
 
+    let (stored_keys, stored_bindings) = (vec![key.clone()], vec![binding]);
     let service = TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
-            vec![key.clone()],
-            vec![binding],
+            stored_keys.clone(),
+            stored_bindings.clone(),
         )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: test_user(user_oid),
@@ -996,9 +998,9 @@ async fn exchange_authorization_code_uses_key_jwk_oid_for_signed_token_headers()
             },
         }])),
         provider_service: provider_service(),
-        signing_algorithm_detector: signing_algorithm_detector(),
         data_protector: InMemoryDataProtector::new(),
-    });
+    })
+    .with_runtime_key_ring(opened_key_ring(&stored_keys, &stored_bindings));
 
     let record = repo
         .create(
@@ -1079,10 +1081,11 @@ async fn authorization_and_refresh_use_client_algorithm_for_access_token() {
             algorithm: JwaSigningAlgorithm::Rs256,
         }),
     );
-    service.crypto.key_repo = Arc::new(key_repo_with_keys_and_bindings(
+    use_keys(
+        &mut service.crypto,
         vec![default_ec_key, requested_rsa_key],
         vec![ec_binding, rsa_binding.clone()],
-    ));
+    );
 
     let expected_kid = identity_domain::protocol::identifier::key_id(rsa_binding.oid);
     for scope in ["openid offline_access profile", "offline_access profile"] {

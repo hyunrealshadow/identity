@@ -22,7 +22,7 @@ use identity_infrastructure::{
     database::entity::{
         client, client_authorization, client_openid_connect::Model as ClientOpenIdConnectModel,
         client_openid_connect_platform::Model as ClientOpenIdConnectPlatformModel, key, key_jwk,
-        resource::Model as ResourceModel, session::Model as SessionModel, setting, user,
+        resource::Model as ResourceModel, secret, session::Model as SessionModel, setting, user,
     },
     i18n::build_i18n,
     settings::AppRuntimeSettings,
@@ -793,7 +793,9 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         r#type: KeyType::Asymmetric.to_string(),
         data: serde_json::json!({
             "public_key": key_data.public_key,
-            "private_key": key_data.private_key,
+            // Requests verify with the public key alone and never open
+            // the private key this refers to.
+            "private_key": { "secret_ref": Uuid::new_v4() },
             "certificate": key_data.certificate,
         }),
         expires_at: (now + SignedDuration::from_hours(24)).into(),
@@ -907,6 +909,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         // platforms, exact assigned scopes), the human subject and its session.
         .append_query_results([vec![key_jwk_model]])
         .append_query_results([vec![key_model]])
+        .append_query_results([Vec::<secret::Model>::new()])
         .append_query_results([[(access_token_model, client_model.clone())]])
         .append_query_results([[(client_model.clone(), Some(metadata))]])
         .append_query_results([Vec::<ClientOpenIdConnectPlatformModel>::new()])
@@ -948,7 +951,14 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
     // The server initializes the process-wide error catalog before serving;
     // mounting the router directly has to do the same for transport messages.
     let tera = build_tera(i18n.loader()).unwrap();
-    let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
+    let settings = Arc::new(
+        AppRuntimeSettings::from_db(
+            db.clone(),
+            identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap(),
+    );
     let services = Arc::new(
         identity_boot::composition::services_from_db(db.clone(), settings.as_ref()).unwrap(),
     );

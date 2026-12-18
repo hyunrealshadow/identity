@@ -169,16 +169,16 @@ impl AuthorizeService {
             .filter(|binding| kid.is_none() || binding.jwk.key_id() == kid)
             .map(|binding| binding.key_oid)
             .collect::<Vec<_>>();
-        let mut keys = Vec::with_capacity(candidates.len());
-        for oid in candidates {
-            keys.extend(
-                self.crypto
-                    .key_repo
-                    .find_by_oid(oid)
-                    .await
-                    .map_err(authorize::error::LoadRequestFailed::map_source())?,
-            );
-        }
+        // Decryption keys come opened from the runtime key ring.
+        let ring = self
+            .crypto
+            .runtime_key_ring
+            .as_ref()
+            .map(|provider| provider.current_value());
+        let keys = candidates
+            .into_iter()
+            .filter_map(|oid| ring.as_ref()?.asymmetric_key(oid).cloned())
+            .collect::<Vec<_>>();
 
         for key in &keys {
             let KeyData::Asymmetric(data) = &key.data else {

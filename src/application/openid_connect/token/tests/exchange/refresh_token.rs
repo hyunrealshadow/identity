@@ -326,13 +326,14 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
         &key_data_algorithm(&signing_key),
         Uuid::new_v4(),
     );
+    let (stored_keys, stored_bindings) = (vec![signing_key], vec![binding]);
     let service = TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
-            vec![signing_key],
-            vec![binding],
+            stored_keys.clone(),
+            stored_bindings.clone(),
         )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: User {
@@ -390,9 +391,9 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
             },
         }])),
         provider_service: provider_service(),
-        signing_algorithm_detector: signing_algorithm_detector(),
         data_protector: InMemoryDataProtector::new(),
-    });
+    })
+    .with_runtime_key_ring(opened_key_ring(&stored_keys, &stored_bindings));
 
     let refresh_record = repo
         .create(
@@ -484,13 +485,14 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
         &key_data_algorithm(&signing_key),
         Uuid::new_v4(),
     );
+    let (stored_keys, stored_bindings) = (vec![signing_key], vec![binding]);
     let service = TokenService::new(TokenServiceDependencies {
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo.clone(),
         key_repo: Arc::new(key_repo_with_keys_and_bindings(
-            vec![signing_key],
-            vec![binding],
+            stored_keys.clone(),
+            stored_bindings.clone(),
         )),
         user_repo: Arc::new(InMemoryUserRepository {
             user: User {
@@ -555,9 +557,9 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
             },
         }])),
         provider_service: provider_service(),
-        signing_algorithm_detector: signing_algorithm_detector(),
         data_protector: InMemoryDataProtector::new(),
-    });
+    })
+    .with_runtime_key_ring(opened_key_ring(&stored_keys, &stored_bindings));
     let original_auth_time: i64 = 1713500000;
 
     let refresh_record = repo

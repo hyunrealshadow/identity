@@ -18,7 +18,7 @@ pub(super) use request_object::{
 };
 pub(super) use services::{
     build_test_service, empty_cred_repo, provider_service, stub_key_repo, stub_user_repo,
-    test_data_protector, test_signing_algorithm_detector,
+    test_data_protector,
 };
 
 pub(super) fn params(scope: &str) -> AuthorizationRequestParams {

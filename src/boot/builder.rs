@@ -110,7 +110,9 @@ impl AppBuilder {
             .as_ref()
             .ok_or_else(|| Error::other("database must be connected first"))?;
 
-        let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await?);
+        let settings = Arc::new(
+            AppRuntimeSettings::from_db(db.clone(), Arc::clone(&self.secret_sealer)).await?,
+        );
         self.runtime_settings = Some(settings);
         Ok(self)
     }
@@ -133,7 +135,6 @@ impl AppBuilder {
             db,
             settings.as_ref(),
             workload_authenticator,
-            Arc::clone(&self.secret_sealer),
             console_seed_config(&self.config)?,
         )?));
         Ok(self)

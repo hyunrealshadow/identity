@@ -137,7 +137,14 @@ pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastruct
 
     let i18n = build_i18n().unwrap();
     let tera = build_tera(i18n.loader()).unwrap();
-    let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
+    let settings = Arc::new(
+        AppRuntimeSettings::from_db(
+            db.clone(),
+            identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap(),
+    );
     let services = Arc::new(
         identity_boot::composition::services_from_db(db.clone(), settings.as_ref())
             .expect("services should build"),

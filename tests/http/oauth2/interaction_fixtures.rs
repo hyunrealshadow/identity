@@ -4,7 +4,6 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
 use identity_domain::{
     authentication::{LoginStatus, SessionStatus},
-    key::KeyType,
     oauth_grant::ClientAuthorizationType,
 };
 use identity_infrastructure::{
@@ -214,21 +213,14 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
         created_at: now.into(),
         updated_at: None,
     };
-    let symmetric_key = key::Model {
-        id: 41,
-        oid: symmetric_key_oid,
-        r#type: KeyType::Symmetric.to_string(),
-        data: serde_json::json!({
-            "key": STANDARD.encode([0x42u8; 32]),
-            "algorithm": "x_cha_cha20_poly1305",
-        }),
-        expires_at: (now + SignedDuration::from_hours(1)).into(),
-        revoked_at: None,
-        rotated_from_oid: None,
-        rotated_at: None,
-        created_at: now.into(),
-        updated_at: None,
-    };
+    let sealer = identity_infrastructure::secret::ephemeral_secret_sealer().unwrap();
+    let symmetric_key = crate::sealed_key::sealed_symmetric_key(
+        &sealer,
+        41,
+        symmetric_key_oid,
+        STANDARD.encode([0x42u8; 32]),
+        now,
+    );
     let active_session = Model {
         id: 43,
         oid: selected_session_oid,
@@ -307,8 +299,11 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
             device_authorization_setting,
         ]])
         .append_query_results([Vec::<setting::Model>::new()])
-        .append_query_results([[symmetric_key.clone()]])
-        .append_query_results([[symmetric_key.clone()]])
+        // The key ring: the live data protection key and its secret, and
+        // no asymmetric key.
+        .append_query_results([[symmetric_key.key]])
+        .append_query_results([[symmetric_key.secret]])
+        .append_query_results([Vec::<key::Model>::new()])
         // Live client, metadata, platforms and exact assigned scopes.
         .append_query_results([[(client_model.clone(), Some(oidc_metadata_model))]])
         .append_query_results([[platform_model]])
@@ -378,7 +373,11 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
 
     let i18n = build_i18n().unwrap();
     let tera = build_tera(i18n.loader()).unwrap();
-    let settings = Arc::new(AppRuntimeSettings::from_db(db.clone()).await.unwrap());
+    let settings = Arc::new(
+        AppRuntimeSettings::from_db(db.clone(), sealer)
+            .await
+            .unwrap(),
+    );
     let services = Arc::new(
         identity_boot::composition::services_from_db(db.clone(), settings.as_ref())
             .expect("services should build"),

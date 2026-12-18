@@ -4,24 +4,34 @@ use identity_domain::key::{
     JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyWithMaterial,
 };
 
+/// Tells the algorithms a key signs with from its public key, so a sealed
+/// private key need not be opened.
 pub trait SigningAlgorithmDetector: Send + Sync {
-    fn detect(&self, key: &KeyWithMaterial) -> Vec<JwaSigningAlgorithm>;
+    fn detect(&self, public_key_pem: &str) -> Vec<JwaSigningAlgorithm>;
 }
 
-pub(super) fn detect_id_token_signing_algorithms(
-    keys: &[KeyWithMaterial],
+/// The algorithms `key` signs with; none for a symmetric key.
+pub fn key_signing_algorithms<S>(
+    detector: &dyn SigningAlgorithmDetector,
+    key: &KeyWithMaterial<S>,
+) -> Vec<JwaSigningAlgorithm> {
+    match &key.data {
+        KeyData::Asymmetric(data) => detector.detect(&data.public_key),
+        KeyData::Symmetric(_) => Vec::new(),
+    }
+}
+
+pub(super) fn detect_id_token_signing_algorithms<S>(
+    keys: &[KeyWithMaterial<S>],
     detector: &dyn SigningAlgorithmDetector,
 ) -> Vec<JwsAlgorithm> {
     let mut algos = Vec::new();
     for key in keys {
-        if let KeyData::Asymmetric(_) = key.data {
-            algos.extend(
-                detector
-                    .detect(key)
-                    .into_iter()
-                    .map(JwsAlgorithm::Asymmetric),
-            );
-        }
+        algos.extend(
+            key_signing_algorithms(detector, key)
+                .into_iter()
+                .map(JwsAlgorithm::Asymmetric),
+        );
     }
     algos.sort_unstable_by_key(|algorithm| algorithm.as_str());
     algos.dedup();

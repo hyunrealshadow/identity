@@ -3,13 +3,13 @@ use identity_application::{
     error::{AppError, codes::common},
     key::{
         asymmetric::KeyJwkGenerator,
-        rotation::{KeyRotationMaterialGenerator, RotationMaterial},
+        rotation::{GeneratedKeyMaterial, KeyRotationMaterialGenerator},
     },
     setting::{AppSettings, Setting},
 };
 use identity_domain::key::{
-    AsymmetricKeyAlgorithm, AsymmetricKeyData, JwaSigningAlgorithm, KeyData, KeyUse,
-    KeyWithMaterial, SymmetricKeyData,
+    AsymmetricKeyAlgorithm, AsymmetricKeyData, JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyUse,
+    StoredKey, SymmetricKeyData,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 use jiff::Timestamp;
@@ -42,17 +42,17 @@ impl KeyRotationMaterialGeneratorImpl {
 impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
     fn generate(
         &self,
-        previous: &KeyWithMaterial,
+        previous: &StoredKey,
         not_before: Timestamp,
         not_after: Timestamp,
-    ) -> Result<RotationMaterial, AppError> {
+    ) -> Result<GeneratedKeyMaterial, AppError> {
         match &previous.data {
             KeyData::Asymmetric(previous_data) => {
                 let (algorithm, mut next) = generate_same_algorithm(&previous_data.public_key)?;
                 if previous.descriptor.key_use == KeyUse::RequestEncryption {
                     let jwks = KeyJwkGeneratorImpl
                         .generate_for_encryption(&next.private_key, &Uuid::new_v4().to_string())?;
-                    return Ok(RotationMaterial {
+                    return Ok(GeneratedKeyMaterial {
                         data: KeyData::Asymmetric(next),
                         jwks,
                     });
@@ -73,12 +73,23 @@ impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
                         .map_err(AppError::internal)?,
                     );
                 }
-                let jwks = KeyJwkGeneratorImpl.generate(
-                    &next.private_key,
-                    &Uuid::new_v4().to_string(),
-                    next.certificate.as_deref(),
-                )?;
-                Ok(RotationMaterial {
+                // The successor signs with what its predecessor published.
+                let published = published_signing_algorithms(previous);
+                let jwks = if published.is_empty() {
+                    KeyJwkGeneratorImpl.generate(
+                        &next.private_key,
+                        &Uuid::new_v4().to_string(),
+                        next.certificate.as_deref(),
+                    )?
+                } else {
+                    KeyJwkGeneratorImpl.generate_for(
+                        &next.private_key,
+                        "pending",
+                        next.certificate.as_deref(),
+                        &published,
+                    )?
+                };
+                Ok(GeneratedKeyMaterial {
                     data: KeyData::Asymmetric(next),
                     jwks,
                 })
@@ -86,7 +97,7 @@ impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
             KeyData::Symmetric(previous_data) => {
                 let mut key_bytes = [0u8; 32];
                 rng().fill(&mut key_bytes);
-                Ok(RotationMaterial {
+                Ok(GeneratedKeyMaterial {
                     data: KeyData::Symmetric(SymmetricKeyData {
                         key: STANDARD.encode(key_bytes),
                         algorithm: previous_data.algorithm,
@@ -130,6 +141,18 @@ fn generate_same_algorithm(
         })
         .map_err(|error| internal().with_source(error))?;
     Ok((algorithm, data))
+}
+
+/// The signing algorithms a key publishes, as its descriptor lists them.
+fn published_signing_algorithms(key: &StoredKey) -> Vec<JwaSigningAlgorithm> {
+    key.descriptor
+        .algorithms
+        .iter()
+        .filter_map(|name| match name.parse::<JwkAlgorithm>() {
+            Ok(JwkAlgorithm::Signing(algorithm)) => Some(algorithm),
+            _ => None,
+        })
+        .collect()
 }
 
 fn certificate_domain(certificate: &str) -> Result<String, AppError> {
@@ -199,7 +222,11 @@ mod tests {
         };
 
         let material = KeyRotationMaterialGeneratorImpl::default()
-            .generate(&key, now, now + jiff::SignedDuration::from_hours(24 * 90))
+            .generate(
+                &crate::crypto::tests::stored(&key),
+                now,
+                now + jiff::SignedDuration::from_hours(24 * 90),
+            )
             .unwrap();
         let KeyData::Asymmetric(next) = material.data else {
             panic!("asymmetric key expected")
@@ -264,7 +291,11 @@ mod tests {
                 data: KeyData::Asymmetric(previous),
             };
             let material = generator
-                .generate(&key, now, now + jiff::SignedDuration::from_hours(24 * 90))
+                .generate(
+                    &crate::crypto::tests::stored(&key),
+                    now,
+                    now + jiff::SignedDuration::from_hours(24 * 90),
+                )
                 .unwrap();
             let KeyData::Asymmetric(next) = material.data else {
                 panic!("asymmetric key expected")
@@ -334,7 +365,11 @@ mod tests {
                 }),
             };
             let rotated = KeyRotationMaterialGeneratorImpl::default()
-                .generate(&key, now, now + jiff::SignedDuration::from_hours(24 * 90))
+                .generate(
+                    &crate::crypto::tests::stored(&key),
+                    now,
+                    now + jiff::SignedDuration::from_hours(24 * 90),
+                )
                 .unwrap();
             let KeyData::Asymmetric(next) = rotated.data else {
                 panic!("asymmetric key expected")
@@ -369,7 +404,11 @@ mod tests {
 
         let now = Timestamp::now();
         let material = KeyRotationMaterialGeneratorImpl::default()
-            .generate(&key, now, now + jiff::SignedDuration::from_hours(24 * 90))
+            .generate(
+                &crate::crypto::tests::stored(&key),
+                now,
+                now + jiff::SignedDuration::from_hours(24 * 90),
+            )
             .unwrap();
         let KeyData::Symmetric(next) = material.data else {
             panic!("symmetric key expected")
@@ -419,7 +458,11 @@ mod tests {
         };
 
         let material = KeyRotationMaterialGeneratorImpl::default()
-            .generate(&key, now, now + jiff::SignedDuration::from_hours(24 * 90))
+            .generate(
+                &crate::crypto::tests::stored(&key),
+                now,
+                now + jiff::SignedDuration::from_hours(24 * 90),
+            )
             .unwrap();
         let KeyData::Asymmetric(next) = material.data else {
             panic!("asymmetric key expected")

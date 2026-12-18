@@ -1,8 +1,13 @@
 use identity_application::key::jwk_wire::PublicJwkWire;
-use identity_domain::key::{
-    AsymmetricKeyData, JwkAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid, KeyType,
-    KeyUse, KeyWithMaterial, ParseKeyTypeError, PublicJwk, SymmetricKeyAlgorithm, SymmetricKeyData,
-    repository::KeyRepositoryError,
+use std::collections::HashMap;
+
+use identity_domain::{
+    key::{
+        AsymmetricKeyData, JwkAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid,
+        KeyType, KeyUse, ParseKeyTypeError, PublicJwk, StoredKey, SymmetricKeyAlgorithm,
+        SymmetricKeyData, repository::KeyRepositoryError,
+    },
+    secret::{HeldSecret, SealedSecret, SecretRef},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_value, to_value};
@@ -10,7 +15,7 @@ use uuid::Uuid;
 
 use crate::database::{
     entity::{key, key_jwk},
-    repository::shared::decode_nonnullable_expiry,
+    repository::{secret::reference::SecretRefJson, shared::decode_nonnullable_expiry},
 };
 
 fn default_symmetric_algorithm() -> SymmetricKeyAlgorithmRowDto {
@@ -43,21 +48,23 @@ impl From<SymmetricKeyAlgorithmRowDto> for SymmetricKeyAlgorithm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 struct SymmetricKeyDataRowDto {
-    key: String,
+    key: SecretRefJson,
     #[serde(default = "default_symmetric_algorithm")]
     algorithm: SymmetricKeyAlgorithmRowDto,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 struct AsymmetricKeyDataRowDto {
     public_key: String,
-    private_key: String,
+    private_key: SecretRefJson,
     certificate: Option<String>,
 }
 
+/// `key.data`: the public parts of a key and a reference to its sealed
+/// secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 enum KeyDataRowDto {
@@ -65,43 +72,43 @@ enum KeyDataRowDto {
     Symmetric(SymmetricKeyDataRowDto),
 }
 
-impl From<&KeyData> for KeyDataRowDto {
-    fn from(value: &KeyData) -> Self {
+impl From<&KeyData<SecretRef>> for KeyDataRowDto {
+    fn from(value: &KeyData<SecretRef>) -> Self {
         match value {
             KeyData::Asymmetric(data) => Self::Asymmetric(AsymmetricKeyDataRowDto {
                 public_key: data.public_key.clone(),
-                private_key: data.private_key.clone(),
+                private_key: data.private_key.into(),
                 certificate: data.certificate.clone(),
             }),
             KeyData::Symmetric(data) => Self::Symmetric(SymmetricKeyDataRowDto {
-                key: data.key.clone(),
+                key: data.key.into(),
                 algorithm: data.algorithm.into(),
             }),
         }
     }
 }
 
-impl From<KeyDataRowDto> for KeyData {
+impl From<KeyDataRowDto> for KeyData<SecretRef> {
     fn from(value: KeyDataRowDto) -> Self {
         match value {
             KeyDataRowDto::Asymmetric(data) => Self::Asymmetric(AsymmetricKeyData {
                 public_key: data.public_key,
-                private_key: data.private_key,
+                private_key: data.private_key.into(),
                 certificate: data.certificate,
             }),
             KeyDataRowDto::Symmetric(data) => Self::Symmetric(SymmetricKeyData {
-                key: data.key,
+                key: data.key.into(),
                 algorithm: data.algorithm.into(),
             }),
         }
     }
 }
 
-pub(crate) fn encode_key_data(data: &KeyData) -> Result<Value, KeyRepositoryError> {
+pub(crate) fn encode_key_data(data: &KeyData<SecretRef>) -> Result<Value, KeyRepositoryError> {
     to_value(KeyDataRowDto::from(data)).map_err(|e| KeyRepositoryError::Storage(Box::new(e)))
 }
 
-pub(crate) fn decode_key_data(raw: &Value) -> Result<KeyData, KeyRepositoryError> {
+pub(crate) fn decode_key_data(raw: &Value) -> Result<KeyData<SecretRef>, KeyRepositoryError> {
     from_value::<KeyDataRowDto>(raw.clone())
         .map(KeyData::from)
         .map_err(|e| KeyRepositoryError::Storage(Box::new(e)))
@@ -152,13 +159,16 @@ pub(super) fn symmetric_algorithm_name(algorithm: SymmetricKeyAlgorithm) -> &'st
     }
 }
 
-pub(super) fn to_key_with_material(
+/// The key a row stores, its secret attached from `secrets` when found.
+pub(super) fn to_stored_key(
     model: key::Model,
-) -> Result<KeyWithMaterial, KeyRepositoryError> {
+    secrets: &HashMap<SecretRef, SealedSecret>,
+) -> Result<StoredKey, KeyRepositoryError> {
     let key_type: KeyType = model.r#type.parse().map_err(|error: ParseKeyTypeError| {
         KeyRepositoryError::InvalidKeyType(error.to_string())
     })?;
-    let data = decode_key_data(&model.data)?;
+    let data = decode_key_data(&model.data)?
+        .map_secret_ref(|reference| HeldSecret::new(*reference, secrets.get(reference).cloned()));
     if data.key_type() != key_type {
         return Err(KeyRepositoryError::InvalidKeyType(format!(
             "stored type {key_type} does not match key data"
@@ -174,7 +184,7 @@ pub(super) fn to_key_with_material(
             false,
         ),
     };
-    Ok(KeyWithMaterial {
+    Ok(StoredKey {
         descriptor: KeyDescriptor {
             oid: KeyOid::from_uuid(model.oid),
             key_type,
@@ -212,18 +222,20 @@ pub(super) fn to_key_jwk(model: key_jwk::Model) -> Result<KeyJwk, KeyRepositoryE
 
 #[cfg(test)]
 mod tests {
-    use identity_domain::key::{
-        AsymmetricKeyData, KeyData, PublicJwk, SymmetricKeyAlgorithm, SymmetricKeyData,
+    use identity_domain::{
+        key::{AsymmetricKeyData, KeyData, PublicJwk, SymmetricKeyAlgorithm, SymmetricKeyData},
+        secret::SecretRef,
     };
     use serde_json::json;
 
     use super::{decode_key_data, decode_public_jwk, encode_key_data, encode_public_jwk};
 
     #[test]
-    fn key_data_jsonb_round_trips_exact_wire_format() {
+    fn key_data_keeps_only_a_reference_to_the_secret() {
+        let private = SecretRef::generate();
         let asym_no_cert = KeyData::Asymmetric(AsymmetricKeyData {
             public_key: "pub".to_owned(),
-            private_key: "priv".to_owned(),
+            private_key: private,
             certificate: None,
         });
         let encoded = encode_key_data(&asym_no_cert).unwrap();
@@ -231,35 +243,37 @@ mod tests {
             encoded,
             json!({
                 "public_key": "pub",
-                "private_key": "priv",
+                "private_key": { "secret_ref": private.as_uuid() },
                 "certificate": null,
             })
         );
         assert_eq!(decode_key_data(&encoded).unwrap(), asym_no_cert);
 
+        let symmetric = SecretRef::generate();
         let sym = KeyData::Symmetric(SymmetricKeyData {
-            key: "secret".to_owned(),
+            key: symmetric,
             algorithm: SymmetricKeyAlgorithm::Aes256Gcm,
         });
         let encoded_sym = encode_key_data(&sym).unwrap();
         assert_eq!(
             encoded_sym,
             json!({
-                "key": "secret",
+                "key": { "secret_ref": symmetric.as_uuid() },
                 "algorithm": "aes256_gcm",
             })
         );
         assert_eq!(decode_key_data(&encoded_sym).unwrap(), sym);
+    }
 
-        // Legacy rows without an explicit `algorithm` field default to XChaCha20Poly1305.
-        let legacy_sym = json!({ "key": "secret" });
-        assert_eq!(
-            decode_key_data(&legacy_sym).unwrap(),
-            KeyData::Symmetric(SymmetricKeyData {
-                key: "secret".to_owned(),
-                algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
-            })
-        );
+    #[test]
+    fn plaintext_key_data_is_not_read() {
+        for plaintext in [
+            json!({ "public_key": "pub", "private_key": "priv", "certificate": null }),
+            json!({ "key": "secret", "algorithm": "aes256_gcm" }),
+            json!({ "key": { "secret_ref": SecretRef::generate().as_uuid(), "value": "secret" } }),
+        ] {
+            assert!(decode_key_data(&plaintext).is_err(), "{plaintext}");
+        }
     }
 
     #[test]

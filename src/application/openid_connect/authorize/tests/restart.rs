@@ -67,7 +67,6 @@ async fn sign_in(
         user_repo: Arc::new(stub_user_repo()),
         key_repo: Arc::new(stub_key_repo()),
         provider_service: provider_service(),
-        signing_algorithm_detector: test_signing_algorithm_detector(),
         data_protector: test_data_protector(),
         remote_fetcher: test_remote_fetcher(),
     });
