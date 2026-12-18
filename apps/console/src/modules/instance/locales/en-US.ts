@@ -331,10 +331,10 @@ const messages = {
     'Rotate and revoke this key?',
   keysRevokeTitle: 'Revoke this key?',
   keysRevokeSigningDescription:
-    'The key leaves the published key set and tokens it signed stop validating. Clients that ask for its algorithm cannot get tokens unless another key has it. This cannot be undone.',
+    'The key leaves the published key set and tokens it signed stop validating at once. Clients that ask for its algorithm cannot get tokens unless another active key has it. This cannot be undone.',
   keysRevokeDataProtectionDescription:
     'Data protected by this key can no longer be read, so the sessions and tokens it protected end. This cannot be undone.',
-  keysSignInAgainNotice: 'Console signs you in again afterwards.',
+  keysSignInAgainNotice: 'Your current Console sign-in depends on this key, so Console signs you in again once it is revoked.',
   keysRotatedToast: 'Key rotated',
   keysRotatedAndRevokedToast: 'Key rotated and the previous key revoked',
   keysRevokedToast: 'Key revoked',

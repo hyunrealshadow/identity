@@ -144,7 +144,9 @@ already issued in the other format keep working until they expire or are revoked
   another client cannot verify them and needs JWTs.
 
 The installed Login client always uses opaque tokens, because it keeps its token
-in a cookie; every start restores that setting.
+in a cookie. The installed Console client always uses JWTs: it keeps its token in
+memory and reads the `kid` to tell whether revoking a signing key ends its own
+session. Every start restores both settings.
 
 JWT access tokens follow RFC 9068 (`typ: at+jwt`), carrying `iss`, `sub`, `aud`,
 `exp`, `iat`, `jti`, `client_id`, `scope`, and, for user tokens, the OIDC

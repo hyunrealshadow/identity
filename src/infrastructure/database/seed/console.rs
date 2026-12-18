@@ -17,6 +17,7 @@
 use identity_domain::audit::AuditAction;
 use identity_domain::{
     authorization::catalog::{ManagementScope, validate_catalog},
+    client::AccessTokenFormat,
     protocol::{ApiScope, claim::StandardScopes},
 };
 use jiff::Timestamp;
@@ -64,6 +65,10 @@ use crate::{
 
 pub use identity_domain::client::built_in::CONSOLE_CLIENT_NAME;
 pub const CONSOLE_CLIENT_PROTOCOL: &str = "openid_connect";
+
+/// Console keeps its access token in memory, so it has no size limit to work
+/// around, and it tells which signing key secures its session from the `kid`.
+pub const ACCESS_TOKEN_FORMAT: AccessTokenFormat = AccessTokenFormat::Jwt;
 
 /// Base scopes plus every trusted management catalog entry. This is an allowed
 /// ceiling, not an automatic grant: effective-permission clipping still decides what a
@@ -353,7 +358,8 @@ async fn ensure_oidc_metadata(
         // The management shell reads its operator summary from the signed
         // OIDC claims, without requiring account self-service API scopes.
         "include_scoped_claims_in_id_token": true,
-        "include_scoped_claims_in_access_token": false
+        "include_scoped_claims_in_access_token": false,
+        "access_token_format": ACCESS_TOKEN_FORMAT.as_str()
     });
     let logout_uris = json!([redirect_uri
         .join("logout")

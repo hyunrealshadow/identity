@@ -9,6 +9,8 @@ import { renderWithLocale } from '#/test/render'
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   signIn: vi.fn(),
+  /** `kid` of the access token Console holds. */
+  sessionKid: 'kid-signing-1',
   rotate: vi.fn(),
   rotateAndRevoke: vi.fn(),
   revoke: vi.fn(),
@@ -26,6 +28,10 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('#/lib/auth/context', () => ({
   useAuth: () => ({
     signIn: mocks.signIn,
+    accessToken: () =>
+      [btoa(JSON.stringify({ alg: 'ES256', kid: mocks.sessionKid })), 'payload', 'signature']
+        .map((part) => part.replace(/=+$/, ''))
+        .join('.'),
     requireReauthentication: vi.fn(),
     reauthenticationPopup: null,
   }),
@@ -71,6 +77,7 @@ vi.mock('#/lib/graphql/use-console-query', () => ({
               node: {
                 id: 'key-1',
                 keyId: 'kid-signing-1',
+                keyIds: ['kid-signing-1'],
                 use: 'SIGNING',
                 status: 'ACTIVE',
                 inUse: true,
@@ -160,6 +167,7 @@ async function openRotateConfirmation() {
 beforeEach(() => {
   mocks.navigate.mockReset()
   mocks.signIn.mockReset()
+  mocks.sessionKid = 'kid-signing-1'
   mocks.rotate.mockReset()
   mocks.rotateAndRevoke.mockReset()
   mocks.revoke.mockReset()
@@ -226,7 +234,48 @@ describe('keys confirmation dialog', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
-    expect(mocks.signIn).toHaveBeenCalledTimes(1)
+    // The previous key still verifies the session's token.
+    expect(mocks.signIn).not.toHaveBeenCalled()
+    expect(mocks.refresh).toHaveBeenCalled()
+  })
+})
+
+describe('revoking the key behind the session', () => {
+  async function rotateAndRevoke() {
+    mocks.rotateAndRevoke.mockResolvedValueOnce({
+      data: { rotateAndRevokeKey: { id: 'key-1' } },
+      errors: [],
+      forbidden: false,
+    })
+    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for kid-signing-1' }))
+    const menu = await screen.findByRole('menu')
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Rotate and revoke' }))
+    return await screen.findByRole('dialog')
+  }
+
+  it('warns and signs in again when the key signed the session', async () => {
+    const dialog = await rotateAndRevoke()
+    expect(within(dialog).queryByText(/Console signs you in again/)).not.toBeNull()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Rotate and revoke' }))
+
+    await waitFor(() => {
+      expect(mocks.signIn).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('stays signed in when another key signed the session', async () => {
+    mocks.sessionKid = 'kid-signing-2'
+    const dialog = await rotateAndRevoke()
+    expect(within(dialog).queryByText(/Console signs you in again/)).toBeNull()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Rotate and revoke' }))
+
+    await waitFor(() => {
+      expect(mocks.refresh).toHaveBeenCalled()
+    })
+    expect(mocks.signIn).not.toHaveBeenCalled()
   })
 })
 

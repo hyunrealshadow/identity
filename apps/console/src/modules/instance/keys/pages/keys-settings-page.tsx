@@ -38,6 +38,7 @@ import {
   type SigningAlgorithm,
 } from '#/generated/graphql'
 import { useAuth } from '#/lib/auth/context'
+import { jwtKeyId } from '#/lib/auth/oidc'
 import { formatDateTime } from '#/lib/format'
 import { failureDescriptionKey, failureTitleKey } from '#/lib/graphql/presentation'
 import { useConsoleQuery } from '#/lib/graphql/use-console-query'
@@ -138,7 +139,16 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
   const { locale, timeZone } = useLocale()
   const navigate = useNavigate()
   const { keys: scope } = useInstanceSettings()
-  const { signIn } = useAuth()
+  const { signIn, accessToken } = useAuth()
+
+  // Console holds a JWT access token, so only revoking the key that signed it
+  // ends this session. Other keys leave it untouched.
+  function signsSession(key: ManagedKey): boolean {
+    if (!signing) return false
+    const token = accessToken()
+    const kid = token ? jwtKeyId(token) : null
+    return kid !== null && key.keyIds.includes(kid)
+  }
   const copy = COPY[use]
   const mutations = useKeyMutations()
   const confirmDialog = useOverlayState()
@@ -265,17 +275,14 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
               : 'keysRevokedToast',
         ),
       )
-      if (requestEncryption) {
-        // No token or session depends on these keys.
-        refresh()
+      if (action !== 'rotate' && signsSession(key)) {
+        // The token this page uses stopped validating. Sign in again right
+        // away instead of failing on the next request; an SSO session that
+        // survived returns here without a prompt.
+        void signIn()
         return
       }
-      // The change can end the tokens and sessions this console holds, and a
-      // rotation moves signing to the new key. Sign in again right away, so
-      // the page continues on a session the new key set issued instead of
-      // failing on the next request. An SSO session that survived returns
-      // here without a prompt.
-      void signIn()
+      refresh()
     } catch {
       setConfirmFeedback(networkFeedback(`${action}_key_request_failed`))
     } finally {
@@ -549,13 +556,21 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
             />
           ) : null}
           {target ? (
-            <div className="space-y-2">
-              <code className="break-all rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">
-                {target.key.keyId}
-              </code>
-              {target.action === 'setDefault' || requestEncryption ? null : (
+            <div className="space-y-3">
+              <dl className="grid gap-3">
+                <div className="min-w-0">
+                  <dt className="text-xs text-muted-foreground">{t('keysColumnKeyId')}</dt>
+                  <dd className="break-all font-mono text-sm">{target.key.keyId}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-xs text-muted-foreground">{t('keysColumnAlgorithm')}</dt>
+                  <dd className="text-sm">{target.key.algorithms.join(', ')}</dd>
+                </div>
+              </dl>
+              {(target.action === 'revoke' || target.action === 'rotateAndRevoke') &&
+              signsSession(target.key) ? (
                 <p className="text-muted-foreground">{t('keysSignInAgainNotice')}</p>
-              )}
+              ) : null}
             </div>
           ) : null}
         </div>

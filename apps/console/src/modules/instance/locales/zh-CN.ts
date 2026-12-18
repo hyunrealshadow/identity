@@ -324,9 +324,9 @@ const messages = {
     '轮换并撤销此密钥？',
   keysRevokeTitle: '撤销此密钥？',
   keysRevokeSigningDescription:
-    '此密钥将从发布的密钥集中移除，其签署的令牌无法通过验证。指定此算法的客户端将无法获取令牌，除非另有同算法密钥。此操作不可恢复。',
+    '此密钥将移出公开的密钥集，由它签署的令牌立即失效。若没有其他同算法的有效密钥，指定该算法的客户端将无法获取令牌。此操作不可恢复。',
   keysRevokeDataProtectionDescription: '此密钥保护的数据将无法读取，相关会话和令牌随之失效。此操作不可恢复。',
-  keysSignInAgainNotice: '完成后将重新登录控制台',
+  keysSignInAgainNotice: '当前控制台登录依赖此密钥，撤销后将重新登录',
   keysRotatedToast: '密钥已轮换',
   keysRotatedAndRevokedToast: '密钥已轮换，旧密钥已撤销',
   keysRevokedToast: '密钥已撤销',

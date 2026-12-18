@@ -270,6 +270,20 @@ function decodeBase64Url(value: string): Uint8Array {
   return bytes
 }
 
+/** The `kid` in a JWT's header, or `null` when the value is no JWT or names no key. */
+export function jwtKeyId(token: string): string | null {
+  const [protectedHeader] = token.split('.')
+  if (!protectedHeader || token.split('.').length !== 3) return null
+  try {
+    const header = JSON.parse(new TextDecoder().decode(decodeBase64Url(protectedHeader))) as {
+      kid?: unknown
+    }
+    return typeof header.kid === 'string' ? header.kid : null
+  } catch {
+    return null
+  }
+}
+
 function parseMlDsaHeader(
   idToken: string,
 ): { alg: MlDsaAlg; kid?: string; protectedHeader: string; payload: string; signature: string } | null {
