@@ -13,16 +13,15 @@ use identity_domain::key::{
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 use jiff::Timestamp;
-use josekit::{
-    jwk::alg::rsapss::RsaPssKeyPair,
-    jws::{PS256, PS384, PS512},
-};
 use rand::{RngExt, rng};
 use uuid::Uuid;
 
 use super::{
     certificate::generate_self_signed_certificate,
-    key::{AsymmetricKeyGeneratorImpl, generate_rsa_pss_key, infer_algorithm_from_private_key_pem},
+    key::{
+        AsymmetricKeyGeneratorImpl, generate_rsa_pss_key, infer_algorithm_from_public_key_pem,
+        is_rsa_pss_public_key_pem, signing_algorithms_for_public_key_pem,
+    },
     key_jwk::KeyJwkGeneratorImpl,
 };
 
@@ -49,7 +48,7 @@ impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
     ) -> Result<RotationMaterial, AppError> {
         match &previous.data {
             KeyData::Asymmetric(previous_data) => {
-                let (algorithm, mut next) = generate_same_algorithm(&previous_data.private_key)?;
+                let (algorithm, mut next) = generate_same_algorithm(&previous_data.public_key)?;
                 if previous.descriptor.key_use == KeyUse::RequestEncryption {
                     let jwks = KeyJwkGeneratorImpl
                         .generate_for_encryption(&next.private_key, &Uuid::new_v4().to_string())?;
@@ -99,28 +98,31 @@ impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
     }
 }
 
+/// A new key of the predecessor's type, told from its public key so the
+/// predecessor's private key is never needed. An RSA-PSS key keeps its hash.
 fn generate_same_algorithm(
-    previous_private_key: &str,
+    previous_public_key: &str,
 ) -> Result<(AsymmetricKeyAlgorithm, AsymmetricKeyData), AppError> {
     let internal = || common::error::InternalError.into_error();
-    if let Ok(previous) = RsaPssKeyPair::from_pem(previous_private_key, None, None, None) {
-        let signing = if PS256.signer_from_pem(previous_private_key).is_ok() {
-            JwaSigningAlgorithm::Ps256
-        } else if PS384.signer_from_pem(previous_private_key).is_ok() {
-            JwaSigningAlgorithm::Ps384
-        } else if PS512.signer_from_pem(previous_private_key).is_ok() {
-            JwaSigningAlgorithm::Ps512
-        } else {
-            return Err(internal());
-        };
-        let bits = previous.key_len() as usize * 8;
-        let algorithm = AsymmetricKeyAlgorithm::from_rsa_bits(bits).ok_or_else(internal)?;
+    let algorithm =
+        infer_algorithm_from_public_key_pem(previous_public_key).ok_or_else(internal)?;
+    if is_rsa_pss_public_key_pem(previous_public_key) {
+        let signing = signing_algorithms_for_public_key_pem(previous_public_key)
+            .into_iter()
+            .find(|jwa| {
+                matches!(
+                    jwa,
+                    JwaSigningAlgorithm::Ps256
+                        | JwaSigningAlgorithm::Ps384
+                        | JwaSigningAlgorithm::Ps512
+                )
+            })
+            .ok_or_else(internal)?;
+        let bits = algorithm.rsa_bits().ok_or_else(internal)?;
         let data =
             generate_rsa_pss_key(bits, signing).map_err(|error| internal().with_source(error))?;
         return Ok((algorithm, data));
     }
-    let algorithm = infer_algorithm_from_private_key_pem(previous_private_key)
-        .map_err(|error| internal().with_source(error))?;
     let data = AsymmetricKeyGeneratorImpl
         .generate(&AsymmetricKeySpec {
             algorithm,
@@ -288,8 +290,8 @@ mod tests {
             (HashAlgorithm::Sha512, 64, "PS512"),
         ] {
             let previous = RsaPssKeyPair::generate(2048, hash, hash, salt_length).unwrap();
-            let private = String::from_utf8(previous.to_pem_private_key()).unwrap();
-            let (algorithm, next) = generate_same_algorithm(&private).unwrap();
+            let public = String::from_utf8(previous.to_pem_public_key()).unwrap();
+            let (algorithm, next) = generate_same_algorithm(&public).unwrap();
             assert_eq!(algorithm, AsymmetricKeyAlgorithm::Rsa2048);
             let jwks = generate_all_jwks_for_key(&next.private_key, "next", None).unwrap();
             assert_eq!(jwks[0].0, expected);

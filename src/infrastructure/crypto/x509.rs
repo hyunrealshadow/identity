@@ -449,3 +449,42 @@ fn der_err(error: der::Error) -> KeyMaterialError {
 fn internal_msg(message: impl Into<String>) -> KeyMaterialError {
     KeyMaterialError::Internal(message.into().into())
 }
+
+/// The parts of a `PUBLIC KEY` PEM (SubjectPublicKeyInfo) that tell a key's
+/// type.
+pub(super) struct PublicKeyInfo {
+    pub algorithm: ObjectIdentifier,
+    pub parameters: Option<der::asn1::Any>,
+    pub public_key: Vec<u8>,
+}
+
+pub(super) fn parse_public_key_pem(public_key_pem: &str) -> Option<PublicKeyInfo> {
+    let (label, der) = pem_rfc7468::decode_vec(public_key_pem.as_bytes()).ok()?;
+    if label != "PUBLIC KEY" {
+        return None;
+    }
+    let mut reader = SliceReader::new(&der).ok()?;
+    let info = reader
+        .sequence(|spki| {
+            let (algorithm, parameters) = spki.sequence(|identifier| {
+                let algorithm = ObjectIdentifier::decode(identifier)?;
+                let parameters = if identifier.is_finished() {
+                    None
+                } else {
+                    Some(der::asn1::Any::decode(identifier)?)
+                };
+                Ok::<_, der::Error>((algorithm, parameters))
+            })?;
+            let public_key = der::asn1::BitString::decode(spki)?;
+            Ok::<_, der::Error>(PublicKeyInfo {
+                algorithm,
+                parameters,
+                public_key: public_key
+                    .as_bytes()
+                    .ok_or_else(|| der::Tag::BitString.value_error())?
+                    .to_vec(),
+            })
+        })
+        .ok()?;
+    reader.is_finished().then_some(info)
+}

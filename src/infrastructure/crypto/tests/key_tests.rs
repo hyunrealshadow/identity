@@ -934,3 +934,77 @@ mod request_encryption {
         );
     }
 }
+
+#[test]
+fn signing_algorithms_from_the_public_key_match_those_of_the_private_key() {
+    use identity_application::openid_connect::provider::SigningAlgorithmDetector;
+    use identity_domain::key::{
+        AsymmetricKeyData, KeyData, KeyDescriptor, KeyOid, KeyType, KeyUse, KeyWithMaterial,
+        generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
+    };
+    use strum::IntoEnumIterator;
+
+    use crate::crypto::{
+        key::{
+            AsymmetricKeyGeneratorImpl, generate_rsa_pss_key, infer_algorithm_from_private_key_pem,
+            infer_algorithm_from_public_key_pem, signing_algorithms_for_public_key_pem,
+        },
+        signing_algorithm::private_key_signing_algorithms,
+    };
+
+    let mut keys: Vec<(String, AsymmetricKeyData)> = AsymmetricKeyAlgorithm::iter()
+        .map(|algorithm| {
+            let data = AsymmetricKeyGeneratorImpl
+                .generate(&AsymmetricKeySpec {
+                    algorithm,
+                    signing: None,
+                })
+                .unwrap();
+            (algorithm.to_string(), data)
+        })
+        .collect();
+    for signing in [
+        JwaSigningAlgorithm::Ps256,
+        JwaSigningAlgorithm::Ps384,
+        JwaSigningAlgorithm::Ps512,
+    ] {
+        keys.push((
+            format!("rsa-pss {signing}"),
+            generate_rsa_pss_key(2048, signing).unwrap(),
+        ));
+    }
+
+    for (name, data) in keys {
+        assert_eq!(
+            infer_algorithm_from_public_key_pem(&data.public_key),
+            infer_algorithm_from_private_key_pem(&data.private_key).ok(),
+            "{name}"
+        );
+        let from_private = private_key_signing_algorithms(&data.private_key);
+        let from_public = signing_algorithms_for_public_key_pem(&data.public_key);
+        assert_eq!(from_public, from_private, "{name}");
+
+        let stored = KeyWithMaterial {
+            descriptor: KeyDescriptor {
+                oid: KeyOid::generate(),
+                key_type: KeyType::Asymmetric,
+                key_use: KeyUse::Signing,
+                algorithms: vec![],
+                key_ids: vec![],
+                has_certificate: false,
+                rotated_from: None,
+                created_at: jiff::Timestamp::now(),
+                expires_at: None,
+                rotated_at: None,
+                revoked_at: None,
+                updated_at: None,
+            },
+            data: KeyData::Asymmetric(data),
+        };
+        assert_eq!(
+            crate::crypto::signing_algorithm::SigningAlgorithmDetectorImpl.detect(&stored),
+            from_private,
+            "{name}"
+        );
+    }
+}

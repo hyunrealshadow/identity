@@ -117,6 +117,24 @@ pub(super) fn infer_ml_dsa_algorithm_from_private_key_pem(
     parse_ml_dsa_key_pair(private_key_pem).map(|(asym, _, _)| asym)
 }
 
+/// The ML-DSA parameter set of a public key, from its SPKI algorithm OID.
+pub(super) fn infer_ml_dsa_algorithm_from_public_key_pem(
+    public_key_pem: &str,
+) -> Option<AsymmetricKeyAlgorithm> {
+    let info = super::x509::parse_public_key_pem(public_key_pem)?;
+    let oid = info.algorithm;
+    if info.parameters.is_some() {
+        return None;
+    }
+    [
+        AsymmetricKeyAlgorithm::MlDsa44,
+        AsymmetricKeyAlgorithm::MlDsa65,
+        AsymmetricKeyAlgorithm::MlDsa87,
+    ]
+    .into_iter()
+    .find(|algorithm| oid_for_algorithm(*algorithm).is_ok_and(|expected| expected == oid))
+}
+
 pub(super) fn ml_dsa_public_jwk(
     private_key_pem: &str,
     key_id: &str,

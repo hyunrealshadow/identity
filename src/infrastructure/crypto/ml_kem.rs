@@ -209,6 +209,29 @@ pub(super) fn infer_ml_kem_algorithm_from_private_key_pem(
     parse_kem_private_key(private_key_pem).map(|(alg, _)| alg)
 }
 
+/// The ML-KEM parameter set of a public key, from its SPKI algorithm OID
+/// and encapsulation key length.
+pub(super) fn infer_ml_kem_algorithm_from_public_key_pem(
+    public_key_pem: &str,
+) -> Option<AsymmetricKeyAlgorithm> {
+    let info = super::x509::parse_public_key_pem(public_key_pem)?;
+    if info.parameters.is_some() {
+        return None;
+    }
+    let length = info.public_key.len();
+    if info.algorithm == OID_ML_KEM_768 && length == ML_KEM_768_EK_LEN {
+        Some(AsymmetricKeyAlgorithm::MlKem768)
+    } else if info.algorithm == OID_ML_KEM_1024 && length == ML_KEM_1024_EK_LEN {
+        Some(AsymmetricKeyAlgorithm::MlKem1024)
+    } else if info.algorithm == OID_ML_KEM_768_X25519
+        && length == ML_KEM_768_EK_LEN + X25519_KEY_LEN
+    {
+        Some(AsymmetricKeyAlgorithm::MlKem768X25519)
+    } else {
+        None
+    }
+}
+
 pub(super) fn ml_kem_public_jwks(
     private_key_pem: &str,
     key_id: &str,

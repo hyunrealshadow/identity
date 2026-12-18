@@ -4,6 +4,8 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
+use const_oid::ObjectIdentifier;
+use der::{Decode, Reader, SliceReader, asn1::UintRef};
 use identity_domain::key::{
     JwaSigningAlgorithm,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec, KeyMaterialError},
@@ -265,6 +267,106 @@ pub fn jwa_algorithm_can_sign(jwa: JwaSigningAlgorithm, private_key_pem: &[u8]) 
         JwaSigningAlgorithm::Es512 => ES512.signer_from_pem(private_key_pem).is_ok(),
         JwaSigningAlgorithm::Es256k => ES256K.signer_from_pem(private_key_pem).is_ok(),
         JwaSigningAlgorithm::EdDsa => EdDSA.signer_from_pem(private_key_pem).is_ok(),
+    }
+}
+
+/// The algorithms a key signs with, told from its public key alone so the
+/// private key stays sealed: the key type from the SPKI algorithm, then the
+/// algorithms of that type a verifier accepts the key for.
+#[must_use]
+pub fn signing_algorithms_for_public_key_pem(public_key_pem: &str) -> Vec<JwaSigningAlgorithm> {
+    let Some(algorithm) = infer_algorithm_from_public_key_pem(public_key_pem) else {
+        return vec![];
+    };
+    JwaSigningAlgorithm::trials_for_key_type(&algorithm)
+        .iter()
+        .copied()
+        .filter(|jwa| jwa_algorithm_can_verify(*jwa, public_key_pem))
+        .collect()
+}
+
+const OID_RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
+const OID_RSASSA_PSS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
+const OID_EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
+const OID_P256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
+const OID_P384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
+const OID_P521: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35");
+const OID_SECP256K1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.10");
+const OID_X25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.110");
+const OID_X448: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.111");
+const OID_ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
+const OID_ED448: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.113");
+
+/// Whether a public key is restricted to RSA-PSS.
+pub(super) fn is_rsa_pss_public_key_pem(public_key_pem: &str) -> bool {
+    super::x509::parse_public_key_pem(public_key_pem)
+        .is_some_and(|info| info.algorithm == OID_RSASSA_PSS)
+}
+
+/// The key type of a public key PEM, from its SPKI algorithm identifier.
+pub(super) fn infer_algorithm_from_public_key_pem(
+    public_key_pem: &str,
+) -> Option<AsymmetricKeyAlgorithm> {
+    if let Some(algorithm) =
+        super::ml_dsa::infer_ml_dsa_algorithm_from_public_key_pem(public_key_pem)
+            .or_else(|| super::ml_kem::infer_ml_kem_algorithm_from_public_key_pem(public_key_pem))
+    {
+        return Some(algorithm);
+    }
+    let info = super::x509::parse_public_key_pem(public_key_pem)?;
+    let oid = info.algorithm;
+    if oid == OID_RSA || oid == OID_RSASSA_PSS {
+        let modulus_bytes = SliceReader::new(&info.public_key)
+            .ok()?
+            .sequence(|seq| {
+                let modulus = UintRef::decode(seq)?;
+                let _exponent = UintRef::decode(seq)?;
+                Ok::<_, der::Error>(modulus.as_bytes().len())
+            })
+            .ok()?;
+        return AsymmetricKeyAlgorithm::from_rsa_bits(modulus_bytes * 8);
+    }
+    if oid == OID_EC_PUBLIC_KEY {
+        let curve: ObjectIdentifier = info.parameters?.decode_as().ok()?;
+        return [
+            (OID_P256, AsymmetricKeyAlgorithm::EcdsaP256),
+            (OID_P384, AsymmetricKeyAlgorithm::EcdsaP384),
+            (OID_P521, AsymmetricKeyAlgorithm::EcdsaP521),
+            (OID_SECP256K1, AsymmetricKeyAlgorithm::EcdsaSecp256k1),
+        ]
+        .into_iter()
+        .find_map(|(expected, algorithm)| (expected == curve).then_some(algorithm));
+    }
+    [
+        (OID_ED25519, AsymmetricKeyAlgorithm::Ed25519),
+        (OID_ED448, AsymmetricKeyAlgorithm::Ed448),
+        (OID_X25519, AsymmetricKeyAlgorithm::X25519),
+        (OID_X448, AsymmetricKeyAlgorithm::X448),
+    ]
+    .into_iter()
+    .find_map(|(expected, algorithm)| (expected == oid).then_some(algorithm))
+}
+
+fn jwa_algorithm_can_verify(jwa: JwaSigningAlgorithm, public_key_pem: &str) -> bool {
+    let pem = public_key_pem.as_bytes();
+    match jwa {
+        JwaSigningAlgorithm::MlDsa44
+        | JwaSigningAlgorithm::MlDsa65
+        | JwaSigningAlgorithm::MlDsa87 => {
+            super::ml_dsa::infer_ml_dsa_algorithm_from_public_key_pem(public_key_pem)
+                .is_some_and(|alg| JwaSigningAlgorithm::primary_for_key_type(&alg) == Some(jwa))
+        }
+        JwaSigningAlgorithm::Rs256 => RS256.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::Rs384 => RS384.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::Rs512 => RS512.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::Ps256 => PS256.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::Ps384 => PS384.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::Ps512 => PS512.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::Es256 => ES256.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::Es384 => ES384.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::Es512 => ES512.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::Es256k => ES256K.verifier_from_pem(pem).is_ok(),
+        JwaSigningAlgorithm::EdDsa => EdDSA.verifier_from_pem(pem).is_ok(),
     }
 }
 
