@@ -1,15 +1,12 @@
 use std::sync::Arc;
 
-use identity_domain::key::{GeneratedKeyJwk, KeyData, KeyOid, KeyRepository, StoredKey};
+use identity_domain::key::{GeneratedKeyJwk, KeyData, KeyOid, KeyRepository, KeyWithMaterial};
 pub use identity_domain::key::{KEY_LIFETIME, KEY_ROTATION_AGE, RotationMaterial};
+use identity_domain::secret::Stored;
 use jiff::Timestamp;
 use tracing::{error, info};
 
-use crate::{
-    error::AppError,
-    key::{runtime::RuntimeKeyRingProvider, sealing::seal_key_data},
-    secret::SecretSealer,
-};
+use crate::{error::AppError, key::runtime::RuntimeKeyRingProvider, secret::SecretSealer};
 
 /// A successor's material before it is sealed.
 pub struct GeneratedKeyMaterial {
@@ -23,7 +20,7 @@ pub struct GeneratedKeyMaterial {
 pub trait KeyRotationMaterialGenerator: Send + Sync {
     fn generate(
         &self,
-        previous: &StoredKey,
+        previous: &Stored<KeyWithMaterial>,
         not_before: Timestamp,
         not_after: Timestamp,
     ) -> Result<GeneratedKeyMaterial, AppError>;
@@ -33,14 +30,16 @@ pub trait KeyRotationMaterialGenerator: Send + Sync {
 pub fn successor_material(
     generator: &dyn KeyRotationMaterialGenerator,
     sealer: &SecretSealer,
-    previous: &StoredKey,
+    previous: &Stored<KeyWithMaterial>,
     now: Timestamp,
 ) -> Result<RotationMaterial, AppError> {
     let generated = generator.generate(previous, now, now + KEY_LIFETIME)?;
     let oid = KeyOid::generate();
     Ok(RotationMaterial {
         oid,
-        data: seal_key_data(sealer, oid, generated.data).map_err(AppError::internal)?,
+        data: sealer
+            .seal_record(oid.as_uuid(), generated.data)
+            .map_err(AppError::internal)?,
         jwks: generated.jwks,
     })
 }

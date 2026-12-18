@@ -328,7 +328,6 @@ async fn postgres_malformed_secret_rows_are_reported_not_skipped() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_a_stored_key_holds_only_a_reference_to_its_sealed_private_key() {
-    use identity_application::key::sealing::{open_key, seal_key_data};
     use identity_domain::key::{
         AsymmetricKeyAlgorithm, KeyData, KeyOid, KeyRepository,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
@@ -356,7 +355,7 @@ async fn postgres_a_stored_key_holds_only_a_reference_to_its_sealed_private_key(
         repository
             .create(
                 oid,
-                &seal_key_data(&sealer, oid, data.clone()).unwrap(),
+                &sealer.seal_record(oid.as_uuid(), data.clone()).unwrap(),
                 None,
             )
             .await
@@ -393,8 +392,18 @@ async fn postgres_a_stored_key_holds_only_a_reference_to_its_sealed_private_key(
 
         // Only the key encryption key it was sealed under opens it.
         let stored = repository.find_by_oid(oid).await.unwrap().unwrap();
-        assert_eq!(open_key(&sealer, stored.clone()).unwrap().data, data);
-        assert!(open_key(&self::sealer("v2", &[("v2", 0x22)]), stored).is_err());
+        assert_eq!(
+            sealer
+                .open_record(oid.as_uuid(), stored.clone())
+                .unwrap()
+                .data,
+            data
+        );
+        assert!(
+            self::sealer("v2", &[("v2", 0x22)])
+                .open_record(oid.as_uuid(), stored)
+                .is_err()
+        );
     })
     .await;
 }

@@ -1,8 +1,8 @@
-use crate::key::sealing::stored_without_secret;
 use crate::openid_connect::tests::fixtures::key_ring::opened_key_ring;
 use crate::openid_connect::tests::fixtures::{
     rbac::TestAuthorityQueryRepository, sessions::own_sessions,
 };
+use crate::secret::testing::stored_without_secret;
 use jiff::Timestamp;
 use serde_json::Value;
 

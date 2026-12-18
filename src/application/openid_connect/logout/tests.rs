@@ -1,5 +1,5 @@
-use crate::key::sealing::stored_without_secret;
 use crate::openid_connect::tests::fixtures::key_ring::opened_key_ring;
+use crate::secret::testing::stored_without_secret;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},

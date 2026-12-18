@@ -1,4 +1,4 @@
-use crate::key::sealing::stored_without_secret;
+use crate::secret::testing::stored_without_secret;
 use std::time::{Duration, SystemTime};
 
 use base64::{Engine, engine::general_purpose::STANDARD};

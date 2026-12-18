@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use application::{key::sealing::seal_key_data, secret::SecretSealer};
+use application::secret::SecretSealer;
 use identity_domain::key::{KeyData, KeyOid, SymmetricKeyAlgorithm, SymmetricKeyData};
 use infrastructure::database::entity::{key, secret};
 use jiff::{SignedDuration, Timestamp};
@@ -25,15 +25,15 @@ pub(crate) fn sealed_symmetric_key(
     now: Timestamp,
 ) -> SealedKeyRows {
     let key_oid = KeyOid::from_uuid(oid);
-    let sealed = seal_key_data(
-        sealer,
-        key_oid,
-        KeyData::Symmetric(SymmetricKeyData {
-            key: material,
-            algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
-        }),
-    )
-    .unwrap();
+    let sealed = sealer
+        .seal_record(
+            key_oid.as_uuid(),
+            KeyData::Symmetric(SymmetricKeyData {
+                key: material,
+                algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
+            }),
+        )
+        .unwrap();
     let sealed = sealed.secret().clone();
     SealedKeyRows {
         key: key::Model {

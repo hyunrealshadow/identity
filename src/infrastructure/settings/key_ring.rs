@@ -3,21 +3,15 @@ use std::{collections::HashMap, sync::Arc};
 use async_trait::async_trait;
 use identity_application::{
     error::AppError,
-    key::{
-        runtime::{RuntimeKeyRing, RuntimeKeyRingProvider, RuntimeSigningKey},
-        sealing::open_key,
-    },
+    key::runtime::{RuntimeKeyRing, RuntimeKeyRingProvider, RuntimeSigningKey},
     observability::{BusinessEvent, EventValue, event_sink},
     openid_connect::provider::{SigningAlgorithmDetector, key_signing_algorithms},
     secret::SecretSealer,
     setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
 };
 use identity_domain::{
-    key::{
-        DataProtectionKeyRing, JwkAlgorithm, KeyData, KeyOid, KeyRepository, KeyWithMaterial,
-        StoredKey,
-    },
-    secret::{SecretError, SecretRef},
+    key::{DataProtectionKeyRing, JwkAlgorithm, KeyData, KeyOid, KeyRepository, KeyWithMaterial},
+    secret::{SecretError, SecretRef, Stored},
 };
 use sea_orm::DatabaseConnection;
 
@@ -86,7 +80,7 @@ impl CachedRuntimeKeyRingProvider {
     fn open_all(
         &self,
         current: &RuntimeKeyRing,
-        keys: Vec<StoredKey>,
+        keys: Vec<Stored<KeyWithMaterial>>,
         unopenable: Unopenable,
         opened_from: &mut HashMap<KeyOid, SecretRef>,
     ) -> Result<Vec<KeyWithMaterial>, AppError> {
@@ -99,7 +93,7 @@ impl CachedRuntimeKeyRingProvider {
                     descriptor: key.descriptor,
                     data: reused.data.clone(),
                 }),
-                None => open_key(&self.sealer, key),
+                None => self.sealer.open_record(key.descriptor.oid.as_uuid(), key),
             };
             match result {
                 Ok(key) => {
@@ -289,8 +283,7 @@ mod tests {
     use arc_swap::ArcSwap;
     use async_trait::async_trait;
     use identity_application::{
-        key::{runtime::RuntimeKeyRingProvider, sealing::seal_key_data},
-        openid_connect::provider::SigningAlgorithmDetector,
+        key::runtime::RuntimeKeyRingProvider, openid_connect::provider::SigningAlgorithmDetector,
         secret::SecretSealer,
     };
     use identity_domain::{
@@ -299,10 +292,10 @@ mod tests {
             JwkAlgorithm, KeyData, KeyDescriptor, KeyFilter, KeyJwk, KeyJwkOid, KeyOid,
             KeyPageData, KeyQuery, KeyRepository, KeyRepositoryError, KeyRotationResult, KeyType,
             KeyUse, KeyWithMaterial, PublicJwk, RevokeKeyTransaction, RotateKeyTransaction,
-            RotationMaterial, SealedKeyData, SetDefaultSigningAlgorithmTransaction, StoredKey,
-            SymmetricKeyAlgorithm, SymmetricKeyData,
+            RotationMaterial, SetDefaultSigningAlgorithmTransaction, SymmetricKeyAlgorithm,
+            SymmetricKeyData,
         },
-        secret::{HeldSecret, SecretRef},
+        secret::{HeldSecret, HoldsSecret, Sealed, SecretRef, Stored},
     };
     use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
@@ -311,14 +304,18 @@ mod tests {
     use crate::secret::ephemeral_secret_sealer;
 
     struct StubKeyRepository {
-        symmetric: Mutex<Vec<StoredKey>>,
-        asymmetric: Mutex<Vec<StoredKey>>,
+        symmetric: Mutex<Vec<Stored<KeyWithMaterial>>>,
+        asymmetric: Mutex<Vec<Stored<KeyWithMaterial>>>,
         active: Mutex<Vec<KeyJwk>>,
         list_calls: AtomicUsize,
     }
 
     impl StubKeyRepository {
-        fn new(symmetric: Vec<StoredKey>, asymmetric: Vec<StoredKey>, active: Vec<KeyJwk>) -> Self {
+        fn new(
+            symmetric: Vec<Stored<KeyWithMaterial>>,
+            asymmetric: Vec<Stored<KeyWithMaterial>>,
+            active: Vec<KeyJwk>,
+        ) -> Self {
             Self {
                 symmetric: Mutex::new(symmetric),
                 asymmetric: Mutex::new(asymmetric),
@@ -329,13 +326,14 @@ mod tests {
     }
 
     /// `key` as the store holds it: its secret sealed by `sealer`.
-    fn stored(sealer: &SecretSealer, key: &KeyWithMaterial) -> StoredKey {
-        let sealed: SealedKeyData =
-            seal_key_data(sealer, key.descriptor.oid, key.data.clone()).unwrap();
+    fn stored(sealer: &SecretSealer, key: &KeyWithMaterial) -> Stored<KeyWithMaterial> {
+        let sealed: Sealed<KeyData> = sealer
+            .seal_record(key.descriptor.oid.as_uuid(), key.data.clone())
+            .unwrap();
         KeyWithMaterial {
             descriptor: key.descriptor.clone(),
             data: sealed
-                .try_map_secret(|secret| {
+                .try_map_secrets(|_, secret| {
                     Ok::<_, std::convert::Infallible>(HeldSecret::from(secret))
                 })
                 .unwrap_or_else(|never| match never {}),
@@ -343,10 +341,12 @@ mod tests {
     }
 
     /// `key` with its secret reference kept and its sealed secret gone.
-    fn without_secret(key: &StoredKey) -> StoredKey {
+    fn without_secret(key: &Stored<KeyWithMaterial>) -> Stored<KeyWithMaterial> {
         let reference = key.data.secret().reference;
         key.clone()
-            .try_map_secret(|_| Ok::<_, std::convert::Infallible>(HeldSecret::new(reference, None)))
+            .try_map_secrets(|_, _| {
+                Ok::<_, std::convert::Infallible>(HeldSecret::new(reference, None))
+            })
             .unwrap_or_else(|never| match never {})
     }
 
@@ -364,24 +364,31 @@ mod tests {
 
     #[async_trait]
     impl KeyRepository for StubKeyRepository {
-        async fn find_by_oid(&self, _oid: KeyOid) -> Result<Option<StoredKey>, KeyRepositoryError> {
+        async fn find_by_oid(
+            &self,
+            _oid: KeyOid,
+        ) -> Result<Option<Stored<KeyWithMaterial>>, KeyRepositoryError> {
             Ok(None)
         }
 
-        async fn list_active_asymmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+        async fn list_active_asymmetric(
+            &self,
+        ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError> {
             Ok(self.asymmetric.lock().unwrap().clone())
         }
 
-        async fn list_decryptable_symmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+        async fn list_decryptable_symmetric(
+            &self,
+        ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError> {
             Ok(self.symmetric.lock().unwrap().clone())
         }
 
         async fn create(
             &self,
             _oid: KeyOid,
-            _data: &SealedKeyData,
+            _data: &Sealed<KeyData>,
             _expires_at: Option<Timestamp>,
-        ) -> Result<StoredKey, KeyRepositoryError> {
+        ) -> Result<Stored<KeyWithMaterial>, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -389,7 +396,7 @@ mod tests {
             &self,
             _oid: KeyOid,
             _certificate_pem: &str,
-        ) -> Result<Option<StoredKey>, KeyRepositoryError> {
+        ) -> Result<Option<Stored<KeyWithMaterial>>, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -397,7 +404,7 @@ mod tests {
             &self,
             _oid: KeyOid,
             _revoked_at: Timestamp,
-        ) -> Result<Option<StoredKey>, KeyRepositoryError> {
+        ) -> Result<Option<Stored<KeyWithMaterial>>, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -472,7 +479,7 @@ mod tests {
         async fn list_due_for_rotation(
             &self,
             _now: Timestamp,
-        ) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+        ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError> {
             unreachable!()
         }
 

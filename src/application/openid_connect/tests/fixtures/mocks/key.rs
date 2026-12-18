@@ -1,9 +1,10 @@
 use identity_domain::key::{
-    CreateKeyJwkInput, CreateKeyTransaction, JwaSigningAlgorithm, KeyDescriptor, KeyFilter, KeyJwk,
-    KeyOid, KeyPageData, KeyQuery, KeyRepository, KeyRepositoryError, KeyRotationResult,
-    RevokeKeyTransaction, RotateKeyTransaction, RotationMaterial, SealedKeyData,
-    SetDefaultSigningAlgorithmTransaction, StoredKey,
+    CreateKeyJwkInput, CreateKeyTransaction, JwaSigningAlgorithm, KeyData, KeyDescriptor,
+    KeyFilter, KeyJwk, KeyOid, KeyPageData, KeyQuery, KeyRepository, KeyRepositoryError,
+    KeyRotationResult, KeyWithMaterial, RevokeKeyTransaction, RotateKeyTransaction,
+    RotationMaterial, SetDefaultSigningAlgorithmTransaction,
 };
+use identity_domain::secret::{Sealed, Stored};
 use jiff::Timestamp;
 use mockall::mock;
 
@@ -12,15 +13,15 @@ mock! {
 
     #[async_trait::async_trait]
     impl KeyRepository for KeyRepository {
-        async fn find_by_oid(&self, oid: KeyOid) -> Result<Option<StoredKey>, KeyRepositoryError>;
-        async fn list_active_asymmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError>;
-        async fn list_decryptable_symmetric(&self) -> Result<Vec<StoredKey>, KeyRepositoryError>;
-        async fn create(&self, oid: KeyOid, data: &SealedKeyData, expires_at: Option<Timestamp>)
-            -> Result<StoredKey, KeyRepositoryError>;
+        async fn find_by_oid(&self, oid: KeyOid) -> Result<Option<Stored<KeyWithMaterial>>, KeyRepositoryError>;
+        async fn list_active_asymmetric(&self) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;
+        async fn list_decryptable_symmetric(&self) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;
+        async fn create(&self, oid: KeyOid, data: &Sealed<KeyData>, expires_at: Option<Timestamp>)
+            -> Result<Stored<KeyWithMaterial>, KeyRepositoryError>;
         async fn update_certificate_by_oid(&self, oid: KeyOid, certificate_pem: &str)
-            -> Result<Option<StoredKey>, KeyRepositoryError>;
+            -> Result<Option<Stored<KeyWithMaterial>>, KeyRepositoryError>;
         async fn revoke_by_oid(&self, oid: KeyOid, revoked_at: Timestamp)
-            -> Result<Option<StoredKey>, KeyRepositoryError>;
+            -> Result<Option<Stored<KeyWithMaterial>>, KeyRepositoryError>;
         async fn create_jwk_batch(&self, inputs: Vec<CreateKeyJwkInput>)
             -> Result<Vec<KeyJwk>, KeyRepositoryError>;
         async fn list_active_jwks(&self) -> Result<Vec<KeyJwk>, KeyRepositoryError>;
@@ -42,7 +43,7 @@ mock! {
         async fn set_default_signing_algorithm(&self, transaction: SetDefaultSigningAlgorithmTransaction)
             -> Result<JwaSigningAlgorithm, KeyRepositoryError>;
         async fn list_due_for_rotation(&self, now: Timestamp)
-            -> Result<Vec<StoredKey>, KeyRepositoryError>;
+            -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;
         async fn rotate_if_due(
             &self,
             previous_oid: KeyOid,

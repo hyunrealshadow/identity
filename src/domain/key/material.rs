@@ -1,7 +1,7 @@
 use std::fmt;
 
 use super::model::{KeyDescriptor, KeyType};
-use crate::secret::{HeldSecret, SealedSecret, SecretOwner, SecretOwnerKind, SecretPurpose};
+use crate::secret::{HoldsSecret, SecretPurpose};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SymmetricKeyAlgorithm {
@@ -54,33 +54,12 @@ pub enum KeyData<S = String> {
     Symmetric(SymmetricKeyData<S>),
 }
 
-/// Key material on its way to storage, its secret sealed.
-pub type SealedKeyData = KeyData<SealedSecret>;
-
 impl<S> KeyData<S> {
     #[must_use]
     pub const fn key_type(&self) -> KeyType {
         match self {
             Self::Asymmetric(_) => KeyType::Asymmetric,
             Self::Symmetric(_) => KeyType::Symmetric,
-        }
-    }
-
-    /// What the secret of a key of this type is for.
-    #[must_use]
-    pub const fn secret_purpose(&self) -> SecretPurpose {
-        match self {
-            Self::Asymmetric(_) => SecretPurpose::KeyPrivate,
-            Self::Symmetric(_) => SecretPurpose::KeySymmetric,
-        }
-    }
-
-    /// The secret, whatever form it takes.
-    #[must_use]
-    pub const fn secret(&self) -> &S {
-        match self {
-            Self::Asymmetric(data) => &data.private_key,
-            Self::Symmetric(data) => &data.key,
         }
     }
 
@@ -99,48 +78,65 @@ impl<S> KeyData<S> {
             }),
         }
     }
+}
 
-    /// The same key with its secret in another form.
-    pub fn try_map_secret<T, E>(
+impl<S> KeyData<S> {
+    /// What the secret of a key of this type is for.
+    #[must_use]
+    pub const fn secret_purpose(&self) -> SecretPurpose {
+        match self {
+            Self::Asymmetric(_) => SecretPurpose::KeyPrivate,
+            Self::Symmetric(_) => SecretPurpose::KeySymmetric,
+        }
+    }
+
+    /// The secret, whatever form it takes.
+    #[must_use]
+    pub const fn secret(&self) -> &S {
+        match self {
+            Self::Asymmetric(data) => &data.private_key,
+            Self::Symmetric(data) => &data.key,
+        }
+    }
+}
+
+impl<S> HoldsSecret<S> for KeyData<S> {
+    type Holding<T> = KeyData<T>;
+
+    fn try_map_secrets<T, E>(
         self,
-        map: impl FnOnce(S) -> Result<T, E>,
+        mut map: impl FnMut(SecretPurpose, S) -> Result<T, E>,
     ) -> Result<KeyData<T>, E> {
+        let purpose = self.secret_purpose();
         Ok(match self {
             Self::Asymmetric(data) => KeyData::Asymmetric(AsymmetricKeyData {
                 public_key: data.public_key,
-                private_key: map(data.private_key)?,
+                private_key: map(purpose, data.private_key)?,
                 certificate: data.certificate,
             }),
             Self::Symmetric(data) => KeyData::Symmetric(SymmetricKeyData {
-                key: map(data.key)?,
+                key: map(purpose, data.key)?,
                 algorithm: data.algorithm,
             }),
         })
     }
 }
 
-/// The owner of a key's secret.
-#[must_use]
-pub fn key_secret_owner(oid: super::model::KeyOid) -> SecretOwner {
-    SecretOwner::new(SecretOwnerKind::Key, oid.as_uuid())
-}
+impl<S> HoldsSecret<S> for super::model::KeyWithMaterial<S> {
+    type Holding<T> = super::model::KeyWithMaterial<T>;
 
-/// A key as stored: its private or symmetric key is held sealed, so only its
-/// public parts can be read without opening it.
-pub type StoredKey = super::model::KeyWithMaterial<HeldSecret>;
-
-impl<S> super::model::KeyWithMaterial<S> {
-    /// The key with its secret in another form.
-    pub fn try_map_secret<T, E>(
+    fn try_map_secrets<T, E>(
         self,
-        map: impl FnOnce(S) -> Result<T, E>,
+        map: impl FnMut(SecretPurpose, S) -> Result<T, E>,
     ) -> Result<super::model::KeyWithMaterial<T>, E> {
         Ok(super::model::KeyWithMaterial {
             descriptor: self.descriptor,
-            data: self.data.try_map_secret(map)?,
+            data: self.data.try_map_secrets(map)?,
         })
     }
+}
 
+impl<S> super::model::KeyWithMaterial<S> {
     #[must_use]
     pub const fn descriptor(&self) -> &KeyDescriptor {
         &self.descriptor

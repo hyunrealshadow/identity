@@ -8,7 +8,7 @@ use identity_domain::{
     client::ClientCredentialRepository,
     client::OpenIdConnectClient,
     key::{
-        JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyJwk, StoredKey,
+        JwaSigningAlgorithm, JwkAlgorithm, JwsAlgorithm, KeyData, KeyJwk, KeyWithMaterial,
         repository::{KeyRepository, KeyRepositoryError},
     },
     oauth_grant::ClaimsRequest,
@@ -18,6 +18,7 @@ use identity_domain::{
         claim::{JwtClaimNames, JwtTokenType},
         identifier::{access_token_id, key_id as format_key_id, parse_key_id},
     },
+    secret::Stored,
     user::User,
 };
 use josekit::{jws::JwsHeader, jwt, jwt::JwtPayload};
@@ -211,7 +212,7 @@ impl OidcTokenCrypto {
         &self,
         kid: &str,
         alg: JwaSigningAlgorithm,
-    ) -> Result<Option<StoredKey>, SigningKeyLookupError> {
+    ) -> Result<Option<Stored<KeyWithMaterial>>, SigningKeyLookupError> {
         let bindings = self.key_repo.list_active_jwks().await?;
         let Some(binding) = find_signing_binding_by_kid(&bindings, kid, alg) else {
             return Ok(None);

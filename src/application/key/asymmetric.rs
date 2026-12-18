@@ -3,15 +3,16 @@ use std::{collections::HashSet, sync::Arc};
 pub use identity_domain::key::GeneratedKeyJwk;
 use identity_domain::key::{
     AsymmetricKeyAlgorithm, AsymmetricKeyData, CreateKeyJwkInput, JwaSigningAlgorithm,
-    JwkAlgorithm, KEY_LIFETIME, KeyData, KeyJwk, KeyOid, KeyRepository, KeyWithMaterial, StoredKey,
+    JwkAlgorithm, KEY_LIFETIME, KeyData, KeyJwk, KeyOid, KeyRepository, KeyWithMaterial,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
+use identity_domain::secret::Stored;
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
     application::error::{AppError, codes::key},
-    key::{runtime::RuntimeKeyRingProvider, sealing::seal_key_data},
+    key::runtime::RuntimeKeyRingProvider,
     secret::SecretSealer,
 };
 
@@ -145,7 +146,7 @@ impl AsymmetricKeyService {
         &self,
         kid: &str,
         alg: JwaSigningAlgorithm,
-    ) -> Result<Option<StoredKey>, AppError> {
+    ) -> Result<Option<Stored<KeyWithMaterial>>, AppError> {
         let bindings = self.list_available_jwks().await?;
         let Some(binding) = crate::openid_connect::find_signing_binding_by_kid(&bindings, kid, alg)
         else {
@@ -160,7 +161,7 @@ impl AsymmetricKeyService {
         &self,
         sealer: &SecretSealer,
         input: GenerateAsymmetricKeyInput,
-    ) -> Result<StoredKey, AppError> {
+    ) -> Result<Stored<KeyWithMaterial>, AppError> {
         let spec = AsymmetricKeySpec {
             algorithm: input.algorithm,
             signing: None,
@@ -175,8 +176,9 @@ impl AsymmetricKeyService {
 
         let oid = KeyOid::generate();
         let jwk_inputs = build_jwk_inputs(oid, &data, self.jwk_generator.as_ref())?;
-        let sealed =
-            seal_key_data(sealer, oid, KeyData::Asymmetric(data)).map_err(AppError::internal)?;
+        let sealed = sealer
+            .seal_record(oid.as_uuid(), KeyData::Asymmetric(data))
+            .map_err(AppError::internal)?;
         let expires_at = Some(Timestamp::now() + KEY_LIFETIME);
         let key = self.repo.create(oid, &sealed, expires_at).await?;
         if !jwk_inputs.is_empty() {
@@ -187,7 +189,7 @@ impl AsymmetricKeyService {
         Ok(key)
     }
 
-    pub async fn revoke(&self, oid: KeyOid) -> Result<StoredKey, AppError> {
+    pub async fn revoke(&self, oid: KeyOid) -> Result<Stored<KeyWithMaterial>, AppError> {
         let key = self
             .repo
             .revoke_by_oid(oid, Timestamp::now())

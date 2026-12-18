@@ -979,7 +979,7 @@ async fn existing_session_sign_in_is_audited_with_its_completion() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn scheduled_key_rotation_is_audited_as_the_system() {
-    use identity_application::key::{rotation::successor_material, sealing::seal_key_data};
+    use identity_application::key::rotation::successor_material;
     use identity_domain::key::{
         KeyData, KeyOid, KeyRepository, SymmetricKeyAlgorithm, SymmetricKeyData,
     };
@@ -998,7 +998,7 @@ async fn scheduled_key_rotation_is_audited_as_the_system() {
         });
         repo.create(
             oid,
-            &seal_key_data(&sealer, oid, data).unwrap(),
+            &sealer.seal_record(oid.as_uuid(), data).unwrap(),
             Some(Timestamp::now() + SignedDuration::from_hours(24 * 30)),
         )
         .await

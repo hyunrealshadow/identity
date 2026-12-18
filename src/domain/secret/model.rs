@@ -92,6 +92,12 @@ impl SecretPurpose {
             }
         }
     }
+    /// Who owns a secret for this purpose held by the record stored as
+    /// `owner_oid`.
+    #[must_use]
+    pub const fn owner(self, owner_oid: Uuid) -> SecretOwner {
+        SecretOwner::new(self.owner_kind(), owner_oid)
+    }
 }
 
 impl FromStr for SecretPurpose {

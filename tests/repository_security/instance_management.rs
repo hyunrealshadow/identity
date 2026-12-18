@@ -17,7 +17,6 @@ use identity_application::{
         },
         rotation::successor_material,
         runtime::{RuntimeKeyRing, RuntimeKeyRingProvider},
-        sealing::seal_key_data,
     },
     secret::SecretSealer,
     setting::{
@@ -306,7 +305,7 @@ async fn stored_key(db: &DatabaseConnection, data: KeyData) -> KeyOid {
     PgKeyRepository::new(db.clone())
         .create(
             oid,
-            &seal_key_data(&sealer(), oid, data).unwrap(),
+            &sealer().seal_record(oid.as_uuid(), data).unwrap(),
             Some(Timestamp::now() + SignedDuration::from_hours(24 * 90)),
         )
         .await
@@ -336,7 +335,7 @@ fn create_transaction(
     CreateKeyTransaction {
         authority: authority.clone(),
         oid,
-        data: seal_key_data(&sealer(), oid, data).unwrap(),
+        data: sealer().seal_record(oid.as_uuid(), data).unwrap(),
         jwks,
         set_as_default: None,
         now: Timestamp::now(),

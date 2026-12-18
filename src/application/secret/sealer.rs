@@ -1,11 +1,11 @@
 use std::{collections::HashMap, sync::Arc};
 
 use domain::secret::{
-    KekId, SealedSecret, SecretError, SecretExpectation, SecretOwner, SecretPurpose, SecretRef,
-    SecretScheme, SecretValue,
+    HeldSecret, HoldsSecret, KekId, Sealed, SealedSecret, SecretError, SecretExpectation,
+    SecretOwner, SecretPurpose, SecretRef, SecretScheme, SecretValue,
     format::{KEY_SIZE, NONCE_SIZE, TAG_SIZE, WRAPPED_DEK_SIZE, content_aad, wrap_aad},
 };
-use uuid::Builder;
+use uuid::{Builder, Uuid};
 use zeroize::Zeroizing;
 
 /// Authenticated encryption under a caller-supplied key and nonce.
@@ -152,6 +152,32 @@ impl SecretSealer {
         Ok(SecretValue::new(plaintext))
     }
 
+    /// Seals the secrets of `record`, a record to be stored as `owner_oid`.
+    pub fn seal_record<R: HoldsSecret<String>>(
+        &self,
+        owner_oid: Uuid,
+        record: R,
+    ) -> Result<Sealed<R>, SecretError> {
+        record.try_map_secrets(|purpose, secret| {
+            self.seal(purpose.owner(owner_oid), purpose, secret.as_bytes())
+        })
+    }
+
+    /// Opens the secrets of `stored`, a record read back from storage as
+    /// `owner_oid`. Each must be the secret this record references, for this
+    /// owner and the purpose it holds it for.
+    pub fn open_record<R: HoldsSecret<HeldSecret>>(
+        &self,
+        owner_oid: Uuid,
+        stored: R,
+    ) -> Result<R::Holding<String>, SecretError> {
+        stored.try_map_secrets(|purpose, held| {
+            let sealed = held.sealed.as_ref().ok_or(SecretError::NotFound)?;
+            let expectation = held.expectation(purpose.owner(owner_oid), purpose);
+            Ok(self.open(&expectation, sealed)?.expose_str()?.to_owned())
+        })
+    }
+
     /// Opens each expected secret from `loaded`, in the order expected. Every
     /// expectation is checked on its own, so the same reference expected under
     /// two owners opens for at most one of them; an expectation with no loaded
@@ -220,5 +246,66 @@ impl SecretSealer {
         let mut nonce = [0_u8; NONCE_SIZE];
         self.random.fill(&mut nonce)?;
         Ok(nonce)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::{
+        key::{AsymmetricKeyData, KeyData, SymmetricKeyAlgorithm, SymmetricKeyData},
+        secret::{HeldSecret, HoldsSecret, SecretError},
+    };
+    use uuid::Uuid;
+
+    use crate::secret::testing::{stored, test_sealer};
+
+    fn records() -> [KeyData; 2] {
+        [
+            KeyData::Asymmetric(AsymmetricKeyData {
+                public_key: "public".to_owned(),
+                private_key: "private".to_owned(),
+                certificate: None,
+            }),
+            KeyData::Symmetric(SymmetricKeyData {
+                key: "symmetric".to_owned(),
+                algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
+            }),
+        ]
+    }
+
+    #[test]
+    fn a_sealed_record_opens_as_itself_for_the_oid_it_was_stored_as() {
+        let sealer = test_sealer();
+        for record in records() {
+            let oid = Uuid::new_v4();
+            let stored = stored(&sealer, oid, record.clone());
+
+            assert_eq!(sealer.open_record(oid, stored).unwrap(), record);
+        }
+    }
+
+    #[test]
+    fn a_sealed_record_does_not_open_as_another_owner() {
+        let sealer = test_sealer();
+        for record in records() {
+            let stored = stored(&sealer, Uuid::new_v4(), record);
+
+            assert_eq!(
+                sealer.open_record(Uuid::new_v4(), stored),
+                Err(SecretError::OwnerMismatch)
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_whose_secret_was_not_found_does_not_open() {
+        let sealer = test_sealer();
+        let oid = Uuid::new_v4();
+        let [record, _] = records();
+        let missing = stored(&sealer, oid, record)
+            .try_map_secrets(|_, held| Ok::<_, SecretError>(HeldSecret::new(held.reference, None)))
+            .unwrap();
+
+        assert_eq!(sealer.open_record(oid, missing), Err(SecretError::NotFound));
     }
 }

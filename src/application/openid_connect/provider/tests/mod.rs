@@ -1,4 +1,4 @@
-use crate::key::sealing::stored_without_secret;
+use crate::secret::testing::stored_without_secret;
 use std::{io::Error as IoError, sync::Arc};
 
 use jiff::Timestamp;

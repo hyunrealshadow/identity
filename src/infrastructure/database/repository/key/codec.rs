@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use identity_domain::{
     key::{
         AsymmetricKeyData, JwkAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid,
-        KeyType, KeyUse, ParseKeyTypeError, PublicJwk, StoredKey, SymmetricKeyAlgorithm,
+        KeyType, KeyUse, KeyWithMaterial, ParseKeyTypeError, PublicJwk, SymmetricKeyAlgorithm,
         SymmetricKeyData, repository::KeyRepositoryError,
     },
-    secret::{HeldSecret, SealedSecret, SecretRef},
+    secret::{HeldSecret, SealedSecret, SecretRef, Stored},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_value, to_value};
@@ -163,7 +163,7 @@ pub(super) fn symmetric_algorithm_name(algorithm: SymmetricKeyAlgorithm) -> &'st
 pub(super) fn to_stored_key(
     model: key::Model,
     secrets: &HashMap<SecretRef, SealedSecret>,
-) -> Result<StoredKey, KeyRepositoryError> {
+) -> Result<Stored<KeyWithMaterial>, KeyRepositoryError> {
     let key_type: KeyType = model.r#type.parse().map_err(|error: ParseKeyTypeError| {
         KeyRepositoryError::InvalidKeyType(error.to_string())
     })?;
@@ -184,7 +184,7 @@ pub(super) fn to_stored_key(
             false,
         ),
     };
-    Ok(StoredKey {
+    Ok(KeyWithMaterial {
         descriptor: KeyDescriptor {
             oid: KeyOid::from_uuid(model.oid),
             key_type,

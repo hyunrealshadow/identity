@@ -14,10 +14,7 @@ pub use algorithm::{
 pub use data_protection::{DataProtectionError, DataProtectionKeyRing, ProtectedPayload, Purpose};
 pub use encryption_algorithm::{JwaEncryptionAlgorithm, JweContentEncryption};
 pub use jwk::{GeneratedKeyJwk, JwkAlgorithm, KeyJwk, PublicJwk};
-pub use material::{
-    AsymmetricKeyData, KeyData, SealedKeyData, StoredKey, SymmetricKeyAlgorithm, SymmetricKeyData,
-    key_secret_owner,
-};
+pub use material::{AsymmetricKeyData, KeyData, SymmetricKeyAlgorithm, SymmetricKeyData};
 pub use model::{
     KEY_LIFETIME, KEY_ROTATION_AGE, KeyDescriptor, KeyJwkOid, KeyOid, KeyStatus, KeyType, KeyUse,
     KeyWithMaterial, ParseKeyTypeError,

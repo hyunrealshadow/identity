@@ -3,9 +3,11 @@ use std::collections::HashSet;
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
     key::{
-        GeneratedKeyJwk, JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME, KEY_ROTATION_AGE, KeyOid,
-        KeyType, RotationMaterial, SealedKeyData, StoredKey, repository::KeyRepositoryError,
+        GeneratedKeyJwk, JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME, KEY_ROTATION_AGE,
+        KeyData, KeyOid, KeyType, KeyWithMaterial, RotationMaterial,
+        repository::KeyRepositoryError,
     },
+    secret::{Sealed, Stored},
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
@@ -63,7 +65,7 @@ impl PgKeyRepository {
     pub(super) async fn list_due_for_rotation_impl(
         &self,
         now: Timestamp,
-    ) -> Result<Vec<StoredKey>, KeyRepositoryError> {
+    ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError> {
         let txn = begin_snapshot(&self.db).await.map_err(storage)?;
         let due = KeyEntity::find()
             .filter(KeyColumn::Type.is_in([
@@ -190,7 +192,7 @@ pub(super) async fn insert_successor<C: ConnectionTrait>(
 pub(super) async fn insert_key<C: ConnectionTrait>(
     txn: &C,
     oid: KeyOid,
-    data: &SealedKeyData,
+    data: &Sealed<KeyData>,
     jwks: Vec<GeneratedKeyJwk>,
     rotated_from: Option<Uuid>,
     now: Timestamp,

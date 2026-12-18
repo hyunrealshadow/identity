@@ -9,9 +9,10 @@ use identity_application::{
 };
 use identity_domain::key::{
     AsymmetricKeyAlgorithm, AsymmetricKeyData, JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyUse,
-    StoredKey, SymmetricKeyData,
+    KeyWithMaterial, SymmetricKeyData,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
+use identity_domain::secret::Stored;
 use jiff::Timestamp;
 use rand::{RngExt, rng};
 use uuid::Uuid;
@@ -42,7 +43,7 @@ impl KeyRotationMaterialGeneratorImpl {
 impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
     fn generate(
         &self,
-        previous: &StoredKey,
+        previous: &Stored<KeyWithMaterial>,
         not_before: Timestamp,
         not_after: Timestamp,
     ) -> Result<GeneratedKeyMaterial, AppError> {
@@ -144,7 +145,7 @@ fn generate_same_algorithm(
 }
 
 /// The signing algorithms a key publishes, as its descriptor lists them.
-fn published_signing_algorithms(key: &StoredKey) -> Vec<JwaSigningAlgorithm> {
+fn published_signing_algorithms(key: &Stored<KeyWithMaterial>) -> Vec<JwaSigningAlgorithm> {
     key.descriptor
         .algorithms
         .iter()

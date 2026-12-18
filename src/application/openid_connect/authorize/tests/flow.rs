@@ -1,10 +1,10 @@
 use crate::key::runtime::RuntimeKeyRingProvider;
-use crate::key::sealing::stored_without_secret;
 use crate::openid_connect::authorize::AuthorizationApproval;
 use crate::openid_connect::tests::fixtures::key_ring::opened_key_ring;
 use crate::openid_connect::tests::fixtures::{
     rbac::TestAuthorityQueryRepository, sessions::own_sessions,
 };
+use crate::secret::testing::stored_without_secret;
 use std::{collections::HashMap, str};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};

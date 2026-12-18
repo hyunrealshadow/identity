@@ -21,8 +21,8 @@ use std::{collections::HashSet, sync::Arc};
 
 use identity_domain::key::{
     AsymmetricKeyAlgorithm, JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME, KeyData, KeyOid,
-    KeyRepository, REQUEST_ENCRYPTION_KEY_ALGORITHMS, SealedKeyData,
-    SetDefaultSigningAlgorithmTransaction, StoredKey,
+    KeyRepository, KeyWithMaterial, REQUEST_ENCRYPTION_KEY_ALGORITHMS,
+    SetDefaultSigningAlgorithmTransaction,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 pub use identity_domain::key::{
@@ -31,6 +31,7 @@ pub use identity_domain::key::{
     KeyStatus as ManagedKeyStatus, KeyUse as ManagedKeyUse, RevokeKeyTransaction,
     RotateKeyTransaction,
 };
+use identity_domain::secret::Sealed;
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -38,7 +39,6 @@ use super::{
     asymmetric::{CertificateGenerator, KeyJwkGenerator},
     rotation::{KeyRotationMaterialGenerator, successor_material},
     runtime::RuntimeKeyRingProvider,
-    sealing::seal_key_data,
 };
 use crate::{
     authorization::ManagementAuthority,
@@ -428,8 +428,10 @@ impl KeyManagementService {
         result
     }
 
-    fn seal(&self, oid: KeyOid, data: KeyData) -> Result<SealedKeyData, AppError> {
-        seal_key_data(&self.sealer, oid, data).map_err(AppError::internal)
+    fn seal(&self, oid: KeyOid, data: KeyData) -> Result<Sealed<KeyData>, AppError> {
+        self.sealer
+            .seal_record(oid.as_uuid(), data)
+            .map_err(AppError::internal)
     }
 
     fn emit_created(&self, result: &Result<ManagedKeyView, AppError>) {
@@ -487,7 +489,7 @@ impl KeyManagementService {
                 .ok_or(instance::error::KeyNotFound)?;
             // The successor serves the same use and publishes the same
             // algorithms, which only `find` knows.
-            let previous = StoredKey {
+            let previous = KeyWithMaterial {
                 descriptor: self
                     .repository
                     .find(command.key_oid)

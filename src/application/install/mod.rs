@@ -7,9 +7,10 @@ use base64::{
 };
 use identity_domain::{
     key::{
-        GeneratedKeyJwk, KeyData, KeyOid, SealedKeyData, SymmetricKeyAlgorithm, SymmetricKeyData,
+        GeneratedKeyJwk, KeyData, KeyOid, SymmetricKeyAlgorithm, SymmetricKeyData,
         generator::AsymmetricKeySpec,
     },
+    secret::Sealed,
     user::normalization::{
         EmailNormalizationError, normalize_email as normalization_normalize_email,
     },
@@ -40,7 +41,6 @@ use crate::{
     key::{
         asymmetric::{CertificateGenerator, KeyJwkGenerator},
         runtime::RuntimeKeyRingProvider,
-        sealing::seal_key_data,
     },
     observability::{BusinessEvent, EventValue, error_outcome, event_sink},
     secret::SecretSealer,
@@ -120,11 +120,11 @@ pub struct InstallationData {
     /// The first signing key, sealed for `key_oid`, and the bindings it
     /// publishes: the chosen algorithm only.
     pub key_oid: KeyOid,
-    pub key_data: SealedKeyData,
+    pub key_data: Sealed<KeyData>,
     pub key_jwks: Vec<GeneratedKeyJwk>,
     /// The first data protection key, sealed for `data_protection_key_oid`.
     pub data_protection_key_oid: KeyOid,
-    pub data_protection_key: SealedKeyData,
+    pub data_protection_key: Sealed<KeyData>,
     /// The installation settings, written in the same transaction.
     pub settings: SettingChanges,
 }
@@ -237,20 +237,23 @@ impl InstallService {
             key_data.certificate.as_deref(),
             &[input.signing_algorithm],
         )?;
-        let key_data = seal_key_data(&self.sealer, key_oid, KeyData::Asymmetric(key_data))
+        let key_data = self
+            .sealer
+            .seal_record(key_oid.as_uuid(), KeyData::Asymmetric(key_data))
             .map_err(AppError::internal)?;
         let data_protection_key_oid = KeyOid::generate();
         let mut data_protection_key_bytes = Zeroizing::new([0_u8; 32]);
         rng().fill(data_protection_key_bytes.as_mut_slice());
-        let data_protection_key = seal_key_data(
-            &self.sealer,
-            data_protection_key_oid,
-            KeyData::Symmetric(SymmetricKeyData {
-                key: STANDARD.encode(data_protection_key_bytes.as_slice()),
-                algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
-            }),
-        )
-        .map_err(AppError::internal)?;
+        let data_protection_key = self
+            .sealer
+            .seal_record(
+                data_protection_key_oid.as_uuid(),
+                KeyData::Symmetric(SymmetricKeyData {
+                    key: STANDARD.encode(data_protection_key_bytes.as_slice()),
+                    algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
+                }),
+            )
+            .map_err(AppError::internal)?;
         let console_domain = input.console_url.to_string();
         let settings = SettingChanges::default()
             .set_section(&AppSettings {

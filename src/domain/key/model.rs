@@ -138,7 +138,7 @@ impl KeyDescriptor {
 }
 
 /// A key with its material. With the default `S` the secret is plaintext, for
-/// runtime cryptography only; see [`super::material::StoredKey`] for a key as
+/// runtime cryptography only; see [`super::material::Stored<KeyWithMaterial>`] for a key as
 /// read from storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyWithMaterial<S = String> {
