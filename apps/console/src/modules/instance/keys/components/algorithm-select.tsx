@@ -32,7 +32,9 @@ function AlgorithmText({ option }: { option: AlgorithmOption }) {
   return (
     <span className="flex min-w-0 items-baseline gap-2">
       <span className="shrink-0 font-medium">{option.name}</span>
-      <span className="truncate text-xs text-muted-foreground">{option.detail}</span>
+      {option.detail && option.detail !== option.name ? (
+        <span className="truncate text-xs text-muted-foreground">{option.detail}</span>
+      ) : null}
     </span>
   )
 }
@@ -40,14 +42,17 @@ function AlgorithmText({ option }: { option: AlgorithmOption }) {
 /** An algorithm or key type, with its detail after it. */
 export function AlgorithmSelect({
   label,
+  placeholder,
   value,
   onChange,
   options,
   isDisabled = false,
 }: {
   label: string
-  /** The chosen option's id. */
-  value: string
+  /** Shown until an option is chosen; nothing is chosen for the user. */
+  placeholder: string
+  /** The chosen option's id, or null while none is chosen. */
+  value: string | null
   onChange: (id: string) => void
   options: readonly AlgorithmOption[]
   isDisabled?: boolean
@@ -72,7 +77,7 @@ export function AlgorithmSelect({
           <SelectValue>
             {(selected: string | null) => {
               const option = selected ? byId.get(selected) : undefined
-              return option ? <AlgorithmText option={option} /> : null
+              return option ? <AlgorithmText option={option} /> : placeholder
             }}
           </SelectValue>
         </SelectTrigger>

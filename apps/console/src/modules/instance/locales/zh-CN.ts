@@ -276,6 +276,8 @@ const messages = {
   keysAddRequestEncryptionDescription:
     '客户端从 JWKS 获取公钥后即可加密请求对象。旧客户端不支持后量子算法时，可另加椭圆曲线或 RSA 密钥。',
   keysRequestEncryptionAddedToast: '请求加密密钥已添加',
+  keysChooseKeyType: '选择密钥类型',
+  keysChooseSigningAlgorithm: '选择签名算法',
   keysKeyType: '密钥类型',
   keysDataProtectionTitle: '数据加密密钥',
   keysDataProtectionDescription:

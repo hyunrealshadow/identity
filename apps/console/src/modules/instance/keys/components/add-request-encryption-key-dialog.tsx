@@ -27,8 +27,6 @@ import { AlgorithmSelect } from './algorithm-select'
 
 const noVariables = {}
 
-/** Selected by default: the hybrid of ML-KEM-768 and X25519 (X-Wing). */
-const DEFAULT_KEY: KeyAlgorithm = 'ML_KEM_768_X25519'
 
 export function AddRequestEncryptionKeyDialog({
   state,
@@ -50,10 +48,11 @@ export function AddRequestEncryptionKeyDialog({
     'missing_request_encryption_key_algorithms',
   )
   const keys = algorithms.data?.requestEncryptionKeyAlgorithms ?? []
-  const [choice, setChoice] = useState<KeyAlgorithm>(DEFAULT_KEY)
+  // A new key is a deliberate choice: nothing is preselected.
+  const [choice, setChoice] = useState<KeyAlgorithm | null>(null)
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState<RbacFeedbackState | null>(null)
-  const selected = keys.find((key) => key.keyAlgorithm === choice) ?? keys[0] ?? null
+  const selected = keys.find((key) => key.keyAlgorithm === choice) ?? null
 
   async function submit() {
     if (pending || !selected) return
@@ -80,7 +79,10 @@ export function AddRequestEncryptionKeyDialog({
       onOpenChange={(open) => {
         if (!open && pending) return
         state.setOpen(open)
-        if (!open) setFeedback(null)
+        if (!open) {
+          setFeedback(null)
+          setChoice(null)
+        }
       }}
     >
       <DialogContent showCloseButton={!pending} closeLabel={t('close')}>
@@ -98,7 +100,8 @@ export function AddRequestEncryptionKeyDialog({
           {feedback ? <RbacMutationFeedback feedback={feedback} /> : null}
           <AlgorithmSelect
             label={t('keysKeyType')}
-            value={selected?.keyAlgorithm ?? ''}
+            placeholder={t('keysChooseKeyType')}
+            value={selected?.keyAlgorithm ?? null}
             onChange={(id) => setChoice(id as KeyAlgorithm)}
             isDisabled={pending || keys.length === 0}
             options={keys.map((key) => ({

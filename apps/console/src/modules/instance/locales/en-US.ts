@@ -277,6 +277,8 @@ const messages = {
   keysAddRequestEncryptionDescription:
     'Clients take the public key from the JWKS to encrypt request objects. Add an elliptic curve or RSA key for older clients without post-quantum support.',
   keysRequestEncryptionAddedToast: 'Request encryption key added',
+  keysChooseKeyType: 'Choose a key type',
+  keysChooseSigningAlgorithm: 'Choose a signing algorithm',
   keysKeyType: 'Key type',
   keysDataProtectionTitle: 'Data encryption keys',
   keysDataProtectionDescription:

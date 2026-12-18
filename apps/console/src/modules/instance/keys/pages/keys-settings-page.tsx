@@ -63,12 +63,6 @@ import { KEYS_PAGE_SIZE, keysQueryVariables, type KeysSearch } from '../lib/keys
 
 const noVariables = {}
 
-/** Selected by default: NIST FIPS 204 post-quantum signing key (ML-DSA-65). */
-const DEFAULT_SIGNING_KEY_OPTION = optionId({
-  algorithm: 'ML_DSA_65',
-  keyAlgorithm: 'ML_DSA_65',
-})
-
 type ManagedKey = NonNullable<ConsoleKeysQuery['keys']>['edges'][number]['node']
 type Action = 'setDefault' | 'rotate' | 'rotateAndRevoke' | 'revoke'
 
@@ -612,12 +606,12 @@ function AddSigningKeyDialog({
     ConsoleSigningKeyAlgorithmsQueryVariables
   >(ConsoleSigningKeyAlgorithmsDocument, noVariables, true, 'missing_signing_key_algorithms')
   const options = algorithms.data?.signingKeyAlgorithms ?? []
-  const [choice, setChoice] = useState(DEFAULT_SIGNING_KEY_OPTION)
+  // A new key is a deliberate choice: nothing is preselected.
+  const [choice, setChoice] = useState<string | null>(null)
   const [setAsDefault, setSetAsDefault] = useState(false)
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState<RbacFeedbackState | null>(null)
-  const selected =
-    options.find((option) => optionId(option) === choice) ?? options[0] ?? null
+  const selected = options.find((option) => optionId(option) === choice) ?? null
 
   async function submit() {
     if (pending || !selected) return
@@ -633,7 +627,6 @@ function AddSigningKeyDialog({
         setFeedback(mutationFeedback(result, 'missing_create_signing_key_payload'))
         return
       }
-      setSetAsDefault(false)
       state.close()
       onCreated()
     } catch {
@@ -649,7 +642,11 @@ function AddSigningKeyDialog({
       onOpenChange={(open) => {
         if (!open && pending) return
         state.setOpen(open)
-        if (!open) setFeedback(null)
+        if (!open) {
+          setFeedback(null)
+          setChoice(null)
+          setSetAsDefault(false)
+        }
       }}
     >
       <DialogContent showCloseButton={!pending} closeLabel={t('close')}>
@@ -667,7 +664,8 @@ function AddSigningKeyDialog({
           {feedback ? <RbacMutationFeedback feedback={feedback} /> : null}
           <AlgorithmSelect
             label={t('keysSigningAlgorithm')}
-            value={selected ? optionId(selected) : ''}
+            placeholder={t('keysChooseSigningAlgorithm')}
+            value={selected ? optionId(selected) : null}
             onChange={setChoice}
             isDisabled={pending || options.length === 0}
             options={options.map((option) => ({

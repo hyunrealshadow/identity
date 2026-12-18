@@ -313,11 +313,17 @@ describe('default signing algorithm and setAsDefault', () => {
     renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Add signing key' }))
     const dialog = await screen.findByRole('dialog')
+    const add = within(dialog).getByRole('button', { name: 'Add key' })
+    // Nothing is chosen for the administrator.
+    expect(within(dialog).getByText('Choose a signing algorithm')).toBeTruthy()
+    expect((add as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Signing algorithm' }))
+    await userEvent.click(await screen.findByRole('option', { name: /^ML-DSA-65/ }))
     const checkbox = within(dialog).getByRole('checkbox', {
       name: 'Set as default signing algorithm',
     })
     await userEvent.click(checkbox)
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Add key' }))
+    await userEvent.click(add)
 
     await waitFor(() => {
       expect(mocks.createSigning).toHaveBeenCalledWith('ML_DSA_65', 'ML_DSA_65', true)
@@ -327,7 +333,7 @@ describe('default signing algorithm and setAsDefault', () => {
 })
 
 describe('request encryption keys', () => {
-  it('adds the hybrid post-quantum key unless another is chosen', async () => {
+  it('adds only the key type the administrator chooses', async () => {
     mocks.createRequestEncryption.mockResolvedValueOnce({
       data: { createRequestEncryptionKey: { key: { id: 'key-2' } } },
       errors: [],
@@ -339,10 +345,15 @@ describe('request encryption keys', () => {
       await screen.findByRole('button', { name: 'Add request encryption key' }),
     )
     const dialog = await screen.findByRole('dialog')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Add key' }))
+    const add = within(dialog).getByRole('button', { name: 'Add key' })
+    expect(within(dialog).getByText('Choose a key type')).toBeTruthy()
+    expect((add as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Key type' }))
+    await userEvent.click(await screen.findByRole('option', { name: /^EC P-256/ }))
+    await userEvent.click(add)
 
     await waitFor(() => {
-      expect(mocks.createRequestEncryption).toHaveBeenCalledWith('ML_KEM_768_X25519')
+      expect(mocks.createRequestEncryption).toHaveBeenCalledWith('ECDSA_P256')
     })
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
     expect(mocks.createSigning).not.toHaveBeenCalled()
