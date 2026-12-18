@@ -7,6 +7,7 @@
 //! committing. Display text never participates in the boundary, so profile edits
 //! do not invalidate grants.
 
+use super::openid_connect_row::openid_connect_row_of;
 use identity_domain::{
     audit::{AuditAction, AuditRecord},
     authorization::{ManagementAuthority, ManagementScope},
@@ -173,8 +174,9 @@ async fn write_protocol(
         json!([])
     };
     let post_logout = json!(settings.post_logout_redirect_uris);
-    match existing {
+    let openid_connect_id = match existing {
         Some(row) => {
+            let id = row.id;
             let mut active: client_openid_connect::ActiveModel = row.into();
             active.grant_types = Set(Some(grant_types_json(&settings.grant_types)));
             active.response_types = Set(Some(response_types));
@@ -182,6 +184,7 @@ async fn write_protocol(
             active.settings = Set(stored_json);
             active.updated_at = Set(Some(now.into()));
             active.update(txn).await.map_err(storage)?;
+            id
         }
         None => {
             client_openid_connect::ActiveModel {
@@ -196,19 +199,20 @@ async fn write_protocol(
             }
             .insert(txn)
             .await
-            .map_err(storage)?;
+            .map_err(storage)?
+            .id
         }
-    }
+    };
 
     PlatformEntity::delete_many()
-        .filter(PlatformColumn::ClientId.eq(client_id))
+        .filter(PlatformColumn::ClientOpenidConnectId.eq(openid_connect_id))
         .exec(txn)
         .await
         .map_err(storage)?;
     let mut platforms = Vec::with_capacity(settings.platforms.len());
     for platform in &settings.platforms {
         client_openid_connect_platform::ActiveModel {
-            client_id: Set(client_id),
+            client_openid_connect_id: Set(openid_connect_id),
             platform: Set(platform.platform.to_string()),
             redirect_uris: Set(Some(json!(platform.redirect_uris))),
             created_at: Set(now.into()),
@@ -224,13 +228,13 @@ async fn write_protocol(
     }
 
     CorsOriginEntity::delete_many()
-        .filter(CorsOriginColumn::ClientId.eq(client_id))
+        .filter(CorsOriginColumn::ClientOpenidConnectId.eq(openid_connect_id))
         .exec(txn)
         .await
         .map_err(storage)?;
     for origin in cors_origins_for_client(&stored, &platforms) {
         client_openid_connect_cors_origin::ActiveModel {
-            client_id: Set(client_id),
+            client_openid_connect_id: Set(openid_connect_id),
             origin: Set(origin),
             created_at: Set(now.into()),
             ..Default::default()
@@ -253,7 +257,9 @@ pub(super) async fn ensure_credential_capacity(
     let active = CredentialEntity::find()
         .select_only()
         .column(CredentialColumn::Id)
-        .filter(CredentialColumn::ClientId.eq(client_id))
+        .filter(
+            CredentialColumn::ClientOpenidConnectId.in_subquery(openid_connect_row_of(client_id)),
+        )
         .filter(CredentialColumn::Type.eq(kind.to_string()))
         .filter(CredentialColumn::RevokedAt.is_null())
         .filter(CredentialColumn::ExpiresAt.gt(Timestamp::now().to_db()))
@@ -282,7 +288,9 @@ pub(super) async fn sync_auth_methods(
         .ok_or(ClientRepositoryError::CorruptRecord)?;
     let settings = decode_settings(row.settings.clone())?;
     let usable: Vec<String> = CredentialEntity::find()
-        .filter(CredentialColumn::ClientId.eq(client_id))
+        .filter(
+            CredentialColumn::ClientOpenidConnectId.in_subquery(openid_connect_row_of(client_id)),
+        )
         .filter(CredentialColumn::RevokedAt.is_null())
         .filter(CredentialColumn::ExpiresAt.gt(Timestamp::now().to_db()))
         .select_only()

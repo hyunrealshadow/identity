@@ -43,14 +43,14 @@ async fn to_records<C: ConnectionTrait>(
     db: &C,
     models: Vec<resource::Model>,
 ) -> Result<Vec<ApiResource>, AuthorizationRepositoryError> {
-    let mut scopes: HashMap<Uuid, Vec<String>> = HashMap::new();
+    let mut scopes: HashMap<i64, Vec<String>> = HashMap::new();
     if !models.is_empty() {
         let rows = scope::Entity::find()
             .select_only()
             .columns([scope::Column::ResourceId, scope::Column::Code])
-            .filter(scope::Column::ResourceId.is_in(models.iter().map(|model| model.oid)))
+            .filter(scope::Column::ResourceId.is_in(models.iter().map(|model| model.id)))
             .order_by_asc(scope::Column::Code)
-            .into_tuple::<(Uuid, String)>()
+            .into_tuple::<(i64, String)>()
             .all(db)
             .await
             .map_err(storage)?;
@@ -61,7 +61,7 @@ async fn to_records<C: ConnectionTrait>(
     Ok(models
         .into_iter()
         .map(|model| ApiResource {
-            accepted_scopes: scopes.remove(&model.oid).unwrap_or_default(),
+            accepted_scopes: scopes.remove(&model.id).unwrap_or_default(),
             oid: ResourceOid::from_uuid(model.oid),
             uri: model.uri,
             name: model.name,
@@ -86,7 +86,8 @@ async fn lock_resource(
     oid: ResourceOid,
     expected_version: Uuid,
 ) -> Result<resource::Model, AuthorizationRepositoryError> {
-    let resource = resource::Entity::find_by_id(oid.as_uuid())
+    let resource = resource::Entity::find()
+        .filter(resource::Column::Oid.eq(oid.as_uuid()))
         .lock_exclusive()
         .one(txn)
         .await
@@ -114,7 +115,8 @@ impl PgResourceRepository {
         &self,
         oid: ResourceOid,
     ) -> Result<Option<ApiResource>, AuthorizationRepositoryError> {
-        match resource::Entity::find_by_id(oid.as_uuid())
+        match resource::Entity::find()
+            .filter(resource::Column::Oid.eq(oid.as_uuid()))
             .one(&self.db)
             .await
             .map_err(storage)?
@@ -228,7 +230,8 @@ impl PgResourceRepository {
             AuditRecord::success(AuditAction::ResourceCreate, command.resource_oid.as_uuid()),
         )
         .await?;
-        let resource = resource::Entity::find_by_id(command.resource_oid.as_uuid())
+        let resource = resource::Entity::find()
+            .filter(resource::Column::Oid.eq(command.resource_oid.as_uuid()))
             .one(&txn)
             .await
             .map_err(storage)?
@@ -294,7 +297,7 @@ impl PgResourceRepository {
             let scope_ids = scope::Entity::find()
                 .select_only()
                 .column(scope::Column::Id)
-                .filter(scope::Column::ResourceId.eq(resource.oid))
+                .filter(scope::Column::ResourceId.eq(resource.id))
                 .filter(scope::Column::Enabled.eq(true))
                 .into_tuple::<i64>()
                 .all(&txn)

@@ -7,8 +7,8 @@ use sea_orm_migration::{
         ForeignKeyAction, Func, Index, IndexOrder, MigrationTrait, SchemaManager, Table,
     },
     schema::{
-        boolean, json_binary, pk_auto, string, timestamp_with_time_zone,
-        timestamp_with_time_zone_null, uuid_null, uuid_uniq,
+        big_integer_null, boolean, json_binary, pk_auto, string, timestamp_with_time_zone,
+        timestamp_with_time_zone_null, uuid_uniq,
     },
 };
 
@@ -45,7 +45,7 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(pk_auto(Scope::Id).big_integer())
                     .col(uuid_uniq(Scope::Oid).default(Func::cust(Alias::new("gen_random_uuid"))))
-                    .col(uuid_null(Scope::ResourceId))
+                    .col(big_integer_null(Scope::ResourceId))
                     .col(string(Scope::Code))
                     .col(ColumnDef::new(Scope::Name).text().not_null())
                     .col(
@@ -74,7 +74,7 @@ impl MigrationTrait for Migration {
                         ForeignKey::create()
                             .name("fk_scope_resource")
                             .from(Scope::Table, Scope::ResourceId)
-                            .to(Resource::Table, Resource::Oid)
+                            .to(Resource::Table, Resource::Id)
                             .on_delete(ForeignKeyAction::Restrict)
                             .on_update(ForeignKeyAction::Cascade),
                     )

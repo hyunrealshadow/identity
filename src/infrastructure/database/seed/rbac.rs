@@ -90,16 +90,16 @@ pub async fn ensure_built_in_rbac(transaction: &DatabaseTransaction) -> Result<(
         .map_err(AppError::internal)?;
     validate_catalog().map_err(AppError::internal)?;
 
-    let resource_oid = oauth_resource::graphql_resource_oid(transaction).await?;
+    let resource_id = oauth_resource::graphql_resource_id(transaction).await?;
 
     let mut scope_ids: BTreeMap<ManagementScope, i64> = BTreeMap::new();
     for scope in ManagementScope::ALL {
-        let id = ensure_scope_id(transaction, resource_oid, scope).await?;
+        let id = ensure_scope_id(transaction, resource_id, scope).await?;
         scope_ids.insert(scope, id);
     }
 
-    migrate_renamed_management_scopes(transaction, resource_oid, &scope_ids).await?;
-    retire_management_scopes(transaction, resource_oid).await?;
+    migrate_renamed_management_scopes(transaction, resource_id, &scope_ids).await?;
+    retire_management_scopes(transaction, resource_id).await?;
 
     for preset in &BUILT_IN_PRESETS {
         let text = preset_text(preset)?;
@@ -116,12 +116,11 @@ pub async fn ensure_built_in_rbac(transaction: &DatabaseTransaction) -> Result<(
 /// before [`retire_management_scopes`] deletes the old definitions.
 async fn migrate_renamed_management_scopes(
     transaction: &DatabaseTransaction,
-    resource_oid: Uuid,
+    resource_id: i64,
     scope_ids: &BTreeMap<ManagementScope, i64>,
 ) -> Result<(), AppError> {
     for (old_code, new_scope) in RENAMED_MANAGEMENT_SCOPES {
-        let Some(old_id) = find_resource_scope_id(transaction, resource_oid, old_code).await?
-        else {
+        let Some(old_id) = find_resource_scope_id(transaction, resource_id, old_code).await? else {
             continue;
         };
         let new_id = *scope_ids
@@ -139,7 +138,7 @@ async fn migrate_renamed_management_scopes(
 /// trigger client authorization withdrawal.
 async fn retire_management_scopes(
     transaction: &DatabaseTransaction,
-    resource_oid: Uuid,
+    resource_id: i64,
 ) -> Result<(), AppError> {
     let obsolete_ids = scope::Entity::find()
         .select_only()
@@ -150,7 +149,7 @@ async fn retire_management_scopes(
                 .add(scope::Column::Code.is_in(RETIRED_MANAGEMENT_SCOPE_NAMES))
                 .add(
                     Condition::all()
-                        .add(scope::Column::ResourceId.eq(resource_oid))
+                        .add(scope::Column::ResourceId.eq(resource_id))
                         .add(scope::Column::Code.like("management.%"))
                         .add(
                             scope::Column::Code
@@ -250,12 +249,12 @@ fn localized_metadata(text: [&'static str; 4]) -> Result<LocalizedMetadata, AppE
 
 async fn ensure_scope_id(
     transaction: &DatabaseTransaction,
-    resource_oid: Uuid,
+    resource_id: i64,
     management_scope: ManagementScope,
 ) -> Result<i64, AppError> {
     let scope = scope::Entity::find()
         .filter(scope::Column::Code.eq(management_scope.name()))
-        .filter(scope::Column::ResourceId.eq(resource_oid))
+        .filter(scope::Column::ResourceId.eq(resource_id))
         .one(transaction)
         .await
         .map_err(AppError::internal)?

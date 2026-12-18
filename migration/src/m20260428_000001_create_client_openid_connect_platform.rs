@@ -21,7 +21,8 @@ pub enum ClientOpenIdConnectPlatform {
     #[sea_orm(iden = "client_openid_connect_platform")]
     Table,
     Id,
-    ClientId,
+    #[sea_orm(iden = "client_openid_connect_id")]
+    ClientOpenIdConnectId,
     Platform,
     RedirectUris,
     CreatedAt,
@@ -37,7 +38,9 @@ impl MigrationTrait for Migration {
                     .table(ClientOpenIdConnectPlatform::Table)
                     .if_not_exists()
                     .col(pk_auto(ClientOpenIdConnectPlatform::Id).big_integer())
-                    .col(big_integer(ClientOpenIdConnectPlatform::ClientId))
+                    .col(big_integer(
+                        ClientOpenIdConnectPlatform::ClientOpenIdConnectId,
+                    ))
                     .col(string(ClientOpenIdConnectPlatform::Platform))
                     .col(json_binary_null(ClientOpenIdConnectPlatform::RedirectUris))
                     .col(
@@ -49,12 +52,12 @@ impl MigrationTrait for Migration {
                     ))
                     .foreign_key(
                         ForeignKey::create()
-                            .name("fk_client_openid_connect_platform_oidc_client_id")
+                            .name("fk_client_openid_connect_platform_client_openid_connect")
                             .from(
                                 ClientOpenIdConnectPlatform::Table,
-                                ClientOpenIdConnectPlatform::ClientId,
+                                ClientOpenIdConnectPlatform::ClientOpenIdConnectId,
                             )
-                            .to(ClientOpenIdConnect::Table, ClientOpenIdConnect::ClientId)
+                            .to(ClientOpenIdConnect::Table, ClientOpenIdConnect::Id)
                             .on_delete(ForeignKeyAction::Cascade)
                             .on_update(ForeignKeyAction::Cascade),
                     )
@@ -66,8 +69,8 @@ impl MigrationTrait for Migration {
             .create_index(
                 Index::create()
                     .table(ClientOpenIdConnectPlatform::Table)
-                    .name("idx_client_openid_connect_platform_client_id_platform")
-                    .col(ClientOpenIdConnectPlatform::ClientId)
+                    .name("idx_client_openid_connect_platform_oidc_id_platform")
+                    .col(ClientOpenIdConnectPlatform::ClientOpenIdConnectId)
                     .col(ClientOpenIdConnectPlatform::Platform)
                     .unique()
                     .to_owned(),
@@ -82,7 +85,7 @@ impl MigrationTrait for Migration {
             .drop_index(
                 Index::drop()
                     .table(ClientOpenIdConnectPlatform::Table)
-                    .name("idx_client_openid_connect_platform_client_id_platform")
+                    .name("idx_client_openid_connect_platform_oidc_id_platform")
                     .to_owned(),
             )
             .await?;

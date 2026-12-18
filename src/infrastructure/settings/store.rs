@@ -295,7 +295,7 @@ mod tests {
     use super::*;
     use crate::database::entity::setting;
 
-    fn row_at(id: i32, key: &str, value: Value) -> setting::Model {
+    fn row_at(id: i64, key: &str, value: Value) -> setting::Model {
         setting::Model {
             id,
             oid: Uuid::new_v4(),

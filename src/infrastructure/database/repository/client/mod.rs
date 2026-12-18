@@ -4,6 +4,7 @@ pub(crate) mod authority;
 mod codec;
 mod credential;
 mod login_runtime;
+pub(crate) mod openid_connect_row;
 mod read;
 mod registration;
 mod write;

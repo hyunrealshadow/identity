@@ -168,7 +168,7 @@ impl AuthorityQueryRepository for PgAuthorityQueryRepository {
         let scopes = scope::Entity::find()
             .select_only()
             .column(scope::Column::Code)
-            .filter(scope::Column::ResourceId.eq(resource.oid))
+            .filter(scope::Column::ResourceId.eq(resource.id))
             .filter(scope::Column::Enabled.eq(true))
             .order_by_asc(scope::Column::Code)
             .into_tuple::<String>()
@@ -386,7 +386,7 @@ fn available_scopes(resources: &[String]) -> Condition {
             scope::Column::ResourceId.in_subquery(
                 resource::Entity::find()
                     .select_only()
-                    .column(resource::Column::Oid)
+                    .column(resource::Column::Id)
                     .filter(resource::Column::Enabled.eq(true))
                     .filter(resource::Column::Uri.is_in(resources))
                     .into_query(),

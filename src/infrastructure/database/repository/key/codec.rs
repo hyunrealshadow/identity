@@ -203,7 +203,24 @@ pub(super) fn to_stored_key(
     })
 }
 
-pub(super) fn to_key_jwk(model: key_jwk::Model) -> Result<KeyJwk, KeyRepositoryError> {
+/// A binding read together with the key it belongs to, as
+/// `find_also_related(key::Entity)` returns it.
+pub(super) fn to_key_jwk_of(
+    (model, key): (key_jwk::Model, Option<key::Model>),
+) -> Result<KeyJwk, KeyRepositoryError> {
+    let key = key.ok_or_else(|| {
+        KeyRepositoryError::Storage(Box::new(sea_orm::DbErr::RecordNotFound(
+            "the key of a published JWK".to_owned(),
+        )))
+    })?;
+    to_key_jwk(model, key.oid)
+}
+
+/// A binding of the key `key_oid`.
+pub(super) fn to_key_jwk(
+    model: key_jwk::Model,
+    key_oid: Uuid,
+) -> Result<KeyJwk, KeyRepositoryError> {
     let created_at = model.created_at.instant();
     let jwk = decode_public_jwk(model.jwk)?;
     let algorithm = model
@@ -213,7 +230,7 @@ pub(super) fn to_key_jwk(model: key_jwk::Model) -> Result<KeyJwk, KeyRepositoryE
     validate_jwk_algorithm(&jwk, algorithm)?;
     Ok(KeyJwk {
         oid: KeyJwkOid::from_uuid(model.oid),
-        key_oid: KeyOid::from_uuid(model.key_oid),
+        key_oid: KeyOid::from_uuid(key_oid),
         algorithm,
         jwk: normalize_jwk_kid(jwk, model.oid),
         created_at,

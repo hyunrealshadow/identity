@@ -1,3 +1,4 @@
+use super::openid_connect_row::{openid_connect_row_id, openid_connect_row_of};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::client::{
     ClientCredentialData, ClientCredentialType, ClientOid, ClientRepositoryError,
@@ -82,7 +83,10 @@ async fn latest_secret_lifecycle<C: ConnectionTrait>(
             ClientOpenIdConnectCredentialColumn::CreatedAt,
             ClientOpenIdConnectCredentialColumn::ExpiresAt,
         ])
-        .filter(ClientOpenIdConnectCredentialColumn::ClientId.eq(client_id))
+        .filter(
+            ClientOpenIdConnectCredentialColumn::ClientOpenidConnectId
+                .in_subquery(openid_connect_row_of(client_id)),
+        )
         .filter(
             ClientOpenIdConnectCredentialColumn::Type
                 .eq(ClientCredentialType::ClientSecret.to_string()),
@@ -107,7 +111,10 @@ async fn latest_secret<C: ConnectionTrait>(
     now: Timestamp,
 ) -> Result<Option<client_openid_connect_credential::Model>, ClientRepositoryError> {
     let mut query = ClientOpenIdConnectCredentialEntity::find()
-        .filter(ClientOpenIdConnectCredentialColumn::ClientId.eq(client_id))
+        .filter(
+            ClientOpenIdConnectCredentialColumn::ClientOpenidConnectId
+                .in_subquery(openid_connect_row_of(client_id)),
+        )
         .filter(
             ClientOpenIdConnectCredentialColumn::Type
                 .eq(ClientCredentialType::ClientSecret.to_string()),
@@ -142,7 +149,10 @@ pub(super) async fn login_runtime_config(
     let generation = ClientOpenIdConnectCredentialEntity::find()
         .select_only()
         .column(ClientOpenIdConnectCredentialColumn::Id)
-        .filter(ClientOpenIdConnectCredentialColumn::ClientId.eq(client.id))
+        .filter(
+            ClientOpenIdConnectCredentialColumn::ClientOpenidConnectId
+                .in_subquery(openid_connect_row_of(client.id)),
+        )
         .filter(
             ClientOpenIdConnectCredentialColumn::Type
                 .eq(ClientCredentialType::ClientSecret.to_string()),
@@ -190,9 +200,12 @@ pub(super) async fn rotate_builtin_if_due(
         rng().fill(&mut secret_bytes);
         let secret = URL_SAFE_NO_PAD.encode(secret_bytes);
         let serialized = serialize_credential_data(ClientCredentialData::ClientSecret { secret });
+        let openid_connect_id = openid_connect_row_id(&txn, client.id)
+            .await
+            .map_err(storage)?;
         client_openid_connect_credential::ActiveModel {
             oid: Set(Uuid::new_v4()),
-            client_id: Set(client.id),
+            client_openid_connect_id: Set(openid_connect_id),
             r#type: Set(serialized.type_),
             data: Set(serialized.data),
             hint: Set(serialized.hint),

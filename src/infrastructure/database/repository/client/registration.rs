@@ -1,5 +1,6 @@
 //! Dynamic client registration persistence (RFC 7591 / RFC 7592).
 
+use super::openid_connect_row::openid_connect_row_of;
 use std::collections::BTreeSet;
 
 use identity_domain::{
@@ -144,7 +145,10 @@ pub(super) async fn persist_registration(
                 }
                 if let Some(secret) = secret {
                     let rows = ClientOpenIdConnectCredentialEntity::find()
-                        .filter(ClientOpenIdConnectCredentialColumn::ClientId.eq(existing.id))
+                        .filter(
+                            ClientOpenIdConnectCredentialColumn::ClientOpenidConnectId
+                                .in_subquery(openid_connect_row_of(existing.id)),
+                        )
                         .filter(ClientOpenIdConnectCredentialColumn::Type.eq("client_secret"))
                         .filter(ClientOpenIdConnectCredentialColumn::RevokedAt.is_null())
                         .filter(ClientOpenIdConnectCredentialColumn::ExpiresAt.gt(now.to_db()))
@@ -177,7 +181,10 @@ pub(super) async fn persist_registration(
             };
             let mut existing_credentials = if let Some((client_model, _)) = &existing {
                 ClientOpenIdConnectCredentialEntity::find()
-                    .filter(ClientOpenIdConnectCredentialColumn::ClientId.eq(client_model.id))
+                    .filter(
+                        ClientOpenIdConnectCredentialColumn::ClientOpenidConnectId
+                            .in_subquery(openid_connect_row_of(client_model.id)),
+                    )
                     .order_by_asc(ClientOpenIdConnectCredentialColumn::Id)
                     .all(txn)
                     .await?
@@ -314,26 +321,32 @@ pub(super) async fn persist_registration(
                     None => Set(None),
                 },
             };
-            if existing_metadata.is_some() {
-                metadata_model.update(txn).await?;
+            let openid_connect_id = if existing_metadata.is_some() {
+                metadata_model.update(txn).await?.id
             } else {
-                metadata_model.insert(txn).await?;
-            }
+                metadata_model.insert(txn).await?.id
+            };
 
             if existing.is_some() {
                 ClientOpenIdConnectPlatformEntity::delete_many()
-                    .filter(ClientOpenIdConnectPlatformColumn::ClientId.eq(client_model.id))
+                    .filter(
+                        ClientOpenIdConnectPlatformColumn::ClientOpenidConnectId
+                            .eq(openid_connect_id),
+                    )
                     .exec(txn)
                     .await?;
                 ClientOpenIdConnectCorsOriginEntity::delete_many()
-                    .filter(ClientOpenIdConnectCorsOriginColumn::ClientId.eq(client_model.id))
+                    .filter(
+                        ClientOpenIdConnectCorsOriginColumn::ClientOpenidConnectId
+                            .eq(openid_connect_id),
+                    )
                     .exec(txn)
                     .await?;
             }
 
             for platform in registration.platforms {
                 client_openid_connect_platform::ActiveModel {
-                    client_id: Set(client_model.id),
+                    client_openid_connect_id: Set(openid_connect_id),
                     platform: Set(platform.platform.to_string()),
                     redirect_uris: Set(redirect_uris_to_json(platform.redirect_uris)),
                     created_at: Set(now.into()),
@@ -347,7 +360,7 @@ pub(super) async fn persist_registration(
             if !cors_origins.is_empty() {
                 ClientOpenIdConnectCorsOriginEntity::insert_many(cors_origins.into_iter().map(
                     |origin| client_openid_connect_cors_origin::ActiveModel {
-                        client_id: Set(client_model.id),
+                        client_openid_connect_id: Set(openid_connect_id),
                         origin: Set(origin),
                         created_at: Set(now.into()),
                         updated_at: Set(None),
@@ -377,7 +390,7 @@ pub(super) async fn persist_registration(
                                     ScopeColumn::ResourceId.in_subquery(
                                         ResourceEntity::find()
                                             .select_only()
-                                            .column(ResourceColumn::Oid)
+                                            .column(ResourceColumn::Id)
                                             .filter(ResourceColumn::Uri.eq(API_RESOURCE))
                                             .into_query(),
                                     ),
@@ -429,7 +442,7 @@ pub(super) async fn persist_registration(
 
                 client_openid_connect_credential::ActiveModel {
                     oid: Set(Uuid::new_v4()),
-                    client_id: Set(client_model.id),
+                    client_openid_connect_id: Set(openid_connect_id),
                     r#type: Set(serialized.type_),
                     data: Set(serialized.data),
                     hint: Set(serialized.hint),
@@ -706,7 +719,7 @@ mod tests {
         client_openid_connect_credential::Model {
             id: 1,
             oid,
-            client_id: 1,
+            client_openid_connect_id: 1,
             r#type: "client_secret".into(),
             data: json!({"secret": "same-secret"}),
             hint: "••••cret".into(),

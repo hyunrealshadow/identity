@@ -131,7 +131,7 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
         let client = db.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
             "SELECT o.post_logout_redirect_uris AS logout, p.redirect_uris AS redirects \
              FROM client c JOIN client_openid_connect o ON o.client_id=c.id \
-             JOIN client_openid_connect_platform p ON p.client_id=c.id \
+             JOIN client_openid_connect_platform p ON p.client_openid_connect_id=o.id \
              WHERE c.oid=$1", [console_oid.into()]))
             .await.unwrap().unwrap();
         assert_eq!(client.try_get::<Value>("", "logout").unwrap(), json!(["https://identity.example.test/console/logout"]));

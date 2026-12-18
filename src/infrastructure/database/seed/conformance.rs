@@ -7,6 +7,9 @@
 //! response types, grants and logout metadata are reconciled on restart so older test volumes receive
 //! corrected fixture settings too.
 
+use crate::database::repository::client::openid_connect_row::{
+    openid_connect_row_id, openid_connect_row_of,
+};
 use identity_domain::audit::{AuditAction, AuditActor, AuditRecord};
 use std::env;
 
@@ -32,7 +35,7 @@ use uuid::Uuid;
 
 use super::{
     Seed,
-    oauth_resource::graphql_resource_oid,
+    oauth_resource::graphql_resource_id,
     scope::{BUILT_IN_OPENID_CONNECT_SCOPES, resolve_builtin_scope_ids},
 };
 use crate::{
@@ -605,9 +608,12 @@ async fn ensure_conformance_client_secret(
         return Ok(());
     }
 
+    let openid_connect_id = openid_connect_row_id(db, client_id)
+        .await
+        .map_err(AppError::internal)?;
     client_openid_connect_credential::ActiveModel {
         oid: Set(credential_oid),
-        client_id: Set(client_id),
+        client_openid_connect_id: Set(openid_connect_id),
         r#type: Set(serialized_credential.type_),
         data: Set(serialized_credential.data),
         hint: Set(serialized_credential.hint),
@@ -721,7 +727,10 @@ async fn ensure_web_platform_redirect_uri(
     client_id: i64,
 ) -> Result<bool, AppError> {
     let exists = ClientOpenIdConnectPlatformEntity::find()
-        .filter(ClientOpenIdConnectPlatformColumn::ClientId.eq(client_id))
+        .filter(
+            ClientOpenIdConnectPlatformColumn::ClientOpenidConnectId
+                .in_subquery(openid_connect_row_of(client_id)),
+        )
         .filter(ClientOpenIdConnectPlatformColumn::Platform.eq("web"))
         .one(db)
         .await
@@ -732,8 +741,11 @@ async fn ensure_web_platform_redirect_uri(
         return Ok(false);
     }
 
+    let openid_connect_id = openid_connect_row_id(db, client_id)
+        .await
+        .map_err(AppError::internal)?;
     client_openid_connect_platform::ActiveModel {
-        client_id: Set(client_id),
+        client_openid_connect_id: Set(openid_connect_id),
         platform: Set("web".to_owned()),
         redirect_uris: Set(Some(conformance_redirect_uris())),
         created_at: Set(Timestamp::now().into()),
@@ -772,14 +784,14 @@ async fn assign_all_built_in_oidc_scopes(
     db: &impl ConnectionTrait,
     client_id: i64,
 ) -> Result<bool, AppError> {
-    let graphql_resource_oid = graphql_resource_oid(db).await?;
+    let graphql_resource_id = graphql_resource_id(db).await?;
     let names = BUILT_IN_OPENID_CONNECT_SCOPES
         .iter()
         .map(|scope| scope.code)
         .collect::<Vec<_>>();
     // Default scope names are exact codes or trusted selectors; the helper
     // expands any selector against concrete catalog rows for this resource.
-    let scope_ids = resolve_builtin_scope_ids(db, &names, graphql_resource_oid).await?;
+    let scope_ids = resolve_builtin_scope_ids(db, &names, graphql_resource_id).await?;
     let mut changed = false;
     for scope_id in scope_ids {
         let existing = ClientScopeEntity::find()

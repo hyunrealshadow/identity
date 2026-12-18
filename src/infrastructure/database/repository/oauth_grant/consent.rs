@@ -86,7 +86,7 @@ fn scope_ownership(resources: &[String]) -> Condition {
         ScopeColumn::ResourceId.in_subquery(
             ResourceEntity::find()
                 .select_only()
-                .column(ResourceColumn::Oid)
+                .column(ResourceColumn::Id)
                 .filter(ResourceColumn::Uri.is_in(targets))
                 .filter(ResourceColumn::Enabled.eq(true))
                 .into_query(),

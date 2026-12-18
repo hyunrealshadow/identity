@@ -63,13 +63,13 @@ pub async fn ensure_graphql_resource_coverage(
 
 /// Resolve the reserved GraphQL resource by URI. This is the authoritative
 /// owner for built-in API scopes and management RBAC associations.
-pub async fn graphql_resource_oid(db: &impl ConnectionTrait) -> Result<Uuid, AppError> {
+pub async fn graphql_resource_id(db: &impl ConnectionTrait) -> Result<i64, AppError> {
     ResourceEntity::find()
         .filter(ResourceColumn::Uri.eq(API_RESOURCE))
         .one(db)
         .await
         .map_err(AppError::internal)?
-        .map(|row| row.oid)
+        .map(|row| row.id)
         .ok_or_else(|| {
             authorization::error::RbacPolicyUnavailable.with_source(DbErr::RecordNotFound(
                 "the reserved GraphQL API resource is missing".to_owned(),

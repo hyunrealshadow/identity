@@ -808,7 +808,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
     let key_jwk_model = key_jwk::Model {
         id: 1,
         oid: key_jwk_oid,
-        key_oid,
+        key_id: key_model.id,
         algorithm: "RS256".to_owned(),
         jwk: json!({
             "kty": "RSA",
@@ -888,6 +888,7 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         ]
     };
     let resource_row = || ResourceModel {
+        id: 1,
         oid: Uuid::new_v4(),
         uri: RESOURCE_AUDIENCE.to_owned(),
         name: "GraphQL".to_owned(),
@@ -907,7 +908,8 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         // Bearer validation: active JWK binding lookup by kid + key lookup by
         // oid, the joined access-token/client row, the live client (metadata,
         // platforms, exact assigned scopes), the human subject and its session.
-        .append_query_results([vec![key_jwk_model]])
+        // Published bindings, each read with its key.
+        .append_query_results([vec![(key_jwk_model, Some(key_model.clone()))]])
         .append_query_results([vec![key_model]])
         .append_query_results([Vec::<secret::Model>::new()])
         .append_query_results([[(access_token_model, client_model.clone())]])
@@ -1058,7 +1060,7 @@ fn setting_rows(now: Timestamp) -> Vec<setting::Model> {
     ]
 }
 
-fn setting_model(id: i32, key: &str, value: serde_json::Value, now: Timestamp) -> setting::Model {
+fn setting_model(id: i64, key: &str, value: serde_json::Value, now: Timestamp) -> setting::Model {
     setting::Model {
         id,
         oid: Uuid::new_v4(),

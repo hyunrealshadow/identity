@@ -14,9 +14,9 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i64,
-    #[sea_orm(unique_key = "idx_client_openid_connect_platform_client_id_platform")]
-    pub client_id: i64,
-    #[sea_orm(unique_key = "idx_client_openid_connect_platform_client_id_platform")]
+    #[sea_orm(unique_key = "idx_client_openid_connect_platform_oidc_id_platform")]
+    pub client_openid_connect_id: i64,
+    #[sea_orm(unique_key = "idx_client_openid_connect_platform_oidc_id_platform")]
     pub platform: String,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub redirect_uris: Option<Json>,
@@ -29,8 +29,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::client_openid_connect::Entity",
-        from = "Column::ClientId",
-        to = "super::client_openid_connect::Column::ClientId",
+        from = "Column::ClientOpenidConnectId",
+        to = "super::client_openid_connect::Column::Id",
         on_update = "Cascade",
         on_delete = "Cascade"
     )]

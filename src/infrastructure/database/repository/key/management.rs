@@ -107,6 +107,14 @@ fn lifecycle_status(row: &KeyLifecycleRow, now: Timestamp) -> KeyStatus {
     )
 }
 
+/// A published binding with the OID of its key.
+#[derive(FromQueryResult)]
+struct BindingRow {
+    key_oid: Uuid,
+    algorithm: String,
+    oid: Uuid,
+}
+
 /// Builds metadata for `rows`, loading the JWK bindings of asymmetric keys.
 /// Key material never leaves the database: only `algorithm` and
 /// `certificate IS NOT NULL` are projected.
@@ -118,9 +126,15 @@ async fn records<C: ConnectionTrait>(
     let mut bindings: HashMap<Uuid, Vec<(String, Uuid)>> = HashMap::new();
     if !oids.is_empty() {
         let jwks = KeyJwkEntity::find()
-            .filter(KeyJwkColumn::KeyOid.is_in(oids))
+            .select_only()
+            .column_as(KeyColumn::Oid, "key_oid")
+            .column(KeyJwkColumn::Algorithm)
+            .column(KeyJwkColumn::Oid)
+            .inner_join(KeyEntity)
+            .filter(KeyColumn::Oid.is_in(oids))
             .order_by_asc(KeyJwkColumn::Algorithm)
             .order_by_asc(KeyJwkColumn::Oid)
+            .into_model::<BindingRow>()
             .all(db)
             .await
             .map_err(storage)?;
@@ -246,7 +260,7 @@ async fn lock_key<C: ConnectionTrait>(
 fn publishes_only_encryption() -> Condition {
     let bound = || {
         Query::select()
-            .column(KeyJwkColumn::KeyOid)
+            .column(KeyJwkColumn::KeyId)
             .from(KeyJwkEntity)
             .to_owned()
     };
@@ -260,8 +274,8 @@ fn publishes_only_encryption() -> Condition {
         )
         .to_owned();
     Condition::all()
-        .add(KeyColumn::Oid.in_subquery(bound()))
-        .add(KeyColumn::Oid.not_in_subquery(signing))
+        .add(KeyColumn::Id.in_subquery(bound()))
+        .add(KeyColumn::Id.not_in_subquery(signing))
 }
 
 fn filter_condition(filter: &KeyFilter, now: Timestamp) -> Condition {
@@ -477,20 +491,20 @@ impl PgKeyRepository {
             .await
             .map_err(storage)?;
 
-        let active_oids: Vec<Uuid> = KeyEntity::find()
+        let active_ids: Vec<i64> = KeyEntity::find()
             .select_only()
-            .column(KeyColumn::Oid)
+            .column(KeyColumn::Id)
             .filter(KeyColumn::Type.eq(KeyType::Asymmetric.to_string()))
             .filter(status_condition(KeyStatus::Active, now))
-            .into_tuple::<Uuid>()
+            .into_tuple::<i64>()
             .all(&txn)
             .await
             .map_err(storage)?;
-        let has_active_key = if active_oids.is_empty() {
+        let has_active_key = if active_ids.is_empty() {
             false
         } else {
             KeyJwkEntity::find()
-                .filter(KeyJwkColumn::KeyOid.is_in(active_oids))
+                .filter(KeyJwkColumn::KeyId.is_in(active_ids))
                 .filter(KeyJwkColumn::Algorithm.eq(algorithm.as_str()))
                 .count(&txn)
                 .await
@@ -560,7 +574,7 @@ async fn ensure_another_active_key_remains<C: ConnectionTrait>(
 ) -> Result<(), KeyRepositoryError> {
     if current.r#type == KeyType::Asymmetric.to_string() {
         let current_jwks = KeyJwkEntity::find()
-            .filter(KeyJwkColumn::KeyOid.eq(current.oid))
+            .filter(KeyJwkColumn::KeyId.eq(current.id))
             .all(txn)
             .await
             .map_err(storage)?;
@@ -571,21 +585,21 @@ async fn ensure_another_active_key_remains<C: ConnectionTrait>(
             )
         });
         if is_signing {
-            let other_oids: Vec<Uuid> = KeyEntity::find()
+            let other_ids: Vec<i64> = KeyEntity::find()
                 .select_only()
-                .column(KeyColumn::Oid)
+                .column(KeyColumn::Id)
                 .filter(KeyColumn::Type.eq(current.r#type.clone()))
                 .filter(KeyColumn::Id.ne(current.id))
                 .filter(status_condition(KeyStatus::Active, now))
-                .into_tuple::<Uuid>()
+                .into_tuple::<i64>()
                 .all(txn)
                 .await
                 .map_err(storage)?;
-            let other_jwks = if other_oids.is_empty() {
+            let other_jwks = if other_ids.is_empty() {
                 Vec::new()
             } else {
                 KeyJwkEntity::find()
-                    .filter(KeyJwkColumn::KeyOid.is_in(other_oids))
+                    .filter(KeyJwkColumn::KeyId.is_in(other_ids))
                     .all(txn)
                     .await
                     .map_err(storage)?
@@ -656,14 +670,14 @@ async fn implicit_signing_algorithm<C: ConnectionTrait>(
     }
     let active = KeyEntity::find()
         .select_only()
-        .column(KeyColumn::Oid)
+        .column(KeyColumn::Id)
         .filter(KeyColumn::Type.eq(KeyType::Asymmetric.to_string()))
         .filter(status_condition(KeyStatus::Active, now))
         .into_query();
     let algorithms: Vec<String> = KeyJwkEntity::find()
         .select_only()
         .column(KeyJwkColumn::Algorithm)
-        .filter(KeyJwkColumn::KeyOid.in_subquery(active))
+        .filter(KeyJwkColumn::KeyId.in_subquery(active))
         .into_tuple()
         .all(txn)
         .await
@@ -740,15 +754,11 @@ mod tests {
                 ("algorithm", Value::String(None)),
                 ("has_certificate", Value::from(true)),
             ])]])
-            .append_query_results([[key_jwk::Model {
-                id: 1,
-                oid: jwk_oid,
-                key_oid: asym_oid,
-                algorithm: "EdDSA".to_owned(),
-                jwk: serde_json::json!({}),
-                created_at: now.into(),
-                updated_at: None,
-            }]])
+            .append_query_results([[BTreeMap::from([
+                ("key_oid", Value::from(asym_oid)),
+                ("algorithm", Value::from("EdDSA")),
+                ("oid", Value::from(jwk_oid)),
+            ])]])
             .into_connection();
         let repo = PgKeyRepository::new(db.clone());
 
@@ -805,19 +815,19 @@ mod tests {
             .append_query_results([[key_jwk::Model {
                 id: 1,
                 oid: Uuid::new_v4(),
-                key_oid: signing_oid,
+                key_id: 1,
                 algorithm: "ML-DSA-65".to_owned(),
                 jwk: serde_json::json!({}),
                 created_at: now.into(),
                 updated_at: None,
             }]])
-            // other active asymmetric key oids -> kem_oid
-            .append_query_results([[BTreeMap::from([("oid", Value::from(kem_oid))])]])
+            // other active asymmetric key ids -> kem_oid
+            .append_query_results([[BTreeMap::from([("id", Value::from(2_i64))])]])
             // jwks for kem_oid -> HPKE-12 (encryption only)
             .append_query_results([[key_jwk::Model {
                 id: 2,
                 oid: Uuid::new_v4(),
-                key_oid: kem_oid,
+                key_id: 2,
                 algorithm: "HPKE-12".to_owned(),
                 jwk: serde_json::json!({}),
                 created_at: now.into(),
@@ -844,7 +854,7 @@ mod tests {
             .append_query_results([[key_jwk::Model {
                 id: 2,
                 oid: Uuid::new_v4(),
-                key_oid: kem_oid,
+                key_id: 2,
                 algorithm: "HPKE-12".to_owned(),
                 jwk: serde_json::json!({}),
                 created_at: now.into(),
@@ -884,19 +894,19 @@ mod tests {
             .append_query_results([[key_jwk::Model {
                 id: 1,
                 oid: Uuid::new_v4(),
-                key_oid: mldsa_oid,
+                key_id: 1,
                 algorithm: "ML-DSA-65".to_owned(),
                 jwk: serde_json::json!({}),
                 created_at: now.into(),
                 updated_at: None,
             }]])
-            // other active asymmetric key oids -> es256_oid
-            .append_query_results([[BTreeMap::from([("oid", Value::from(es256_oid))])]])
+            // other active asymmetric key ids -> es256_oid
+            .append_query_results([[BTreeMap::from([("id", Value::from(2_i64))])]])
             // other_jwks -> ES256
             .append_query_results([[key_jwk::Model {
                 id: 2,
                 oid: Uuid::new_v4(),
-                key_oid: es256_oid,
+                key_id: 2,
                 algorithm: "ES256".to_owned(),
                 jwk: serde_json::json!({}),
                 created_at: now.into(),
@@ -938,17 +948,17 @@ mod tests {
             .append_query_results([[key_jwk::Model {
                 id: 2,
                 oid: Uuid::new_v4(),
-                key_oid: es256_oid,
+                key_id: 2,
                 algorithm: "ES256".to_owned(),
                 jwk: serde_json::json!({}),
                 created_at: now.into(),
                 updated_at: None,
             }]])
-            .append_query_results([[BTreeMap::from([("oid", Value::from(mldsa_oid))])]])
+            .append_query_results([[BTreeMap::from([("id", Value::from(2_i64))])]])
             .append_query_results([[key_jwk::Model {
                 id: 1,
                 oid: Uuid::new_v4(),
-                key_oid: mldsa_oid,
+                key_id: 1,
                 algorithm: "ML-DSA-65".to_owned(),
                 jwk: serde_json::json!({}),
                 created_at: now.into(),

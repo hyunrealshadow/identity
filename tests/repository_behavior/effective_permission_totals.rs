@@ -27,8 +27,8 @@ async fn postgres_effective_permission_totals_follow_live_union_and_relay_pages(
         sql(&db, &format!(r#"
             INSERT INTO resource(oid,uri,name) VALUES ('{resource}','urn:permission-total:one','One'),('{other_resource}','urn:permission-total:two','Two');
             INSERT INTO scope(id,resource_id,code,name,description,enabled)
-                SELECT n, '{resource}', 'read.' || lpad(n::text,3,'0'), 'Read', '', n <> 106 FROM generate_series(1,107) n;
-            INSERT INTO scope(id,resource_id,code,name,description) VALUES (108,'{other_resource}','read.other','Other','');
+                SELECT n, (SELECT id FROM resource WHERE oid='{resource}'), 'read.' || lpad(n::text,3,'0'), 'Read', '', n <> 106 FROM generate_series(1,107) n;
+            INSERT INTO scope(id,resource_id,code,name,description) VALUES (108,(SELECT id FROM resource WHERE oid='{other_resource}'),'read.other','Other','');
             INSERT INTO role(id,oid,name,enabled) VALUES (1,gen_random_uuid(),'Direct',true),(2,gen_random_uuid(),'Group',true),(3,gen_random_uuid(),'Disabled',false);
             INSERT INTO role_permission(oid,role_id,scope_id) SELECT gen_random_uuid(),1,n FROM generate_series(1,100) n;
             INSERT INTO role_permission(oid,role_id,scope_id) SELECT gen_random_uuid(),2,n FROM generate_series(1,105) n WHERE n<=5 OR n>100;
@@ -377,16 +377,16 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
                     ('{orders_res}', 'urn:orders:api', 'Orders', true),
                     ('{disabled_res}', 'urn:disabled:api', 'Disabled API', false);
                 INSERT INTO scope(id, oid, resource_id, code, name, names, description, descriptions, built_in, enabled) VALUES
-                    (1, '{trusted_scope_oid}', '{graphql_res}', '{trusted_scope_code}', 'Read users', '{{"zh-CN":"读取用户"}}'::jsonb, 'Read directory', '{{"zh-CN":"查看用户目录"}}'::jsonb, true, true),
-                    (2, gen_random_uuid(), '{graphql_res}', 'custom.untrusted', 'Untrusted', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
+                    (1, '{trusted_scope_oid}', (SELECT id FROM resource WHERE oid='{graphql_res}'), '{trusted_scope_code}', 'Read users', '{{"zh-CN":"读取用户"}}'::jsonb, 'Read directory', '{{"zh-CN":"查看用户目录"}}'::jsonb, true, true),
+                    (2, gen_random_uuid(), (SELECT id FROM resource WHERE oid='{graphql_res}'), 'custom.untrusted', 'Untrusted', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
                     (3, gen_random_uuid(), NULL, 'openid', 'OpenID', '{{}}'::jsonb, '', '{{}}'::jsonb, true, true),
-                    (4, gen_random_uuid(), '{orders_res}', 'orders.read', 'Read orders', '{{"zh-CN":"读取订单"}}'::jsonb, '', '{{}}'::jsonb, false, true),
-                    (5, gen_random_uuid(), '{orders_res}', 'orders.write', 'Write orders', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
-                    (6, gen_random_uuid(), '{orders_res}', 'orders.disabled', 'Disabled scope', '{{}}'::jsonb, '', '{{}}'::jsonb, false, false),
-                    (7, gen_random_uuid(), '{disabled_res}', 'disabled.read', 'Disabled resource scope', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
-                    (8, gen_random_uuid(), '{orders_res}', 'orders.disabled_role', 'Via disabled role', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
-                    (9, gen_random_uuid(), '{orders_res}', 'orders.revoked_role', 'Via revoked role', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
-                    (10, gen_random_uuid(), '{orders_res}', 'orders.hidden_group', 'Via inactive group', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true);
+                    (4, gen_random_uuid(), (SELECT id FROM resource WHERE oid='{orders_res}'), 'orders.read', 'Read orders', '{{"zh-CN":"读取订单"}}'::jsonb, '', '{{}}'::jsonb, false, true),
+                    (5, gen_random_uuid(), (SELECT id FROM resource WHERE oid='{orders_res}'), 'orders.write', 'Write orders', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
+                    (6, gen_random_uuid(), (SELECT id FROM resource WHERE oid='{orders_res}'), 'orders.disabled', 'Disabled scope', '{{}}'::jsonb, '', '{{}}'::jsonb, false, false),
+                    (7, gen_random_uuid(), (SELECT id FROM resource WHERE oid='{disabled_res}'), 'disabled.read', 'Disabled resource scope', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
+                    (8, gen_random_uuid(), (SELECT id FROM resource WHERE oid='{orders_res}'), 'orders.disabled_role', 'Via disabled role', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
+                    (9, gen_random_uuid(), (SELECT id FROM resource WHERE oid='{orders_res}'), 'orders.revoked_role', 'Via revoked role', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true),
+                    (10, gen_random_uuid(), (SELECT id FROM resource WHERE oid='{orders_res}'), 'orders.hidden_group', 'Via inactive group', '{{}}'::jsonb, '', '{{}}'::jsonb, false, true);
                 INSERT INTO role(id, oid, name, enabled) VALUES
                     (1, '{r_direct}', 'DirectReader', true),
                     (2, '{r_group}', 'GroupWriter', true),

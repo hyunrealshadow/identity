@@ -18,7 +18,8 @@ pub enum ClientOpenIdConnectCorsOrigin {
     #[sea_orm(iden = "client_openid_connect_cors_origin")]
     Table,
     Id,
-    ClientId,
+    #[sea_orm(iden = "client_openid_connect_id")]
+    ClientOpenIdConnectId,
     Origin,
     CreatedAt,
     UpdatedAt,
@@ -33,7 +34,9 @@ impl MigrationTrait for Migration {
                     .table(ClientOpenIdConnectCorsOrigin::Table)
                     .if_not_exists()
                     .col(pk_auto(ClientOpenIdConnectCorsOrigin::Id).big_integer())
-                    .col(big_integer(ClientOpenIdConnectCorsOrigin::ClientId))
+                    .col(big_integer(
+                        ClientOpenIdConnectCorsOrigin::ClientOpenIdConnectId,
+                    ))
                     .col(text(ClientOpenIdConnectCorsOrigin::Origin))
                     .col(
                         timestamp_with_time_zone(ClientOpenIdConnectCorsOrigin::CreatedAt)
@@ -44,12 +47,12 @@ impl MigrationTrait for Migration {
                     ))
                     .foreign_key(
                         ForeignKey::create()
-                            .name("fk_client_openid_connect_cors_origin_oidc_client_id")
+                            .name("fk_client_openid_connect_cors_origin_client_openid_connect")
                             .from(
                                 ClientOpenIdConnectCorsOrigin::Table,
-                                ClientOpenIdConnectCorsOrigin::ClientId,
+                                ClientOpenIdConnectCorsOrigin::ClientOpenIdConnectId,
                             )
-                            .to(ClientOpenIdConnect::Table, ClientOpenIdConnect::ClientId)
+                            .to(ClientOpenIdConnect::Table, ClientOpenIdConnect::Id)
                             .on_delete(ForeignKeyAction::Cascade)
                             .on_update(ForeignKeyAction::Cascade),
                     )
@@ -60,8 +63,8 @@ impl MigrationTrait for Migration {
             .create_index(
                 Index::create()
                     .table(ClientOpenIdConnectCorsOrigin::Table)
-                    .name("idx_client_openid_connect_cors_origin_client_id_origin")
-                    .col(ClientOpenIdConnectCorsOrigin::ClientId)
+                    .name("idx_client_openid_connect_cors_origin_oidc_id_origin")
+                    .col(ClientOpenIdConnectCorsOrigin::ClientOpenIdConnectId)
                     .col(ClientOpenIdConnectCorsOrigin::Origin)
                     .unique()
                     .to_owned(),
@@ -85,7 +88,7 @@ impl MigrationTrait for Migration {
             .drop_index(
                 Index::drop()
                     .table(ClientOpenIdConnectCorsOrigin::Table)
-                    .name("idx_client_openid_connect_cors_origin_client_id_origin")
+                    .name("idx_client_openid_connect_cors_origin_oidc_id_origin")
                     .to_owned(),
             )
             .await?;

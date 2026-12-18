@@ -6,7 +6,8 @@ use sea_orm_migration::{
         MigrationTrait, SchemaManager, Table,
     },
     schema::{
-        boolean, text, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+        boolean, pk_auto, text, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null,
+        uuid, uuid_uniq,
     },
 };
 
@@ -16,6 +17,7 @@ pub struct Migration;
 #[derive(DeriveIden)]
 pub enum Resource {
     Table,
+    Id,
     Oid,
     Uri,
     Name,
@@ -33,10 +35,9 @@ impl MigrationTrait for Migration {
                 Table::create()
                     .table(Resource::Table)
                     .if_not_exists()
+                    .col(pk_auto(Resource::Id).big_integer())
                     .col(
-                        uuid(Resource::Oid)
-                            .primary_key()
-                            .default(Func::cust(Alias::new("gen_random_uuid"))),
+                        uuid_uniq(Resource::Oid).default(Func::cust(Alias::new("gen_random_uuid"))),
                     )
                     .col(text_uniq(Resource::Uri))
                     .col(text(Resource::Name))

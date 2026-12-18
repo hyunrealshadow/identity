@@ -18,7 +18,7 @@ pub struct Model {
     #[sea_orm(default_expr = "Expr::cust(\"gen_random_uuid()\")")]
     pub oid: Uuid,
     /// Owning API resource. Protocol/identity scopes have no resource.
-    pub resource_id: Option<Uuid>,
+    pub resource_id: Option<i64>,
     pub code: String,
     pub name: String,
     #[sea_orm(default_expr = "Expr::cust(\"'{}'::jsonb\")")]
@@ -46,7 +46,7 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::resource::Entity",
         from = "Column::ResourceId",
-        to = "super::resource::Column::Oid"
+        to = "super::resource::Column::Id"
     )]
     Resource,
 }

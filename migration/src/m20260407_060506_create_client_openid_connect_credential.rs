@@ -24,7 +24,8 @@ pub enum ClientOpenIdConnectCredential {
     Table,
     Id,
     Oid,
-    ClientId,
+    #[sea_orm(iden = "client_openid_connect_id")]
+    ClientOpenIdConnectId,
     Type,
     Data,
     Hint,
@@ -47,7 +48,9 @@ impl MigrationTrait for Migration {
                         uuid_uniq(ClientOpenIdConnectCredential::Oid)
                             .default(Func::cust(Alias::new("gen_random_uuid"))),
                     )
-                    .col(big_integer(ClientOpenIdConnectCredential::ClientId))
+                    .col(big_integer(
+                        ClientOpenIdConnectCredential::ClientOpenIdConnectId,
+                    ))
                     .col(string(ClientOpenIdConnectCredential::Type))
                     .col(json_binary(ClientOpenIdConnectCredential::Data))
                     .col(string(ClientOpenIdConnectCredential::Hint))
@@ -66,12 +69,12 @@ impl MigrationTrait for Migration {
                     ))
                     .foreign_key(
                         ForeignKey::create()
-                            .name("fk_client_openid_connect_credential_oidc_client_id")
+                            .name("fk_client_openid_connect_credential_client_openid_connect")
                             .from(
                                 ClientOpenIdConnectCredential::Table,
-                                ClientOpenIdConnectCredential::ClientId,
+                                ClientOpenIdConnectCredential::ClientOpenIdConnectId,
                             )
-                            .to(ClientOpenIdConnect::Table, ClientOpenIdConnect::ClientId)
+                            .to(ClientOpenIdConnect::Table, ClientOpenIdConnect::Id)
                             .on_delete(ForeignKeyAction::Cascade)
                             .on_update(ForeignKeyAction::Cascade),
                     )
@@ -82,8 +85,8 @@ impl MigrationTrait for Migration {
             .create_index(
                 Index::create()
                     .table(ClientOpenIdConnectCredential::Table)
-                    .name("idx_client_openid_connect_credential_client_id_type")
-                    .col(ClientOpenIdConnectCredential::ClientId)
+                    .name("idx_client_openid_connect_credential_oidc_id_type")
+                    .col(ClientOpenIdConnectCredential::ClientOpenIdConnectId)
                     .col(ClientOpenIdConnectCredential::Type)
                     .to_owned(),
             )
@@ -96,7 +99,7 @@ impl MigrationTrait for Migration {
             .drop_index(
                 Index::drop()
                     .table(ClientOpenIdConnectCredential::Table)
-                    .name("idx_client_openid_connect_credential_client_id_type")
+                    .name("idx_client_openid_connect_credential_oidc_id_type")
                     .to_owned(),
             )
             .await?;

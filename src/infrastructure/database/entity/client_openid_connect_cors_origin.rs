@@ -14,10 +14,10 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i64,
-    #[sea_orm(unique_key = "idx_client_openid_connect_cors_origin_client_id_origin")]
-    pub client_id: i64,
+    #[sea_orm(unique_key = "idx_client_openid_connect_cors_origin_oidc_id_origin")]
+    pub client_openid_connect_id: i64,
     #[sea_orm(
-        unique_key = "idx_client_openid_connect_cors_origin_client_id_origin",
+        unique_key = "idx_client_openid_connect_cors_origin_oidc_id_origin",
         column_type = "Text"
     )]
     pub origin: String,
@@ -30,8 +30,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::client_openid_connect::Entity",
-        from = "Column::ClientId",
-        to = "super::client_openid_connect::Column::ClientId",
+        from = "Column::ClientOpenidConnectId",
+        to = "super::client_openid_connect::Column::Id",
         on_update = "Cascade",
         on_delete = "Cascade"
     )]

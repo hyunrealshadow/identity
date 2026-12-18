@@ -30,7 +30,7 @@ impl MigrationTrait for Migration {
                 Table::create()
                     .table(Setting::Table)
                     .if_not_exists()
-                    .col(pk_auto(Setting::Id))
+                    .col(pk_auto(Setting::Id).big_integer())
                     .col(uuid_uniq(Setting::Oid))
                     .col(string_uniq(Setting::Key))
                     .col(json_binary(Setting::Value))

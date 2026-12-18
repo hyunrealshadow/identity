@@ -22,6 +22,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{PgAuthorityQueryRepository, corrupt, storage};
+use crate::database::repository::authorization::support::resource_id_of;
 use crate::database::{
     entity::{
         group_membership, group_role, resource, role, role_permission, scope, user, user_group,
@@ -67,7 +68,7 @@ async fn load_resource_state<C: ConnectionTrait>(
     let resource_uri = resource.uri;
     let enabled = resource.enabled;
     let permissions = scope::Entity::find()
-        .filter(scope::Column::ResourceId.eq(resource.oid))
+        .filter(scope::Column::ResourceId.eq(resource.id))
         .filter(scope::Column::Enabled.eq(true))
         .order_by_asc(scope::Column::Code)
         .all(db)
@@ -294,7 +295,7 @@ async fn load_memberships<C: ConnectionTrait>(
         .column(role_permission::Column::CreatedAt)
         .inner_join(role::Entity)
         .inner_join(scope::Entity)
-        .filter(scope::Column::ResourceId.eq(resource_oid.as_uuid()))
+        .filter(scope::Column::ResourceId.in_subquery(resource_id_of(resource_oid)))
         .filter(scope::Column::Enabled.eq(true))
         .filter(role::Column::Enabled.eq(true))
         .order_by_asc(role_permission::Column::Id)

@@ -1,3 +1,4 @@
+use super::openid_connect_row::{openid_connect_row_id, openid_connect_row_of};
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditFailureReason, AuditRecord},
     authorization::ManagementScope,
@@ -87,7 +88,7 @@ pub(super) async fn find_active_by_client_oid_and_type(
         .columns([
             CredentialColumn::Id,
             CredentialColumn::Oid,
-            CredentialColumn::ClientId,
+            CredentialColumn::ClientOpenidConnectId,
             CredentialColumn::Type,
             CredentialColumn::Data,
             CredentialColumn::Hint,
@@ -130,7 +131,9 @@ pub(super) async fn list_summaries_by_client_id<C: ConnectionTrait>(
     client_id: i64,
 ) -> Result<Vec<ClientCredentialSummary>, ClientRepositoryError> {
     select_credential_metadata()
-        .filter(CredentialColumn::ClientId.eq(client_id))
+        .filter(
+            CredentialColumn::ClientOpenidConnectId.in_subquery(openid_connect_row_of(client_id)),
+        )
         .filter(CredentialColumn::RevokedAt.is_null())
         .order_by_desc(CredentialColumn::CreatedAt)
         .order_by_desc(CredentialColumn::Id)
@@ -169,7 +172,9 @@ async fn lock_credential(
 ) -> Result<CredentialMetadataRow, ClientRepositoryError> {
     let credential = select_credential_metadata()
         .filter(CredentialColumn::Oid.eq(oid.as_uuid()))
-        .filter(CredentialColumn::ClientId.eq(client_id))
+        .filter(
+            CredentialColumn::ClientOpenidConnectId.in_subquery(openid_connect_row_of(client_id)),
+        )
         .lock_exclusive()
         .into_model::<CredentialMetadataRow>()
         .one(txn)
@@ -224,11 +229,14 @@ pub(super) async fn create_secret(
         None => None,
     };
     ensure_credential_capacity(&txn, model.id, &ClientCredentialType::ClientSecret).await?;
+    let openid_connect_id = openid_connect_row_id(&txn, model.id)
+        .await
+        .map_err(storage)?;
     let now = Timestamp::now();
     let serialized = serialize_credential_data(command.secret.data.clone());
     let credential = client_openid_connect_credential::ActiveModel {
         oid: Set(command.secret.credential_oid.as_uuid()),
-        client_id: Set(model.id),
+        client_openid_connect_id: Set(openid_connect_id),
         r#type: Set(serialized.type_),
         data: Set(serialized.data),
         hint: Set(serialized.hint),
@@ -322,11 +330,14 @@ pub(super) async fn add_credential(
         }
     };
     ensure_credential_capacity(&txn, model.id, &kind).await?;
+    let openid_connect_id = openid_connect_row_id(&txn, model.id)
+        .await
+        .map_err(storage)?;
     let now = Timestamp::now();
     let serialized = serialize_credential_data(command.data);
     let credential = client_openid_connect_credential::ActiveModel {
         oid: Set(command.credential_oid.as_uuid()),
-        client_id: Set(model.id),
+        client_openid_connect_id: Set(openid_connect_id),
         r#type: Set(serialized.type_),
         data: Set(serialized.data),
         hint: Set(command.hint.unwrap_or(serialized.hint)),

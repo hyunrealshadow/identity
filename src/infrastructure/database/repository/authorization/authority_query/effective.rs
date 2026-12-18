@@ -24,6 +24,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::{PgAuthorityQueryRepository, corrupt, storage};
+use crate::database::repository::authorization::support::resource_id_of;
 use crate::database::{
     entity::{
         group_membership, group_role, resource, role, role_permission, scope, user, user_group,
@@ -85,7 +86,7 @@ fn effective_permissions(
     source: Option<AuthorizationSource>,
 ) -> sea_orm::Select<scope::Entity> {
     let mut select = scope::Entity::find()
-        .filter(scope::Column::ResourceId.eq(resource.oid))
+        .filter(scope::Column::ResourceId.eq(resource.id))
         .filter(scope::Column::Enabled.eq(true))
         .filter(effective_scope(user_id, source))
         .filter(Expr::exists(
@@ -117,7 +118,7 @@ fn account_permissions(
         )
         .filter(effective_scope(user_id, source));
     if let Some(resource_oid) = resource_oid {
-        select = select.filter(scope::Column::ResourceId.eq(resource_oid.as_uuid()));
+        select = select.filter(scope::Column::ResourceId.in_subquery(resource_id_of(resource_oid)));
     }
     select
 }
@@ -355,7 +356,8 @@ async fn require_resource<C: ConnectionTrait>(
     db: &C,
     resource_oid: ResourceOid,
 ) -> Result<resource::Model, AuthorityQueryError> {
-    resource::Entity::find_by_id(resource_oid.as_uuid())
+    resource::Entity::find()
+        .filter(resource::Column::Oid.eq(resource_oid.as_uuid()))
         .one(db)
         .await
         .map_err(storage)?

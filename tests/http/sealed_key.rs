@@ -19,7 +19,7 @@ pub(crate) struct SealedKeyRows {
 /// A live data protection key with the standard base64 `material`.
 pub(crate) fn sealed_symmetric_key(
     sealer: &Arc<SecretSealer>,
-    id: i32,
+    id: i64,
     oid: Uuid,
     material: String,
     now: Timestamp,
@@ -52,7 +52,7 @@ pub(crate) fn sealed_symmetric_key(
             updated_at: None,
         },
         secret: secret::Model {
-            id: i64::from(id),
+            id,
             oid: sealed.reference.as_uuid(),
             owner_kind: sealed.owner.kind.as_ref().to_owned(),
             owner_oid: sealed.owner.oid,

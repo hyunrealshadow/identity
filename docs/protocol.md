@@ -195,7 +195,7 @@ for authorization requests.
 The PostgreSQL `resource` table identifies each target API by a unique `uri`,
 display `name`, `enabled` state and UUID `version` for optimistic locking.
 The `scope` table owns the permission definitions: `scope.resource_id` references
-`resource.oid`. A scope's `code` is unique within its resource; the same code may
+the resource row's `id`. A scope's `code` is unique within its resource; the same code may
 exist at another resource without conveying any authority there. Resources do
 not store a second JSON scope list or an authorization-mode setting.
 

@@ -14,6 +14,7 @@
 //!   system-managed client usable;
 //! - the GraphQL resource covers those scopes.
 
+use crate::database::repository::client::openid_connect_row::openid_connect_row_id;
 use identity_domain::audit::AuditAction;
 use identity_domain::{
     authorization::catalog::{ManagementScope, validate_catalog},
@@ -30,7 +31,7 @@ use url::Url;
 use uuid::Uuid;
 
 use super::{
-    oauth_resource::{ensure_graphql_resource_coverage, graphql_resource_oid},
+    oauth_resource::{ensure_graphql_resource_coverage, graphql_resource_id},
     reconcile::{record_client_change, record_system_audit},
     scope::resolve_builtin_scope_ids,
 };
@@ -230,8 +231,8 @@ async fn console_client(db: &DatabaseTransaction, oid: Uuid) -> Result<client::M
 async fn ensure_console_client_scopes(db: &DatabaseTransaction, oid: Uuid) -> Result<(), AppError> {
     let client = console_client(db, oid).await?;
     validate_catalog().map_err(AppError::internal)?;
-    let graphql_resource_oid = graphql_resource_oid(db).await?;
-    let scope_ids = ensure_scope_rows(db, &console_scope_names(), graphql_resource_oid).await?;
+    let graphql_resource_id = graphql_resource_id(db).await?;
+    let scope_ids = ensure_scope_rows(db, &console_scope_names(), graphql_resource_id).await?;
     if replace_client_scopes(db, client.id, &scope_ids).await? {
         record_client_change(db, client.id, oid, AuditAction::ClientScopeUpdate).await?;
     }
@@ -295,26 +296,30 @@ async fn configure_console_client(
 ) -> Result<(), AppError> {
     validate_catalog().map_err(AppError::internal)?;
     ensure_graphql_resource_coverage(db).await?;
-    let graphql_resource_oid = graphql_resource_oid(db).await?;
+    let graphql_resource_id = graphql_resource_id(db).await?;
     let now = Timestamp::now();
     let scope_names = console_scope_names();
-    let scope_ids = ensure_scope_rows(db, &scope_names, graphql_resource_oid).await?;
+    let scope_ids = ensure_scope_rows(db, &scope_names, graphql_resource_id).await?;
     let mut material_change =
         ensure_oidc_metadata(db, client_id, &config.redirect_uri, now).await?;
-    material_change |= ensure_web_platform(db, client_id, &config.redirect_uri, now).await?;
+    let openid_connect_id = openid_connect_row_id(db, client_id)
+        .await
+        .map_err(AppError::internal)?;
+    material_change |=
+        ensure_web_platform(db, openid_connect_id, &config.redirect_uri, now).await?;
     // The Console is system-managed: every start reconciles its ceiling to the
     // current catalog, so an upgrade that needs a new scope keeps it usable.
     material_change |= replace_client_scopes(db, client_id, &scope_ids).await?;
     // CORS origins are derived only from the explicitly configured Console origin.
     let origin = config.origin.origin().ascii_serialization();
     let cors = ClientCorsOriginEntity::insert(client_openid_connect_cors_origin::ActiveModel {
-        client_id: Set(client_id),
+        client_openid_connect_id: Set(openid_connect_id),
         origin: Set(origin),
         ..Default::default()
     })
     .on_conflict(
         OnConflict::columns([
-            ClientCorsOriginColumn::ClientId,
+            ClientCorsOriginColumn::ClientOpenidConnectId,
             ClientCorsOriginColumn::Origin,
         ])
         .do_nothing()
@@ -336,11 +341,11 @@ async fn configure_console_client(
 pub(super) async fn ensure_scope_rows(
     db: &impl ConnectionTrait,
     names: &[&'static str],
-    graphql_resource_oid: uuid::Uuid,
+    graphql_resource_id: i64,
 ) -> Result<Vec<i64>, AppError> {
     // Names may be exact concrete codes or trusted input selectors such as
     // `user.*` and `management.*`; only concrete rows are assigned.
-    resolve_builtin_scope_ids(db, names, graphql_resource_oid).await
+    resolve_builtin_scope_ids(db, names, graphql_resource_id).await
 }
 
 async fn ensure_oidc_metadata(
@@ -412,13 +417,13 @@ async fn ensure_oidc_metadata(
 
 async fn ensure_web_platform(
     db: &impl ConnectionTrait,
-    client_id: i64,
+    openid_connect_id: i64,
     redirect_uri: &Url,
     now: Timestamp,
 ) -> Result<bool, AppError> {
     let redirect_uris = json!([redirect_uri.as_str()]);
     let existing = ClientOpenIdConnectPlatformEntity::find()
-        .filter(ClientOpenIdConnectPlatformColumn::ClientId.eq(client_id))
+        .filter(ClientOpenIdConnectPlatformColumn::ClientOpenidConnectId.eq(openid_connect_id))
         .filter(ClientOpenIdConnectPlatformColumn::Platform.eq("web"))
         .one(db)
         .await
@@ -434,7 +439,7 @@ async fn ensure_web_platform(
         return Ok(true);
     }
     client_openid_connect_platform::ActiveModel {
-        client_id: Set(client_id),
+        client_openid_connect_id: Set(openid_connect_id),
         platform: Set("web".to_owned()),
         redirect_uris: Set(Some(redirect_uris)),
         created_at: Set(now.into()),

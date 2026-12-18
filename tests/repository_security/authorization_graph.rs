@@ -130,7 +130,7 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
         // A custom resource whose permissions nobody holds yet.
         sql(&db, "INSERT INTO resource(oid,uri,name) VALUES(gen_random_uuid(),'urn:orders','Orders');
             INSERT INTO scope(oid,resource_id,code,name,description)
-              SELECT gen_random_uuid(),oid,'orders.read','Read','' FROM resource WHERE uri='urn:orders'").await;
+              SELECT gen_random_uuid(),id,'orders.read','Read','' FROM resource WHERE uri='urn:orders'").await;
         let custom = ScopeOid::from_uuid(
             scalar(&db, "SELECT oid AS value FROM scope WHERE code='orders.read'").await,
         );
@@ -280,7 +280,7 @@ async fn postgres_scope_state_applies_to_holders_through_direct_and_group_paths(
         let dormant = user(&db, "dormant").await;
         sql(&db, "INSERT INTO resource(oid,uri,name) VALUES(gen_random_uuid(),'urn:orders','Orders');
             INSERT INTO scope(oid,resource_id,code,name,description)
-              SELECT gen_random_uuid(),oid,'orders.read','Read','' FROM resource WHERE uri='urn:orders';
+              SELECT gen_random_uuid(),id,'orders.read','Read','' FROM resource WHERE uri='urn:orders';
             INSERT INTO role(oid,name,description) VALUES(gen_random_uuid(),'Orders role','');
             INSERT INTO role_permission(oid,role_id,scope_id)
               SELECT gen_random_uuid(),r.id,s.id FROM role r, scope s WHERE r.name='Orders role' AND s.code='orders.read';

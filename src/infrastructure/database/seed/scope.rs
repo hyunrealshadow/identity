@@ -137,8 +137,8 @@ pub(crate) fn is_protocol_scope_code(code: &str) -> bool {
     )
 }
 
-pub(crate) fn builtin_scope_resource_id(code: &str, graphql_resource_oid: Uuid) -> Option<Uuid> {
-    (!is_protocol_scope_code(code)).then_some(graphql_resource_oid)
+pub(crate) fn builtin_scope_resource_id(code: &str, graphql_resource_id: i64) -> Option<i64> {
+    (!is_protocol_scope_code(code)).then_some(graphql_resource_id)
 }
 
 /// Resolve a trusted built-in scope within its ownership boundary. A duplicate
@@ -146,10 +146,10 @@ pub(crate) fn builtin_scope_resource_id(code: &str, graphql_resource_oid: Uuid) 
 pub(crate) async fn find_builtin_scope_id(
     db: &impl ConnectionTrait,
     code: &str,
-    graphql_resource_oid: Uuid,
+    graphql_resource_id: i64,
 ) -> Result<Option<i64>, AppError> {
     let mut query = ScopeEntity::find().filter(ScopeColumn::Code.eq(code));
-    query = match builtin_scope_resource_id(code, graphql_resource_oid) {
+    query = match builtin_scope_resource_id(code, graphql_resource_id) {
         Some(resource_id) => query.filter(ScopeColumn::ResourceId.eq(resource_id)),
         None => query.filter(ScopeColumn::ResourceId.is_null()),
     };
@@ -182,7 +182,7 @@ fn unresolved_scope_error(selector: &str) -> AppError {
 pub(crate) async fn resolve_builtin_scope_ids<S: AsRef<str>>(
     db: &impl ConnectionTrait,
     selectors: &[S],
-    graphql_resource_oid: Uuid,
+    graphql_resource_id: i64,
 ) -> Result<Vec<i64>, AppError> {
     let mut ids = Vec::new();
     for selector in selectors {
@@ -196,7 +196,7 @@ pub(crate) async fn resolve_builtin_scope_ids<S: AsRef<str>>(
                 .filter(|candidate| scope_pattern_matches(selector, candidate))
             {
                 matched = true;
-                let id = find_builtin_scope_id(db, code, graphql_resource_oid)
+                let id = find_builtin_scope_id(db, code, graphql_resource_id)
                     .await?
                     .ok_or_else(|| unresolved_scope_error(selector))?;
                 if !ids.contains(&id) {
@@ -207,7 +207,7 @@ pub(crate) async fn resolve_builtin_scope_ids<S: AsRef<str>>(
                 return Err(unresolved_scope_error(selector));
             }
         } else {
-            let id = find_builtin_scope_id(db, selector, graphql_resource_oid)
+            let id = find_builtin_scope_id(db, selector, graphql_resource_id)
                 .await?
                 .ok_or_else(|| unresolved_scope_error(selector))?;
             if !ids.contains(&id) {
@@ -396,13 +396,13 @@ pub async fn ensure_built_in_scopes(db: &DatabaseConnection) -> Result<(), AppEr
     // back the whole catalog refresh and `run_all` never proceeds to RBAC.
     ensure_no_reserved_scope_collisions(&transaction).await?;
 
-    let graphql_resource_oid = oauth_resource::graphql_resource_oid(&transaction).await?;
+    let graphql_resource_id = oauth_resource::graphql_resource_id(&transaction).await?;
 
     for definition in BUILT_IN_OPENID_CONNECT_SCOPES {
         upsert_scope(
             &transaction,
             ScopeUpsert {
-                resource_id: builtin_scope_resource_id(definition.code, graphql_resource_oid),
+                resource_id: builtin_scope_resource_id(definition.code, graphql_resource_id),
                 canonical_oid: None,
                 code: definition.code,
                 name: definition.name,
@@ -418,7 +418,7 @@ pub async fn ensure_built_in_scopes(db: &DatabaseConnection) -> Result<(), AppEr
         upsert_scope(
             &transaction,
             ScopeUpsert {
-                resource_id: Some(graphql_resource_oid),
+                resource_id: Some(graphql_resource_id),
                 canonical_oid: Some(built_in_permission_oid(management_scope).as_uuid()),
                 code: management_scope.name(),
                 name: management_name(management_scope),
@@ -430,7 +430,7 @@ pub async fn ensure_built_in_scopes(db: &DatabaseConnection) -> Result<(), AppEr
         .await?;
     }
 
-    reconcile_non_management_built_in_scopes(&transaction, graphql_resource_oid).await?;
+    reconcile_non_management_built_in_scopes(&transaction, graphql_resource_id).await?;
 
     transaction.commit().await.map_err(AppError::internal)?;
     Ok(())
@@ -485,7 +485,7 @@ const RENAMED_SELF_SERVICE_SCOPES: [(&str, &str); 2] = [
 /// built-in protocol or self-service scope rows.
 async fn reconcile_non_management_built_in_scopes(
     transaction: &DatabaseTransaction,
-    graphql_resource_oid: Uuid,
+    graphql_resource_id: i64,
 ) -> Result<(), AppError> {
     let (protocol, self_service): (Vec<_>, Vec<_>) = BUILT_IN_OPENID_CONNECT_SCOPES
         .iter()
@@ -504,7 +504,7 @@ async fn reconcile_non_management_built_in_scopes(
                 )
                 .add(
                     Condition::all()
-                        .add(ScopeColumn::ResourceId.eq(graphql_resource_oid))
+                        .add(ScopeColumn::ResourceId.eq(graphql_resource_id))
                         .add(ScopeColumn::Code.not_like("management.%"))
                         .add(ScopeColumn::Code.is_not_in(self_service)),
                 ),
@@ -524,11 +524,11 @@ async fn reconcile_non_management_built_in_scopes(
 
     for (old_code, new_code) in RENAMED_SELF_SERVICE_SCOPES {
         let Some(old_id) =
-            find_resource_scope_id(transaction, graphql_resource_oid, old_code).await?
+            find_resource_scope_id(transaction, graphql_resource_id, old_code).await?
         else {
             continue;
         };
-        let new_id = find_builtin_scope_id(transaction, new_code, graphql_resource_oid)
+        let new_id = find_builtin_scope_id(transaction, new_code, graphql_resource_id)
             .await?
             .ok_or_else(|| unresolved_scope_error(new_code))?;
         copy_scope_relations(transaction, old_id, new_id, false).await?;
@@ -656,17 +656,18 @@ pub(super) async fn copy_scope_relations(
     Ok(())
 }
 
-/// Row id of a built-in scope owned by `resource_oid`, under its exact code.
+/// Row id of a built-in scope owned by the resource `resource_id`, under its
+/// exact code.
 pub(super) async fn find_resource_scope_id(
     db: &impl ConnectionTrait,
-    resource_oid: Uuid,
+    resource_id: i64,
     code: &str,
 ) -> Result<Option<i64>, AppError> {
     ScopeEntity::find()
         .select_only()
         .column(ScopeColumn::Id)
         .filter(ScopeColumn::BuiltIn.eq(true))
-        .filter(ScopeColumn::ResourceId.eq(resource_oid))
+        .filter(ScopeColumn::ResourceId.eq(resource_id))
         .filter(ScopeColumn::Code.eq(code))
         .into_tuple::<i64>()
         .one(db)
@@ -760,7 +761,7 @@ fn built_in_identity_conflict() -> AppError {
 
 /// One built-in scope row as the seed expects it to be stored.
 struct ScopeUpsert<'a> {
-    resource_id: Option<Uuid>,
+    resource_id: Option<i64>,
     /// Required stable `oid` when the scope has a canonical identity.
     canonical_oid: Option<Uuid>,
     code: &'a str,

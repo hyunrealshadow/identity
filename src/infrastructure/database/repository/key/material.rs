@@ -10,7 +10,7 @@ use identity_domain::{
 use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, Set, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
 use uuid::Uuid;
@@ -19,7 +19,7 @@ use super::{
     PgKeyRepository,
     codec::{
         decode_key_data, encode_key_data, encode_public_jwk, normalize_jwk_kid, to_key_jwk,
-        to_stored_key, validate_jwk_algorithm,
+        to_key_jwk_of, to_stored_key, validate_jwk_algorithm,
     },
 };
 use crate::database::repository::{
@@ -73,8 +73,9 @@ pub(super) fn secret_row_error(error: SecretRowError) -> DbErr {
     }
 }
 
-/// Stores a key row and its sealed secret on the caller's transaction. The
-/// secret must have been sealed for this key and the purpose of its type.
+/// Stores a key row and its sealed secret on the caller's transaction, and
+/// returns the row's `id`. The secret must have been sealed for this key and
+/// the purpose of its type.
 pub(crate) async fn insert_sealed_key<C: ConnectionTrait>(
     connection: &C,
     oid: KeyOid,
@@ -82,7 +83,7 @@ pub(crate) async fn insert_sealed_key<C: ConnectionTrait>(
     expires_at: Option<Timestamp>,
     rotated_from: Option<Uuid>,
     now: Timestamp,
-) -> Result<(), DbErr> {
+) -> Result<i64, DbErr> {
     let sealed = data.secret();
     if sealed.owner != key_secret_owner(oid) || sealed.purpose != data.secret_purpose() {
         return Err(DbErr::Custom(
@@ -91,7 +92,7 @@ pub(crate) async fn insert_sealed_key<C: ConnectionTrait>(
     }
     let encoded = encode_key_data(&data.map_secret_ref(|sealed| sealed.reference))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
-    key::ActiveModel {
+    let inserted = key::ActiveModel {
         oid: Set(oid.as_uuid()),
         r#type: Set(data.key_type().to_string()),
         data: Set(encoded),
@@ -107,7 +108,8 @@ pub(crate) async fn insert_sealed_key<C: ConnectionTrait>(
     .await?;
     rows::insert(connection, sealed, now)
         .await
-        .map_err(secret_row_error)
+        .map_err(secret_row_error)?;
+    Ok(inserted.id)
 }
 
 impl PgKeyRepository {
@@ -155,17 +157,19 @@ impl PgKeyRepository {
             return Ok(keys);
         }
         let mut published: HashMap<Uuid, Vec<JwkAlgorithm>> = HashMap::new();
-        for binding in KeyJwkEntity::find()
-            .filter(KeyJwkColumn::KeyOid.is_in(asymmetric))
+        for (algorithm, key_oid) in KeyJwkEntity::find()
+            .select_only()
+            .column(KeyJwkColumn::Algorithm)
+            .column(KeyColumn::Oid)
+            .inner_join(key::Entity)
+            .filter(KeyColumn::Oid.is_in(asymmetric))
+            .into_tuple::<(String, Uuid)>()
             .all(&self.db)
             .await
             .map_err(storage)?
         {
-            if let Ok(algorithm) = binding.algorithm.parse() {
-                published
-                    .entry(binding.key_oid)
-                    .or_default()
-                    .push(algorithm);
+            if let Ok(algorithm) = algorithm.parse() {
+                published.entry(key_oid).or_default().push(algorithm);
             }
         }
         for key in &mut keys {
@@ -302,9 +306,24 @@ impl PgKeyRepository {
         }
 
         let now = Timestamp::now();
+        let key_ids: HashMap<Uuid, i64> = key::Entity::find()
+            .select_only()
+            .column(KeyColumn::Oid)
+            .column(KeyColumn::Id)
+            .filter(KeyColumn::Oid.is_in(inputs.iter().map(|input| input.key_oid.as_uuid())))
+            .into_tuple::<(Uuid, i64)>()
+            .all(&self.db)
+            .await
+            .map_err(storage)?
+            .into_iter()
+            .collect();
+        let mut key_oids = HashMap::new();
         let models: Vec<key_jwk::ActiveModel> = inputs
             .into_iter()
             .map(|input| {
+                let key_oid = input.key_oid.as_uuid();
+                let key_id = *key_ids.get(&key_oid).ok_or(KeyRepositoryError::NotFound)?;
+                key_oids.insert(key_id, key_oid);
                 let oid = Uuid::new_v4();
                 validate_jwk_algorithm(&input.jwk, input.algorithm)?;
                 let jwk = normalize_jwk_kid(input.jwk, oid);
@@ -312,7 +331,7 @@ impl PgKeyRepository {
 
                 Ok(key_jwk::ActiveModel {
                     oid: Set(oid),
-                    key_oid: Set(input.key_oid.as_uuid()),
+                    key_id: Set(key_id),
                     algorithm: Set(input.algorithm.to_string()),
                     jwk: Set(jwk),
                     created_at: Set(now.into()),
@@ -326,7 +345,13 @@ impl PgKeyRepository {
             .await
             .map_err(storage)?;
 
-        results.into_iter().map(to_key_jwk).collect()
+        results
+            .into_iter()
+            .map(|model| {
+                let key_oid = key_oids[&model.key_id];
+                to_key_jwk(model, key_oid)
+            })
+            .collect()
     }
 
     #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_active_jwks"))]
@@ -341,15 +366,15 @@ impl PgKeyRepository {
         algorithm: JwaSigningAlgorithm,
     ) -> Result<Option<KeyJwk>, KeyRepositoryError> {
         KeyJwkEntity::find()
-            .inner_join(key::Entity)
+            .find_also_related(key::Entity)
             .filter(KeyColumn::RevokedAt.is_null())
             .filter(KeyColumn::ExpiresAt.gt(Timestamp::now().to_db()))
-            .filter(KeyJwkColumn::KeyOid.eq(key_oid.as_uuid()))
+            .filter(KeyColumn::Oid.eq(key_oid.as_uuid()))
             .filter(KeyJwkColumn::Algorithm.eq(algorithm.as_str()))
             .one(&self.db)
             .await
             .map_err(storage)?
-            .map(to_key_jwk)
+            .map(to_key_jwk_of)
             .transpose()
     }
 
@@ -359,7 +384,15 @@ impl PgKeyRepository {
         key_oid: KeyOid,
     ) -> Result<(), KeyRepositoryError> {
         KeyJwkEntity::delete_many()
-            .filter(KeyJwkColumn::KeyOid.eq(key_oid.as_uuid()))
+            .filter(
+                KeyJwkColumn::KeyId.in_subquery(
+                    key::Entity::find()
+                        .select_only()
+                        .column(KeyColumn::Id)
+                        .filter(KeyColumn::Oid.eq(key_oid.as_uuid()))
+                        .into_query(),
+                ),
+            )
             .exec(&self.db)
             .await
             .map_err(storage)?;
@@ -371,7 +404,7 @@ async fn list_active_jwks_with_conn(
     db: &DatabaseConnection,
 ) -> Result<Vec<KeyJwk>, KeyRepositoryError> {
     KeyJwkEntity::find()
-        .inner_join(key::Entity)
+        .find_also_related(key::Entity)
         .filter(KeyColumn::RevokedAt.is_null())
         .filter(KeyColumn::ExpiresAt.gt(Timestamp::now().to_db()))
         .order_by_desc(Expr::col((key::Entity, KeyColumn::CreatedAt)))
@@ -389,6 +422,6 @@ async fn list_active_jwks_with_conn(
         .await
         .map_err(storage)?
         .into_iter()
-        .map(to_key_jwk)
+        .map(to_key_jwk_of)
         .collect()
 }

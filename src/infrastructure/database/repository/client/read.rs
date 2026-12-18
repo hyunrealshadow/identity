@@ -1,5 +1,6 @@
 //! Client reads: protocol lookups, logout queries, management records, and keyset pages.
 
+use super::openid_connect_row::openid_connect_row_of;
 use std::collections::{BTreeMap, HashMap};
 
 use identity_domain::{
@@ -74,15 +75,19 @@ pub(super) async fn load_records<C: ConnectionTrait>(
         .into_iter()
         .map(|row| (row.client_id, row))
         .collect::<HashMap<_, _>>();
+    let client_of = metadata
+        .values()
+        .map(|row| (row.id, row.client_id))
+        .collect::<HashMap<_, _>>();
     let mut platforms = HashMap::<i64, Vec<OpenIdConnectClientPlatform>>::new();
     for row in PlatformEntity::find()
-        .filter(PlatformColumn::ClientId.is_in(ids.clone()))
+        .filter(PlatformColumn::ClientOpenidConnectId.is_in(client_of.keys().copied()))
         .order_by_asc(PlatformColumn::Platform)
         .all(db)
         .await
         .map_err(storage)?
     {
-        let client_id = row.client_id;
+        let client_id = client_of[&row.client_openid_connect_id];
         platforms
             .entry(client_id)
             .or_default()
@@ -90,13 +95,16 @@ pub(super) async fn load_records<C: ConnectionTrait>(
     }
     let mut origins = HashMap::<i64, Vec<String>>::new();
     for row in CorsOriginEntity::find()
-        .filter(CorsOriginColumn::ClientId.is_in(ids))
+        .filter(CorsOriginColumn::ClientOpenidConnectId.is_in(client_of.keys().copied()))
         .order_by_asc(CorsOriginColumn::Origin)
         .all(db)
         .await
         .map_err(storage)?
     {
-        origins.entry(row.client_id).or_default().push(row.origin);
+        origins
+            .entry(client_of[&row.client_openid_connect_id])
+            .or_default()
+            .push(row.origin);
     }
 
     models
@@ -143,7 +151,7 @@ pub(super) async fn find_enabled_by_oid(
 
     let client_id = client_model.id;
     let platforms = PlatformEntity::find()
-        .filter(PlatformColumn::ClientId.eq(client_id))
+        .filter(PlatformColumn::ClientOpenidConnectId.in_subquery(openid_connect_row_of(client_id)))
         .all(db)
         .await
         .map_err(storage)?
@@ -215,14 +223,18 @@ pub(super) async fn find_logout_clients_by_session_oid(
         .map(|(client, _)| client.id)
         .collect::<Vec<_>>();
 
+    let client_of = client_rows
+        .iter()
+        .filter_map(|(client, metadata)| metadata.as_ref().map(|row| (row.id, client.id)))
+        .collect::<HashMap<_, _>>();
     let platform_models = PlatformEntity::find()
-        .filter(PlatformColumn::ClientId.is_in(matched_client_ids.clone()))
+        .filter(PlatformColumn::ClientOpenidConnectId.is_in(client_of.keys().copied()))
         .all(db)
         .await
         .map_err(storage)?;
     let mut platforms_by_client = BTreeMap::<i64, Vec<OpenIdConnectClientPlatform>>::new();
     for platform_model in platform_models {
-        let client_id = platform_model.client_id;
+        let client_id = client_of[&platform_model.client_openid_connect_id];
         platforms_by_client
             .entry(client_id)
             .or_default()
@@ -453,7 +465,7 @@ pub(super) async fn load_security_boundary<C: ConnectionTrait>(
             }
         });
     let platforms = PlatformEntity::find()
-        .filter(PlatformColumn::ClientId.eq(client_id))
+        .filter(PlatformColumn::ClientOpenidConnectId.in_subquery(openid_connect_row_of(client_id)))
         .all(db)
         .await?
         .into_iter()
@@ -462,7 +474,9 @@ pub(super) async fn load_security_boundary<C: ConnectionTrait>(
     let active_credentials = CredentialEntity::find()
         .select_only()
         .column(CredentialColumn::Oid)
-        .filter(CredentialColumn::ClientId.eq(client_id))
+        .filter(
+            CredentialColumn::ClientOpenidConnectId.in_subquery(openid_connect_row_of(client_id)),
+        )
         .filter(CredentialColumn::RevokedAt.is_null())
         .into_tuple::<Uuid>()
         .all(db)

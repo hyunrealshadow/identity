@@ -17,7 +17,7 @@ pub struct Model {
     #[sea_orm(unique)]
     #[sea_orm(default_expr = "Expr::cust(\"gen_random_uuid()\")")]
     pub oid: Uuid,
-    pub client_id: i64,
+    pub client_openid_connect_id: i64,
     pub r#type: String,
     #[sea_orm(column_type = "JsonBinary")]
     pub data: Json,
@@ -33,8 +33,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::client_openid_connect::Entity",
-        from = "Column::ClientId",
-        to = "super::client_openid_connect::Column::ClientId",
+        from = "Column::ClientOpenidConnectId",
+        to = "super::client_openid_connect::Column::Id",
         on_update = "Cascade",
         on_delete = "Cascade"
     )]

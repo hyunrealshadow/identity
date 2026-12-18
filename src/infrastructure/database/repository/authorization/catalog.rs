@@ -4,7 +4,6 @@ use identity_domain::authorization::{
     AuthorizationEntityKind, AuthorizationRepositoryError, ScopeOid,
 };
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
-use uuid::Uuid;
 
 use super::support::{corrupt, storage};
 use crate::database::entity::scope;
@@ -17,7 +16,7 @@ pub(crate) struct ResolvedScope {
     pub code: String,
     pub enabled: bool,
     /// `None` marks a protocol/identity scope.
-    pub resource_id: Option<Uuid>,
+    pub resource_id: Option<i64>,
 }
 
 pub(crate) async fn resolve_scopes<C: ConnectionTrait>(

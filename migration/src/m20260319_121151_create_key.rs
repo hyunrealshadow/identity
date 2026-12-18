@@ -36,7 +36,7 @@ impl MigrationTrait for Migration {
                 Table::create()
                     .table(Key::Table)
                     .if_not_exists()
-                    .col(pk_auto(Key::Id))
+                    .col(pk_auto(Key::Id).big_integer())
                     .col(uuid_uniq(Key::Oid))
                     .col(string(Key::Type))
                     .col(json_binary(Key::Data))

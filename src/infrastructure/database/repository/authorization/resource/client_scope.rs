@@ -22,7 +22,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::{PgResourceRepository, scope::to_record};
+use super::{
+    PgResourceRepository,
+    scope::{resource_oids, to_record},
+};
 use crate::database::{
     entity::{client, client_scope, scope},
     repository::{
@@ -77,10 +80,15 @@ impl PgResourceRepository {
             .all(&self.db)
             .await
             .map_err(storage)?;
+        let resources = resource_oids(
+            &self.db,
+            rows.iter().filter_map(|(_, scope)| scope.as_ref()),
+        )
+        .await?;
         KeysetRows::from_fetched(&query.window, rows).into_page(|(assignment, scope)| {
             let scope = scope.ok_or_else(corrupt)?;
             let id = scope.id;
-            let scope = to_record(scope)?;
+            let scope = to_record(scope, &resources)?;
             let cursor = match query.order {
                 ScopeOrder::CreatedAtAsc | ScopeOrder::CreatedAtDesc => {
                     SortKey::created_at_id(scope.created_at, id)

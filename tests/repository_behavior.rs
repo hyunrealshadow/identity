@@ -234,7 +234,7 @@ async fn postgres_consent_isolated_by_user_client_and_resource() {
                 "INSERT INTO resource(oid,uri,name) VALUES('{resource}','urn:test:api','API');
             INSERT INTO scope(id,code,name,description,resource_id,enabled) VALUES
             (1,'openid','OpenID','',NULL,true),(2,'email','Email','',NULL,true),
-            (3,'read','Read','','{resource}',true),(4,'disabled','Disabled','',NULL,false);
+            (3,'read','Read','',(SELECT id FROM resource WHERE oid='{resource}'),true),(4,'disabled','Disabled','',NULL,false);
             INSERT INTO user_client_consent(user_id,client_id,scope_id) VALUES
             ({a},{c},1),({a},{c},3),({a},{c},4),({b},{c},2),({a},{d},2)"
             ),
@@ -301,8 +301,8 @@ async fn postgres_credential_lookup_excludes_unusable_and_orders_newest() {
             (other,"client_secret", "0 days", "1 day", "NULL", "other-client"),
         ] {
             let oid = Uuid::new_v4();
-            sql(&db, &format!("INSERT INTO client_openid_connect_credential(oid,client_id,type,data,hint,created_at,expires_at,revoked_at)
-                VALUES('{oid}',{client},'{kind}','{{\"secret\":\"{secret}\"}}','hint',now()-interval '{age}',now()+interval '{expiry}',{revoked})")).await;
+            sql(&db, &format!("INSERT INTO client_openid_connect_credential(oid,client_openid_connect_id,type,data,hint,created_at,expires_at,revoked_at)
+                VALUES('{oid}',(SELECT id FROM client_openid_connect WHERE client_id={client}),'{kind}','{{\"secret\":\"{secret}\"}}','hint',now()-interval '{age}',now()+interval '{expiry}',{revoked})")).await;
             if secret=="older" || secret=="newer" { expected.insert(0, oid); }
         }
         let repo = PgClientCredentialRepository::new(db);
@@ -523,9 +523,9 @@ async fn postgres_collection_totals_match_filters_without_page_limits_or_join_du
         let role = Uuid::new_v4();
         sql(&db, &format!("INSERT INTO resource(oid,uri,name) VALUES('{resource}','urn:count:one','One'),('{other_resource}','urn:count:two','Two');
           INSERT INTO scope(id,oid,resource_id,code,name,description,enabled) VALUES
-          (1,'{read}','{resource}','read','Read','',true),
-          (2,'{}','{resource}','write','Write','',false),
-          (3,'{}','{other_resource}','read','Read','',true),
+          (1,'{read}',(SELECT id FROM resource WHERE oid='{resource}'),'read','Read','',true),
+          (2,'{}',(SELECT id FROM resource WHERE oid='{resource}'),'write','Write','',false),
+          (3,'{}',(SELECT id FROM resource WHERE oid='{other_resource}'),'read','Read','',true),
           (4,'{}',NULL,'openid','OpenID','',true);
           INSERT INTO role(id,oid,name,names,enabled) VALUES
           (1,'{role}','Totals A','{{\"en-US\":\"Totals A\"}}',true),
@@ -618,7 +618,7 @@ async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
         let (client_id, client_oid) = client(&db, "machine-app").await;
         let resource = Uuid::new_v4();
         sql(&db, &format!("INSERT INTO resource(oid,uri,name) VALUES('{resource}','urn:orders','Orders');
-          INSERT INTO scope(oid,resource_id,code,name,description,enabled) VALUES('{}','{resource}','orders.read','Read orders','',true);
+          INSERT INTO scope(oid,resource_id,code,name,description,enabled) VALUES('{}',(SELECT id FROM resource WHERE oid='{resource}'),'orders.read','Read orders','',true);
           INSERT INTO client_scope(client_id,scope_id) SELECT {client_id}, id FROM scope WHERE code IN ('orders.read','management.user.read') AND resource_id IS NOT NULL;",
           Uuid::new_v4())).await;
 

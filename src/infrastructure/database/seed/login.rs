@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::{
     console::{ensure_scope_rows, replace_client_scopes},
-    oauth_resource::graphql_resource_oid,
+    oauth_resource::graphql_resource_id,
     reconcile::record_client_change,
 };
 use crate::{
@@ -76,7 +76,7 @@ async fn ensure_login_client_in_transaction(db: &DatabaseTransaction) -> Result<
     }
 
     let scope_ids =
-        ensure_scope_rows(db, &LOGIN_SCOPE_NAMES, graphql_resource_oid(db).await?).await?;
+        ensure_scope_rows(db, &LOGIN_SCOPE_NAMES, graphql_resource_id(db).await?).await?;
     let mut changed = replace_client_scopes(db, client.id, &scope_ids).await?;
 
     let grant_types = json!([

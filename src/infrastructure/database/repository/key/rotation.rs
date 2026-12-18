@@ -31,7 +31,7 @@ use crate::database::{
 
 #[derive(FromQueryResult)]
 pub(super) struct KeyLifecycleRow {
-    pub id: i32,
+    pub id: i64,
     pub oid: Uuid,
     pub r#type: String,
     pub expires_at: DbTimestamp,
@@ -141,7 +141,7 @@ pub(super) async fn insert_successor<C: ConnectionTrait>(
     // published; its material was generated for them from the predecessor's
     // descriptor.
     let published = key_jwk::Entity::find()
-        .filter(key_jwk::Column::KeyOid.eq(previous.oid))
+        .filter(key_jwk::Column::KeyId.eq(previous.id))
         .all(txn)
         .await?
         .into_iter()
@@ -195,7 +195,8 @@ pub(super) async fn insert_key<C: ConnectionTrait>(
     rotated_from: Option<Uuid>,
     now: Timestamp,
 ) -> Result<Uuid, DbErr> {
-    insert_sealed_key(txn, oid, data, Some(now + KEY_LIFETIME), rotated_from, now).await?;
+    let key_id =
+        insert_sealed_key(txn, oid, data, Some(now + KEY_LIFETIME), rotated_from, now).await?;
     let oid = oid.as_uuid();
     for generated in jwks {
         let binding_oid = Uuid::new_v4();
@@ -204,7 +205,7 @@ pub(super) async fn insert_key<C: ConnectionTrait>(
         let jwk = encode_public_jwk(&jwk).map_err(|error| DbErr::Custom(error.to_string()))?;
         key_jwk::ActiveModel {
             oid: Set(binding_oid),
-            key_oid: Set(oid),
+            key_id: Set(key_id),
             algorithm: Set(generated.algorithm.as_str().to_owned()),
             jwk: Set(jwk),
             created_at: Set(now.into()),

@@ -207,7 +207,7 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
     };
     let platform_model = client_openid_connect_platform::Model {
         id: 37,
-        client_id: client_model.id,
+        client_openid_connect_id: oidc_metadata_model.id,
         platform: "web".to_owned(),
         redirect_uris: Some(json!(["https://client.example.com/callback"])),
         created_at: now.into(),

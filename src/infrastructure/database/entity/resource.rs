@@ -4,11 +4,9 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "resource")]
 pub struct Model {
-    #[sea_orm(
-        primary_key,
-        auto_increment = false,
-        default_expr = "Expr::cust(\"gen_random_uuid()\")"
-    )]
+    #[sea_orm(primary_key)]
+    pub id: i64,
+    #[sea_orm(unique, default_expr = "Expr::cust(\"gen_random_uuid()\")")]
     pub oid: Uuid,
     #[sea_orm(unique, column_type = "Text")]
     pub uri: String,

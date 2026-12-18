@@ -234,7 +234,7 @@ impl InstallRepository for PgInstallRepository {
 
         let callback_url = built_in_callback_url(&data.application_url)?;
         let logout_url = built_in_logout_url(&data.application_url)?;
-        client_openid_connect::ActiveModel {
+        let openid_connect = client_openid_connect::ActiveModel {
             client_id: Set(created_client.id),
             post_logout_redirect_uris: Set(Some(json!([logout_url.as_str()]))),
             response_types: Set(Some(json!([ResponseType::Code.to_string()]))),
@@ -260,7 +260,7 @@ impl InstallRepository for PgInstallRepository {
         .map_err(AppError::internal)?;
 
         client_openid_connect_platform::ActiveModel {
-            client_id: Set(created_client.id),
+            client_openid_connect_id: Set(openid_connect.id),
             platform: Set("web".to_owned()),
             redirect_uris: Set(Some(json!([callback_url.as_str()]))),
             created_at: Set(now.into()),
@@ -280,7 +280,7 @@ impl InstallRepository for PgInstallRepository {
                     ScopeColumn::ResourceId.in_subquery(
                         ResourceEntity::find()
                             .select_only()
-                            .column(ResourceColumn::Oid)
+                            .column(ResourceColumn::Id)
                             .filter(ResourceColumn::Uri.eq(API_RESOURCE))
                             .into_query(),
                     ),
@@ -309,7 +309,7 @@ impl InstallRepository for PgInstallRepository {
         });
         client_openid_connect_credential::ActiveModel {
             oid: Set(Uuid::new_v4()),
-            client_id: Set(created_client.id),
+            client_openid_connect_id: Set(openid_connect.id),
             r#type: Set(serialized_credential.type_),
             data: Set(serialized_credential.data),
             hint: Set(serialized_credential.hint),
@@ -323,7 +323,7 @@ impl InstallRepository for PgInstallRepository {
         .await
         .map_err(AppError::internal)?;
 
-        insert_sealed_key(
+        let key_id = insert_sealed_key(
             &txn,
             key_oid,
             &data.key_data,
@@ -343,7 +343,7 @@ impl InstallRepository for PgInstallRepository {
                 ))
                 .map(|jwk| key_jwk::ActiveModel {
                     oid: Set(Uuid::new_v4()),
-                    key_oid: Set(key_oid.as_uuid()),
+                    key_id: Set(key_id),
                     algorithm: Set(generated.algorithm.as_str().to_owned()),
                     jwk: Set(jwk),
                     created_at: Set(now.into()),
