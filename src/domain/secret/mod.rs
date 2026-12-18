@@ -5,6 +5,7 @@
 pub mod error;
 pub mod format;
 pub mod model;
+pub mod repository;
 pub mod sealed;
 
 pub use error::SecretError;
@@ -12,4 +13,5 @@ pub use model::{
     InvalidKekId, KekId, MAX_KEK_ID_LENGTH, ParseSecretFieldError, SecretOwner, SecretOwnerKind,
     SecretPurpose, SecretRef, SecretScheme,
 };
+pub use repository::{KekUsage, SecretRepository, SecretRepositoryError};
 pub use sealed::{SealedSecret, SecretExpectation, SecretValue};

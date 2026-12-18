@@ -4,6 +4,8 @@ mod audit_query;
 mod common;
 #[path = "repository_behavior/effective_permission_totals.rs"]
 mod effective_permission_totals;
+#[path = "repository_behavior/secret.rs"]
+mod secret;
 use common::isolated;
 use identity_infrastructure::database::timestamp::DbTimestamp;
 

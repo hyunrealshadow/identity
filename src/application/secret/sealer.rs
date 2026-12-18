@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use domain::secret::{
     KekId, SealedSecret, SecretError, SecretExpectation, SecretOwner, SecretPurpose, SecretRef,
@@ -150,6 +150,31 @@ impl SecretSealer {
             ),
         )?;
         Ok(SecretValue::new(plaintext))
+    }
+
+    /// Opens each expected secret from `loaded`, in the order expected. Every
+    /// expectation is checked on its own, so the same reference expected under
+    /// two owners opens for at most one of them; an expectation with no loaded
+    /// secret fails with [`SecretError::NotFound`].
+    #[must_use]
+    pub fn open_many(
+        &self,
+        expected: &[SecretExpectation],
+        loaded: &[SealedSecret],
+    ) -> Vec<Result<SecretValue, SecretError>> {
+        let by_reference: HashMap<SecretRef, &SealedSecret> = loaded
+            .iter()
+            .map(|sealed| (sealed.reference, sealed))
+            .collect();
+        expected
+            .iter()
+            .map(|expectation| {
+                by_reference
+                    .get(&expectation.reference)
+                    .ok_or(SecretError::NotFound)
+                    .and_then(|sealed| self.open(expectation, sealed))
+            })
+            .collect()
     }
 
     /// Rewraps the DEK of a secret held under another key with the active key

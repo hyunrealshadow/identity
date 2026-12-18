@@ -328,3 +328,47 @@ fn ring_debug_names_keys_without_material() {
     assert!(!printed.contains(&STANDARD.encode([0x41_u8; 32])));
     assert!(!printed.contains("65, 65"));
 }
+
+#[test]
+fn open_many_checks_each_expectation_in_request_order() {
+    let sealer = sealer(ring("v1", &[("v1", 0x11)]));
+    let first = sealer
+        .seal(owner(), SecretPurpose::ClientSecret, b"first")
+        .unwrap();
+    let second = sealer
+        .seal(owner(), SecretPurpose::ClientSecret, b"second")
+        .unwrap();
+    let elsewhere = SecretExpectation::new(
+        first.reference,
+        SecretOwner::new(SecretOwnerKind::ClientCredential, Uuid::from_u128(7)),
+        SecretPurpose::ClientSecret,
+    );
+    let missing =
+        SecretExpectation::new(SecretRef::generate(), owner(), SecretPurpose::ClientSecret);
+
+    let opened = sealer.open_many(
+        &[
+            expect(&second),
+            elsewhere,
+            missing,
+            expect(&first),
+            expect(&second),
+        ],
+        &[first.clone(), second.clone()],
+    );
+
+    let outcomes: Vec<Result<&[u8], &SecretError>> = opened
+        .iter()
+        .map(|result| result.as_ref().map(|value| value.expose()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        vec![
+            Ok(&b"second"[..]),
+            Err(&SecretError::OwnerMismatch),
+            Err(&SecretError::NotFound),
+            Ok(&b"first"[..]),
+            Ok(&b"second"[..]),
+        ]
+    );
+}

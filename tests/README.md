@@ -30,7 +30,7 @@ cargo test -p identity --test helm_configuration -- --ignored
 - `compose_configuration.rs`: rendered Docker Compose Identity configs loaded through `AppConfig::load()`
 - `observability.rs`: initialization through the public entry point inside an async runtime, actual OTLP export, and shutdown
 - `termination.rs`: SIGTERM handling, draining of open requests, and the startup lock
-- `repository_behavior.rs`: query isolation, lifecycle checks, cursor pagination, settings and profile updates, and concurrent single-use redemption
+- `repository_behavior.rs`: query isolation, lifecycle checks, cursor pagination, settings and profile updates, concurrent single-use redemption, and sealed secrets stored, detached and rewrapped only with their owner
 - `repository_security.rs`: password revocation, login concurrency, audit persistence, and transaction rollback
 - `common/`: a separate temporary schema for each database test, initialized through the normal migration entry point and cleaned up afterward, including on assertion failures
 - `support/`: shared integration fixtures, including the production Login installer process; temporary files are created under `.data/integration-tests/` and cleaned up automatically
