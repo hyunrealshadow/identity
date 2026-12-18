@@ -104,8 +104,10 @@ const ALGORITHM_FAMILIES: readonly AlgorithmFamily[] = [
   { id: 'rsa-pss', label: 'RSA-PSS', pattern: /^PS\d+$/ },
   { id: 'ecdsa', label: 'ECDSA', pattern: /^ES\d+K?$/ },
   { id: 'eddsa', label: 'EdDSA', pattern: /^(EdDSA|Ed25519|Ed448)$/ },
+  { id: 'ml-dsa', label: 'ML-DSA', pattern: /^ML-DSA-\d+$/ },
   { id: 'hmac', label: 'HMAC', pattern: /^HS\d+$/ },
   { id: 'ecdh', label: 'ECDH-ES', pattern: /^ECDH-ES(\+A\d+KW)?$/ },
+  { id: 'hpke', label: 'HPKE', pattern: /^HPKE-\d+(-KE)?$/ },
   { id: 'aes-kw', label: 'AES Key Wrap', pattern: /^A\d+(GCM)?KW$/ },
   { id: 'pbes2', label: 'PBES2', pattern: /^PBES2-/ },
   { id: 'aes-cbc', label: 'AES-CBC-HMAC', pattern: /^A\d+CBC-HS\d+$/ },
@@ -378,6 +380,11 @@ function ChoiceRow({
       }
       action={
         <div className="flex justify-end">
+          {/* Lives beside the control: in the row's children it would open an
+              empty, spaced block under every algorithm row. */}
+          <span role="status" aria-live="polite" className="sr-only">
+            {announcement}
+          </span>
           {!supported && choices.length === 0 ? (
             <Skeleton aria-busy="true" className="h-9 w-40 rounded-md" />
           ) : choices.length === 0 ? (
@@ -498,9 +505,6 @@ function ChoiceRow({
         </div>
       }
     >
-      <span role="status" aria-live="polite" className="sr-only">
-        {announcement}
-      </span>
       {errors[field] ? <RowError>{errors[field]}</RowError> : null}
     </SettingsRow>
   )
