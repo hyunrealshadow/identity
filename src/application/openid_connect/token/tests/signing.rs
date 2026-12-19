@@ -226,6 +226,7 @@ pub(super) fn build_token_service_with_key(
     );
     let (stored_keys, stored_bindings) = (vec![key.clone()], vec![binding]);
     TokenService::new(TokenServiceDependencies {
+        sealer: crate::secret::testing::test_sealer(),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo,
@@ -237,21 +238,21 @@ pub(super) fn build_token_service_with_key(
             user: test_user(user_oid),
         }),
         client_repo: Arc::new(InMemoryClientRepository),
-        credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
-            summary: ClientCredentialSummary {
-                oid: ClientCredentialOid::generate(),
-                client_oid: ClientOid::from_uuid(Uuid::nil()),
-                kind: ClientCredentialType::ClientSecret,
-                hint: "token".to_string(),
-                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
-                revoked_at: None,
-                created_at: Timestamp::now(),
-                updated_at: None,
-            },
-            data: ClientCredentialData::ClientSecret {
-                secret: "secret-123".to_string(),
-            },
-        }])),
+        credential_repo: Arc::new(cred_repo_with(vec![
+            crate::client::credential::sealed_secret_record(
+                ClientCredentialSummary {
+                    oid: ClientCredentialOid::generate(),
+                    client_oid: ClientOid::from_uuid(Uuid::nil()),
+                    kind: ClientCredentialType::ClientSecret,
+                    hint: "token".to_string(),
+                    expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                    revoked_at: None,
+                    created_at: Timestamp::now(),
+                    updated_at: None,
+                },
+                "secret-123".to_string(),
+            ),
+        ])),
         provider_service: provider_service(),
         data_protector: InMemoryDataProtector::new(),
     })
@@ -276,6 +277,7 @@ pub(super) fn build_token_service_with_scoped_claims(
     let (stored_keys, stored_bindings) = (vec![key.clone()], vec![binding]);
     (
         TokenService::new(TokenServiceDependencies {
+            sealer: crate::secret::testing::test_sealer(),
             session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
             authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
             grant_artifact_repo: repo,
@@ -285,21 +287,21 @@ pub(super) fn build_token_service_with_scoped_claims(
             )),
             user_repo: Arc::new(InMemoryUserRepository { user: user.clone() }),
             client_repo: Arc::new(ScopedClaimsClientRepository),
-            credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
-                summary: ClientCredentialSummary {
-                    oid: ClientCredentialOid::generate(),
-                    client_oid: ClientOid::from_uuid(Uuid::nil()),
-                    kind: ClientCredentialType::ClientSecret,
-                    hint: "token".to_string(),
-                    expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
-                    revoked_at: None,
-                    created_at: Timestamp::now(),
-                    updated_at: None,
-                },
-                data: ClientCredentialData::ClientSecret {
-                    secret: "secret-123".to_string(),
-                },
-            }])),
+            credential_repo: Arc::new(cred_repo_with(vec![
+                crate::client::credential::sealed_secret_record(
+                    ClientCredentialSummary {
+                        oid: ClientCredentialOid::generate(),
+                        client_oid: ClientOid::from_uuid(Uuid::nil()),
+                        kind: ClientCredentialType::ClientSecret,
+                        hint: "token".to_string(),
+                        expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                        revoked_at: None,
+                        created_at: Timestamp::now(),
+                        updated_at: None,
+                    },
+                    "secret-123".to_string(),
+                ),
+            ])),
             provider_service: provider_service(),
             data_protector: InMemoryDataProtector::new(),
         })
@@ -342,6 +344,7 @@ pub(super) async fn signing_key_provider_avoids_hot_path_repository_queries() {
     });
 
     let service = TokenService::new(TokenServiceDependencies {
+        sealer: crate::secret::testing::test_sealer(),
         session_repo: sessions_of(identity_domain::user::UserOid::generate()),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: Arc::new(MockGrantArtifactRepository::new()),

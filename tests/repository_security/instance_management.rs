@@ -97,7 +97,9 @@ async fn load_state(repo: &PgInstanceSettingRepository) -> InstanceSettingsState
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         owner(&db).await;
         let repo = PgInstanceSettingRepository::with_application_registry(db.clone());
         let group = EditableSettingGroup::Protocol;
@@ -142,7 +144,12 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         owner(&db).await;
         let repo = PgInstanceSettingRepository::with_application_registry(db.clone());
         let group = EditableSettingGroup::Authentication;
@@ -201,7 +208,12 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         owner(&db).await;
         let repo = PgInstanceSettingRepository::with_application_registry(db.clone());
         let group = EditableSettingGroup::Email;
@@ -410,7 +422,12 @@ fn key_management(repo: Arc<PgKeyRepository>) -> KeyManagementService {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_added_signing_keys_publish_their_certificate() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         owner(&db).await;
         let creator = administrator(&db, &[ManagementScope::KeysWrite]).await;
         let repo = Arc::new(PgKeyRepository::new(db.clone()));
@@ -466,7 +483,12 @@ async fn postgres_added_signing_keys_publish_their_certificate() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_adding_a_signing_key_keeps_the_default_algorithm() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         owner(&db).await;
         let creator = administrator(&db, &[ManagementScope::KeysWrite]).await;
         let service = key_management(Arc::new(PgKeyRepository::new(db.clone())));
@@ -507,7 +529,12 @@ async fn postgres_adding_a_signing_key_keeps_the_default_algorithm() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_request_encryption_keys_live_apart_from_signing_keys() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         owner(&db).await;
         let actor = administrator(
             &db,
@@ -668,7 +695,12 @@ fn revoke(authority: &ManagementAuthority, oid: KeyOid) -> RevokeKeyTransaction 
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         owner(&db).await;
         let repo = PgKeyRepository::new(db.clone());
         let owner = administrator(
@@ -800,7 +832,12 @@ async fn postgres_key_lifecycle_always_keeps_a_key_in_use() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_signing_key_rotation_publishes_new_key_ids() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         owner(&db).await;
         let owner = administrator(&db, &[ManagementScope::KeysWrite]).await;
         let data = AsymmetricKeyGeneratorImpl

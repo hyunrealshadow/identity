@@ -1,19 +1,18 @@
 use super::openid_connect_row::{openid_connect_row_id, openid_connect_row_of};
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use identity_domain::client::{
-    ClientCredentialData, ClientCredentialType, ClientOid, ClientRepositoryError,
-    LoginRotationPolicy, LoginRuntimeConfig,
+use identity_domain::{
+    client::{
+        ClientCredentialData, ClientCredentialType, ClientOid, ClientRepositoryError,
+        IssueClientSecret, LoginRotationPolicy, LoginRuntimeConfig,
+    },
+    secret::{SecretOwnerKind, SecretPurpose, Stored},
 };
 use jiff::{SignedDuration, Timestamp};
-use rand::{RngExt, rng};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait, sea_query::Expr,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, FromQueryResult, JoinType,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
 };
-use uuid::Uuid;
 
-use super::codec::serialize_credential_data;
+use super::{codec::credential_record_from_model, credential::insert_credential};
 use crate::database::{
     entity::{
         client,
@@ -23,8 +22,10 @@ use crate::database::{
             Column as ClientOpenIdConnectCredentialColumn,
             Entity as ClientOpenIdConnectCredentialEntity,
         },
+        secret::{self, Entity as SecretEntity},
     },
     query::advisory_transaction_lock,
+    repository::secret::rows as secret_rows,
     timestamp::{DbTimestamp, ToDb},
 };
 
@@ -104,13 +105,20 @@ async fn latest_secret_lifecycle<C: ConnectionTrait>(
         .map_err(storage)
 }
 
-async fn latest_secret<C: ConnectionTrait>(
+/// The newest active secret of a client, read with the secret stored for it
+/// in one statement.
+async fn latest_active_secret<C: ConnectionTrait>(
     db: &C,
     client_id: i64,
-    active_only: bool,
     now: Timestamp,
-) -> Result<Option<client_openid_connect_credential::Model>, ClientRepositoryError> {
-    let mut query = ClientOpenIdConnectCredentialEntity::find()
+) -> Result<
+    Option<(
+        client_openid_connect_credential::Model,
+        Option<secret::Model>,
+    )>,
+    ClientRepositoryError,
+> {
+    ClientOpenIdConnectCredentialEntity::find()
         .filter(
             ClientOpenIdConnectCredentialColumn::ClientOpenidConnectId
                 .in_subquery(openid_connect_row_of(client_id)),
@@ -120,31 +128,44 @@ async fn latest_secret<C: ConnectionTrait>(
                 .eq(ClientCredentialType::ClientSecret.to_string()),
         )
         .filter(ClientOpenIdConnectCredentialColumn::RevokedAt.is_null())
+        .filter(ClientOpenIdConnectCredentialColumn::ExpiresAt.gt(now.to_db()))
+        .join(
+            JoinType::LeftJoin,
+            secret_rows::held_for::<ClientOpenIdConnectCredentialEntity>(
+                ClientOpenIdConnectCredentialColumn::Oid,
+                SecretOwnerKind::ClientCredential,
+                SecretPurpose::ClientSecret,
+            ),
+        )
+        .select_also(SecretEntity)
         .order_by_desc(ClientOpenIdConnectCredentialColumn::CreatedAt)
-        .order_by_desc(ClientOpenIdConnectCredentialColumn::Id);
-    if active_only {
-        query = query.filter(ClientOpenIdConnectCredentialColumn::ExpiresAt.gt(now.to_db()));
-    }
-    query.one(db).await.map_err(storage)
+        .order_by_desc(ClientOpenIdConnectCredentialColumn::Id)
+        .one(db)
+        .await
+        .map_err(storage)
 }
 
 pub(super) async fn login_runtime_config(
     db: &DatabaseConnection,
     client_oid: ClientOid,
     now: Timestamp,
-) -> Result<Option<LoginRuntimeConfig>, ClientRepositoryError> {
+) -> Result<Option<Stored<LoginRuntimeConfig>>, ClientRepositoryError> {
     let Some(client) = builtin_login_client(db, client_oid).await? else {
         return Ok(None);
     };
-    let Some(credential) = latest_secret(db, client.id, true, now).await? else {
+    let Some((credential, secret)) = latest_active_secret(db, client.id, now).await? else {
         return Ok(None);
     };
-    let Some(secret) = credential
-        .data
-        .get("secret")
-        .and_then(|value| value.as_str())
-    else {
-        return Ok(None);
+    let secrets = secret
+        .map(secret_rows::decode)
+        .transpose()
+        .map_err(storage)?
+        .into_iter()
+        .collect();
+    let record =
+        credential_record_from_model(ClientOid::from_uuid(client.oid), credential, secrets)?;
+    let ClientCredentialData::ClientSecret { secret } = record.data else {
+        return Err(ClientRepositoryError::CorruptRecord);
     };
     let generation = ClientOpenIdConnectCredentialEntity::find()
         .select_only()
@@ -162,9 +183,13 @@ pub(super) async fn login_runtime_config(
         .map_err(storage)? as i64;
     Ok(Some(LoginRuntimeConfig {
         client_oid: ClientOid::from_uuid(client.oid),
-        client_secret: secret.to_owned(),
+        credential_oid: record.summary.oid,
+        client_secret: secret,
         generation,
-        secret_expires_at: credential.expires_at.instant(),
+        secret_expires_at: record
+            .summary
+            .expires_at
+            .ok_or(ClientRepositoryError::CorruptRecord)?,
     }))
 }
 
@@ -172,6 +197,7 @@ pub(super) async fn rotate_builtin_if_due(
     db: &DatabaseConnection,
     now: Timestamp,
     policy: &LoginRotationPolicy,
+    issue: &IssueClientSecret,
 ) -> Result<u64, ClientRepositoryError> {
     let txn = db.begin().await.map_err(storage)?;
     txn.execute(&advisory_transaction_lock(684395120247316901_i64))
@@ -196,26 +222,20 @@ pub(super) async fn rotate_builtin_if_due(
             continue;
         }
 
-        let mut secret_bytes = [0_u8; 32];
-        rng().fill(&mut secret_bytes);
-        let secret = URL_SAFE_NO_PAD.encode(secret_bytes);
-        let serialized = serialize_credential_data(ClientCredentialData::ClientSecret { secret });
+        let credential = issue()?;
+        if !matches!(credential.data, ClientCredentialData::ClientSecret { .. }) {
+            return Err(ClientRepositoryError::CredentialNotSecret);
+        }
         let openid_connect_id = openid_connect_row_id(&txn, client.id)
             .await
             .map_err(storage)?;
-        client_openid_connect_credential::ActiveModel {
-            oid: Set(Uuid::new_v4()),
-            client_openid_connect_id: Set(openid_connect_id),
-            r#type: Set(serialized.type_),
-            data: Set(serialized.data),
-            hint: Set(serialized.hint),
-            expires_at: Set((now + policy.credential_lifetime).into()),
-            revoked_at: Set(None),
-            created_at: Set(now.into()),
-            updated_at: Set(None),
-            ..Default::default()
-        }
-        .insert(&txn)
+        insert_credential(
+            &txn,
+            openid_connect_id,
+            &credential,
+            (now + policy.credential_lifetime).into(),
+            now,
+        )
         .await
         .map_err(storage)?;
 

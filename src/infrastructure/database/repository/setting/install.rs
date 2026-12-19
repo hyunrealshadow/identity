@@ -41,8 +41,7 @@ use crate::{
     },
     infrastructure::database::{
         entity::{
-            client, client_openid_connect, client_openid_connect_credential,
-            client_openid_connect_platform, client_scope,
+            client, client_openid_connect, client_openid_connect_platform, client_scope,
             client_scope::Entity as ClientScopeEntity,
             group_membership, key_jwk,
             key_jwk::Entity as KeyJwkEntity,
@@ -53,7 +52,7 @@ use crate::{
             user_credential,
         },
         repository::{
-            client::serialize_credential_data,
+            client::insert_credential,
             setting::{read_section, write_settings},
         },
     },
@@ -304,22 +303,19 @@ impl InstallRepository for PgInstallRepository {
         .await
         .map_err(AppError::internal)?;
 
-        let serialized_credential = serialize_credential_data(ClientCredentialData::ClientSecret {
-            secret: data.client_secret,
-        });
-        client_openid_connect_credential::ActiveModel {
-            oid: Set(Uuid::new_v4()),
-            client_openid_connect_id: Set(openid_connect.id),
-            r#type: Set(serialized_credential.type_),
-            data: Set(serialized_credential.data),
-            hint: Set(serialized_credential.hint),
-            expires_at: Set((now + data.client_secret_lifetime).into()),
-            revoked_at: Set(None),
-            created_at: Set(now.into()),
-            updated_at: Set(None),
-            ..Default::default()
+        if !matches!(
+            data.client_secret.data,
+            ClientCredentialData::ClientSecret { .. }
+        ) {
+            return Err(common::error::InternalError.into());
         }
-        .insert(&txn)
+        insert_credential(
+            &txn,
+            openid_connect.id,
+            &data.client_secret,
+            (now + data.client_secret_lifetime).into(),
+            now,
+        )
         .await
         .map_err(AppError::internal)?;
 

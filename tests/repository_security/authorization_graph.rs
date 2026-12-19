@@ -125,7 +125,9 @@ async fn role(
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_credentials() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         owner(&db).await;
         // A custom resource whose permissions nobody holds yet.
         sql(&db, "INSERT INTO resource(oid,uri,name) VALUES(gen_random_uuid(),'urn:orders','Orders');
@@ -273,7 +275,9 @@ async fn postgres_group_changes_stay_within_the_delegation_ceiling_and_keep_cred
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_scope_state_applies_to_holders_through_direct_and_group_paths() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         owner(&db).await;
         let direct = user(&db, "direct").await;
         let grouped = user(&db, "grouped").await;

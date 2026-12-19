@@ -1,17 +1,28 @@
 use std::sync::Arc;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     client::LoginRotationPolicy,
-    client::{ClientOid, ClientRepository},
+    client::{
+        ClientCredentialData, ClientCredentialOid, ClientOid, ClientRepository,
+        ClientRepositoryError,
+    },
     protocol::identifier,
 };
 use jiff::Timestamp;
+use rand::{RngExt as _, rng};
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::{
+    client::credential::seal_credential,
     error::AppError,
+    secret::SecretSealer,
     setting::{AppSettings, Setting},
 };
+
+/// A built-in client's secret is 32 random bytes.
+const BUILT_IN_SECRET_BYTES: usize = 32;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RuntimeConfigurationResponse {
@@ -40,15 +51,21 @@ pub struct OAuthClientRuntimeConfiguration {
 pub struct LoginRuntimeService {
     repository: Arc<dyn ClientRepository>,
     app: Setting<AppSettings>,
+    sealer: Arc<SecretSealer>,
     policy: LoginRotationPolicy,
 }
 
 impl LoginRuntimeService {
     #[must_use]
-    pub fn new(repository: Arc<dyn ClientRepository>, app: Setting<AppSettings>) -> Self {
+    pub fn new(
+        repository: Arc<dyn ClientRepository>,
+        app: Setting<AppSettings>,
+        sealer: Arc<SecretSealer>,
+    ) -> Self {
         Self {
             repository,
             app,
+            sealer,
             policy: LoginRotationPolicy::default(),
         }
     }
@@ -58,7 +75,7 @@ impl LoginRuntimeService {
         let Some(client_oid) = applications.login_client_id else {
             return Ok(None);
         };
-        let Some(config) = self
+        let Some(stored) = self
             .repository
             .login_runtime_config(ClientOid::from_uuid(client_oid), Timestamp::now())
             .await
@@ -66,6 +83,10 @@ impl LoginRuntimeService {
         else {
             return Ok(None);
         };
+        let config = self
+            .sealer
+            .open_record(stored.credential_oid.as_uuid(), stored)
+            .map_err(AppError::internal)?;
         let applications = ApplicationOrigins {
             domain: applications.domain.clone(),
             login_domain: applications.login_domain.clone(),
@@ -85,8 +106,21 @@ impl LoginRuntimeService {
     }
 
     pub async fn maintain(&self) -> Result<u64, AppError> {
+        let sealer = Arc::clone(&self.sealer);
+        let issue = move || {
+            let mut bytes = Zeroizing::new([0_u8; BUILT_IN_SECRET_BYTES]);
+            rng().fill(bytes.as_mut_slice());
+            seal_credential(
+                &sealer,
+                ClientCredentialOid::generate(),
+                ClientCredentialData::ClientSecret {
+                    secret: URL_SAFE_NO_PAD.encode(bytes.as_slice()),
+                },
+            )
+            .map_err(|error| ClientRepositoryError::Storage(Box::new(error)))
+        };
         self.repository
-            .rotate_builtin_if_due(Timestamp::now(), &self.policy)
+            .rotate_builtin_if_due(Timestamp::now(), &self.policy, &issue)
             .await
             .map_err(AppError::internal)
     }
@@ -97,19 +131,27 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use identity_domain::{
-        client::{ClientOid, ClientRepository, ClientRepositoryError},
+        client::{
+            ClientCredentialData, ClientCredentialOid, ClientOid, ClientRepository,
+            ClientRepositoryError, NewClientCredential,
+        },
         client::{LoginRotationPolicy, LoginRuntimeConfig},
+        secret::{Stored, held},
     };
     use jiff::{SignedDuration, Timestamp};
     use uuid::Uuid;
 
     use super::LoginRuntimeService;
-    use crate::setting::{AppSettings, Setting};
+    use crate::{
+        secret::testing::{stored, test_sealer},
+        setting::{AppSettings, Setting},
+    };
 
     #[derive(Default)]
     struct RecordingRepository {
         config_ids: Mutex<Vec<ClientOid>>,
         rotation_count: Mutex<u64>,
+        issued: Mutex<Vec<NewClientCredential>>,
     }
 
     #[async_trait::async_trait]
@@ -149,7 +191,7 @@ mod tests {
             &self,
             _registration: identity_domain::client::OpenIdConnectClientRegistration,
             _token: &str,
-            _current_secret: Option<String>,
+            _current_secret: Option<identity_domain::client::ClientCredentialOid>,
         ) -> Result<(), ClientRepositoryError> {
             unimplemented!()
         }
@@ -236,28 +278,36 @@ mod tests {
             &self,
             client_oid: ClientOid,
             now: Timestamp,
-        ) -> Result<Option<LoginRuntimeConfig>, ClientRepositoryError> {
+        ) -> Result<Option<Stored<LoginRuntimeConfig>>, ClientRepositoryError> {
             self.config_ids.lock().unwrap().push(client_oid);
-            Ok(Some(LoginRuntimeConfig {
-                client_oid,
-                client_secret: "login-secret".to_owned(),
-                generation: 1,
-                secret_expires_at: now + SignedDuration::from_hours(24),
-            }))
+            let credential_oid = ClientCredentialOid::generate();
+            Ok(Some(stored(
+                &test_sealer(),
+                credential_oid.as_uuid(),
+                LoginRuntimeConfig {
+                    client_oid,
+                    credential_oid,
+                    client_secret: "login-secret".to_owned(),
+                    generation: 1,
+                    secret_expires_at: now + SignedDuration::from_hours(24),
+                },
+            )))
         }
 
         async fn rotate_builtin_if_due(
             &self,
             _now: Timestamp,
             _policy: &LoginRotationPolicy,
+            issue: &identity_domain::client::IssueClientSecret,
         ) -> Result<u64, ClientRepositoryError> {
             *self.rotation_count.lock().unwrap() += 1;
+            self.issued.lock().unwrap().push(issue()?);
             Ok(1)
         }
     }
 
     fn service(repository: Arc<RecordingRepository>, app: AppSettings) -> LoginRuntimeService {
-        LoginRuntimeService::new(repository, Setting::fixed(app))
+        LoginRuntimeService::new(repository, Setting::fixed(app), test_sealer())
     }
 
     #[tokio::test]
@@ -277,12 +327,39 @@ mod tests {
             config.oauth_client.client_id,
             identity_domain::protocol::identifier::client_id(client_oid)
         );
+        assert_eq!(config.oauth_client.client_secret, "login-secret");
         assert_eq!(service.maintain().await.unwrap(), 1);
         assert_eq!(
             *repository.config_ids.lock().unwrap(),
             vec![ClientOid::from_uuid(client_oid)]
         );
         assert_eq!(*repository.rotation_count.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_rotated_secret_is_sealed_for_its_credential_and_hinted_by_its_plaintext() {
+        let repository = Arc::new(RecordingRepository::default());
+        let service = service(Arc::clone(&repository), AppSettings::default());
+
+        service.maintain().await.unwrap();
+        service.maintain().await.unwrap();
+
+        let issued = std::mem::take(&mut *repository.issued.lock().unwrap());
+        let secrets = issued
+            .into_iter()
+            .map(|credential| {
+                let ClientCredentialData::ClientSecret { secret } = test_sealer()
+                    .open_record(credential.oid.as_uuid(), held(credential.data))
+                    .unwrap()
+                else {
+                    panic!("a built-in client rotates to a shared secret")
+                };
+                assert_eq!(credential.hint, secret[secret.len() - 4..]);
+                secret
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(secrets[0].len(), 43);
+        assert_ne!(secrets[0], secrets[1]);
     }
 
     #[tokio::test]

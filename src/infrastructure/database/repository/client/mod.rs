@@ -13,21 +13,23 @@ use async_trait::async_trait;
 use identity_domain::{
     authentication::SessionOid,
     client::{
-        AddClientCredentialTransaction, ClientCredentialRecord, ClientCredentialRepository,
-        ClientCredentialResult, ClientCredentialRevokeResult, ClientCredentialSummary,
-        ClientCredentialType, ClientFilter, ClientOid, ClientQuery, ClientRepository,
-        ClientRepositoryError, ClientSecretResult, ClientStateTransaction,
-        CreateClientSecretTransaction, CreateClientTransaction, LoginRotationPolicy,
-        LoginRuntimeConfig, OpenIdConnectClient, OpenIdConnectClientRegistration,
-        RevokeClientCredentialTransaction, UpdateClientTransaction,
+        AddClientCredentialTransaction, ClientCredentialOid, ClientCredentialRecord,
+        ClientCredentialRepository, ClientCredentialResult, ClientCredentialRevokeResult,
+        ClientCredentialSummary, ClientCredentialType, ClientFilter, ClientOid, ClientQuery,
+        ClientRepository, ClientRepositoryError, ClientSecretResult, ClientStateTransaction,
+        CreateClientSecretTransaction, CreateClientTransaction, IssueClientSecret,
+        LoginRotationPolicy, LoginRuntimeConfig, OpenIdConnectClient,
+        OpenIdConnectClientRegistration, RevokeClientCredentialTransaction,
+        UpdateClientTransaction,
     },
     pagination::Page,
+    secret::Stored,
 };
 use jiff::Timestamp;
 use sea_orm::DatabaseConnection;
 
 pub(crate) use authority::{load_client_scope_authority, lock_live_client};
-pub(crate) use codec::serialize_credential_data;
+pub(crate) use credential::insert_credential;
 
 pub struct PgClientRepository {
     db: DatabaseConnection,
@@ -81,7 +83,7 @@ impl ClientRepository for PgClientRepository {
         &self,
         registration: OpenIdConnectClientRegistration,
         token: &str,
-        current_secret: Option<String>,
+        current_secret: Option<ClientCredentialOid>,
     ) -> Result<(), ClientRepositoryError> {
         registration::persist_registration(
             &self.db,
@@ -176,7 +178,7 @@ impl ClientRepository for PgClientRepository {
         &self,
         client_oid: ClientOid,
         now: Timestamp,
-    ) -> Result<Option<LoginRuntimeConfig>, ClientRepositoryError> {
+    ) -> Result<Option<Stored<LoginRuntimeConfig>>, ClientRepositoryError> {
         login_runtime::login_runtime_config(&self.db, client_oid, now).await
     }
 
@@ -185,8 +187,9 @@ impl ClientRepository for PgClientRepository {
         &self,
         now: Timestamp,
         policy: &LoginRotationPolicy,
+        issue: &IssueClientSecret,
     ) -> Result<u64, ClientRepositoryError> {
-        login_runtime::rotate_builtin_if_due(&self.db, now, policy).await
+        login_runtime::rotate_builtin_if_due(&self.db, now, policy, issue).await
     }
 }
 

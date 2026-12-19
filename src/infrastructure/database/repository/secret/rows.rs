@@ -29,9 +29,30 @@ pub enum SecretRowError {
     #[error("stored secret {0:?} is malformed")]
     Malformed(SecretRef),
 
+    /// The secret an owner is about to store was sealed for another owner or
+    /// purpose.
+    #[error("secret {0:?} is not sealed for the owner storing it")]
+    SealedForAnother(SecretRef),
+
     /// The secret to detach is not stored for that owner and purpose.
     #[error("secret {0:?} is not attached to the expected owner")]
     NotAttached(SecretRef),
+}
+
+/// Stores `sealed` for `owner`, the record about to reference it, as the
+/// secret it holds for `purpose`. Its owner must be written in the same
+/// transaction.
+pub async fn insert_for<C: ConnectionTrait>(
+    connection: &C,
+    owner: SecretOwner,
+    purpose: SecretPurpose,
+    sealed: &SealedSecret,
+    now: Timestamp,
+) -> Result<(), SecretRowError> {
+    if sealed.owner != owner || sealed.purpose != purpose {
+        return Err(SecretRowError::SealedForAnother(sealed.reference));
+    }
+    insert(connection, sealed, now).await
 }
 
 /// Stores a sealed secret. Its owner must be written in the same transaction.

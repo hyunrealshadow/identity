@@ -21,6 +21,7 @@ fn authenticator(
     credentials: Vec<ClientCredentialRecord>,
 ) -> ClientAuthenticator {
     ClientAuthenticator::new(ClientAuthenticatorDependencies {
+        sealer: crate::secret::testing::test_sealer(),
         client_repo,
         credential_repo: Arc::new(cred_repo_with(credentials)),
         provider_service: provider_service(),
@@ -90,8 +91,8 @@ async fn par_accepts_issuer_token_and_par_assertion_audiences_without_weakening_
 }
 
 fn secret_credential(secret: &str) -> ClientCredentialRecord {
-    ClientCredentialRecord {
-        summary: ClientCredentialSummary {
+    crate::client::credential::sealed_secret_record(
+        ClientCredentialSummary {
             oid: ClientCredentialOid::generate(),
             client_oid: ClientOid::from_uuid(Uuid::nil()),
             kind: ClientCredentialType::ClientSecret,
@@ -101,10 +102,8 @@ fn secret_credential(secret: &str) -> ClientCredentialRecord {
             created_at: Timestamp::now(),
             updated_at: None,
         },
-        data: ClientCredentialData::ClientSecret {
-            secret: secret.to_owned(),
-        },
-    }
+        secret.to_owned(),
+    )
 }
 
 fn public_key_credential(public_key: String) -> ClientCredentialRecord {
@@ -565,6 +564,7 @@ async fn rejected_client_secret_is_audited_for_that_client_only() {
         .times(1)
         .returning(|_| Ok(()));
     let authenticator = ClientAuthenticator::new(ClientAuthenticatorDependencies {
+        sealer: crate::secret::testing::test_sealer(),
         client_repo: Arc::new(InMemoryClientRepository),
         credential_repo: Arc::new(credential_repo),
         provider_service: provider_service(),

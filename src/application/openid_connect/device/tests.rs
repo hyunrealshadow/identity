@@ -107,8 +107,8 @@ fn device_client(grant_types: Vec<GrantType>, public: bool) -> OpenIdConnectClie
 }
 
 fn client_secret_credential() -> ClientCredentialRecord {
-    ClientCredentialRecord {
-        summary: ClientCredentialSummary {
+    crate::client::credential::sealed_secret_record(
+        ClientCredentialSummary {
             oid: ClientCredentialOid::generate(),
             client_oid: ClientOid::from_uuid(CLIENT_ID),
             kind: ClientCredentialType::ClientSecret,
@@ -118,10 +118,8 @@ fn client_secret_credential() -> ClientCredentialRecord {
             created_at: Timestamp::now(),
             updated_at: None,
         },
-        data: ClientCredentialData::ClientSecret {
-            secret: "secret-123".to_owned(),
-        },
-    }
+        "secret-123".to_owned(),
+    )
 }
 
 /// Builds the service under test around the caller's repository mocks.
@@ -179,6 +177,7 @@ fn build_service_with_credential(
 
     let client_repo: Arc<dyn ClientRepository> = Arc::new(DeviceClientRepository { client });
     let authenticator = Arc::new(ClientAuthenticator::new(ClientAuthenticatorDependencies {
+        sealer: crate::secret::testing::test_sealer(),
         client_repo: Arc::clone(&client_repo),
         credential_repo: Arc::new(credential_repo),
         provider_service: provider_service(),

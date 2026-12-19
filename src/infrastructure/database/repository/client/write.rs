@@ -473,6 +473,9 @@ pub(super) async fn delete(
     let txn = begin(db, &command.authority, ManagementScope::ClientsDelete).await?;
     let model = lock_client(&txn, command.client_oid, command.expected_version).await?;
     let model_name = model.name.clone();
+    super::credential::delete_client_credential_secrets(&txn, model.id)
+        .await
+        .map_err(storage)?;
     model.delete(&txn).await.map_err(storage)?;
     append_guarded_audit(
         &txn,

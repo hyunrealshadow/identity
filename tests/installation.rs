@@ -32,7 +32,9 @@ use serde_json::{Value, json};
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn installation_persists_same_origin_console_path_and_bootstraps_both_workloads() {
     common::isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         let console_seed = ConsoleClientSeedConfig::new(
             "https://identity.example.test", "https://identity.example.test",
             "https://identity.example.test/console/callback").unwrap();

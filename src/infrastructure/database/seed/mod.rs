@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
+use identity_application::secret::SecretSealer;
 use rbac::UnifiedRbacSeed;
 use sea_orm::DatabaseConnection;
 use tracing::info;
@@ -37,7 +40,13 @@ impl Seed for BuiltInClientsSeed {
     }
 }
 
-pub async fn run_all(db: &DatabaseConnection) -> Result<(), AppError> {
+/// Runs every seed. `sealer` seals the secrets a seed stores.
+pub async fn run_all(
+    db: &DatabaseConnection,
+    #[cfg_attr(not(feature = "oidc-conformance"), allow(unused_variables))] sealer: &Arc<
+        SecretSealer,
+    >,
+) -> Result<(), AppError> {
     let seeds: Vec<Box<dyn Seed>> = vec![
         Box::new(setting::SettingDefaultsSeed),
         // The reserved GraphQL resource must exist before any resource-owned
@@ -47,7 +56,9 @@ pub async fn run_all(db: &DatabaseConnection) -> Result<(), AppError> {
         Box::new(UnifiedRbacSeed::new()),
         Box::new(BuiltInClientsSeed),
         #[cfg(feature = "oidc-conformance")]
-        Box::new(conformance::ConformanceSeed),
+        Box::new(conformance::ConformanceSeed {
+            sealer: Arc::clone(sealer),
+        }),
     ];
 
     for seed in seeds {

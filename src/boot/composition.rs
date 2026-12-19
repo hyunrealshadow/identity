@@ -228,6 +228,7 @@ pub fn build_services(
             client_repo: client_repo.clone(),
             credential_repo: client_credential_repo.clone(),
             provider_service: Arc::clone(&oidc_provider),
+            sealer: Arc::clone(&secret_sealer),
         })
         .with_remote_fetcher(Arc::clone(&remote_fetcher)),
     );
@@ -380,6 +381,7 @@ pub fn build_services(
             client_credential_repo.clone(),
             data_protector.clone(),
             Arc::new(ClientPublicKeyReaderImpl),
+            Arc::clone(&secret_sealer),
         )
         .with_remote_fetcher(Arc::clone(&remote_fetcher))
         .with_provider(Arc::clone(&oidc_provider))
@@ -403,6 +405,7 @@ pub fn build_services(
             data_protector: data_protector.clone(),
             session_repo: session_repo.clone(),
             authority_repo: authority_query.clone(),
+            sealer: Arc::clone(&secret_sealer),
         })
         .with_remote_fetcher(Arc::clone(&remote_fetcher))
         .with_runtime_key_ring(settings.key_ring())
@@ -432,6 +435,7 @@ pub fn build_services(
             client_repo.clone(),
             client_credential_repo.clone(),
             authority_query,
+            Arc::clone(&secret_sealer),
         )
         .with_remote_fetcher(Arc::clone(&remote_fetcher))
         .with_default_skip_consent(conformance_mode_active())
@@ -451,6 +455,7 @@ pub fn build_services(
         login_runtime: LoginRuntimeService::new(
             client_repo.clone(),
             settings.setting::<AppSettings>(),
+            Arc::clone(&secret_sealer),
         ),
         console_runtime: ConsoleRuntimeService::new(
             settings.setting::<AppSettings>(),

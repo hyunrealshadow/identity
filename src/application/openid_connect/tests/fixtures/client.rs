@@ -138,7 +138,7 @@ macro_rules! impl_lookup_client_repository {
                 &self,
                 _registration: identity_domain::client::OpenIdConnectClientRegistration,
                 _token: &str,
-                _current_secret: Option<String>,
+                _current_secret: Option<identity_domain::client::ClientCredentialOid>,
             ) -> Result<(), identity_domain::client::ClientRepositoryError> {
                 unimplemented!()
             }
@@ -244,7 +244,7 @@ macro_rules! impl_lookup_client_repository {
                 _client_oid: identity_domain::client::ClientOid,
                 _now: jiff::Timestamp,
             ) -> Result<
-                Option<identity_domain::client::LoginRuntimeConfig>,
+                Option<identity_domain::secret::Stored<identity_domain::client::LoginRuntimeConfig>>,
                 identity_domain::client::ClientRepositoryError,
             > {
                 unimplemented!()
@@ -254,6 +254,7 @@ macro_rules! impl_lookup_client_repository {
                 &self,
                 _now: jiff::Timestamp,
                 _policy: &identity_domain::client::LoginRotationPolicy,
+                _issue: &identity_domain::client::IssueClientSecret,
             ) -> Result<u64, identity_domain::client::ClientRepositoryError> {
                 unimplemented!()
             }
@@ -308,7 +309,7 @@ impl ClientRepository for ConfiguredClientRepository {
         &self,
         _registration: identity_domain::client::OpenIdConnectClientRegistration,
         _token: &str,
-        _current_secret: Option<String>,
+        _current_secret: Option<identity_domain::client::ClientCredentialOid>,
     ) -> Result<(), ClientRepositoryError> {
         unimplemented!()
     }
@@ -389,7 +390,10 @@ impl ClientRepository for ConfiguredClientRepository {
         &self,
         _client_oid: ClientOid,
         _now: Timestamp,
-    ) -> Result<Option<identity_domain::client::LoginRuntimeConfig>, ClientRepositoryError> {
+    ) -> Result<
+        Option<identity_domain::secret::Stored<identity_domain::client::LoginRuntimeConfig>>,
+        ClientRepositoryError,
+    > {
         unimplemented!()
     }
 
@@ -397,6 +401,7 @@ impl ClientRepository for ConfiguredClientRepository {
         &self,
         _now: Timestamp,
         _policy: &identity_domain::client::LoginRotationPolicy,
+        _issue: &identity_domain::client::IssueClientSecret,
     ) -> Result<u64, ClientRepositoryError> {
         unimplemented!()
     }

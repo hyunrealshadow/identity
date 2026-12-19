@@ -81,7 +81,7 @@ impl AppBuilder {
             database::migrate(&db).await?;
         }
 
-        seed::run_all(&db).await?;
+        seed::run_all(&db, &self.secret_sealer).await?;
         startup_lock.release().await?;
         self.db = Some(db);
         Ok(self)

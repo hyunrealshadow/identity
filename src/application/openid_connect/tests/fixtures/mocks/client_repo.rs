@@ -35,7 +35,7 @@ mock! {
             &self,
             registration: OpenIdConnectClientRegistration,
             token: &str,
-            current_secret: Option<String>,
+            current_secret: Option<identity_domain::client::ClientCredentialOid>,
         ) -> Result<(), ClientRepositoryError>;
         async fn find_by_registration_access_token(
             &self,
@@ -80,11 +80,12 @@ mock! {
             &self,
             client_oid: ClientOid,
             now: Timestamp,
-        ) -> Result<Option<LoginRuntimeConfig>, ClientRepositoryError>;
+        ) -> Result<Option<identity_domain::secret::Stored<LoginRuntimeConfig>>, ClientRepositoryError>;
         async fn rotate_builtin_if_due(
             &self,
             now: Timestamp,
             policy: &LoginRotationPolicy,
+            issue: &identity_domain::client::IssueClientSecret,
         ) -> Result<u64, ClientRepositoryError>;
     }
 }

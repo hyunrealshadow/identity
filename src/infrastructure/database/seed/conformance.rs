@@ -21,7 +21,8 @@ use identity_application::{
     },
     user::{Argon2Options, Argon2Variant, Argon2Version},
 };
-use identity_domain::client::{ClientCredentialData, GrantType};
+use identity_application::{client::credential::seal_credential, secret::SecretSealer};
+use identity_domain::client::{ClientCredentialData, ClientCredentialOid, GrantType};
 use identity_domain::oauth_grant::ResponseType;
 use identity_domain::protocol::TokenEndpointAuthMethod;
 use jiff::Timestamp;
@@ -30,6 +31,7 @@ use sea_orm::{
     Set, TransactionTrait,
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
 use tracing::{debug, info};
 use uuid::Uuid;
 
@@ -49,7 +51,6 @@ use crate::{
             client_openid_connect::{
                 Column as ClientOpenIdConnectColumn, Entity as ClientOpenIdConnectEntity,
             },
-            client_openid_connect_credential,
             client_openid_connect_credential::{
                 Column as ClientOpenIdConnectCredentialColumn,
                 Entity as ClientOpenIdConnectCredentialEntity,
@@ -66,13 +67,16 @@ use crate::{
             user_credential,
         },
         repository::audit,
-        repository::{client::serialize_credential_data, setting::write_settings},
+        repository::{client::insert_credential, setting::write_settings},
         timestamp::DbTimestamp,
     },
 };
 
-/// Seed that creates the fixed conformance test user and OIDC clients.
-pub struct ConformanceSeed;
+/// Seed that creates the fixed conformance test user and OIDC clients,
+/// sealing their secrets with `sealer`.
+pub struct ConformanceSeed {
+    pub sealer: Arc<SecretSealer>,
+}
 
 #[async_trait]
 impl Seed for ConformanceSeed {
@@ -81,7 +85,7 @@ impl Seed for ConformanceSeed {
     }
 
     async fn run(&self, db: &DatabaseConnection) -> Result<(), AppError> {
-        run(db).await
+        run(db, &self.sealer).await
     }
 }
 
@@ -161,7 +165,7 @@ struct ConformanceOidcMetadataValues {
 }
 
 /// Run the conformance seed.  Safe to call multiple times.
-pub async fn run(db: &DatabaseConnection) -> Result<(), AppError> {
+pub async fn run(db: &DatabaseConnection, sealer: &SecretSealer) -> Result<(), AppError> {
     let txn = db.begin().await.map_err(AppError::internal)?;
 
     let now = Timestamp::now();
@@ -263,7 +267,7 @@ pub async fn run(db: &DatabaseConnection) -> Result<(), AppError> {
 
     for spec in conformance_client_specs() {
         let (client_id, client_oid, mut material_change) =
-            ensure_conformance_client(&txn, spec, now).await?;
+            ensure_conformance_client(&txn, sealer, spec, now).await?;
         material_change |= ensure_web_platform_redirect_uri(&txn, client_id).await?;
         material_change |= assign_all_built_in_oidc_scopes(&txn, client_id).await?;
 
@@ -442,6 +446,7 @@ fn conformance_client_specs() -> &'static [ConformanceClientSpec] {
 
 async fn ensure_conformance_client(
     db: &impl ConnectionTrait,
+    sealer: &SecretSealer,
     spec: &ConformanceClientSpec,
     now: Timestamp,
 ) -> Result<(i64, Uuid, bool), AppError> {
@@ -487,7 +492,8 @@ async fn ensure_conformance_client(
     };
 
     material_change |= ensure_conformance_oidc_metadata(db, client_id, spec, now).await?;
-    ensure_conformance_client_secret(db, client_id, credential_oid, spec.secret, now).await?;
+    ensure_conformance_client_secret(db, sealer, client_id, credential_oid, spec.secret, now)
+        .await?;
 
     Ok((client_id, client_oid, material_change))
 }
@@ -587,16 +593,12 @@ fn conformance_oidc_metadata_values(spec: &ConformanceClientSpec) -> Conformance
 
 async fn ensure_conformance_client_secret(
     db: &impl ConnectionTrait,
+    sealer: &SecretSealer,
     client_id: i64,
     credential_oid: Uuid,
     secret: &str,
     now: Timestamp,
 ) -> Result<(), AppError> {
-    let serialized_credential = serialize_credential_data(ClientCredentialData::ClientSecret {
-        secret: secret.to_owned(),
-    });
-    let expires_at = DbTimestamp::NEVER;
-
     let exists = ClientOpenIdConnectCredentialEntity::find()
         .filter(ClientOpenIdConnectCredentialColumn::Oid.eq(credential_oid))
         .one(db)
@@ -611,21 +613,17 @@ async fn ensure_conformance_client_secret(
     let openid_connect_id = openid_connect_row_id(db, client_id)
         .await
         .map_err(AppError::internal)?;
-    client_openid_connect_credential::ActiveModel {
-        oid: Set(credential_oid),
-        client_openid_connect_id: Set(openid_connect_id),
-        r#type: Set(serialized_credential.type_),
-        data: Set(serialized_credential.data),
-        hint: Set(serialized_credential.hint),
-        expires_at: Set(expires_at),
-        revoked_at: Set(None),
-        created_at: Set(now.into()),
-        updated_at: Set(None),
-        ..Default::default()
-    }
-    .insert(db)
-    .await
+    let credential = seal_credential(
+        sealer,
+        ClientCredentialOid::from_uuid(credential_oid),
+        ClientCredentialData::ClientSecret {
+            secret: secret.to_owned(),
+        },
+    )
     .map_err(AppError::internal)?;
+    insert_credential(db, openid_connect_id, &credential, DbTimestamp::NEVER, now)
+        .await
+        .map_err(AppError::internal)?;
 
     Ok(())
 }

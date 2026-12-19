@@ -7,7 +7,8 @@ pub mod workload;
 
 pub use credential::{
     ClientCredentialData, ClientCredentialOid, ClientCredentialRecord, ClientCredentialSummary,
-    ClientCredentialType, OpenIdConnectCredentialType, ParseClientCredentialTypeError,
+    ClientCredentialType, NewClientCredential, OpenIdConnectCredentialType,
+    ParseClientCredentialTypeError,
 };
 pub use model::{
     AccessTokenFormat, Client, ClientAdvancedSettings, ClientAssertionType, ClientFilter,
@@ -30,8 +31,9 @@ pub use repository::{
     AddClientCredentialTransaction, ClientCredentialRepository, ClientCredentialResult,
     ClientCredentialRevokeResult, ClientEntityKind, ClientQuery, ClientRepository,
     ClientRepositoryError, ClientSecretResult, ClientStateTransaction,
-    CreateClientSecretTransaction, CreateClientTransaction, IssuedClientSecret, NewClientSecret,
-    OpenIdConnectClientRegistration, RevokeClientCredentialTransaction, UpdateClientTransaction,
+    CreateClientSecretTransaction, CreateClientTransaction, IssueClientSecret, IssuedClientSecret,
+    NewClientSecret, OpenIdConnectClientRegistration, RegistrationCredential,
+    RevokeClientCredentialTransaction, UpdateClientTransaction,
 };
 pub use withdrawal::{ClientSecurityBoundary, ClientSecuritySettings, ClientWithdrawal};
 pub use workload::{BUILTIN_CLIENT_SECRET_LIFETIME, LoginRotationPolicy, LoginRuntimeConfig};

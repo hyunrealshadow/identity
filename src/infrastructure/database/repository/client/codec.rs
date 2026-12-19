@@ -12,6 +12,7 @@ use identity_domain::{
         OpenIdConnectClientPlatform, OpenIdConnectClientPlatformType, OpenIdConnectClientSettings,
     },
     key::PublicJwk,
+    secret::{HeldSecret, HoldsSecret, Sealed, SealedSecret, SecretRef},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_value, json, to_value};
@@ -23,7 +24,7 @@ use crate::database::{
         client, client_openid_connect, client_openid_connect_credential,
         client_openid_connect_platform,
     },
-    repository::{localized, shared::decode_nonnullable_expiry},
+    repository::{localized, secret::reference::SecretRefJson, shared::decode_nonnullable_expiry},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,8 +355,9 @@ pub(super) fn to_platform(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawClientSecretData {
-    secret: String,
+    secret: SecretRefJson,
 }
 
 #[derive(Debug, Deserialize)]
@@ -378,79 +380,48 @@ struct RawClientJsonWebKeySetData {
 pub(crate) struct SerializedCredentialData {
     pub type_: String,
     pub data: Value,
-    pub hint: String,
 }
 
+/// A credential's row data: a secret is held by reference, keys in full.
 pub(crate) fn serialize_credential_data(
-    credential: ClientCredentialData,
+    credential: &Sealed<ClientCredentialData>,
 ) -> SerializedCredentialData {
-    match credential {
-        ClientCredentialData::ClientSecret { secret } => SerializedCredentialData {
-            type_: ClientCredentialType::ClientSecret.to_string(),
-            hint: masked_client_secret_hint(&secret),
-            data: json!({ "secret": secret }),
-        },
-        ClientCredentialData::ClientPublicKey { public_key, jwk } => {
-            let hint = jwk
-                .as_ref()
-                .and_then(|value| value.key_id())
-                .or_else(|| jwk.as_ref().and_then(|value| value.algorithm()))
-                .unwrap_or("client_public_key")
-                .to_owned();
-            SerializedCredentialData {
-                type_: ClientCredentialType::ClientPublicKey.to_string(),
-                hint,
-                data: json!({
-                    "public_key": public_key,
-                    "jwk": jwk.map(PublicJwkWire::from),
-                }),
-            }
+    let data = match credential {
+        ClientCredentialData::ClientSecret { secret } => {
+            json!({ "secret": SecretRefJson::from(secret.reference) })
         }
+        ClientCredentialData::ClientPublicKey { public_key, jwk } => json!({
+            "public_key": public_key,
+            "jwk": jwk.as_ref().map(PublicJwkWire::from),
+        }),
         ClientCredentialData::ClientJsonWebKeySet {
             jwks_uri,
             last_updated,
             expires_at,
             public_keys,
             jwks,
-        } => SerializedCredentialData {
-            type_: ClientCredentialType::ClientJsonWebKeySet.to_string(),
-            hint: jwks_uri.to_string(),
-            data: json!({
-                "jwks_uri": jwks_uri,
-                "last_updated": last_updated,
-                "expires_at": expires_at,
-                "public_keys": public_keys,
-                "jwks": jwks.into_iter().map(PublicJwkWire::from).collect::<Vec<_>>(),
-            }),
-        },
-    }
-}
-
-/// The last four characters identify a secret; the presentation adds the
-/// mask. A secret too short to reveal part of it gets an empty hint.
-fn masked_client_secret_hint(secret: &str) -> String {
-    if secret.chars().count() > 4 {
-        secret
-            .chars()
-            .rev()
-            .take(4)
-            .collect::<String>()
-            .chars()
-            .rev()
-            .collect()
-    } else {
-        String::new()
+        } => json!({
+            "jwks_uri": jwks_uri,
+            "last_updated": last_updated,
+            "expires_at": expires_at,
+            "public_keys": public_keys,
+            "jwks": jwks.iter().map(PublicJwkWire::from).collect::<Vec<_>>(),
+        }),
+    };
+    SerializedCredentialData {
+        type_: credential.kind().to_string(),
+        data,
     }
 }
 
 pub(super) fn deserialize_credential_data(
     kind: &ClientCredentialType,
     raw: &Value,
-) -> Result<ClientCredentialData, ClientRepositoryError> {
+) -> Result<ClientCredentialData<SecretRef>, ClientRepositoryError> {
     match kind {
         ClientCredentialType::ClientSecret => from_value::<RawClientSecretData>(raw.clone())
             .map(|data| ClientCredentialData::ClientSecret {
-                secret: data.secret,
+                secret: data.secret.into(),
             })
             .map_err(|_| ClientRepositoryError::CorruptRecord),
         ClientCredentialType::ClientPublicKey => from_value::<RawClientPublicKeyData>(raw.clone())
@@ -526,15 +497,26 @@ pub(super) fn credential_summary_from_model(
     )
 }
 
+/// A credential row with the secret it references, picked from `secrets`
+/// stored for it.
 pub(super) fn credential_record_from_model(
     client_oid: ClientOid,
     model: client_openid_connect_credential::Model,
+    secrets: Vec<SealedSecret>,
 ) -> Result<ClientCredentialRecord, ClientRepositoryError> {
     let kind = model
         .r#type
         .parse::<ClientCredentialType>()
         .map_err(ClientRepositoryError::ParseCredentialType)?;
-    let data = deserialize_credential_data(&kind, &model.data)?;
+    let data = deserialize_credential_data(&kind, &model.data)?
+        .try_map_secrets(|_, reference| {
+            let sealed = secrets
+                .iter()
+                .find(|sealed| sealed.reference == reference)
+                .cloned();
+            Ok::<_, std::convert::Infallible>(HeldSecret::new(reference, sealed))
+        })
+        .unwrap_or_else(|never| match never {});
     let summary = credential_summary_from_model(client_oid, model)?;
     Ok(ClientCredentialRecord { summary, data })
 }
@@ -549,6 +531,7 @@ mod tests {
             OpenIdConnectClientSettings, cors_origins_for_client,
         },
         key::PublicJwk,
+        secret::{KekId, SealedSecret, SecretPurpose, SecretRef, SecretScheme},
     };
     use jiff::{SignedDuration, Timestamp};
     use serde_json::{from_value, json};
@@ -618,30 +601,47 @@ mod tests {
     }
 
     #[test]
-    fn credential_data_round_trips_all_three_variants() {
-        let secret = serialize_credential_data(ClientCredentialData::ClientSecret {
-            secret: "long-secret-value".to_owned(),
+    fn a_secret_row_holds_only_a_reference_and_keys_round_trip() {
+        let reference = SecretRef::generate();
+        let owner = SecretPurpose::ClientSecret.owner(uuid::Uuid::new_v4());
+        let sealed = SealedSecret {
+            reference,
+            owner,
+            purpose: SecretPurpose::ClientSecret,
+            scheme: SecretScheme::XChaCha20Poly1305Envelope1,
+            kid: KekId::new("k1").unwrap(),
+            wrapped_dek: vec![1],
+            dek_nonce: [2; 24],
+            nonce: [3; 24],
+            ciphertext: vec![4],
+        };
+        let secret = serialize_credential_data(&ClientCredentialData::ClientSecret {
+            secret: sealed.clone(),
         });
-        assert_eq!(secret.hint, "alue");
-        assert_eq!(secret.data, json!({"secret": "long-secret-value"}));
-        assert!(matches!(
+        assert_eq!(
+            secret.data,
+            json!({"secret": {"secret_ref": reference.as_uuid()}})
+        );
+        assert_eq!(
             deserialize_credential_data(&ClientCredentialType::ClientSecret, &secret.data).unwrap(),
-            ClientCredentialData::ClientSecret { secret } if secret == "long-secret-value"
+            ClientCredentialData::ClientSecret { secret: reference }
+        );
+        // A plaintext secret left in a row is corrupt, never a credential.
+        assert!(matches!(
+            deserialize_credential_data(
+                &ClientCredentialType::ClientSecret,
+                &json!({"secret": "plaintext-secret"})
+            ),
+            Err(ClientRepositoryError::CorruptRecord)
         ));
-
-        let short = serialize_credential_data(ClientCredentialData::ClientSecret {
-            secret: "tiny".to_owned(),
-        });
-        assert_eq!(short.hint, "");
 
         let wire: PublicJwkWire =
             from_value(json!({"kty":"RSA","use":"sig","kid":"k1","n":"AQAB","e":"AQAB"})).unwrap();
         let jwk = PublicJwk::from(wire);
-        let pub_key = serialize_credential_data(ClientCredentialData::ClientPublicKey {
+        let pub_key = serialize_credential_data(&ClientCredentialData::ClientPublicKey {
             public_key: "pem-data".to_owned(),
             jwk: Some(jwk.clone()),
         });
-        assert_eq!(pub_key.hint, "k1");
         let decoded_pub =
             deserialize_credential_data(&ClientCredentialType::ClientPublicKey, &pub_key.data)
                 .unwrap();
@@ -651,7 +651,7 @@ mod tests {
         ));
 
         let now = "2026-01-01T00:00:00Z".parse::<Timestamp>().unwrap();
-        let jwks = serialize_credential_data(ClientCredentialData::ClientJsonWebKeySet {
+        let jwks = serialize_credential_data(&ClientCredentialData::ClientJsonWebKeySet {
             jwks_uri: "https://rp.example.com/jwks.json".parse().unwrap(),
             last_updated: now,
             expires_at: now + SignedDuration::from_hours(1),

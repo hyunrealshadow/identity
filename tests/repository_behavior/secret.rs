@@ -528,3 +528,295 @@ async fn postgres_a_totp_seed_is_stored_sealed_and_deleted_with_its_credential()
     })
     .await;
 }
+
+/// A dynamically registered client with only the given credentials.
+fn dynamic_registration(
+    oid: identity_domain::client::ClientOid,
+    credentials: Vec<identity_domain::client::RegistrationCredential>,
+) -> identity_domain::client::OpenIdConnectClientRegistration {
+    use identity_domain::client::{
+        Client, ClientProtocol, OpenIdConnectClientMetadata, OpenIdConnectClientRegistration,
+    };
+    OpenIdConnectClientRegistration {
+        client: Client {
+            oid,
+            protocol: ClientProtocol::OpenIdConnect,
+            name: "Sealed Secret Client".into(),
+            names: vec![],
+            descriptions: vec![],
+            description: None,
+            built_in: false,
+            enabled: true,
+            version: Uuid::new_v4(),
+            created_at: Timestamp::now(),
+            updated_at: None,
+        },
+        metadata: OpenIdConnectClientMetadata::default(),
+        platforms: vec![],
+        assigned_scopes: vec![],
+        credentials,
+        registration_access_token: "registration-token".into(),
+    }
+}
+
+fn new_secret(
+    sealer: &SecretSealer,
+    plaintext: &str,
+) -> identity_domain::client::RegistrationCredential {
+    use identity_domain::client::{
+        ClientCredentialData, ClientCredentialOid, RegistrationCredential,
+    };
+    RegistrationCredential::New(Box::new(
+        identity_application::client::credential::seal_credential(
+            sealer,
+            ClientCredentialOid::generate(),
+            ClientCredentialData::ClientSecret {
+                secret: plaintext.to_owned(),
+            },
+        )
+        .unwrap(),
+    ))
+}
+
+/// The client's active secrets, opened for the credential each is stored as.
+async fn active_secrets(
+    db: &sea_orm::DatabaseConnection,
+    sealer: &SecretSealer,
+    client: identity_domain::client::ClientOid,
+) -> Vec<(Uuid, String)> {
+    use identity_domain::client::{ClientCredentialRepository, ClientCredentialType};
+    use identity_infrastructure::database::repository::client::PgClientCredentialRepository;
+    identity_application::client::credential::open_client_secrets(
+        sealer,
+        PgClientCredentialRepository::new(db.clone())
+            .find_active_by_client_oid_and_type(client, ClientCredentialType::ClientSecret)
+            .await
+            .unwrap(),
+    )
+    .into_iter()
+    .map(|(summary, secret)| (summary.oid.as_uuid(), secret))
+    .collect()
+}
+
+async fn stored_client_secrets(db: &sea_orm::DatabaseConnection) -> Vec<Uuid> {
+    use identity_infrastructure::database::entity::secret;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+    secret::Entity::find()
+        .filter(secret::Column::OwnerKind.eq("client_credential"))
+        .filter(secret::Column::Purpose.eq("client_secret"))
+        .order_by_asc(secret::Column::OwnerOid)
+        .all(db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.owner_oid)
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_a_client_secret_is_stored_sealed_kept_by_oid_and_deleted_with_its_client() {
+    use identity_domain::client::{
+        ClientCredentialOid, ClientOid, ClientRepository, ClientRepositoryError,
+        RegistrationCredential,
+    };
+    use identity_infrastructure::database::{
+        entity::client_openid_connect_credential, repository::client::PgClientRepository,
+    };
+    use sea_orm::EntityTrait;
+
+    isolated(|db| async move {
+        let sealer = sealer("v1", &[("v1", 0x11)]);
+        let repository = PgClientRepository::new(db.clone());
+        let client = ClientOid::generate();
+        repository
+            .register(dynamic_registration(
+                client,
+                vec![new_secret(&sealer, "first-client-secret")],
+            ))
+            .await
+            .unwrap();
+
+        // The row keeps a reference and the hint; the secret is sealed for it.
+        let [row] = client_openid_connect_credential::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .try_into()
+            .expect("one credential");
+        assert!(!row.data.to_string().contains("first-client-secret"));
+        assert!(row.data["secret"]["secret_ref"].is_string());
+        assert_eq!(row.hint, "cret");
+        assert_eq!(stored_client_secrets(&db).await, vec![row.oid]);
+        let first = row.oid;
+        assert_eq!(
+            active_secrets(&db, &sealer, client).await,
+            vec![(first, "first-client-secret".to_owned())]
+        );
+        // Another key ring cannot open it, and that hides nothing else.
+        assert!(
+            active_secrets(&db, &self::sealer("v2", &[("v2", 0x22)]), client)
+                .await
+                .is_empty()
+        );
+
+        // A metadata update keeps the presented secret by its OID.
+        repository
+            .update_registration(
+                dynamic_registration(
+                    client,
+                    vec![RegistrationCredential::Keep(
+                        ClientCredentialOid::from_uuid(first),
+                    )],
+                ),
+                "registration-token",
+                Some(ClientCredentialOid::from_uuid(first)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            active_secrets(&db, &sealer, client).await,
+            vec![(first, "first-client-secret".to_owned())]
+        );
+
+        // A new secret replaces it; the replaced one and its secret are gone.
+        repository
+            .update_registration(
+                dynamic_registration(client, vec![new_secret(&sealer, "second-client-secret")]),
+                "registration-token",
+                None,
+            )
+            .await
+            .unwrap();
+        let active = active_secrets(&db, &sealer, client).await;
+        assert_eq!(active.len(), 1);
+        assert_ne!(active[0].0, first);
+        assert_eq!(active[0].1, "second-client-secret");
+        assert_eq!(stored_client_secrets(&db).await, vec![active[0].0]);
+
+        // A secret that is gone can be neither presented nor kept.
+        for (credentials, presented) in [
+            (vec![], Some(ClientCredentialOid::from_uuid(first))),
+            (
+                vec![RegistrationCredential::Keep(
+                    ClientCredentialOid::from_uuid(first),
+                )],
+                None,
+            ),
+        ] {
+            let error = repository
+                .update_registration(
+                    dynamic_registration(client, credentials),
+                    "registration-token",
+                    presented,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    ClientRepositoryError::InvalidMetadataValue {
+                        field: "client_secret",
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+        }
+        assert_eq!(active_secrets(&db, &sealer, client).await, active);
+
+        // Deleting the client deletes its secrets.
+        repository.delete_registration_by_oid(client).await.unwrap();
+        assert!(stored_client_secrets(&db).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_a_built_in_client_rotates_to_an_issued_sealed_secret() {
+    use identity_domain::client::{
+        ClientCredentialData, ClientCredentialOid, ClientOid, ClientRepository,
+        LoginRotationPolicy, NewClientCredential,
+    };
+    use identity_infrastructure::database::repository::client::PgClientRepository;
+
+    isolated(|db| async move {
+        let sealer = sealer("v1", &[("v1", 0x11)]);
+        let repository = PgClientRepository::new(db.clone());
+        let client = ClientOid::generate();
+        repository
+            .register(dynamic_registration(
+                client,
+                vec![new_secret(&sealer, "current-login-secret")],
+            ))
+            .await
+            .unwrap();
+        sql(
+            &db,
+            &format!(
+                "UPDATE client SET built_in=true WHERE oid='{}'",
+                client.as_uuid()
+            ),
+        )
+        .await;
+        let current = stored_client_secrets(&db).await;
+
+        let config = repository
+            .login_runtime_config(client, Timestamp::now())
+            .await
+            .unwrap()
+            .expect("the built-in client has an active secret");
+        assert_eq!(config.credential_oid.as_uuid(), current[0]);
+        assert_eq!(
+            sealer
+                .open_record(config.credential_oid.as_uuid(), config)
+                .unwrap()
+                .client_secret,
+            "current-login-secret"
+        );
+
+        // A secret near its expiry rotates to the one issued for it.
+        sql(
+            &db,
+            "UPDATE client_openid_connect_credential SET expires_at=now()+interval '1 day'",
+        )
+        .await;
+        let issuing = Arc::clone(&sealer);
+        let issue = move || {
+            Ok::<NewClientCredential, _>(
+                identity_application::client::credential::seal_credential(
+                    &issuing,
+                    ClientCredentialOid::generate(),
+                    ClientCredentialData::ClientSecret {
+                        secret: "rotated-login-secret".to_owned(),
+                    },
+                )
+                .unwrap(),
+            )
+        };
+        let rotated = repository
+            .rotate_builtin_if_due(Timestamp::now(), &LoginRotationPolicy::default(), &issue)
+            .await
+            .unwrap();
+        assert_eq!(rotated, 1);
+
+        let config = repository
+            .login_runtime_config(client, Timestamp::now())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(config.generation, 2);
+        assert_ne!(config.credential_oid.as_uuid(), current[0]);
+        assert_eq!(
+            sealer
+                .open_record(config.credential_oid.as_uuid(), config)
+                .unwrap()
+                .client_secret,
+            "rotated-login-secret"
+        );
+        // The retiring secret stays usable until it retires.
+        assert_eq!(active_secrets(&db, &sealer, client).await.len(), 2);
+    })
+    .await;
+}

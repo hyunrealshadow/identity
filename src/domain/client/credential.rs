@@ -9,6 +9,7 @@ use super::model::ClientOid;
 use crate::{
     global_id::{GlobalId, kind},
     key::PublicJwk,
+    secret::{HoldsSecret, Sealed, SecretPurpose, Stored},
 };
 
 pub type ClientCredentialOid = GlobalId<kind::ClientCredential>;
@@ -41,10 +42,13 @@ impl FromStr for ClientCredentialType {
     }
 }
 
+/// A client credential's data, holding a shared secret as `S`: the plaintext
+/// while in use, sealed on its way to storage and held sealed once read back.
+/// Keys carry no secret.
 #[derive(Clone, PartialEq, Eq)]
-pub enum ClientCredentialData {
+pub enum ClientCredentialData<S = String> {
     ClientSecret {
-        secret: String,
+        secret: S,
     },
     ClientPublicKey {
         public_key: String,
@@ -59,7 +63,74 @@ pub enum ClientCredentialData {
     },
 }
 
-impl fmt::Debug for ClientCredentialData {
+impl<S> ClientCredentialData<S> {
+    #[must_use]
+    pub const fn kind(&self) -> ClientCredentialType {
+        match self {
+            Self::ClientSecret { .. } => ClientCredentialType::ClientSecret,
+            Self::ClientPublicKey { .. } => ClientCredentialType::ClientPublicKey,
+            Self::ClientJsonWebKeySet { .. } => ClientCredentialType::ClientJsonWebKeySet,
+        }
+    }
+}
+
+impl ClientCredentialData {
+    /// Identifies the credential without revealing it: the last four
+    /// characters of a secret (none for a secret too short to reveal part of
+    /// it), a key's ID or algorithm, or a JWKS URI.
+    #[must_use]
+    pub fn hint(&self) -> String {
+        match self {
+            Self::ClientSecret { secret } => {
+                let count = secret.chars().count();
+                if count > 4 {
+                    secret.chars().skip(count - 4).collect()
+                } else {
+                    String::new()
+                }
+            }
+            Self::ClientPublicKey { jwk, .. } => jwk
+                .as_ref()
+                .and_then(|value| value.key_id().or_else(|| value.algorithm()))
+                .unwrap_or("client_public_key")
+                .to_owned(),
+            Self::ClientJsonWebKeySet { jwks_uri, .. } => jwks_uri.to_string(),
+        }
+    }
+}
+
+impl<S> HoldsSecret<S> for ClientCredentialData<S> {
+    type Holding<T> = ClientCredentialData<T>;
+
+    fn try_map_secrets<T, E>(
+        self,
+        mut map: impl FnMut(SecretPurpose, S) -> Result<T, E>,
+    ) -> Result<ClientCredentialData<T>, E> {
+        Ok(match self {
+            Self::ClientSecret { secret } => ClientCredentialData::ClientSecret {
+                secret: map(SecretPurpose::ClientSecret, secret)?,
+            },
+            Self::ClientPublicKey { public_key, jwk } => {
+                ClientCredentialData::ClientPublicKey { public_key, jwk }
+            }
+            Self::ClientJsonWebKeySet {
+                jwks_uri,
+                last_updated,
+                expires_at,
+                public_keys,
+                jwks,
+            } => ClientCredentialData::ClientJsonWebKeySet {
+                jwks_uri,
+                last_updated,
+                expires_at,
+                public_keys,
+                jwks,
+            },
+        })
+    }
+}
+
+impl<S> fmt::Debug for ClientCredentialData<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ClientSecret { .. } => f
@@ -89,6 +160,15 @@ impl fmt::Debug for ClientCredentialData {
     }
 }
 
+/// A credential on its way to storage: its secret, if any, sealed for `oid`,
+/// and the hint taken from it before sealing.
+#[derive(Debug, Clone)]
+pub struct NewClientCredential {
+    pub oid: ClientCredentialOid,
+    pub data: Sealed<ClientCredentialData>,
+    pub hint: String,
+}
+
 /// Metadata-only projection of a client credential; never carries secrets or
 /// raw key payloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,12 +190,25 @@ pub struct ClientCredentialSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientCredentialRecord {
     pub summary: ClientCredentialSummary,
-    pub data: ClientCredentialData,
+    /// Opened for `summary.oid`.
+    pub data: Stored<ClientCredentialData>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::ClientCredentialData;
+
+    #[test]
+    fn a_secret_hint_is_its_last_four_characters_and_none_when_shorter() {
+        let hint = |secret: &str| {
+            ClientCredentialData::ClientSecret {
+                secret: secret.to_owned(),
+            }
+            .hint()
+        };
+        assert_eq!(hint("long-secret-valüe"), "alüe");
+        assert_eq!(hint("abcd"), "");
+    }
 
     #[test]
     fn debug_redacts_client_secret() {

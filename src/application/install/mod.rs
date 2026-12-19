@@ -6,6 +6,7 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use identity_domain::{
+    client::{ClientCredentialData, ClientCredentialOid, NewClientCredential},
     key::{
         GeneratedKeyJwk, KeyData, KeyOid, SymmetricKeyAlgorithm, SymmetricKeyData,
         generator::AsymmetricKeySpec,
@@ -34,6 +35,7 @@ use crate::{
         password_policy,
         password_policy::BreachedPasswordChecker,
     },
+    client::credential::seal_credential,
     domain::key::{
         AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KEY_LIFETIME,
         generator::AsymmetricKeyGenerator,
@@ -115,7 +117,8 @@ pub struct InstallationData {
     pub console_url: Option<Url>,
     pub client_id: Uuid,
     pub console_client_id: Uuid,
-    pub client_secret: String,
+    /// The Login client's first secret, sealed.
+    pub client_secret: NewClientCredential,
     pub client_secret_lifetime: SignedDuration,
     /// The first signing key, sealed for `key_oid`, and the bindings it
     /// publishes: the chosen algorithm only.
@@ -142,7 +145,7 @@ impl fmt::Debug for InstallationData {
             .field("console_url", &self.console_url)
             .field("client_id", &self.client_id)
             .field("console_client_id", &self.console_client_id)
-            .field("client_secret", &"[REDACTED]")
+            .field("client_secret", &self.client_secret)
             .field("client_secret_lifetime", &self.client_secret_lifetime)
             .field("key_oid", &self.key_oid)
             .field("key_data", &self.key_data)
@@ -225,9 +228,16 @@ impl InstallService {
         key_data.certificate = Some(certificate);
         let client_id = Uuid::new_v4();
         let console_client_id = Uuid::new_v4();
-        let mut client_secret_bytes = [0_u8; 32];
-        rng().fill(&mut client_secret_bytes);
-        let client_secret = URL_SAFE_NO_PAD.encode(client_secret_bytes);
+        let mut client_secret_bytes = Zeroizing::new([0_u8; 32]);
+        rng().fill(client_secret_bytes.as_mut_slice());
+        let client_secret = seal_credential(
+            &self.sealer,
+            ClientCredentialOid::generate(),
+            ClientCredentialData::ClientSecret {
+                secret: URL_SAFE_NO_PAD.encode(client_secret_bytes.as_slice()),
+            },
+        )
+        .map_err(AppError::internal)?;
         let user_oid = Uuid::new_v4();
         let key_oid = KeyOid::generate();
         // The first key signs with the chosen algorithm only.
@@ -286,7 +296,7 @@ impl InstallService {
                 console_url: Some(input.console_url),
                 client_id,
                 console_client_id,
-                client_secret: client_secret.clone(),
+                client_secret,
                 client_secret_lifetime: self.client_secret_lifetime,
                 key_oid,
                 key_data,

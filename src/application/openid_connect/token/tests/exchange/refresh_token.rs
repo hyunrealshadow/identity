@@ -328,6 +328,7 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
     );
     let (stored_keys, stored_bindings) = (vec![signing_key], vec![binding]);
     let service = TokenService::new(TokenServiceDependencies {
+        sealer: crate::secret::testing::test_sealer(),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo.clone(),
@@ -375,21 +376,21 @@ async fn exchange_refresh_token_accepts_protected_refresh_token_with_es256_signi
             },
         }),
         client_repo: Arc::new(InMemoryClientRepository),
-        credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
-            summary: ClientCredentialSummary {
-                oid: ClientCredentialOid::generate(),
-                client_oid: ClientOid::from_uuid(Uuid::nil()),
-                kind: ClientCredentialType::ClientSecret,
-                hint: "token".to_string(),
-                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
-                revoked_at: None,
-                created_at: Timestamp::now(),
-                updated_at: None,
-            },
-            data: ClientCredentialData::ClientSecret {
-                secret: "secret-123".to_string(),
-            },
-        }])),
+        credential_repo: Arc::new(cred_repo_with(vec![
+            crate::client::credential::sealed_secret_record(
+                ClientCredentialSummary {
+                    oid: ClientCredentialOid::generate(),
+                    client_oid: ClientOid::from_uuid(Uuid::nil()),
+                    kind: ClientCredentialType::ClientSecret,
+                    hint: "token".to_string(),
+                    expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                    revoked_at: None,
+                    created_at: Timestamp::now(),
+                    updated_at: None,
+                },
+                "secret-123".to_string(),
+            ),
+        ])),
         provider_service: provider_service(),
         data_protector: InMemoryDataProtector::new(),
     })
@@ -487,6 +488,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
     );
     let (stored_keys, stored_bindings) = (vec![signing_key], vec![binding]);
     let service = TokenService::new(TokenServiceDependencies {
+        sealer: crate::secret::testing::test_sealer(),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo.clone(),
@@ -541,21 +543,21 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
                 "password.change".to_string(),
             ],
         }),
-        credential_repo: Arc::new(cred_repo_with(vec![ClientCredentialRecord {
-            summary: ClientCredentialSummary {
-                oid: ClientCredentialOid::generate(),
-                client_oid: ClientOid::from_uuid(Uuid::nil()),
-                kind: ClientCredentialType::ClientSecret,
-                hint: "token".to_string(),
-                expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
-                revoked_at: None,
-                created_at: Timestamp::now(),
-                updated_at: None,
-            },
-            data: ClientCredentialData::ClientSecret {
-                secret: "secret-123".to_string(),
-            },
-        }])),
+        credential_repo: Arc::new(cred_repo_with(vec![
+            crate::client::credential::sealed_secret_record(
+                ClientCredentialSummary {
+                    oid: ClientCredentialOid::generate(),
+                    client_oid: ClientOid::from_uuid(Uuid::nil()),
+                    kind: ClientCredentialType::ClientSecret,
+                    hint: "token".to_string(),
+                    expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24)),
+                    revoked_at: None,
+                    created_at: Timestamp::now(),
+                    updated_at: None,
+                },
+                "secret-123".to_string(),
+            ),
+        ])),
         provider_service: provider_service(),
         data_protector: InMemoryDataProtector::new(),
     })

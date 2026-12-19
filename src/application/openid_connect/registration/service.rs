@@ -5,6 +5,7 @@ use identity_domain::{
     protocol::{API_RESOURCE, scope},
 };
 use jiff::{SignedDuration, Timestamp};
+use subtle::ConstantTimeEq;
 use url::Url;
 use uuid::Uuid;
 
@@ -25,13 +26,15 @@ use crate::{
         error::{AppError, codes::registration},
         setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
     },
+    client::credential::{open_client_secrets, seal_credential},
     domain::{
         authorization::AuthorityQueryRepository,
         client::{
-            Client, ClientCredentialData, ClientCredentialRepository, ClientCredentialType,
-            ClientOid, ClientProtocol, ClientRepository, ClientRepositoryError,
-            OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
-            OpenIdConnectClientRegistration, OpenIdConnectClientSettings,
+            Client, ClientCredentialData, ClientCredentialOid, ClientCredentialRepository,
+            ClientCredentialSummary, ClientCredentialType, ClientOid, ClientProtocol,
+            ClientRepository, ClientRepositoryError, OpenIdConnectClientMetadata,
+            OpenIdConnectClientPlatform, OpenIdConnectClientRegistration,
+            OpenIdConnectClientSettings, RegistrationCredential,
         },
         client::{DEFAULT_GRANT_TYPES, GrantType},
         oauth_grant::ResponseType,
@@ -39,6 +42,7 @@ use crate::{
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
     openid_connect::remote::{RemoteDocumentFetcher, UnconfiguredRemoteDocumentFetcher},
+    secret::SecretSealer,
 };
 
 const CLIENT_SECRET_LIFETIME_DAYS: i64 = 365;
@@ -103,6 +107,7 @@ pub struct DynamicClientRegistrationService {
     repo: Arc<dyn ClientRepository>,
     credential_repo: Arc<dyn ClientCredentialRepository>,
     authority_repo: Arc<dyn AuthorityQueryRepository>,
+    sealer: Arc<SecretSealer>,
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
     default_skip_consent: bool,
     cors_origins: Option<Arc<dyn RefreshableSetting>>,
@@ -116,12 +121,14 @@ impl DynamicClientRegistrationService {
         repo: Arc<dyn ClientRepository>,
         credential_repo: Arc<dyn ClientCredentialRepository>,
         authority_repo: Arc<dyn AuthorityQueryRepository>,
+        sealer: Arc<SecretSealer>,
     ) -> Self {
         Self {
             oidc,
             repo,
             credential_repo,
             authority_repo,
+            sealer,
             remote_fetcher: Arc::new(UnconfiguredRemoteDocumentFetcher),
             default_skip_consent: false,
             cors_origins: None,
@@ -198,7 +205,9 @@ impl DynamicClientRegistrationService {
         request: DynamicClientRegistrationRequest,
         issuer: &Url,
     ) -> Result<DynamicClientRegistrationResponse, AppError> {
-        let (registration, mut response) = self.prepare_registration(request, issuer).await?;
+        let (mut registration, credentials, mut response) =
+            self.prepare_registration(request, issuer).await?;
+        registration.credentials = self.new_credentials(credentials)?;
         let client_id = self.repo.register(registration).await.map_err(|error| {
             if matches!(
                 &error,
@@ -223,6 +232,7 @@ impl DynamicClientRegistrationService {
     ) -> Result<
         (
             OpenIdConnectClientRegistration,
+            Vec<ClientCredentialData>,
             DynamicClientRegistrationResponse,
         ),
         AppError,
@@ -330,13 +340,14 @@ impl DynamicClientRegistrationService {
                 redirect_uris: request.redirect_uris.clone(),
             }],
             assigned_scopes: assigned_scopes.clone(),
-            credentials,
+            credentials: Vec::new(),
             registration_access_token: registration_access_token.clone(),
         };
         let client_id = registration.client.oid;
         let registration_client_uri = registration_client_uri(issuer, client_id.as_uuid())?;
         Ok((
             registration,
+            credentials,
             DynamicClientRegistrationResponse {
                 client_id: identity_domain::protocol::identifier::client_id(client_id),
                 registration_access_token: Some(registration_access_token),
@@ -477,7 +488,8 @@ impl DynamicClientRegistrationService {
         // cannot add or remove delegated API authority.
         let mut metadata = request.metadata;
         metadata.scope = None;
-        let (mut registration, mut response) = self.prepare_registration(metadata, issuer).await?;
+        let (mut registration, mut credentials, mut response) =
+            self.prepare_registration(metadata, issuer).await?;
         if !existing_has_client_credentials
             && existing_has_api_scopes
             && registration
@@ -513,24 +525,23 @@ impl DynamicClientRegistrationService {
         // preserve the original active data when the URI and key material are
         // identical. Only active credentials are read; tombstoned or expired
         // rows never cross the credential repository boundary.
-        if registration.credentials.iter().any(|credential| {
+        if credentials.iter().any(|credential| {
             matches!(credential, ClientCredentialData::ClientJsonWebKeySet { .. })
         }) && let Some(active) = self.active_client_jwks(client_oid).await?
-            && let Some(index) = registration.credentials.iter().position(|credential| {
+            && let Some(index) = credentials.iter().position(|credential| {
                 matches!(credential, ClientCredentialData::ClientJsonWebKeySet { .. })
             })
         {
-            let prepared = registration.credentials.remove(index);
+            let prepared = credentials.remove(index);
             let effective = choose_effective_jwks(prepared, Some(&active));
-            registration.credentials.insert(index, effective);
+            credentials.insert(index, effective);
         }
 
         // RFC 7592 replaces metadata; it does not by itself rotate credentials.
         // When the authentication method is unchanged and still uses a shared
         // secret, keep the active secret (and its real expiry) instead of
-        // accepting the freshly generated secret from `prepare_registration`.
-        // The request's `client_secret`, when present, is only the current-secret
-        // verification input and is still handed to the repository unchanged.
+        // accepting the freshly generated secret from `prepare_registration`:
+        // the one presented, otherwise the newest.
         let auth_methods_unchanged = existing.metadata().effective_token_endpoint_auth_methods()
             == registration
                 .metadata
@@ -541,35 +552,65 @@ impl DynamicClientRegistrationService {
             .as_deref()
             .and_then(|methods| methods.first())
             .copied();
-        if auth_methods_unchanged && desired_auth_method.is_some_and(auth_method_uses_client_secret)
-        {
-            let Some((preserved_secret, expires_at)) = self
-                .preserved_client_secret(client_oid, current_secret.as_deref())
-                .await?
-            else {
-                // Neither an active reader nor a supplied current secret can
-                // identify the existing material. Never persist the freshly
-                // generated secret as if it were the original authority.
-                return Err(registration::error::ClientLookupFailed.into_error());
-            };
-            registration.credentials.retain(|credential| {
+        // The request's `client_secret`, when present, only proves the client
+        // holds one of its active secrets; the repository checks that secret
+        // is still active when the update commits.
+        let keeps_secret = auth_methods_unchanged
+            && desired_auth_method.is_some_and(auth_method_uses_client_secret);
+        let active_secrets = if current_secret.is_some() || keeps_secret {
+            self.active_client_secrets(client_oid).await?
+        } else {
+            Vec::new()
+        };
+        let presented = match current_secret.as_deref() {
+            Some(presented) => Some(
+                active_secrets
+                    .iter()
+                    .position(|(_, secret)| {
+                        bool::from(ConstantTimeEq::ct_eq(
+                            secret.as_bytes(),
+                            presented.as_bytes(),
+                        ))
+                    })
+                    .ok_or_else(|| registration::error::InvalidClientMetadata.into_error())?,
+            ),
+            None => None,
+        };
+        let verified_secret = presented.map(|index| active_secrets[index].0.oid);
+
+        let kept_secret = if keeps_secret {
+            // Without a readable active secret nothing identifies the existing
+            // material. Never persist the freshly generated secret as if it
+            // were the original authority.
+            let (summary, secret) = active_secrets
+                .into_iter()
+                .nth(presented.unwrap_or(0))
+                .ok_or_else(|| registration::error::ClientLookupFailed.into_error())?;
+            credentials.retain(|credential| {
                 !matches!(credential, ClientCredentialData::ClientSecret { .. })
             });
-            registration
-                .credentials
-                .push(ClientCredentialData::ClientSecret {
-                    secret: preserved_secret.clone(),
-                });
-            response.client_secret = Some(preserved_secret);
-            response.client_secret_expires_at = expires_at;
-        }
+            response.client_secret = Some(secret);
+            response.client_secret_expires_at = Some(
+                summary
+                    .expires_at
+                    .map(|expires_at| expires_at.as_second())
+                    .unwrap_or(0),
+            );
+            Some(summary.oid)
+        } else {
+            None
+        };
+        registration.credentials = self.new_credentials(credentials)?;
+        registration
+            .credentials
+            .extend(kept_secret.map(RegistrationCredential::Keep));
         if !auth_methods_unchanged {
             registration.metadata.settings.allow_public_client_flow =
                 desired_auth_method == Some(TokenEndpointAuthMethod::None);
         }
 
         self.repo
-            .update_registration(registration, registration_access_token, current_secret)
+            .update_registration(registration, registration_access_token, verified_secret)
             .await
             .map_err(|error| match error {
                 ClientRepositoryError::InvalidMetadataValue { .. } => {
@@ -588,25 +629,6 @@ impl DynamicClientRegistrationService {
         Ok(response)
     }
 
-    /// Resolve the secret that a metadata-only update must retain.
-    ///
-    /// Readable active credential material always wins. The request's
-    /// `client_secret` is only a current-secret verification input and must not
-    /// shape the credential set. It is used as material only when no active
-    /// secret row is readable (for example, when the credential reader is not
-    /// wired); in that case the expiry is unknown and stays unset.
-    async fn preserved_client_secret(
-        &self,
-        client_oid: Uuid,
-        current_secret: Option<&str>,
-    ) -> Result<Option<(String, Option<i64>)>, AppError> {
-        let active = self.active_client_secret(client_oid).await?;
-        Ok(match active {
-            Some((stored, expires_at)) => Some((stored, Some(expires_at))),
-            None => current_secret.map(|secret| (secret.to_owned(), None)),
-        })
-    }
-
     async fn active_client_jwks(
         &self,
         client_oid: Uuid,
@@ -622,15 +644,28 @@ impl DynamicClientRegistrationService {
         Ok(credentials
             .into_iter()
             .find_map(|credential| match credential.data {
-                data @ ClientCredentialData::ClientJsonWebKeySet { .. } => Some(data),
+                ClientCredentialData::ClientJsonWebKeySet {
+                    jwks_uri,
+                    last_updated,
+                    expires_at,
+                    public_keys,
+                    jwks,
+                } => Some(ClientCredentialData::ClientJsonWebKeySet {
+                    jwks_uri,
+                    last_updated,
+                    expires_at,
+                    public_keys,
+                    jwks,
+                }),
                 _ => None,
             }))
     }
 
-    async fn active_client_secret(
+    /// The client's active secrets, opened, newest first.
+    async fn active_client_secrets(
         &self,
         client_oid: Uuid,
-    ) -> Result<Option<(String, i64)>, AppError> {
+    ) -> Result<Vec<(ClientCredentialSummary, String)>, AppError> {
         let credentials = self
             .credential_repo
             .find_active_by_client_oid_and_type(
@@ -639,19 +674,22 @@ impl DynamicClientRegistrationService {
             )
             .await
             .map_err(registration::error::ClientLookupFailed::map_source())?;
-        Ok(credentials
+        Ok(open_client_secrets(&self.sealer, credentials))
+    }
+
+    /// Each credential a registration adds, sealed under a new OID.
+    fn new_credentials(
+        &self,
+        credentials: Vec<ClientCredentialData>,
+    ) -> Result<Vec<RegistrationCredential>, AppError> {
+        credentials
             .into_iter()
-            .find_map(|credential| match credential.data {
-                ClientCredentialData::ClientSecret { secret } => Some((
-                    secret,
-                    credential
-                        .summary
-                        .expires_at
-                        .map(|ts| ts.as_second())
-                        .unwrap_or(0),
-                )),
-                _ => None,
-            }))
+            .map(|data| {
+                seal_credential(&self.sealer, ClientCredentialOid::generate(), data)
+                    .map(|credential| RegistrationCredential::New(Box::new(credential)))
+                    .map_err(AppError::internal)
+            })
+            .collect()
     }
 
     pub async fn read(

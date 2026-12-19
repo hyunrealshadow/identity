@@ -30,6 +30,7 @@ use crate::{
         AppError,
         codes::token::{self, TokenErrorCode},
     },
+    client::credential::open_client_secrets,
     domain::{
         key::JwsAlgorithm,
         protocol::{TokenEndpointAuthMethod, claim::JwtClaimNames},
@@ -47,6 +48,7 @@ use crate::{
             decode_assertion_with_alg, decode_assertion_with_hmac_alg, decode_assertion_with_jwk,
         },
     },
+    secret::SecretSealer,
 };
 
 #[derive(Clone)]
@@ -55,6 +57,7 @@ pub struct ClientAuthenticator {
     client_repo: Arc<dyn ClientRepository>,
     credential_repo: Arc<dyn ClientCredentialRepository>,
     provider_service: Arc<OpenIdProviderService>,
+    sealer: Arc<SecretSealer>,
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
 }
 
@@ -62,6 +65,7 @@ pub struct ClientAuthenticatorDependencies {
     pub client_repo: Arc<dyn ClientRepository>,
     pub credential_repo: Arc<dyn ClientCredentialRepository>,
     pub provider_service: Arc<OpenIdProviderService>,
+    pub sealer: Arc<SecretSealer>,
 }
 
 impl ClientAuthenticator {
@@ -72,6 +76,7 @@ impl ClientAuthenticator {
             client_repo: deps.client_repo,
             credential_repo: deps.credential_repo,
             provider_service: deps.provider_service,
+            sealer: deps.sealer,
             remote_fetcher: Arc::new(UnconfiguredRemoteDocumentFetcher),
         }
     }
@@ -156,13 +161,11 @@ impl ClientAuthenticator {
             .await
             .map_err(token::error::CredentialLookupFailed::map_source())?;
 
-        let valid = credentials.into_iter().any(|credential| {
-            if let ClientCredentialData::ClientSecret { secret } = &credential.data {
+        let valid = open_client_secrets(&self.sealer, credentials)
+            .into_iter()
+            .any(|(_, secret)| {
                 ConstantTimeEq::ct_eq(secret.as_bytes(), client_secret.as_bytes()).into()
-            } else {
-                false
-            }
-        });
+            });
 
         if !valid {
             return Err(token::error::ClientCredentialsInvalid.into_error());
@@ -564,10 +567,9 @@ impl ClientAuthenticator {
             .await
             .map_err(token::error::CredentialLookupFailed::map_source())?;
 
-        for credential in credentials {
-            if let ClientCredentialData::ClientSecret { secret } = credential.data
-                && let Ok(payload) =
-                    decode_assertion_with_hmac_alg(algorithm, assertion, secret.as_bytes())
+        for (_, secret) in open_client_secrets(&self.sealer, credentials) {
+            if let Ok(payload) =
+                decode_assertion_with_hmac_alg(algorithm, assertion, secret.as_bytes())
             {
                 return Ok(payload);
             }

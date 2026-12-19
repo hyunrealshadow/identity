@@ -127,6 +127,7 @@ fn setup() -> (PushedAuthorizationService, AuthorizeService, Arc<MemoryPar>) {
     let auth_repo = Arc::new(auth_repo);
     authorize.grant_artifact_repo = auth_repo.clone();
     let auth = ClientAuthenticator::new(ClientAuthenticatorDependencies {
+        sealer: crate::secret::testing::test_sealer(),
         client_repo,
         credential_repo: Arc::new(empty_cred_repo()),
         provider_service: provider_service(),

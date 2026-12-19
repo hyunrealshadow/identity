@@ -1622,7 +1622,9 @@ async fn password_rehash_preserves_age_and_temporary_password_skips_history() {
     };
 
     common::isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         client_management::owner(&db).await;
 
         let target = Uuid::new_v4();
@@ -1799,7 +1801,9 @@ async fn user_management_credential_and_delete_transactions() {
     use identity_infrastructure::database::{repository::user::PgUserRepository, seed};
 
     common::isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         client_management::owner(&db).await;
 
         let target = Uuid::new_v4();

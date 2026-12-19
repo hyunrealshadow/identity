@@ -142,9 +142,15 @@ mod tests {
         kind: ClientCredentialType,
         data: ClientCredentialData,
     ) -> ClientCredentialRecord {
+        let oid = ClientCredentialOid::generate();
+        let data = crate::secret::testing::stored(
+            &crate::secret::testing::test_sealer(),
+            oid.as_uuid(),
+            data,
+        );
         ClientCredentialRecord {
             summary: ClientCredentialSummary {
-                oid: ClientCredentialOid::generate(),
+                oid,
                 client_oid,
                 kind,
                 hint: "test".to_owned(),

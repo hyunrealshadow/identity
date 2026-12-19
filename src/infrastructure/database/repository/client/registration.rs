@@ -7,16 +7,17 @@ use identity_domain::{
     audit::{AuditAction, AuditActor, AuditRecord},
     authorization::catalog,
     client::{
-        ClientCredentialData, ClientEntityKind, ClientOid, ClientRepositoryError,
-        OpenIdConnectClient, OpenIdConnectClientRegistration, cors_origins_for_client,
+        ClientCredentialData, ClientCredentialOid, ClientCredentialType, ClientEntityKind,
+        ClientOid, ClientRepositoryError, OpenIdConnectClient, OpenIdConnectClientRegistration,
+        RegistrationCredential, cors_origins_for_client,
     },
     oauth_grant::ClientAuthorizationType,
     protocol::API_RESOURCE,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
 };
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
@@ -25,6 +26,7 @@ use uuid::Uuid;
 
 use super::{
     codec::{encode_settings, serialize_credential_data},
+    credential::{delete_client_credential_secrets, delete_credential_secrets, insert_credential},
     read::{find_enabled_by_oid, load_security_boundary},
 };
 use crate::database::{
@@ -44,7 +46,6 @@ use crate::database::{
             Column as ClientOpenIdConnectCorsOriginColumn,
             Entity as ClientOpenIdConnectCorsOriginEntity,
         },
-        client_openid_connect_credential,
         client_openid_connect_credential::{
             Column as ClientOpenIdConnectCredentialColumn,
             Entity as ClientOpenIdConnectCredentialEntity,
@@ -60,11 +61,20 @@ use crate::database::{
     },
     repository::audit,
     repository::localized,
+    repository::secret::rows::SecretRowError,
     timestamp::{DbTimestamp, ToDb},
 };
 
 fn storage(error: impl std::error::Error + Send + Sync + 'static) -> ClientRepositoryError {
     ClientRepositoryError::Storage(Box::new(error))
+}
+
+/// A secret row failure inside the registration transaction.
+fn secret_storage(error: SecretRowError) -> DbErr {
+    match error {
+        SecretRowError::Storage(error) => error,
+        error => DbErr::Custom(error.to_string()),
+    }
 }
 
 fn optional_urls_to_json(value: Option<Vec<Url>>) -> Option<Value> {
@@ -94,7 +104,7 @@ fn optional_metadata_values_to_json<T: ToString>(value: Option<Vec<T>>) -> Optio
 pub(super) async fn persist_registration(
     db: &DatabaseConnection,
     registration: OpenIdConnectClientRegistration,
-    update_auth: Option<(String, Option<String>)>,
+    update_auth: Option<(String, Option<ClientCredentialOid>)>,
 ) -> Result<ClientOid, ClientRepositoryError> {
     let client_oid = registration.client.oid;
     let raw_client_oid = client_oid.as_uuid();
@@ -143,29 +153,23 @@ pub(super) async fn persist_registration(
                 if !valid {
                     return Err(DbErr::Custom("registration_invalid_token".into()));
                 }
+                // The secret the request proved it holds must still be active.
                 if let Some(secret) = secret {
-                    let rows = ClientOpenIdConnectCredentialEntity::find()
+                    let active = ClientOpenIdConnectCredentialEntity::find()
+                        .filter(ClientOpenIdConnectCredentialColumn::Oid.eq(secret.as_uuid()))
                         .filter(
                             ClientOpenIdConnectCredentialColumn::ClientOpenidConnectId
                                 .in_subquery(openid_connect_row_of(existing.id)),
                         )
-                        .filter(ClientOpenIdConnectCredentialColumn::Type.eq("client_secret"))
+                        .filter(
+                            ClientOpenIdConnectCredentialColumn::Type
+                                .eq(ClientCredentialType::ClientSecret.to_string()),
+                        )
                         .filter(ClientOpenIdConnectCredentialColumn::RevokedAt.is_null())
                         .filter(ClientOpenIdConnectCredentialColumn::ExpiresAt.gt(now.to_db()))
-                        .all(txn)
+                        .count(txn)
                         .await?;
-                    let valid = rows.iter().any(|row| {
-                        row.data
-                            .get("secret")
-                            .and_then(Value::as_str)
-                            .is_some_and(|stored| {
-                                bool::from(ConstantTimeEq::ct_eq(
-                                    stored.as_bytes(),
-                                    secret.as_bytes(),
-                                ))
-                            })
-                    });
-                    if !valid {
+                    if active == 0 {
                         return Err(DbErr::Custom("registration_invalid_secret".into()));
                     }
                 }
@@ -420,7 +424,24 @@ pub(super) async fn persist_registration(
             }
 
             for credential in registration.credentials {
-                let expires_at = match &credential {
+                let credential = match credential {
+                    // Only an active secret is kept by naming it.
+                    RegistrationCredential::Keep(oid) => {
+                        let position = existing_credentials
+                            .iter()
+                            .position(|row| {
+                                row.oid == oid.as_uuid()
+                                    && row.r#type == ClientCredentialType::ClientSecret.to_string()
+                                    && row.revoked_at.is_none()
+                                    && row.expires_at.instant() > now
+                            })
+                            .ok_or_else(|| DbErr::Custom("registration_invalid_secret".into()))?;
+                        existing_credentials.remove(position);
+                        continue;
+                    }
+                    RegistrationCredential::New(credential) => *credential,
+                };
+                let expires_at = match &credential.data {
                     ClientCredentialData::ClientSecret { .. } => {
                         (now + SignedDuration::from_hours(24 * 365)).into()
                     }
@@ -429,41 +450,36 @@ pub(super) async fn persist_registration(
                         (*expires_at).into()
                     }
                 };
-                let serialized = serialize_credential_data(credential);
 
-                // Credential identity and expiry are part of the authority boundary.
-                if let Some(position) = existing_credentials
-                    .iter()
-                    .position(|row| row.r#type == serialized.type_ && row.data == serialized.data)
-                {
-                    existing_credentials.remove(position);
-                    continue;
+                // A stored key equal to the new one is kept: credential identity
+                // and expiry are part of the authority boundary. A new secret
+                // never equals a stored one.
+                if !matches!(credential.data, ClientCredentialData::ClientSecret { .. }) {
+                    let serialized = serialize_credential_data(&credential.data);
+                    if let Some(position) = existing_credentials.iter().position(|row| {
+                        row.r#type == serialized.type_ && row.data == serialized.data
+                    }) {
+                        existing_credentials.remove(position);
+                        continue;
+                    }
                 }
 
-                client_openid_connect_credential::ActiveModel {
-                    oid: Set(Uuid::new_v4()),
-                    client_openid_connect_id: Set(openid_connect_id),
-                    r#type: Set(serialized.type_),
-                    data: Set(serialized.data),
-                    hint: Set(serialized.hint),
-                    expires_at: Set(expires_at),
-                    revoked_at: Set(None),
-                    created_at: Set(now.into()),
-                    updated_at: Set(None),
-                    ..Default::default()
-                }
-                .insert(txn)
-                .await?;
+                insert_credential(txn, openid_connect_id, &credential, expires_at, now)
+                    .await
+                    .map_err(secret_storage)?;
             }
             if !existing_credentials.is_empty() {
-                let removed_ids = existing_credentials
+                let (removed_ids, removed_oids): (Vec<_>, Vec<_>) = existing_credentials
                     .into_iter()
-                    .map(|credential| credential.id)
-                    .collect::<Vec<_>>();
+                    .map(|credential| (credential.id, credential.oid))
+                    .unzip();
                 ClientOpenIdConnectCredentialEntity::delete_many()
                     .filter(ClientOpenIdConnectCredentialColumn::Id.is_in(removed_ids))
                     .exec(txn)
                     .await?;
+                delete_credential_secrets(txn, &removed_oids)
+                    .await
+                    .map_err(secret_storage)?;
             }
 
             // The registration control-plane token belongs to the update endpoint itself.
@@ -588,7 +604,13 @@ pub(super) async fn delete_registration_by_oid(
         return Err(ClientRepositoryError::NotFound(ClientEntityKind::Client));
     };
 
+    if client_model.built_in {
+        return Err(ClientRepositoryError::BuiltInProtected);
+    }
     let txn = db.begin().await.map_err(storage)?;
+    delete_client_credential_secrets(&txn, client_model.id)
+        .await
+        .map_err(storage)?;
     let result = ClientEntity::delete_many()
         .filter(ClientColumn::Id.eq(client_model.id))
         .filter(ClientColumn::BuiltIn.eq(false))
@@ -620,9 +642,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use identity_domain::client::{
-        Client, ClientCredentialData, ClientEntityKind, ClientOid, ClientProtocol,
-        ClientRepository, ClientRepositoryError, OpenIdConnectClientMetadata,
-        OpenIdConnectClientRegistration,
+        Client, ClientCredentialOid, ClientEntityKind, ClientOid, ClientProtocol, ClientRepository,
+        ClientRepositoryError, OpenIdConnectClientMetadata, OpenIdConnectClientRegistration,
+        RegistrationCredential,
     };
     use jiff::{SignedDuration, Timestamp};
     use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult, Value};
@@ -721,7 +743,7 @@ mod tests {
             oid,
             client_openid_connect_id: 1,
             r#type: "client_secret".into(),
-            data: json!({"secret": "same-secret"}),
+            data: json!({"secret": {"secret_ref": Uuid::new_v4()}}),
             hint: "••••cret".into(),
             expires_at: (Timestamp::now() + SignedDuration::from_hours(24 * 30)).into(),
             revoked_at: None,
@@ -749,11 +771,18 @@ mod tests {
     #[tokio::test]
     async fn update_rechecks_token_and_secret_before_mutation() {
         let oid = ClientOid::generate();
-        for (token, secret) in [("wrong", None), ("rat", Some("chosen-secret".to_owned()))] {
+        // The named secret is no longer active when the update commits.
+        for (token, secret) in [
+            ("wrong", None),
+            ("rat", Some(ClientCredentialOid::generate())),
+        ] {
             let db = MockDatabase::new(DatabaseBackend::Postgres)
                 .append_query_results([vec![client_row(oid.as_uuid())]])
                 .append_query_results([vec![auth_row()]])
-                .append_query_results([Vec::<client_openid_connect_credential::Model>::new()])
+                .append_query_results([vec![BTreeMap::from([(
+                    "num_items".to_owned(),
+                    Value::BigInt(Some(0)),
+                )])]])
                 .into_connection();
             let repo = PgClientRepository::new(db.clone());
             let error = repo
@@ -850,9 +879,9 @@ mod tests {
             .into_connection();
         let repo = PgClientRepository::new(db.clone());
         let mut registration = registration(oid);
-        registration.credentials = vec![ClientCredentialData::ClientSecret {
-            secret: "same-secret".into(),
-        }];
+        registration.credentials = vec![RegistrationCredential::Keep(
+            ClientCredentialOid::from_uuid(credential_oid),
+        )];
 
         repo.update_registration(registration, "rat", None)
             .await

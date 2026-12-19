@@ -135,7 +135,7 @@ impl ClientRepository for FakeClientRepository {
         &self,
         _registration: OpenIdConnectClientRegistration,
         _token: &str,
-        _current_secret: Option<String>,
+        _current_secret: Option<identity_domain::client::ClientCredentialOid>,
     ) -> Result<(), ClientRepositoryError> {
         unimplemented!()
     }
@@ -213,7 +213,8 @@ impl ClientRepository for FakeClientRepository {
         &self,
         _client_oid: ClientOid,
         _now: Timestamp,
-    ) -> Result<Option<LoginRuntimeConfig>, ClientRepositoryError> {
+    ) -> Result<Option<identity_domain::secret::Stored<LoginRuntimeConfig>>, ClientRepositoryError>
+    {
         unimplemented!()
     }
 
@@ -221,6 +222,7 @@ impl ClientRepository for FakeClientRepository {
         &self,
         _now: Timestamp,
         _policy: &LoginRotationPolicy,
+        _issue: &identity_domain::client::IssueClientSecret,
     ) -> Result<u64, ClientRepositoryError> {
         unimplemented!()
     }

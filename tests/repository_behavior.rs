@@ -302,7 +302,7 @@ async fn postgres_credential_lookup_excludes_unusable_and_orders_newest() {
         ] {
             let oid = Uuid::new_v4();
             sql(&db, &format!("INSERT INTO client_openid_connect_credential(oid,client_openid_connect_id,type,data,hint,created_at,expires_at,revoked_at)
-                VALUES('{oid}',(SELECT id FROM client_openid_connect WHERE client_id={client}),'{kind}','{{\"secret\":\"{secret}\"}}','hint',now()-interval '{age}',now()+interval '{expiry}',{revoked})")).await;
+                VALUES('{oid}',(SELECT id FROM client_openid_connect WHERE client_id={client}),'{kind}','{{\"secret\":{{\"secret_ref\":\"{reference}\"}}}}','{secret}',now()-interval '{age}',now()+interval '{expiry}',{revoked})", reference = Uuid::new_v4())).await;
             if secret=="older" || secret=="newer" { expected.insert(0, oid); }
         }
         let repo = PgClientCredentialRepository::new(db);
@@ -614,7 +614,9 @@ async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
     use identity_infrastructure::database::seed;
 
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         let (client_id, client_oid) = client(&db, "machine-app").await;
         let resource = Uuid::new_v4();
         sql(&db, &format!("INSERT INTO resource(oid,uri,name) VALUES('{resource}','urn:orders','Orders');

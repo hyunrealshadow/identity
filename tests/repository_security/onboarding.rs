@@ -130,7 +130,9 @@ async fn send(
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
     common::isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         client_management::owner(&db).await;
         let users = PgUserRepository::new(db.clone())
             .with_email_queue(common::email_queue(&db).await);
@@ -313,7 +315,12 @@ async fn an_invitation_sets_the_first_password_once_and_only_for_its_address() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn an_administrator_password_replaces_an_outstanding_invitation() {
     common::isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         client_management::owner(&db).await;
         let users =
             PgUserRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);
@@ -478,7 +485,12 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn invitation_guards_delivery_regression_email_updates_disabled_users_and_required_actions() {
     common::isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         client_management::owner(&db).await;
         let users =
             PgUserRepository::new(db.clone()).with_email_queue(common::email_queue(&db).await);

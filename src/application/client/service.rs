@@ -20,9 +20,9 @@ use identity_domain::{
         CreateClientSecretTransaction, CreateClientTransaction, GrantType, MANAGEABLE_GRANT_TYPES,
         MAX_CLIENT_DESCRIPTION_LENGTH, MAX_CLIENT_NAME_LENGTH, MAX_PUBLIC_KEY_LIFETIME_DAYS,
         MAX_QUERY_FILTER_LENGTH, MAX_REDIRECT_URIS, MAX_SECRET_LIFETIME_DAYS, MAX_URI_LENGTH,
-        MIN_PUBLIC_KEY_LIFETIME_DAYS, MIN_SECRET_LIFETIME_DAYS, NewClientSecret,
-        OpenIdConnectClient, OpenIdConnectClientPlatformType, RevokeClientCredentialTransaction,
-        UpdateClientTransaction,
+        MIN_PUBLIC_KEY_LIFETIME_DAYS, MIN_SECRET_LIFETIME_DAYS, NewClientCredential,
+        NewClientSecret, OpenIdConnectClient, OpenIdConnectClientPlatformType,
+        RevokeClientCredentialTransaction, UpdateClientTransaction,
     },
     key::PublicJwk,
     protocol::SubjectType,
@@ -36,6 +36,7 @@ use super::{
     AddClientJwksUriCommand, AddClientPublicKeyCommand, ClientPage, ClientPageRequest,
     ClientStateCommand, CreateClientCommand, CreateClientSecretCommand,
     RevokeClientCredentialCommand, UpdateClientCommand,
+    credential::seal_credential,
     public_key::{ClientPublicKeyReader, PublicKeyError, PublicKeyMaterial},
 };
 use crate::{
@@ -54,6 +55,7 @@ use crate::{
         },
     },
     pagination::{cursor_kind, paginate},
+    secret::SecretSealer,
     setting::runtime::RefreshableSetting,
 };
 
@@ -79,6 +81,7 @@ pub struct ClientManagementService {
     credential_repo: Arc<dyn ClientCredentialRepository>,
     data_protector: Arc<dyn DataProtector>,
     public_keys: Arc<dyn ClientPublicKeyReader>,
+    sealer: Arc<SecretSealer>,
     remote_fetcher: Arc<dyn RemoteDocumentFetcher>,
     /// Live supported metadata values; without it the static capabilities apply.
     provider: Option<Arc<OpenIdProviderService>>,
@@ -93,12 +96,14 @@ impl ClientManagementService {
         credential_repo: Arc<dyn ClientCredentialRepository>,
         data_protector: Arc<dyn DataProtector>,
         public_keys: Arc<dyn ClientPublicKeyReader>,
+        sealer: Arc<SecretSealer>,
     ) -> Self {
         Self {
             client_repo,
             credential_repo,
             data_protector,
             public_keys,
+            sealer,
             remote_fetcher: Arc::new(UnconfiguredRemoteDocumentFetcher),
             provider: None,
             cors_origins: None,
@@ -437,7 +442,7 @@ impl ClientManagementService {
                     client_oid: command.client_oid,
                     expected_version: command.expected_version,
                     replaces: command.replaces,
-                    secret: new_secret(command.lifetime_days),
+                    secret: new_secret(&self.sealer, command.lifetime_days)?,
                     authority: authority.clone(),
                 })
                 .await
@@ -478,9 +483,11 @@ impl ClientManagementService {
                 .add_credential(AddClientCredentialTransaction {
                     client_oid: command.client_oid,
                     expected_version: command.expected_version,
-                    credential_oid: ClientCredentialOid::generate(),
-                    data: key_credential(parsed.material),
-                    hint: Some(parsed.hint),
+                    // A key is told by its thumbprint.
+                    credential: NewClientCredential {
+                        hint: parsed.hint,
+                        ..self.new_credential(key_credential(parsed.material))?
+                    },
                     expires_at: Some(expires_at),
                     action: AuditAction::ClientPublicKeyAdd,
                     authority: authority.clone(),
@@ -516,8 +523,7 @@ impl ClientManagementService {
                 .add_credential(AddClientCredentialTransaction {
                     client_oid: command.client_oid,
                     expected_version: command.expected_version,
-                    credential_oid: ClientCredentialOid::generate(),
-                    data: ClientCredentialData::ClientJsonWebKeySet {
+                    credential: self.new_credential(ClientCredentialData::ClientJsonWebKeySet {
                         jwks_uri,
                         last_updated: now,
                         expires_at: now + SignedDuration::from_hours(1),
@@ -531,8 +537,7 @@ impl ClientManagementService {
                             })
                             .collect(),
                         jwks: keys,
-                    },
-                    hint: None,
+                    })?,
                     expires_at: None,
                     action: AuditAction::ClientJwksUriSet,
                     authority: authority.clone(),
@@ -571,6 +576,11 @@ impl ClientManagementService {
         result
     }
 
+    fn new_credential(&self, data: ClientCredentialData) -> Result<NewClientCredential, AppError> {
+        seal_credential(&self.sealer, ClientCredentialOid::generate(), data)
+            .map_err(AppError::internal)
+    }
+
     fn emit_result<T>(&self, name: &'static str, result: &Result<T, AppError>) {
         let mut event = BusinessEvent::business(name);
         match result {
@@ -587,18 +597,22 @@ impl ClientManagementService {
     }
 }
 
-fn new_secret(lifetime_days: u32) -> NewClientSecret {
+fn new_secret(sealer: &SecretSealer, lifetime_days: u32) -> Result<NewClientSecret, AppError> {
     let mut bytes = [0_u8; SECRET_BYTES];
     rng().fill(&mut bytes);
     let plaintext = URL_SAFE_NO_PAD.encode(bytes);
-    NewClientSecret {
-        credential_oid: ClientCredentialOid::generate(),
-        data: ClientCredentialData::ClientSecret {
-            secret: plaintext.clone(),
-        },
+    Ok(NewClientSecret {
+        credential: seal_credential(
+            sealer,
+            ClientCredentialOid::generate(),
+            ClientCredentialData::ClientSecret {
+                secret: plaintext.clone(),
+            },
+        )
+        .map_err(AppError::internal)?,
         plaintext,
         lifetime_days,
-    }
+    })
 }
 
 fn state_transaction(

@@ -3,15 +3,15 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use identity_domain::secret::held;
 use identity_domain::{
     authorization::{ACCOUNT_SELF_SERVICE_SCOPES, STANDARD_OIDC_SCOPES},
     client::GrantType,
     client::{
         Client, ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
         ClientCredentialSummary, ClientCredentialType, ClientOid, ClientProtocol, ClientRepository,
-        ClientRepositoryError, OpenIdConnectClient, OpenIdConnectClientMetadata,
-        OpenIdConnectClientPlatform, OpenIdConnectClientPlatformType,
-        OpenIdConnectClientRegistration,
+        OpenIdConnectClient, OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
+        OpenIdConnectClientPlatformType, OpenIdConnectClientRegistration, RegistrationCredential,
     },
     key::PublicJwk,
     oauth_grant::ResponseType,
@@ -73,6 +73,7 @@ fn registration_service_with(
             TestAuthorityQueryRepository::default()
                 .with_scope_catalog(Arc::new(TestScopeCatalog(scopes))),
         ),
+        crate::secret::testing::test_sealer(),
     )
 }
 
@@ -269,13 +270,14 @@ fn registered_metadata() -> OpenIdConnectClientMetadata {
 }
 
 fn active_client_secret(
+    oid: ClientCredentialOid,
     client_oid: ClientOid,
     secret: &str,
     expires_at: Timestamp,
 ) -> ClientCredentialRecord {
-    ClientCredentialRecord {
-        summary: ClientCredentialSummary {
-            oid: ClientCredentialOid::generate(),
+    crate::client::credential::sealed_secret_record(
+        ClientCredentialSummary {
+            oid,
             client_oid,
             kind: ClientCredentialType::ClientSecret,
             hint: "••••".to_owned(),
@@ -284,10 +286,38 @@ fn active_client_secret(
             created_at: Timestamp::now(),
             updated_at: None,
         },
-        data: ClientCredentialData::ClientSecret {
-            secret: secret.to_owned(),
-        },
-    }
+        secret.to_owned(),
+    )
+}
+
+/// The secrets a registration adds, opened.
+fn new_secrets(credentials: &[RegistrationCredential]) -> Vec<String> {
+    credentials
+        .iter()
+        .filter_map(|credential| match credential {
+            RegistrationCredential::New(credential) => {
+                match crate::secret::testing::test_sealer()
+                    .open_record(credential.oid.as_uuid(), held(credential.data.clone()))
+                    .unwrap()
+                {
+                    ClientCredentialData::ClientSecret { secret } => Some(secret),
+                    _ => None,
+                }
+            }
+            RegistrationCredential::Keep(_) => None,
+        })
+        .collect()
+}
+
+/// The credentials a registration keeps.
+fn kept(credentials: &[RegistrationCredential]) -> Vec<ClientCredentialOid> {
+    credentials
+        .iter()
+        .filter_map(|credential| match credential {
+            RegistrationCredential::Keep(oid) => Some(*oid),
+            RegistrationCredential::New(_) => None,
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -505,9 +535,10 @@ async fn register_maps_supported_client_metadata_and_generates_secret() {
             .into_iter()
             .collect::<BTreeSet<_>>()
     );
-    assert!(captured_val.credentials.iter().any(|credential| {
-        matches!(credential, ClientCredentialData::ClientSecret { secret } if response.client_secret.as_ref() == Some(secret))
-    }));
+    assert_eq!(
+        new_secrets(&captured_val.credentials),
+        vec![response.client_secret.clone().unwrap()]
+    );
     assert!(!captured_val.registration_access_token.is_empty());
 }
 
@@ -807,12 +838,7 @@ async fn register_allows_public_client_none_auth() {
     assert_eq!(response.token_endpoint_auth_method.as_deref(), Some("none"));
     let registration = captured.lock().unwrap().clone().unwrap();
     assert!(!registration.client.built_in);
-    assert!(
-        registration
-            .credentials
-            .iter()
-            .all(|credential| !matches!(credential, ClientCredentialData::ClientSecret { .. }))
-    );
+    assert!(new_secrets(&registration.credentials).is_empty());
     assert_eq!(
         registration.metadata.token_endpoint_auth_methods,
         Some(vec![TokenEndpointAuthMethod::None])
@@ -1174,6 +1200,7 @@ async fn register_client_credentials_requires_confidential_authentication() {
 #[tokio::test]
 async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields() {
     let client_oid = ClientOid::generate();
+    let old_secret = ClientCredentialOid::generate();
     let mut repo = MockClientRepository::new();
     repo.expect_find_by_registration_access_token()
         .returning(move |oid, token| {
@@ -1186,7 +1213,7 @@ async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields(
         .returning(move |registration, token, secret| {
             assert_eq!(registration.client.oid, client_oid);
             assert_eq!(registration.registration_access_token, token);
-            assert_eq!(secret.as_deref(), Some("old-secret"));
+            assert_eq!(secret, Some(old_secret));
             assert_eq!(registration.client.name, "Updated Client");
             assert_eq!(
                 registration.platforms[0].redirect_uris,
@@ -1202,7 +1229,19 @@ async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields(
             );
             Ok(())
         });
-    let service = registration_service_with(registration_settings(true), Arc::new(repo));
+    let mut credential_repo = MockClientCredentialRepository::new();
+    credential_repo
+        .expect_find_active_by_client_oid_and_type()
+        .returning(move |oid, _| {
+            Ok(vec![active_client_secret(
+                old_secret,
+                oid,
+                "old-secret",
+                Timestamp::now() + SignedDuration::from_hours(24),
+            )])
+        });
+    let service = registration_service_with(registration_settings(true), Arc::new(repo))
+        .with_credential_repository(Arc::new(credential_repo));
     let request = from_value::<DynamicClientUpdateRequest>(json!({
         "client_id": identity_domain::protocol::identifier::client_id(client_oid.as_uuid()), "client_secret": "old-secret",
         "client_name": "Updated Client", "redirect_uris": ["https://rp.example.com/new"],
@@ -1272,6 +1311,7 @@ async fn update_replaces_metadata_preserves_identity_and_rejects_managed_fields(
 #[tokio::test]
 async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_escalation() {
     let client_oid = ClientOid::generate();
+    let delegated_secret = ClientCredentialOid::generate();
     let mut metadata = registered_metadata();
     metadata.grant_types = Some(vec![GrantType::AuthorizationCode]);
     let existing = OpenIdConnectClient::new(
@@ -1315,6 +1355,7 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
         .times(1)
         .returning(move |oid, _| {
             Ok(vec![active_client_secret(
+                delegated_secret,
                 oid,
                 "existing-delegated-secret",
                 Timestamp::now() + SignedDuration::from_hours(24 * 30),
@@ -1360,13 +1401,8 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
     let captured = captured.lock().unwrap();
     let registration = captured.as_ref().unwrap();
     assert_eq!(registration.assigned_scopes, ["openid", "orders.read"]);
-    assert!(registration.credentials.iter().any(|credential| {
-        matches!(
-            credential,
-            ClientCredentialData::ClientSecret { secret }
-                if secret == "existing-delegated-secret"
-        )
-    }));
+    assert_eq!(kept(&registration.credentials), vec![delegated_secret]);
+    assert!(new_secrets(&registration.credentials).is_empty());
     assert_eq!(
         response.client_secret.as_deref(),
         Some("existing-delegated-secret")
@@ -1376,6 +1412,7 @@ async fn update_preserves_delegated_api_scopes_and_rejects_client_credentials_es
 #[tokio::test]
 async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchanged() {
     let client_oid = ClientOid::generate();
+    let old_secret = ClientCredentialOid::generate();
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
     let expected_expiry = expires_at.as_second();
     let mut repo = MockClientRepository::new();
@@ -1388,23 +1425,16 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
                 TokenEndpointAuthMethod::ClientSecretBasic,
             )))
         });
-    repo.expect_update_registration()
-        .times(1)
-        .returning(|registration, token, current_secret| {
+    repo.expect_update_registration().times(1).returning(
+        move |registration, token, current_secret| {
             assert_eq!(token, "registration-token");
-            assert_eq!(current_secret.as_deref(), Some("old-secret"));
-            let secrets = registration
-                .credentials
-                .iter()
-                .filter_map(|credential| match credential {
-                    ClientCredentialData::ClientSecret { secret } => Some(secret.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(secrets, vec!["old-secret"]);
+            assert_eq!(current_secret, Some(old_secret));
+            assert_eq!(kept(&registration.credentials), vec![old_secret]);
+            assert!(new_secrets(&registration.credentials).is_empty());
             assert_eq!(registration.client.name, "Renamed Client");
             Ok(())
-        });
+        },
+    );
     let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
@@ -1412,6 +1442,7 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
         .times(1)
         .returning(move |oid, _| {
             Ok(vec![active_client_secret(
+                old_secret,
                 oid,
                 "old-secret",
                 expires_at.to_owned(),
@@ -1442,9 +1473,10 @@ async fn update_keeps_secret_material_and_real_expiry_when_auth_method_is_unchan
 }
 
 #[tokio::test]
-async fn update_without_current_secret_preserves_active_secret_and_leaves_validation_to_repository()
-{
+async fn update_without_current_secret_keeps_the_newest_active_secret() {
     let client_oid = ClientOid::generate();
+    let newest = ClientCredentialOid::generate();
+    let older = ClientCredentialOid::generate();
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
     let expected_expiry = expires_at.as_second();
     let mut repo = MockClientRepository::new();
@@ -1457,22 +1489,20 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
         });
     repo.expect_update_registration()
         .times(1)
-        .returning(|registration, _, current_secret| {
+        .returning(move |registration, _, current_secret| {
             assert!(current_secret.is_none());
-            assert!(registration.credentials.iter().any(|credential| {
-                matches!(credential, ClientCredentialData::ClientSecret { secret } if secret == "old-secret")
-            }));
+            assert_eq!(kept(&registration.credentials), vec![newest]);
+            assert!(new_secrets(&registration.credentials).is_empty());
             Ok(())
         });
     let mut credential_repo = MockClientCredentialRepository::new();
     credential_repo
         .expect_find_active_by_client_oid_and_type()
         .returning(move |oid, _| {
-            Ok(vec![active_client_secret(
-                oid,
-                "old-secret",
-                expires_at.to_owned(),
-            )])
+            Ok(vec![
+                active_client_secret(newest, oid, "newest-secret", expires_at),
+                active_client_secret(older, oid, "older-secret", expires_at),
+            ])
         });
     let service = registration_service_with(registration_settings(true), Arc::new(repo))
         .with_credential_repository(Arc::new(credential_repo));
@@ -1493,52 +1523,90 @@ async fn update_without_current_secret_preserves_active_secret_and_leaves_valida
         .await
         .unwrap();
 
-    assert_eq!(response.client_secret.as_deref(), Some("old-secret"));
+    assert_eq!(response.client_secret.as_deref(), Some("newest-secret"));
     assert_eq!(response.client_secret_expires_at, Some(expected_expiry));
+}
 
-    // Wrong current secrets are not validated (or used as credential material)
-    // in the service: the repository receives the supplied value for verification
-    // while the readable active secret stays in the credential set.
-    let wrong_expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
-    let mut rejecting_repo = MockClientRepository::new();
-    rejecting_repo
-        .expect_find_by_registration_access_token()
+#[tokio::test]
+async fn update_keeps_the_presented_secret_when_it_is_not_the_newest() {
+    let client_oid = ClientOid::generate();
+    let newest = ClientCredentialOid::generate();
+    let older = ClientCredentialOid::generate();
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(24 * 30);
+    let mut repo = MockClientRepository::new();
+    repo.expect_find_by_registration_access_token()
         .returning(move |oid, _| {
             Ok(Some(registered_client_with_auth_method(
                 oid,
                 TokenEndpointAuthMethod::ClientSecretPost,
             )))
         });
-    rejecting_repo.expect_update_registration().times(1).returning(
-        |registration, _, current_secret| {
-            assert_eq!(current_secret.as_deref(), Some("wrong-secret"));
-            assert!(registration.credentials.iter().any(|credential| {
-                matches!(credential, ClientCredentialData::ClientSecret { secret } if secret == "old-secret")
-            }));
-            assert!(registration.credentials.iter().all(|credential| {
-                !matches!(credential, ClientCredentialData::ClientSecret { secret } if secret == "wrong-secret")
-            }));
-            Err(ClientRepositoryError::InvalidMetadataValue {
-                field: "client_secret",
-                value: String::new(),
-            })
-        },
-    );
-    let mut rejecting_credential_repo = MockClientCredentialRepository::new();
-    rejecting_credential_repo
-        .expect_find_active_by_client_oid_and_type()
+    repo.expect_update_registration()
         .times(1)
+        .returning(move |registration, _, current_secret| {
+            assert_eq!(current_secret, Some(older));
+            assert_eq!(kept(&registration.credentials), vec![older]);
+            Ok(())
+        });
+    let mut credential_repo = MockClientCredentialRepository::new();
+    credential_repo
+        .expect_find_active_by_client_oid_and_type()
+        .returning(move |oid, _| {
+            Ok(vec![
+                active_client_secret(newest, oid, "newest-secret", expires_at),
+                active_client_secret(older, oid, "older-secret", expires_at),
+            ])
+        });
+    let service = registration_service_with(registration_settings(true), Arc::new(repo))
+        .with_credential_repository(Arc::new(credential_repo));
+
+    let response = service
+        .update(
+            &identity_domain::protocol::identifier::client_id(client_oid.as_uuid()),
+            "registration-token",
+            from_value(json!({
+                "client_id": identity_domain::protocol::identifier::client_id(client_oid.as_uuid()),
+                "client_secret": "older-secret",
+                "client_name": "Renamed Client",
+                "redirect_uris": ["https://rp.example.com/callback"],
+                "token_endpoint_auth_method": "client_secret_post"
+            }))
+            .unwrap(),
+            &issuer(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.client_secret.as_deref(), Some("older-secret"));
+}
+
+#[tokio::test]
+async fn update_with_a_wrong_current_secret_is_rejected_before_any_write() {
+    let client_oid = ClientOid::generate();
+    let mut repo = MockClientRepository::new();
+    repo.expect_find_by_registration_access_token()
+        .returning(move |oid, _| {
+            Ok(Some(registered_client_with_auth_method(
+                oid,
+                TokenEndpointAuthMethod::ClientSecretPost,
+            )))
+        });
+    repo.expect_update_registration().never();
+    let mut credential_repo = MockClientCredentialRepository::new();
+    credential_repo
+        .expect_find_active_by_client_oid_and_type()
         .returning(move |oid, _| {
             Ok(vec![active_client_secret(
+                ClientCredentialOid::generate(),
                 oid,
                 "old-secret",
-                wrong_expires_at.to_owned(),
+                Timestamp::now() + SignedDuration::from_hours(24 * 30),
             )])
         });
-    let rejecting_service =
-        registration_service_with(registration_settings(true), Arc::new(rejecting_repo))
-            .with_credential_repository(Arc::new(rejecting_credential_repo));
-    let error = rejecting_service
+    let service = registration_service_with(registration_settings(true), Arc::new(repo))
+        .with_credential_repository(Arc::new(credential_repo));
+
+    let error = service
         .update(
             &identity_domain::protocol::identifier::client_id(client_oid.as_uuid()),
             "registration-token",

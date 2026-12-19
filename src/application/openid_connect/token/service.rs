@@ -32,6 +32,7 @@ pub struct TokenServiceDependencies {
     pub data_protector: Arc<dyn DataProtector>,
     pub session_repo: Arc<dyn SessionRepository>,
     pub authority_repo: Arc<dyn AuthorityQueryRepository>,
+    pub sealer: Arc<crate::secret::SecretSealer>,
 }
 
 impl TokenService {
@@ -41,6 +42,7 @@ impl TokenService {
                 client_repo: Arc::clone(&deps.client_repo),
                 credential_repo: Arc::clone(&deps.credential_repo),
                 provider_service: Arc::clone(&deps.provider_service),
+                sealer: deps.sealer,
             }));
 
         Self {

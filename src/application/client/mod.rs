@@ -1,3 +1,4 @@
+pub mod credential;
 pub mod public_key;
 pub mod service;
 

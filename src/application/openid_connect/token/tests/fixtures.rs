@@ -291,6 +291,7 @@ pub(super) fn build_token_service_with_client_repo(
 
     let (stored_keys, stored_bindings) = (vec![key.clone()], vec![binding]);
     TokenService::new(TokenServiceDependencies {
+        sealer: crate::secret::testing::test_sealer(),
         session_repo: sessions_of(identity_domain::user::UserOid::from_uuid(user_oid)),
         authority_repo: Arc::new(TestAuthorityQueryRepository::default()),
         grant_artifact_repo: repo,
@@ -339,8 +340,8 @@ pub(super) fn build_token_service_with_client_repo(
         }),
         client_repo,
         credential_repo: Arc::new(cred_repo_with(vec![
-            ClientCredentialRecord {
-                summary: ClientCredentialSummary {
+            crate::client::credential::sealed_secret_record(
+                ClientCredentialSummary {
                     oid: ClientCredentialOid::generate(),
                     client_oid: ClientOid::from_uuid(Uuid::nil()),
                     kind: ClientCredentialType::ClientSecret,
@@ -350,10 +351,8 @@ pub(super) fn build_token_service_with_client_repo(
                     created_at: Timestamp::now(),
                     updated_at: None,
                 },
-                data: ClientCredentialData::ClientSecret {
-                    secret: "secret-123".to_string(),
-                },
-            },
+                "secret-123".to_string(),
+            ),
             ClientCredentialRecord {
                 summary: ClientCredentialSummary {
                     oid: ClientCredentialOid::generate(),

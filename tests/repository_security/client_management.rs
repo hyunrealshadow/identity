@@ -1,6 +1,7 @@
 //! Client management writes against PostgreSQL: live authority recheck,
 //! optimistic locking, built-in protection, permanent withdrawal and audit.
 
+use identity_application::client::credential::seal_credential;
 use std::collections::BTreeSet;
 
 use identity_domain::{
@@ -15,8 +16,8 @@ use identity_domain::{
         ClientCredentialData, ClientCredentialOid, ClientCredentialRepository, ClientOid,
         ClientPlatform, ClientProtocolSettings, ClientRepository, ClientRepositoryError,
         ClientStateTransaction, CreateClientSecretTransaction, CreateClientTransaction, GrantType,
-        NewClientSecret, OpenIdConnectClientPlatformType, RevokeClientCredentialTransaction,
-        UpdateClientTransaction,
+        NewClientCredential, NewClientSecret, OpenIdConnectClientPlatformType,
+        RevokeClientCredentialTransaction, UpdateClientTransaction,
     },
     protocol::{SubjectType, TokenEndpointAuthMethod},
     user::UserOid,
@@ -152,7 +153,9 @@ async fn audit_count(db: &DatabaseConnection, action: AuditAction, target: Uuid)
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary_changes() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         owner(&db).await;
         let authority = machine(&db, &[
             ManagementScope::ClientsWrite,
@@ -280,12 +283,7 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
             client_oid: created.client().oid,
             expected_version: enabled.client().version,
             replaces: None,
-            secret: NewClientSecret {
-                credential_oid: ClientCredentialOid::generate(),
-                data: ClientCredentialData::ClientSecret { secret: "unused-secret".to_owned() },
-                plaintext: "unused-secret".to_owned(),
-                lifetime_days: 30,
-            },
+            secret: new_secret(),
             authority: authority.clone(),
         }).await.unwrap_err();
         assert!(matches!(denied, ClientRepositoryError::Authorization(_)), "{denied:?}");
@@ -325,7 +323,12 @@ async fn postgres_client_management_rechecks_authority_and_withdraws_on_boundary
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_client_advanced_settings_withdraw_only_on_semantic_boundary_changes() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         owner(&db).await;
         let authority = machine(&db, &[ManagementScope::ClientsWrite]).await;
         let repo = PgClientRepository::new(db.clone());
@@ -605,7 +608,9 @@ async fn scope_oid(db: &DatabaseConnection, code: &str) -> ScopeOid {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_client_protocol_scopes_default_on_create_and_replace_with_the_full_set() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         owner(&db).await;
         let authority = machine(&db, &[ManagementScope::ClientsWrite]).await;
         let clients = PgClientRepository::new(db.clone());
@@ -668,7 +673,9 @@ async fn postgres_client_protocol_scopes_default_on_create_and_replace_with_the_
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_seed_removes_retired_management_scopes_and_their_relations() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         // A database seeded before the retirement still holds the definition,
         // a custom role permission and a client assignment for it.
         sql(&db, r#"
@@ -687,14 +694,18 @@ async fn postgres_seed_removes_retired_management_scopes_and_their_relations() {
         "#).await;
         let before = scalar::<Uuid>(&db, "SELECT version AS value FROM \"role\" WHERE name='Auditors'").await;
 
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
 
         assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM scope WHERE code='management.administrator.read'").await, 0);
         assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.name='Auditors'").await, 0);
         assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.name='legacy'").await, 0);
         assert_ne!(scalar::<Uuid>(&db, "SELECT version AS value FROM \"role\" WHERE name='Auditors'").await, before);
         // Running the seed again is a no-op.
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
     }).await;
 }
 
@@ -702,7 +713,9 @@ async fn postgres_seed_removes_retired_management_scopes_and_their_relations() {
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() {
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
         owner(&db).await;
 
         let owner_role_oid = identity_domain::authorization::OWNER_PRESET.role_oid.as_uuid();
@@ -796,7 +809,9 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
         let login_oid = scalar::<Uuid>(&db, "SELECT oid AS value FROM client WHERE name='Login'").await;
         let console_oid = scalar::<Uuid>(&db, "SELECT oid AS value FROM client WHERE name='Console'").await;
 
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
 
         assert_eq!(
             scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM scope WHERE code IN ('account.read','account.update','management.user.create','management.group_membership.read','management.group_membership.write','management.group_role.read','management.permission.read')").await,
@@ -875,7 +890,9 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
         let login_ver = scalar::<Uuid>(&db, &format!("SELECT version AS value FROM client WHERE oid='{login_oid}'")).await;
         let console_ver = scalar::<Uuid>(&db, &format!("SELECT version AS value FROM client WHERE oid='{console_oid}'")).await;
 
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+            .await
+            .unwrap();
 
         assert_eq!(scalar::<Uuid>(&db, "SELECT version AS value FROM \"role\" WHERE name='LegacyEditors'").await, role_ver);
         assert_eq!(scalar::<Uuid>(&db, &format!("SELECT version AS value FROM client WHERE oid='{legacy_app_oid}'")).await, app_ver);
@@ -906,13 +923,21 @@ pub(super) async fn administrator(
     )
 }
 
+fn new_credential(data: ClientCredentialData) -> NewClientCredential {
+    seal_credential(
+        &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        ClientCredentialOid::generate(),
+        data,
+    )
+    .unwrap()
+}
+
 fn new_secret() -> NewClientSecret {
     let secret = format!("secret-{}", Uuid::new_v4());
     NewClientSecret {
-        credential_oid: ClientCredentialOid::generate(),
-        data: ClientCredentialData::ClientSecret {
+        credential: new_credential(ClientCredentialData::ClientSecret {
             secret: secret.clone(),
-        },
+        }),
         plaintext: secret,
         lifetime_days: 30,
     }
@@ -943,7 +968,12 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
     };
 
     isolated(|db| async move {
-        seed::run_all(&db).await.unwrap();
+        seed::run_all(
+            &db,
+            &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap(),
+        )
+        .await
+        .unwrap();
         owner(&db).await;
         let authority = administrator(
             &db,
@@ -1047,9 +1077,7 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
             AddClientCredentialTransaction {
                 client_oid: oid,
                 expected_version: version,
-                credential_oid: ClientCredentialOid::generate(),
-                data,
-                hint: None,
+                credential: new_credential(data),
                 expires_at: Some(Timestamp::now() + SignedDuration::from_hours(24 * 30)),
                 action,
                 authority: authority.clone(),
@@ -1075,7 +1103,7 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
         version = first.client.client().version;
         assert!(first.credential.expires_at.is_none());
         jwks.expected_version = version;
-        jwks.credential_oid = ClientCredentialOid::generate();
+        jwks.credential = new_credential(jwks_uri());
         let second = creds.add_credential(jwks).await.unwrap_err();
         assert!(
             matches!(

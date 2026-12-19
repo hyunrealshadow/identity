@@ -1,4 +1,4 @@
-use identity_domain::client::{GrantType, OpenIdConnectClientPlatformType};
+use identity_domain::client::{ClientCredentialData, GrantType, OpenIdConnectClientPlatformType};
 use identity_domain::protocol::TokenEndpointAuthMethod;
 
 use super::{new_secret, parse_jwks_uri, validate_settings};
@@ -224,12 +224,28 @@ fn jwks_uris_must_be_public_https() {
 }
 
 #[test]
-fn issued_secrets_are_random_and_never_debug_printed() {
-    let first = new_secret(30);
-    let second = new_secret(30);
+fn issued_secrets_are_random_sealed_and_never_debug_printed() {
+    let sealer = crate::secret::testing::test_sealer();
+    let first = new_secret(&sealer, 30).unwrap();
+    let second = new_secret(&sealer, 30).unwrap();
     assert_ne!(first.plaintext, second.plaintext);
     assert!(first.plaintext.len() >= 43);
     assert!(!format!("{first:?}").contains(&first.plaintext));
+    assert_eq!(
+        sealer
+            .open_record(
+                first.credential.oid.as_uuid(),
+                identity_domain::secret::held(first.credential.data),
+            )
+            .unwrap(),
+        ClientCredentialData::ClientSecret {
+            secret: first.plaintext.clone(),
+        }
+    );
+    assert_eq!(
+        first.credential.hint,
+        first.plaintext[first.plaintext.len() - 4..]
+    );
 }
 
 #[tokio::test]
@@ -309,7 +325,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
             &self,
             _registration: OpenIdConnectClientRegistration,
             _token: &str,
-            _current_secret: Option<String>,
+            _current_secret: Option<identity_domain::client::ClientCredentialOid>,
         ) -> Result<(), ClientRepositoryError> {
             unreachable!()
         }
@@ -387,7 +403,10 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
             &self,
             _client_oid: ClientOid,
             _now: Timestamp,
-        ) -> Result<Option<LoginRuntimeConfig>, ClientRepositoryError> {
+        ) -> Result<
+            Option<identity_domain::secret::Stored<LoginRuntimeConfig>>,
+            ClientRepositoryError,
+        > {
             unreachable!()
         }
 
@@ -395,6 +414,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
             &self,
             _now: Timestamp,
             _policy: &LoginRotationPolicy,
+            _issue: &identity_domain::client::IssueClientSecret,
         ) -> Result<u64, ClientRepositoryError> {
             unreachable!()
         }
@@ -530,6 +550,7 @@ async fn cors_origins_refresher_runs_for_cors_affecting_client_mutations_only() 
         repo,
         Arc::new(StubDataProtector),
         Arc::new(StubPublicKeyReader),
+        crate::secret::testing::test_sealer(),
     )
     .with_cors_origins_refresher(refresher.clone());
 
