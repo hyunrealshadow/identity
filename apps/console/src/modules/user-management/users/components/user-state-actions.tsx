@@ -1,3 +1,7 @@
+import { ConsoleDeleteUserDocument, ConsoleDisableUserDocument, ConsoleEnableUserDocument, ConsoleUnlockUserDocument } from '#/generated/graphql'
+import { useDialogPreflight } from '#/lib/graphql/use-dialog-preflight'
+import { OperationStepUpHint } from '#/components/operation-step-up-hint'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { Alert, AlertDescription } from '@unrealshadow/ui-kit/components/alert'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
@@ -98,6 +102,7 @@ export function UserStateActions({
   canDelete?: boolean
 }) {
   const t = useTranslator()
+  const open = useDialogPreflight()
   const enableState = useOverlayState()
   const disableState = useOverlayState()
   const unlockState = useOverlayState()
@@ -170,45 +175,49 @@ export function UserStateActions({
               {showEnable ? (
                 <DropdownMenuItem
                   disabled={!versionReady}
-                  onClick={enableState.open}
+                  onClick={() => open(ConsoleEnableUserDocument, enableState.open)}
                 >
                   <Power
                     className="size-4 text-muted-foreground"
                     aria-hidden="true"
                   />
                   {t('usersEnableAction')}
+                  <OperationStepUpHint operation={ConsoleEnableUserDocument} />
                 </DropdownMenuItem>
               ) : null}
               {showDisable ? (
                 <DropdownMenuItem
                   variant="destructive"
                   disabled={!versionReady}
-                  onClick={disableState.open}
+                  onClick={() => open(ConsoleDisableUserDocument, disableState.open)}
                 >
                   <PowerOff className="size-4" aria-hidden="true" />
                   {t('usersDisableAction')}
+                  <OperationStepUpHint operation={ConsoleDisableUserDocument} />
                 </DropdownMenuItem>
               ) : null}
               {showUnlock ? (
                 <DropdownMenuItem
                   disabled={!versionReady}
-                  onClick={unlockState.open}
+                  onClick={() => open(ConsoleUnlockUserDocument, unlockState.open)}
                 >
                   <LockOpen
                     className="size-4 text-muted-foreground"
                     aria-hidden="true"
                   />
                   {t('usersUnlockAction')}
+                  <OperationStepUpHint operation={ConsoleUnlockUserDocument} />
                 </DropdownMenuItem>
               ) : null}
               {showDelete ? (
                 <DropdownMenuItem
                   variant="destructive"
                   disabled={!versionReady}
-                  onClick={deleteState.open}
+                  onClick={() => open(ConsoleDeleteUserDocument, deleteState.open)}
                 >
                   <Trash2 className="size-4" aria-hidden="true" />
                   {t('usersDeleteAction')}
+                  <OperationStepUpHint operation={ConsoleDeleteUserDocument} />
                 </DropdownMenuItem>
               ) : null}
             </DropdownMenuContent>
@@ -229,44 +238,48 @@ export function UserStateActions({
       {hasAction ? (
         <div className="flex flex-wrap gap-2">
           {showEnable ? (
-            <Button
+            <OperationDialogButton
+              operation={ConsoleEnableUserDocument}
               variant="outline"
               disabled={!versionReady}
-              onClick={enableState.open}
+              onOpen={enableState.open}
             >
               <Power className="size-4" aria-hidden="true" />
               {t('usersEnableAction')}
-            </Button>
+            </OperationDialogButton>
           ) : null}
           {showDisable ? (
-            <Button
+            <OperationDialogButton
+              operation={ConsoleDisableUserDocument}
               variant="destructive"
               disabled={!versionReady}
-              onClick={disableState.open}
+              onOpen={disableState.open}
             >
               <PowerOff className="size-4" aria-hidden="true" />
               {t('usersDisableAction')}
-            </Button>
+            </OperationDialogButton>
           ) : null}
           {showUnlock ? (
-            <Button
+            <OperationDialogButton
+              operation={ConsoleUnlockUserDocument}
               variant="outline"
               disabled={!versionReady}
-              onClick={unlockState.open}
+              onOpen={unlockState.open}
             >
               <LockOpen className="size-4" aria-hidden="true" />
               {t('usersUnlockAction')}
-            </Button>
+            </OperationDialogButton>
           ) : null}
           {showDelete ? (
-            <Button
+            <OperationDialogButton
+              operation={ConsoleDeleteUserDocument}
               variant="destructive"
               disabled={!versionReady}
-              onClick={deleteState.open}
+              onOpen={deleteState.open}
             >
               <Trash2 className="size-4" aria-hidden="true" />
               {t('usersDeleteAction')}
-            </Button>
+            </OperationDialogButton>
           ) : null}
         </div>
       ) : (

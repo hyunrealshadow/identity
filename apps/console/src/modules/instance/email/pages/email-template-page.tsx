@@ -1,3 +1,5 @@
+import { ConsoleSendTestEmailDocument } from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@unrealshadow/ui-kit/components/field'
 import { Input } from '@unrealshadow/ui-kit/components/input'
@@ -493,17 +495,17 @@ function EmailTemplateForm({ template }: { template: EmailTemplate }) {
             enabled={scope.preview}
             action={
               scope.testEmail ? (
-                <Button
-                  type="button"
+                <OperationDialogButton
+                  operation={ConsoleSendTestEmailDocument}
                   size="sm"
                   variant="outline"
                   disabled={!deliveryConfigured || pending}
                   title={deliveryConfigured ? undefined : t('settingsEmailTestUnavailable')}
-                  onClick={testDialog.open}
+                  onOpen={testDialog.open}
                 >
                   <Send className="size-3.5" aria-hidden="true" />
                   {t('settingsEmailTestAction')}
-                </Button>
+                </OperationDialogButton>
               ) : undefined
             }
           />

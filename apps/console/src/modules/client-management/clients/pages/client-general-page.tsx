@@ -1,4 +1,11 @@
 import {
+  ConsoleDeleteClientDocument,
+  ConsoleDisableClientDocument,
+  ConsoleEnableClientDocument,
+  ConsoleUpdateClientDocument,
+} from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
+import {
   Alert,
   AlertDescription,
   AlertTitle,
@@ -212,10 +219,14 @@ function ClientLifecycle({ client }: { client: ConsoleClient }) {
                 {t('clientsSkipConsentDisable')}
               </Button>
             ) : (
-              <Button variant="destructive" onClick={consentDialog.open}>
+              <OperationDialogButton
+                operation={ConsoleUpdateClientDocument}
+                variant="destructive"
+                onOpen={consentDialog.open}
+              >
                 <ShieldOff className="size-4" aria-hidden="true" />
                 {t('clientsSkipConsentEnable')}
-              </Button>
+              </OperationDialogButton>
             )
           }
         />
@@ -227,10 +238,14 @@ function ClientLifecycle({ client }: { client: ConsoleClient }) {
             client.enabled ? 'clientsDisableDescription' : 'clientsEnableDescription',
           )}
           action={
-            <Button variant="destructive" onClick={stateDialog.open}>
+            <OperationDialogButton
+              operation={client.enabled ? ConsoleDisableClientDocument : ConsoleEnableClientDocument}
+              variant="destructive"
+              onOpen={stateDialog.open}
+            >
               <Power className="size-4" aria-hidden="true" />
               {t(client.enabled ? 'clientsDisable' : 'clientsEnable')}
-            </Button>
+            </OperationDialogButton>
           }
         />
       ) : null}
@@ -239,10 +254,14 @@ function ClientLifecycle({ client }: { client: ConsoleClient }) {
           label={t('clientsDeleteRow')}
           description={t('clientsDeleteRowHint')}
           action={
-            <Button variant="destructive" onClick={deleteDialog.open}>
+            <OperationDialogButton
+              operation={ConsoleDeleteClientDocument}
+              variant="destructive"
+              onOpen={deleteDialog.open}
+            >
               <Trash2 className="size-4" aria-hidden="true" />
               {t('clientsDelete')}
-            </Button>
+            </OperationDialogButton>
           }
         />
       ) : null}

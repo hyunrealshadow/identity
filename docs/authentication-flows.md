@@ -540,10 +540,18 @@ Details that matter for implementers:
 ## Reauthentication for API calls
 
 The Console and the account center call the GraphQL API with the user's session.
-When a field requires stronger authentication than the session carries, the
-server answers with an `insufficient_user_authentication` error that names the
-required level. The client then starts a popup reauthentication instead of
-guessing:
+The Console evaluates the operation's generated `@access` metadata against
+the current token before opening a management form or confirmation dialog.
+If reauthentication is required, the business dialog stays closed while the
+popup runs. After successful authentication, the user can choose the action
+again with the new token. The Console rechecks when sending the operation
+because authentication can age while a form is open. The account center also
+prechecks sensitive editors before opening them. Preparation checks can
+request reauthentication without sending form data or running the write.
+
+The server remains authoritative and returns an
+`insufficient_user_authentication` challenge when the request needs stronger
+or more recent authentication. The clients use that challenge for recovery:
 
 - The popup opens the authorization endpoint with the appropriate `acr_values`
   and `max_age`, reusing the session and identity hint where possible.

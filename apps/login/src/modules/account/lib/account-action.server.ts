@@ -1,4 +1,4 @@
-import { accountOperation, accountOperations } from '#/modules/account/lib/account-operations'
+import { accountOperation, accountOperations, preparedAccountAction } from '#/modules/account/lib/account-operations'
 import { getRequestHeader } from '@tanstack/react-start/server'
 
 import { graphqlFieldErrors } from '#/modules/account/lib/account-errors'
@@ -58,8 +58,10 @@ export async function executeAccountAction(
   }
 
   const { action, values } = input
+  const preparedAction = preparedAccountAction(action)
+  const targetAction = preparedAction ?? action
   try {
-    if (input.preflightOnly) {
+    if (input.preflightOnly || preparedAction) {
       const operation = accountOperation(action)
       if (!operation) throw new AccountActionError(translate(locale, 'accountUnknownAction'))
       await preflightIdentityGraphql(operation.document, undefined, { authorization: operation.authorization })
@@ -94,16 +96,7 @@ export async function executeAccountAction(
       )
       return { ok: true }
     }
-    if (action === 'prepare-change-password' || action === 'prepare-disable-totp') {
-      await preflightIdentityGraphql(
-        action === 'prepare-change-password'
-          ? accountOperations["change-password"].document
-          : accountOperations["disable-totp"].document,
-        undefined,
-        { authorization: 'elevated' },
-      )
-      return { ok: true }
-    } else if (action === 'revoke-session') {
+    if (action === 'revoke-session') {
       await requireGraphql(
         accountOperations["revoke-session"].document,
         { id: values.session_id ?? '' },
@@ -298,10 +291,9 @@ export async function executeAccountAction(
       return recoverAccountSession(action)
     }
     if (
-      (action === 'change-password' ||
-        action === 'prepare-change-password' ||
-        isIdentifierAction(action) ||
-        isMfaAction(action)) &&
+      (targetAction === 'change-password' ||
+        isIdentifierAction(targetAction) ||
+        isMfaAction(targetAction)) &&
       error instanceof GraphqlRequestError &&
       requiresAccountReauthentication(error)
     ) {
@@ -318,7 +310,7 @@ export async function executeAccountAction(
       if (!loginHint) return recoverAccountSession(action)
       const reauth = await startPopupReauthorization(
         accountReauthenticationReturnTo(action),
-        reauthPurpose(action),
+        reauthPurpose(targetAction),
         {
           loginHint,
           acrValues: challenge?.acrValues,
@@ -391,7 +383,6 @@ function isMfaAction(action: string) {
   return [
     'prepare-manage-passkeys',
     'passkey-prepare', 'passkey-begin', 'passkey-finish', 'passkey-delete',
-    'prepare-disable-totp',
     'begin-totp',
     'use-legacy-totp',
     'confirm-totp',
@@ -407,7 +398,6 @@ function isIdentifierAction(action: string) {
 function reauthPurpose(action: string) {
   if (
     action === 'disable-totp' ||
-    action === 'prepare-disable-totp' ||
     action === 'regenerate-recovery-codes'
   ) {
     return 'mfa'

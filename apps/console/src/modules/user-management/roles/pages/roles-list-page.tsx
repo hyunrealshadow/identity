@@ -1,3 +1,4 @@
+import { ConsoleDisableRoleDocument, ConsoleEnableRoleDocument } from '#/generated/graphql'
 import { TableRowActions, copyIdAction } from '#/components/table-row-actions'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { RoleStateDialog } from '../components/role-state-dialog'
@@ -204,6 +205,7 @@ function RolesTable({
                         ? [
                             {
                               id: 'state',
+                              operation: node.enabled ? ConsoleDisableRoleDocument : ConsoleEnableRoleDocument,
                               label: t(node.enabled ? 'tableActionDisable' : 'tableActionEnable'),
                               section: 'state' as const,
                               isDisabled: !node.version,

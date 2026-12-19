@@ -1,3 +1,8 @@
+import {
+  ConsoleDeleteGroupDocument,
+  ConsoleSetGroupEnabledDocument,
+} from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { useGroupDetailContext } from '../components/group-detail-context'
 import {
   Alert,
@@ -512,9 +517,10 @@ export function GroupDetailPage() {
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
               {!builtIn && scope.groupsWrite ? (
-                <Button
+                <OperationDialogButton
+                  operation={ConsoleSetGroupEnabledDocument}
                   variant={readyGroup.enabled ? 'destructive' : 'secondary'}
-                  onClick={stateDialog.open}
+                  onOpen={stateDialog.open}
                   disabled={!readyGroup.version}
                 >
                   {readyGroup.enabled ? (
@@ -523,7 +529,7 @@ export function GroupDetailPage() {
                     <Power className="size-4" aria-hidden="true" />
                   )}
                   {t(readyGroup.enabled ? 'groupsDisableAction' : 'groupsEnableAction')}
-                </Button>
+                </OperationDialogButton>
               ) : null}
               {!builtIn && scope.groupsWrite ? (
                 <GroupStateDialog
@@ -535,14 +541,15 @@ export function GroupDetailPage() {
                 />
               ) : null}
               {!builtIn && scope.groupsDelete ? (
-                <Button
+                <OperationDialogButton
+                  operation={ConsoleDeleteGroupDocument}
                   variant="destructive"
-                  onClick={deleteDialog.open}
+                  onOpen={deleteDialog.open}
                   disabled={!readyGroup.version}
                 >
                   <Trash2 className="size-4" aria-hidden="true" />
                   {t('groupsDeleteAction')}
-                </Button>
+                </OperationDialogButton>
               ) : null}
               {!builtIn && scope.groupsDelete ? (
                 <GroupDeleteDialog

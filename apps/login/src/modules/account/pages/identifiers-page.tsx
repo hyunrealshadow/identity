@@ -144,9 +144,15 @@ function UsernameModal({
   const modal = useDialogState()
   return (
     <>
-      <Button variant="outline" onClick={modal.open}>
-        {t('accountChangeUsername')}
-      </Button>
+      <AccountActionForm
+        action="prepare-update-username"
+        requestFailedMessage={t('accountRequestFailed')}
+        onSuccess={modal.open}
+      >
+        <Button type="submit" variant="outline">
+          {t('accountChangeUsername')}
+        </Button>
+      </AccountActionForm>
       <AccountDialog
         state={modal}
         title={t('accountChangeUsername')}
@@ -189,9 +195,15 @@ function EmailModal({
   const modal = useDialogState()
   return (
     <>
-      <Button variant="outline" onClick={modal.open}>
-        {t('accountChangeEmail')}
-      </Button>
+      <AccountActionForm
+        action="prepare-update-email"
+        requestFailedMessage={t('accountRequestFailed')}
+        onSuccess={modal.open}
+      >
+        <Button type="submit" variant="outline">
+          {t('accountChangeEmail')}
+        </Button>
+      </AccountActionForm>
       <AccountDialog
         state={modal}
         title={t('accountChangeEmail')}

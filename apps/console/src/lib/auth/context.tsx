@@ -16,6 +16,7 @@ import {
   useSessionVersionCounter,
 } from '#/lib/auth/session-version'
 import { clearCurrentDrafts } from '#/lib/draft-storage'
+import { DialogReauthenticationContext } from '#/lib/graphql/dialog-reauthentication-context'
 import { queryClient } from '#/lib/graphql/query-client'
 
 import { emitAuthLogout, emitBeforeAuthRedirect } from '#/lib/auth/events'
@@ -1107,7 +1108,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <SessionVersionContext.Provider value={sessionVersion}>
       <AuthContext.Provider value={value}>
-        {children}
+        <DialogReauthenticationContext.Provider value={requireReauthentication}>
+          {children}
+        </DialogReauthenticationContext.Provider>
         {popupPrompt ? (
           <ReauthenticationPopup
             prompt={popupPrompt}

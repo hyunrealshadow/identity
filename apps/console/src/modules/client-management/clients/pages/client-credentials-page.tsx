@@ -1,3 +1,6 @@
+import { OperationDialogButton } from '#/components/operation-dialog-button'
+import { ConsoleAddClientJwksUriDocument, ConsoleAddClientPublicKeyDocument, ConsoleCreateClientSecretDocument, ConsoleRevokeClientCredentialDocument, ConsoleRotateClientSecretDocument } from '#/generated/graphql'
+import { OperationStepUpHint } from '#/components/operation-step-up-hint'
 import {
   Alert,
   AlertDescription,
@@ -286,6 +289,7 @@ export function ClientCredentialsPage() {
         ? [
             {
               id: 'rotate',
+              operation: ConsoleRotateClientSecretDocument,
               label: t('clientsSecretRotate'),
               section: 'state' as const,
               onAction: () => {
@@ -299,6 +303,7 @@ export function ClientCredentialsPage() {
         ? [
             {
               id: 'revoke',
+              operation: ConsoleRevokeClientCredentialDocument,
               label: t('tableActionRevoke'),
               section: 'danger' as const,
               onAction: () => {
@@ -345,18 +350,20 @@ export function ClientCredentialsPage() {
               <Plus className="size-4" aria-hidden="true" />
             )}
             {t('clientsSecretCreate')}
+            <OperationStepUpHint operation={ConsoleCreateClientSecretDocument} />
           </Button>
         </div>
       )
     }
     return (
-      <Button
+      <OperationDialogButton
+        operation={kind === 'PUBLIC_KEY' ? ConsoleAddClientPublicKeyDocument : ConsoleAddClientJwksUriDocument}
         disabled={pending || full}
-        onClick={kind === 'PUBLIC_KEY' ? publicKeyDialog.open : jwksDialog.open}
+        onOpen={kind === 'PUBLIC_KEY' ? publicKeyDialog.open : jwksDialog.open}
       >
         <Plus className="size-4" aria-hidden="true" />
         {t(kind === 'PUBLIC_KEY' ? 'clientsPublicKeyAdd' : 'clientsJwksAdd')}
-      </Button>
+      </OperationDialogButton>
     )
   }
 

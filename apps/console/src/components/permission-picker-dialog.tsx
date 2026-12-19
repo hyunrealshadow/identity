@@ -1,3 +1,5 @@
+import { OperationDialogButton } from '#/components/operation-dialog-button'
+import type { AnyDocument } from '#/lib/graphql/query-keys'
 import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Button } from '@unrealshadow/ui-kit/components/button'
@@ -79,6 +81,7 @@ function resourceLabel(resource: ResourceOption): string {
 }
 
 export function PermissionPickerDialog({
+  operation,
   subjectName,
   hint,
   assignedIds,
@@ -90,6 +93,7 @@ export function PermissionPickerDialog({
   triggerSize = 'sm',
   onApply,
 }: {
+  operation: AnyDocument
   /** Display name of the role or client receiving permissions. */
   subjectName: string
   /** Optional replacement for the built-in permission hint. */
@@ -329,14 +333,15 @@ export function PermissionPickerDialog({
 
   return (
     <>
-      <Button
+      <OperationDialogButton
+        operation={operation}
         size={triggerSize === 'md' ? 'default' : 'sm'}
         disabled={disabled || !permissionRead}
-        onClick={state.open}
+        onOpen={state.open}
       >
         <Plus className="size-4" aria-hidden="true" />
         {t('rolePermissionsAddAction')}
-      </Button>
+      </OperationDialogButton>
       <Dialog open={state.isOpen} onOpenChange={state.setOpen}>
         <DialogContent
           closeLabel={t('close')}

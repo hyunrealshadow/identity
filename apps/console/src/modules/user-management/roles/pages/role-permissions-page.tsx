@@ -1,3 +1,8 @@
+import {
+  ConsoleSetRolePermissionsDocument,
+  type SetRolePermissionsInput,
+} from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { useRoleDetailContext } from '../components/role-detail-context'
 import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
@@ -13,7 +18,6 @@ import { AsyncState } from '#/components/async-state'
 import { ConfirmationDialog } from '#/components/confirmation-dialog'
 import { ErrorDetails } from '#/components/error-details'
 import { StepUpPanel } from '#/components/step-up-panel'
-import { type SetRolePermissionsInput } from '#/generated/graphql'
 import {
   failureDescriptionKey,
   failureTitleKey,
@@ -462,6 +466,7 @@ export function RolePermissionsPage({ roleId }: { roleId: string }) {
             </div>
             {builtIn ? null : (
               <PermissionPickerDialog
+                operation={ConsoleSetRolePermissionsDocument}
                 subjectName={roleDisplayName(withRoleDisplayFields(role), locale)}
                 assignedIds={initial}
                 initialSelected={pendingAdditions}
@@ -562,17 +567,17 @@ export function RolePermissionsPage({ roleId }: { roleId: string }) {
                 {t('rolePermissionsAtomicHint')}
               </p>
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
+                <OperationDialogButton
+                  operation={ConsoleSetRolePermissionsDocument}
                   disabled={!availability.allowed || !canWrite}
                   loading={pending}
-                  onClick={confirmState.open}
+                  onOpen={confirmState.open}
                 >
                   {pending ? null : (
                     <Save className="size-4" aria-hidden="true" />
                   )}
                   {t('rolePermissionsSaveAction')}
-                </Button>
+                </OperationDialogButton>
                 <Button
                   type="button"
                   variant="outline"

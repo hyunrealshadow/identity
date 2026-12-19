@@ -207,6 +207,7 @@ const shared = {
   partialTitle: 'Some data could not be loaded',
   partialDescription:
     'The response contains usable data and one or more errors. Review the details below.',
+  operationStepUpRequired: 'Reauthentication required',
   stepUpDescription:
     'Identity requires a new authentication step before this action can continue. Nothing was replayed automatically.',
   fieldErrorsTitle: 'Check the highlighted fields',

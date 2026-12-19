@@ -27,9 +27,23 @@ export const accountOperations = {
   'passkey-delete': { authorization: 'elevated', document: `mutation DeletePasskey($id: ID!) { deletePasskey(id: $id) }` },
 } as const
 
+const preparations = {
+  'prepare-change-password': 'change-password',
+  'prepare-disable-totp': 'disable-totp',
+  'prepare-update-username': 'update-username',
+  'prepare-update-email': 'update-email',
+  'prepare-regenerate-recovery-codes': 'regenerate-recovery-codes',
+  'prepare-confirm-totp': 'confirm-totp',
+} as const satisfies Record<string, keyof typeof accountOperations>
+
+export function preparedAccountAction(action: string) {
+  return Object.hasOwn(preparations, action)
+    ? preparations[action as keyof typeof preparations]
+    : undefined
+}
+
 export function accountOperation(action: string) {
-  const resolved = action === 'prepare-change-password' ? 'change-password'
-    : action === 'prepare-disable-totp' ? 'disable-totp' : action
+  const resolved = preparedAccountAction(action) ?? action
   return Object.hasOwn(accountOperations, resolved)
     ? accountOperations[resolved as keyof typeof accountOperations] : undefined
 }

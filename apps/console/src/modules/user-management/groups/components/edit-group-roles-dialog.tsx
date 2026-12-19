@@ -1,3 +1,5 @@
+import { ConsoleSetGroupRolesDocument } from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import {
   RelationPagination,
   CandidateSearch,
@@ -300,10 +302,14 @@ export function EditRolesDialog({
 
   return (
     <>
-      <Button onClick={state.open} disabled={!groupVersion}>
+      <OperationDialogButton
+        operation={ConsoleSetGroupRolesDocument}
+        onOpen={state.open}
+        disabled={!groupVersion}
+      >
         <Pencil className="size-4" aria-hidden="true" />
         {t('groupRolesEditAction')}
-      </Button>
+      </OperationDialogButton>
       <RelationDialog
         state={state}
         mutation={mutation}

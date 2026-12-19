@@ -1,3 +1,4 @@
+import { ConsoleSetClientScopesDocument } from '#/generated/graphql'
 import {
   Alert,
   AlertDescription,
@@ -327,6 +328,7 @@ export function ClientScopesPage() {
           </div>
           {editable ? (
             <PermissionPickerDialog
+              operation={ConsoleSetClientScopesDocument}
               subjectName={displayName}
               hint={t('clientsScopesPickerHint')}
               assignedIds={assignedIds}

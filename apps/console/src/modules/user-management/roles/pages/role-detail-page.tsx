@@ -1,3 +1,5 @@
+import { ConsoleDisableRoleDocument, ConsoleEnableRoleDocument } from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { useRoleDetailContext } from '../components/role-detail-context'
 import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
 import { Button } from '@unrealshadow/ui-kit/components/button'
@@ -526,9 +528,10 @@ export function RoleDetailPage() {
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
               {!builtIn && scope.rolesWrite ? (
-                <Button
+                <OperationDialogButton
+                  operation={readyRole.enabled ? ConsoleDisableRoleDocument : ConsoleEnableRoleDocument}
                   variant={readyRole.enabled ? 'destructive' : 'secondary'}
-                  onClick={stateDialog.open}
+                  onOpen={stateDialog.open}
                   disabled={!readyRole.version}
                 >
                   {readyRole.enabled ? (
@@ -537,7 +540,7 @@ export function RoleDetailPage() {
                     <Power className="size-4" aria-hidden="true" />
                   )}
                   {t(readyRole.enabled ? 'rolesDisableAction' : 'rolesEnableAction')}
-                </Button>
+                </OperationDialogButton>
               ) : null}
               {!builtIn && scope.rolesWrite ? (
                 <RoleStateDialog

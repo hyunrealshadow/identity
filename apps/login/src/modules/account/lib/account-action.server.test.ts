@@ -304,6 +304,10 @@ describe('executeAccountAction', () => {
   it.each([
     ['prepare-change-password', 'changePassword'],
     ['prepare-disable-totp', 'disableTotp'],
+    ['prepare-update-username', 'updateUsername'],
+    ['prepare-update-email', 'updateEmail'],
+    ['prepare-regenerate-recovery-codes', 'regenerateRecoveryCodes'],
+    ['prepare-confirm-totp', 'confirmTotpEnrollment'],
   ])('prechecks %s using the selected API without submitting it', async (action, field) => {
     expect(await executeAccountAction({ action, values: {} })).toEqual({ ok: true })
     expect(mocks.preflightIdentityGraphql).toHaveBeenCalledExactlyOnceWith(

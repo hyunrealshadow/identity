@@ -1,3 +1,6 @@
+import { useDialogPreflight } from '#/lib/graphql/use-dialog-preflight'
+import { OperationStepUpHint } from '#/components/operation-step-up-hint'
+import type { AnyDocument } from '#/lib/graphql/query-keys'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
   DropdownMenu,
@@ -36,6 +39,7 @@ export interface TableRowAction {
   label: string
   section: TableRowActionSection
   onAction: () => void
+  operation?: AnyDocument
   /** Only for transient conditions such as a version still loading; hide actions that do not apply. */
   isDisabled?: boolean
 }
@@ -69,6 +73,7 @@ export function TableRowActions({
   const [isOpen, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const t = useTranslator()
+  const open = useDialogPreflight()
   if (!actions.length) return null
   const label = t('tableRowActionsFor', { name: subject })
   const sections = SECTION_ORDER.map((section) =>
@@ -108,10 +113,12 @@ export function TableRowActions({
                   onClick={() => {
                     // Dialogs must restore focus to the persistent row trigger, not a menu item that is removed.
                     triggerRef.current?.focus()
-                    action.onAction()
+                    if (action.operation) open(action.operation, action.onAction)
+                    else action.onAction()
                   }}
                 >
                   {action.label}
+                  {action.operation ? <OperationStepUpHint operation={action.operation} /> : null}
                 </DropdownMenuItem>
               ))}
             </Fragment>

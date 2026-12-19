@@ -183,6 +183,7 @@ const shared = {
   notFoundDescription: '请求的资源不存在或已不可用',
   partialTitle: '部分数据无法加载',
   partialDescription: '响应包含可用数据和错误，请查看下方详情',
+  operationStepUpRequired: '需要重新验证身份',
   stepUpDescription: '继续此操作前需要重新验证身份',
   fieldErrorsTitle: '请检查标记的字段',
   goHome: '前往概览',

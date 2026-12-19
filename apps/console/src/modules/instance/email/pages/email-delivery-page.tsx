@@ -1,4 +1,5 @@
-import { Button } from '@unrealshadow/ui-kit/components/button'
+import { ConsoleSendTestEmailDocument } from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { Input } from '@unrealshadow/ui-kit/components/input'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { Send } from 'lucide-react'
@@ -219,8 +220,8 @@ function EmailDeliveryForm({ delivery }: { delivery: EmailDelivery }) {
 
   const testButton =
     scope.testEmail && (draft.enabled || delivery.configured) ? (
-      <Button
-        type="button"
+      <OperationDialogButton
+        operation={ConsoleSendTestEmailDocument}
         variant="outline"
         disabled={pending || !delivery.configured || dirty}
         title={
@@ -230,11 +231,11 @@ function EmailDeliveryForm({ delivery }: { delivery: EmailDelivery }) {
               ? t('settingsEmailTestUnavailable')
               : undefined
         }
-        onClick={testDialog.open}
+        onOpen={testDialog.open}
       >
         <Send className="size-4" aria-hidden="true" />
         {t('settingsEmailTestAction')}
-      </Button>
+      </OperationDialogButton>
     ) : null
 
   return (

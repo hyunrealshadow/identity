@@ -1,8 +1,5 @@
 import { createContext } from 'react'
-import type { AuthSession } from '#/lib/auth/session'
+import type { RequestableAccess } from './preflight'
 
 /** Advisory live eligibility, bound to the session that loaded it; never a token grant. */
-export const RequestableAccessContext = createContext<{
-  session: AuthSession
-  scopes: readonly string[]
-} | null>(null)
+export const RequestableAccessContext = createContext<RequestableAccess | null>(null)

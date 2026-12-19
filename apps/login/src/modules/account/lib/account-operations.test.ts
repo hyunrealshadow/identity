@@ -19,6 +19,13 @@ describe('browser account preflight from executable schema directives', () => {
     expect(preflightAccountAction('update-username', access(400)).status).toBe('reauthentication')
     expect(preflightAccountAction('prepare-change-password', access(3_601)).status).toBe('reauthentication')
   })
+  it.each([
+    'prepare-update-username', 'prepare-update-email',
+    'prepare-regenerate-recovery-codes', 'prepare-confirm-totp',
+  ])('checks fresh authentication at the editor entry: %s', (action) => {
+    expect(preflightAccountAction(action, access(0)).status).toBe('allowed')
+    expect(preflightAccountAction(action, access(4_000)).status).toBe('reauthentication')
+  })
   it('rejects missing scopes and defers unsupported actions without guessing', () => {
     expect(preflightAccountAction('change-password', { default: { scopes: [] }, elevated: { scopes: [] } }).status).toBe('forbidden')
     expect(preflightAccountAction('unrecognized', access(0)).status).toBe('unknown')

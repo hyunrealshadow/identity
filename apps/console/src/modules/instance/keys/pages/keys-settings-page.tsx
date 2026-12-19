@@ -1,3 +1,5 @@
+import { OperationDialogButton } from '#/components/operation-dialog-button'
+import { ConsoleCreateRequestEncryptionKeyDocument, ConsoleCreateSigningKeyDocument, ConsoleRevokeKeyDocument, ConsoleRotateAndRevokeKeyDocument, ConsoleRotateKeyDocument, ConsoleSetDefaultSigningAlgorithmDocument } from '#/generated/graphql'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Checkbox } from '@unrealshadow/ui-kit/components/checkbox'
 import {
@@ -64,7 +66,14 @@ import { KEYS_PAGE_SIZE, keysQueryVariables, type KeysSearch } from '../lib/keys
 const noVariables = {}
 
 type ManagedKey = NonNullable<ConsoleKeysQuery['keys']>['edges'][number]['node']
-type Action = 'setDefault' | 'rotate' | 'rotateAndRevoke' | 'revoke'
+const keyOperations = {
+  setDefault: ConsoleSetDefaultSigningAlgorithmDocument,
+  rotate: ConsoleRotateKeyDocument,
+  rotateAndRevoke: ConsoleRotateAndRevokeKeyDocument,
+  revoke: ConsoleRevokeKeyDocument,
+}
+
+type Action = keyof typeof keyOperations
 
 /** Copy that differs between the uses of a key. */
 const COPY: Record<
@@ -296,6 +305,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
       if (signing && scope.create && defaultCandidate(key)) {
         actions.push({
           id: 'setDefault',
+          operation: keyOperations.setDefault,
           label: t('keysSetDefault'),
           section: 'state',
           onAction: () => ask('setDefault', key),
@@ -304,6 +314,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
       if (scope.rotate) {
         actions.push({
           id: 'rotate',
+          operation: keyOperations.rotate,
           label: t('keysRotate'),
           section: 'state',
           onAction: () => ask('rotate', key),
@@ -312,6 +323,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
       if (scope.rotateAndRevoke) {
         actions.push({
           id: 'rotateAndRevoke',
+          operation: keyOperations.rotateAndRevoke,
           label: t('keysRotateAndRevoke'),
           section: 'danger',
           onAction: () => ask('rotateAndRevoke', key),
@@ -320,6 +332,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
       if (scope.revoke && (requestEncryption || activeCount > 1)) {
         actions.push({
           id: 'revoke',
+          operation: keyOperations.revoke,
           label: t('tableActionRevoke'),
           section: 'danger',
           onAction: () => ask('revoke', key),
@@ -328,6 +341,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
     } else if (scope.revoke && (key.status === 'RETIRED' || key.status === 'EXPIRED')) {
       actions.push({
         id: 'revoke',
+        operation: keyOperations.revoke,
         label: t('tableActionRevoke'),
         section: 'danger',
         onAction: () => ask('revoke', key),
@@ -424,16 +438,17 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
           </p>
         </div>
         {canAdd ? (
-          <Button
+          <OperationDialogButton
+            operation={signing ? ConsoleCreateSigningKeyDocument : ConsoleCreateRequestEncryptionKeyDocument}
             className="shrink-0"
-            onClick={() => {
+            onOpen={() => {
               setFeedback(null)
               createDialog.open()
             }}
           >
             <Plus className="size-4" aria-hidden="true" />
             {t(signing ? 'keysAddSigning' : 'keysAddRequestEncryption')}
-          </Button>
+          </OperationDialogButton>
         ) : null}
       </div>
 

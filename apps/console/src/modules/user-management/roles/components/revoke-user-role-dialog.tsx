@@ -1,3 +1,4 @@
+import { ConsoleRevokeUserRolesDocument } from '#/generated/graphql'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useNavigate } from '@tanstack/react-router'
 
@@ -62,6 +63,7 @@ function RevokeAssignmentDialog({
       ? [
           {
             id: 'revoke',
+            operation: ConsoleRevokeUserRolesDocument,
             label: t('tableActionRevoke'),
             section: 'danger' as const,
             onAction: () => {

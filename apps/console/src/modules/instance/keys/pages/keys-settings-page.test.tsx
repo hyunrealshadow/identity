@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ConsoleKeysQuery } from '#/generated/graphql'
+import { clearAuthSession, setAuthSession } from '#/lib/auth/session'
+import { DialogReauthenticationContext } from '#/lib/graphql/dialog-reauthentication-context'
 import { KeysSettingsPage } from '#/modules/instance/keys/pages/keys-settings-page'
 import { renderWithLocale } from '#/test/render'
 
@@ -301,6 +303,54 @@ describe('default signing algorithm and setAsDefault', () => {
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
     // Nothing the console holds was withdrawn, so it stays signed in.
     expect(mocks.signIn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { use: 'SIGNING', button: 'Add signing key' },
+    { use: 'REQUEST_ENCRYPTION', button: 'Add request encryption key' },
+  ] as const)('checks $use authentication before opening the key form', async ({ use, button }) => {
+    const now = Math.floor(Date.now() / 1_000)
+    const session = {
+      accessToken: 'access-token',
+      idToken: 'id-token',
+      expiresAt: Date.now() + 60_000,
+      scope: 'management.key.read management.key.write',
+      grantedScopes: ['management.key.read', 'management.key.write'],
+      claims: {
+        sub: 'subject',
+        iss: 'https://identity.example.test',
+        aud: 'console',
+        exp: now + 60,
+        acr: 'aal2',
+        auth_time: now - 301,
+      },
+    }
+    const reauthenticate = vi.fn().mockResolvedValue(undefined)
+    setAuthSession(session)
+    try {
+      renderWithLocale(
+        <DialogReauthenticationContext.Provider value={reauthenticate}>
+          <KeysSettingsPage use={use} search={{}} />
+        </DialogReauthenticationContext.Provider>,
+      )
+
+      const trigger = screen.getByRole('button', { name: new RegExp('^' + button) })
+      expect(within(trigger).getByTitle('Reauthentication required')).toBeTruthy()
+      await userEvent.click(trigger)
+      expect(reauthenticate).toHaveBeenCalledOnce()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(mocks.createSigning).not.toHaveBeenCalled()
+      expect(mocks.createRequestEncryption).not.toHaveBeenCalled()
+
+      setAuthSession({ ...session, claims: { ...session.claims, auth_time: now } })
+      await userEvent.click(trigger)
+      expect(await screen.findByRole('dialog')).toBeTruthy()
+      expect(reauthenticate).toHaveBeenCalledOnce()
+      expect(mocks.createSigning).not.toHaveBeenCalled()
+      expect(mocks.createRequestEncryption).not.toHaveBeenCalled()
+    } finally {
+      clearAuthSession()
+    }
   })
 
   it('passes setAsDefault when adding a signing key', async () => {

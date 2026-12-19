@@ -1,3 +1,5 @@
+import { ConsoleAssignUserRolesDocument } from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import {
   RelationPagination,
   CandidateSearch,
@@ -7,7 +9,6 @@ import { RelationDialog } from '../../components/relation-dialog'
 import { useRelationMutation } from '../../lib/relation-mutation'
 
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
-import { Button } from '@unrealshadow/ui-kit/components/button'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 
 import { UserPlus } from 'lucide-react'
@@ -160,10 +161,13 @@ export function AssignUserDialog({
 
   return (
     <>
-      <Button onClick={state.open}>
+      <OperationDialogButton
+        operation={ConsoleAssignUserRolesDocument}
+        onOpen={state.open}
+      >
         <UserPlus className="size-4" aria-hidden="true" />
         {t('roleUsersAssignAction')}
-      </Button>
+      </OperationDialogButton>
       <RelationDialog
         state={state}
         mutation={mutation}

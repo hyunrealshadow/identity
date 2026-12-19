@@ -255,9 +255,15 @@ function MfaSetupAction({
           </Button>
         </AccountActionForm>
       ) : (
-        <Button variant="outline" onClick={modal.open}>
-          {t('accountMfaEnable')}
-        </Button>
+        <AccountActionForm
+          action="prepare-confirm-totp"
+          requestFailedMessage={t('accountRequestFailed')}
+          onSuccess={modal.open}
+        >
+          <Button type="submit" variant="outline">
+            {t('accountMfaEnable')}
+          </Button>
+        </AccountActionForm>
       )}
       <AccountDialog
         state={modal}
@@ -386,9 +392,21 @@ function RecoveryCodesModal({
 
   return (
     <>
-      <Button variant="outline" onClick={modal.open}>
-        {t('accountRecoveryCodesManage')}
-      </Button>
+      {codes ? (
+        <Button variant="outline" onClick={modal.open}>
+          {t('accountRecoveryCodesManage')}
+        </Button>
+      ) : (
+        <AccountActionForm
+          action="prepare-regenerate-recovery-codes"
+          requestFailedMessage={t('accountRequestFailed')}
+          onSuccess={modal.open}
+        >
+          <Button type="submit" variant="outline">
+            {t('accountRecoveryCodesManage')}
+          </Button>
+        </AccountActionForm>
+      )}
       <AccountDialog
         state={modal}
         title={

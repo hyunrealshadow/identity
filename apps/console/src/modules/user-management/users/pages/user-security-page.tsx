@@ -1,3 +1,9 @@
+import {
+  ConsoleResetUserMfaDocument,
+  ConsoleResetUserPasswordDocument,
+  ConsoleRevokeUserSessionsDocument,
+} from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { Alert, AlertDescription } from '@unrealshadow/ui-kit/components/alert'
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Button, buttonVariants } from '@unrealshadow/ui-kit/components/button'
@@ -430,18 +436,24 @@ export function UserSecurityPage() {
             </a>
           ) : scope.credentials ? (
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" disabled={pending} onClick={() => ask('resetPassword')}>
+              <OperationDialogButton
+                operation={ConsoleResetUserPasswordDocument}
+                variant="outline"
+                disabled={pending}
+                onOpen={() => ask('resetPassword')}
+              >
                 <KeyRound className="size-4" aria-hidden="true" />
                 {t('usersSecurityResetPassword')}
-              </Button>
-              <Button
+              </OperationDialogButton>
+              <OperationDialogButton
+                operation={ConsoleResetUserMfaDocument}
                 variant="outline"
                 disabled={pending || !hasSecondFactor || !methods?.password}
-                onClick={() => ask('resetMfa')}
+                onOpen={() => ask('resetMfa')}
               >
                 <ShieldOff className="size-4" aria-hidden="true" />
                 {t('usersSecurityResetMfa')}
-              </Button>
+              </OperationDialogButton>
             </div>
           ) : null}
         </header>
@@ -535,10 +547,15 @@ export function UserSecurityPage() {
             </p>
           </div>
           {scope.sessions && sessions.length ? (
-            <Button variant="outline" disabled={pending} onClick={() => ask('revokeAll')}>
+            <OperationDialogButton
+              operation={ConsoleRevokeUserSessionsDocument}
+              variant="outline"
+              disabled={pending}
+              onOpen={() => ask('revokeAll')}
+            >
               <LogOut className="size-4" aria-hidden="true" />
               {t('usersSessionsRevokeAll')}
-            </Button>
+            </OperationDialogButton>
           ) : null}
         </header>
         {sessionsQuery.status === 'error' ? (
@@ -593,6 +610,7 @@ export function UserSecurityPage() {
                           actions={[
                             {
                               id: 'revoke',
+                              operation: ConsoleRevokeUserSessionsDocument,
                               label: t('tableActionRevoke'),
                               section: 'danger',
                               onAction: () => ask({ session }),

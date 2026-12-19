@@ -1,3 +1,5 @@
+import { ConsoleSetGroupEnabledDocument } from '#/generated/graphql'
+import { ConsoleDeleteGroupDocument } from '#/generated/graphql'
 import { TableRowActions, copyIdAction } from '#/components/table-row-actions'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { toast } from '#/lib/toast'
@@ -218,6 +220,7 @@ function GroupsTable({
                         ? [
                             {
                               id: 'state',
+                              operation: ConsoleSetGroupEnabledDocument,
                               label: t(node.enabled ? 'tableActionDisable' : 'tableActionEnable'),
                               section: 'state' as const,
                               isDisabled: !node.version,
@@ -232,6 +235,7 @@ function GroupsTable({
                         ? [
                             {
                               id: 'delete',
+                              operation: ConsoleDeleteGroupDocument,
                               label: t('tableActionDelete'),
                               section: 'danger' as const,
                               isDisabled: !node.version,

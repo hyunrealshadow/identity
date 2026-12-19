@@ -1,14 +1,10 @@
-import {
-  preflightOperation,
-  type PreflightResult,
-} from '@identity/graphql-access'
+import { evaluateConsoleAccess, preflightStepUp, type RequestableAccess } from './preflight'
 
 import type { ReauthenticationOptions } from '#/lib/auth/context'
-import { getAuthSession, type AuthSession } from '#/lib/auth/session'
+import { getAuthSession } from '#/lib/auth/session'
 import type { Locale } from '#/lib/i18n'
 import {
   executeGraphQL,
-  graphqlDocumentText,
   type DocumentSource,
   type GraphQLResult,
   type GraphQLStepUp,
@@ -25,11 +21,6 @@ export type GraphQLRequester = <TData, TVariables>(
 type LocalFailureCode =
   'insufficient_scope' | 'insufficient_user_authentication'
 
-export interface RequestableAccess {
-  session: AuthSession
-  scopes: readonly string[]
-}
-
 export interface GraphQLRequesterDependencies {
   graphqlUrl: string
   locale: Locale
@@ -41,15 +32,6 @@ export interface GraphQLRequesterDependencies {
   requestable: RequestableAccess | null
   /** Localized copy used when preflight denies or challenges the request. */
   messages: { forbidden: string; stepUp: string }
-}
-
-function preflightStepUp(result: PreflightResult): GraphQLStepUp {
-  const stepUp: GraphQLStepUp = { source: 'preflight', recoveryManaged: true }
-  if (result.acrValues) stepUp.acrValues = result.acrValues
-  if (result.maxAge !== undefined) stepUp.maxAge = result.maxAge
-  if (result.requiredScopes.length > 0)
-    stepUp.requiredScopes = result.requiredScopes
-  return stepUp
 }
 
 function localFailure<TData>(
@@ -127,53 +109,9 @@ export function createGraphQLRequester({
     // claims. An expired session is left to the existing transport and
     // central authentication flow instead of trusting stale capabilities.
     if (session && token) {
-      let decision: PreflightResult | undefined
-      try {
-        decision = preflightOperation(
-          graphqlDocumentText(document),
-          variables as unknown as Record<string, unknown> | undefined,
-          {
-            scopes: session.grantedScopes,
-            acr: session.claims.acr,
-            authTime: session.claims.auth_time,
-            user: true,
-            now: Math.floor(Date.now() / 1_000),
-          },
-          operationName,
-        )
-      } catch {
-        // Preflight must never turn a document it cannot understand into a
-        // denial. The server remains authoritative for unknown input.
-        decision = undefined
-      }
-
-      // A stale SSO login may have clipped write scopes from this token. Only
-      // re-evaluate authentication when the same session's live snapshot says
-      // those scopes are requestable; do not convert a real denial into MFA.
-      if (
-        decision?.status === 'forbidden' &&
-        decision.requiredScopes.length &&
-        requestable?.session === session &&
-        decision.requiredScopes.every(
-          (scope) =>
-            session.grantedScopes.includes(scope) ||
-            requestable.scopes.includes(scope),
-        )
-      ) {
-        const eligible = preflightOperation(
-          graphqlDocumentText(document),
-          variables as unknown as Record<string, unknown> | undefined,
-          {
-            scopes: [...session.grantedScopes, ...requestable.scopes],
-            acr: session.claims.acr,
-            authTime: session.claims.auth_time,
-            user: true,
-            now: Math.floor(Date.now() / 1_000),
-          },
-          operationName,
-        )
-        if (eligible.status === 'reauthentication') decision = eligible
-      }
+      const decision = evaluateConsoleAccess(
+        document, variables, session, requestable, operationName,
+      )
 
       if (decision?.status === 'forbidden') {
         const code: LocalFailureCode =

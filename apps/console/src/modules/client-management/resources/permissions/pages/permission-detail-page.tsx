@@ -1,3 +1,5 @@
+import { ConsoleDisablePermissionDocument, ConsoleEnablePermissionDocument } from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import {
   Alert,
   AlertDescription,
@@ -811,9 +813,10 @@ export function PermissionStateDialog({
 
   return (
     <>
-      <Button
+      <OperationDialogButton
+        operation={action === 'disable' ? ConsoleDisablePermissionDocument : ConsoleEnablePermissionDocument}
         variant={action === 'disable' ? 'destructive' : 'secondary'}
-        onClick={openConfirmation}
+        onOpen={openConfirmation}
         disabled={!permission.version}
       >
         {action === 'enable' ? (
@@ -826,7 +829,7 @@ export function PermissionStateDialog({
             ? 'permissionsEnableAction'
             : 'permissionsDisableAction',
         )}
-      </Button>
+      </OperationDialogButton>
       <Dialog
         open={state.isOpen}
         onOpenChange={(open) => {

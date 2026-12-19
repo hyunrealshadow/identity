@@ -1,4 +1,8 @@
-import { Button } from '@unrealshadow/ui-kit/components/button'
+import {
+  ConsoleAddGroupMemberDocument,
+  ConsoleRemoveGroupMemberDocument,
+} from '#/generated/graphql'
+import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useNavigate } from '@tanstack/react-router'
 import { UserPlus } from 'lucide-react'
@@ -188,10 +192,14 @@ function AddMembershipDialog({
 
   return (
     <>
-      <Button onClick={state.open} disabled={fixedGroup && !target.version}>
+      <OperationDialogButton
+        operation={ConsoleAddGroupMemberDocument}
+        onOpen={state.open}
+        disabled={fixedGroup && !target.version}
+      >
         <UserPlus className="size-4" aria-hidden="true" />
         {t(fixedGroup ? 'groupMembersAddAction' : 'userGroupsAddAction')}
-      </Button>
+      </OperationDialogButton>
       <RelationDialog
         state={state}
         mutation={mutation}
@@ -386,6 +394,7 @@ function RemoveMembershipDialog({
       ? [
           {
             id: 'remove',
+            operation: ConsoleRemoveGroupMemberDocument,
             label: t('tableActionRemove'),
             section: 'danger' as const,
             onAction: () => {

@@ -1,3 +1,5 @@
+import { ConsoleUnlockUserDocument } from '#/generated/graphql'
+import { ConsoleDisableUserDocument, ConsoleEnableUserDocument } from '#/generated/graphql'
 import { AuthenticationContextClass } from '@identity/graphql-access'
 import { TableRowActions, copyIdAction } from '#/components/table-row-actions'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
@@ -209,6 +211,7 @@ function UsersTable({
                         ? [
                             {
                               id: 'unlock',
+                              operation: ConsoleUnlockUserDocument,
                               label: t('tableActionUnlock'),
                               section: 'state' as const,
                               isDisabled: !user.version,
@@ -221,6 +224,7 @@ function UsersTable({
                         ? [
                             {
                               id: 'state',
+                              operation: user.enabled ? ConsoleDisableUserDocument : ConsoleEnableUserDocument,
                               label: t(user.enabled ? 'tableActionDisable' : 'tableActionEnable'),
                               section: 'state' as const,
                               isDisabled: !user.version,

@@ -1,3 +1,5 @@
+import { ConsoleDisableClientDocument, ConsoleEnableClientDocument } from '#/generated/graphql'
+import { ConsoleDeleteClientDocument } from '#/generated/graphql'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
@@ -311,6 +313,7 @@ export function ClientsListPage({ search }: { search: ClientsSearch }) {
                           ? [
                               {
                                 id: 'state',
+                                operation: client.enabled ? ConsoleDisableClientDocument : ConsoleEnableClientDocument,
                                 label: t(
                                   client.enabled ? 'tableActionDisable' : 'tableActionEnable',
                                 ),
@@ -327,6 +330,7 @@ export function ClientsListPage({ search }: { search: ClientsSearch }) {
                           ? [
                               {
                                 id: 'delete',
+                                operation: ConsoleDeleteClientDocument,
                                 label: t('tableActionDelete'),
                                 section: 'danger' as const,
                                 isDisabled: !client.version,
