@@ -31,7 +31,7 @@ component-specific setup.
 | [Authorization model](authorization.md) | Principals, resources and scopes, effective permissions, client authority, authentication requirements, delegation, recovery, credential authority, built-in definitions, audit |
 | [GraphQL API](graphql.md) | Transport, schema conventions, `@access` requirements, pagination, limits, error envelope, management scope catalog, generated artifacts |
 | [Authentication flows](authentication-flows.md) | Login stages, credential methods, assurance and freshness, consent, code and token exchange, device authorization, step-up, logout |
-| [Security](security.md) | Password policy, multi-factor authentication, session protection, API authorization summary, security auditing, browser windows |
+| [Security](security.md) | Password policy, multi-factor authentication, session protection, API authorization summary, security auditing, secrets at rest and key encryption keys, browser windows |
 | [Testing](testing.md) | Suite selection, unit versus integration boundaries, isolated databases, contract checks, container verification |
 
 ## Component guides
@@ -87,6 +87,11 @@ reason it exists rather than against an adopted convention.
 - **Reauthentication never replays a pending write.** The popup returns a
   result, the client restores the user's draft, and the user submits again.
   [Details](security.md#authentication-browser-windows)
+- **Secrets are sealed, keys stay outside.** Key material, authenticator
+  seeds, client secrets, and SMTP credentials are stored only as envelope
+  ciphertext referenced from their owner. The key encryption keys come from
+  startup configuration and never enter the database.
+  [Details](security.md#secrets-at-rest)
 - **A mock repository does not make a test an integration test.** Classification
   follows the boundary the test exercises, and real protocol or database
   behaviour is verified against real runtime pieces.

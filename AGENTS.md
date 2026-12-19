@@ -40,7 +40,7 @@
 - Follow `migration/AGENTS.md` for migrations (one table per migration, action-based names, SeaORM/SeaQuery builders, `DeriveIden`; avoid raw SQL where builders suffice).
 - For undeployed features, put the final schema in initial migrations and update seed code rather than adding dev-only upgrade steps; preserve deployed migration identities and upgrade paths.
 - Keep business rules, authorization calculations, and audit writes in Rust, not database functions or triggers. Seed preset data via `src/infrastructure/database/seed` idempotently without restoring revoked user grants.
-- Use foreign keys and dependent-row lifecycles to prevent dangling references.
+- Use foreign keys and dependent-row lifecycles to prevent dangling references. The one exception is `secret`. Owners reference a secret through `{"secret_ref": ...}` in their JSON and the relation is polymorphic over (`owner_kind`, `owner_oid`, `purpose`). The owner repository writes and deletes the secret in the transaction that changes the owner. The sealed ciphertext is bound to that owner and purpose, and `count_unowned` checks for orphans.
 - Persist semantic security audit records with a stable `oid` in the same transaction as the business change; audit failure must roll back the change.
 
 ## Frontend and Presentation

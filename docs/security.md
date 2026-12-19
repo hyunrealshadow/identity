@@ -16,6 +16,7 @@ permissions, delegation, and credential authority, lives in the
 - [Session protection](#session-protection)
 - [API authorization](#api-authorization)
 - [Security auditing](#security-auditing)
+- [Secrets at rest](#secrets-at-rest)
 - [Authentication browser windows](#authentication-browser-windows)
 - [Post-quantum cryptography](#post-quantum-cryptography)
 
@@ -270,6 +271,120 @@ User-Agents, which are personal data; plan retention accordingly.
 The audit repository exposes append and read operations only. Database roles
 must separately restrict direct modification of historical facts; application
 append-only behavior does not restrict a privileged database operator.
+
+## Secrets at rest
+
+Secrets Identity must read back in the clear are sealed before they reach the
+database. Passwords and recovery codes are hashed instead, and opaque tokens
+keep their own protection.
+
+| Secret | Owner | Opened when |
+|---|---|---|
+| Signing, request encryption, and data protection key material | The key | The key ring loads, at startup and on refresh |
+| Authenticator app (TOTP) seed | The user's credential | A code is verified |
+| Client secret | The client credential | The client authenticates |
+| SMTP password, OAuth client secret, and refresh token | The `email.delivery.authentication` setting | Delivery settings load |
+
+Public keys, public JWKs, and the client secret hint (its last four
+characters, for secrets longer than four) stay readable.
+
+### Storage
+
+Each sealed value is one row of the `secret` table. In the owner's data the
+secret's field holds only `{"secret_ref":"<uuid>"}`. Each secret has its own
+random data encryption key, sealed with XChaCha20-Poly1305. That key is in turn
+wrapped by a key encryption key (KEK) and stored with the key's id. The
+ciphertext is bound to the secret's id, owner kind, owner, and purpose. A
+reference copied to another owner or field does not open. Ownership is always
+taken from the owner record being read, never from the secret row.
+
+The relation between owner and secret has no foreign key. The owner kinds
+are polymorphic, and the store could later live outside the database. The owner
+repository instead writes and deletes secrets in the transaction that changes
+the owner. A secret is deleted together with its owner, and an old value is
+deleted when the setting that held it is saved with a new one.
+
+### Key encryption keys
+
+KEKs never enter the database. Startup configuration names each one by id,
+reads its value from a file or an environment variable, and picks the
+`active_key` that seals new secrets:
+
+```yaml
+key_encryption:
+  active_key: 2026-12
+  keys:
+    2026-12:
+      file: /run/secrets/identity-kek-2026-12
+    2026-06:
+      file: /run/secrets/identity-kek-2026-06
+  retired_keys: [2026-06]
+```
+
+Each key is standard base64 of 32 random bytes. A configuration change takes
+effect on restart. Configuration is rejected in these cases:
+
+- the active key is missing;
+- a retired key is not configured;
+- the active key is listed as retired.
+
+Never reuse a key id for different key material. Back up every KEK apart from
+the database: a database backup is unreadable without the keys that wrap it.
+
+### Rotation
+
+1. Add the new key to every instance, keeping the old one active, and roll out.
+2. Make the new key active, list the old one in `retired_keys`, and roll out.
+   Every ten minutes, a background job moves the secrets of retired keys to
+   the active key, in batches. Only how each data key is wrapped changes. A
+   secret its owner replaces meanwhile is left alone. An interrupted run
+   continues on the next one. An instance still on the old configuration
+   never moves anything back.
+3. When `identity.secret.stored` shows that the retired key wraps nothing,
+   remove it from the configuration and the secret store, and roll out.
+
+The [Helm chart](../deploy/helm/identity/README.md) exposes the same settings
+as `identity.keyEncryption`.
+
+### When a secret cannot be opened
+
+A secret fails to open when its KEK is not configured, or when its row is
+missing or does not match its owner. The failure is logged and reported as a
+business event with its reason class, never with secret material. Its effect
+depends on the owner:
+
+- **Key material:** an instance does not become ready at startup. On refresh,
+  the key is left out of the ring and the remaining keys keep serving.
+- **Authenticator app seed:** the sign-in fails as a server error. It counts
+  neither as a wrong code nor as a reason to fall back to another factor.
+- **Client secret:** that credential cannot authenticate; the client's other
+  secrets still work.
+- **Email delivery:** the delivery settings become unavailable. Nothing is
+  sent, and never with the credentials they replaced. Queued messages are
+  given up as `secret_unavailable` until the settings are saved again or the
+  key is configured.
+
+Each rotation run also records gauges:
+
+- `identity.secret.stored`: secrets per key id and state (`active`, `retired`,
+  `held`, or `unavailable`). An `unavailable` key with secrets is logged as a
+  warning.
+- `identity.secret.unowned`: secrets no owner references; it should stay at
+  zero.
+
+### Exposure and recovery
+
+Rewrapping does not undo the exposure of a KEK: a copy of the database taken
+while that key was in use stays readable with it. After an exposure, configure a
+new key and retire the exposed one. Then replace what it protected:
+
+- rotate signing, encryption, and data protection keys;
+- issue new client secrets;
+- replace the SMTP credentials;
+- ask users to enrol their authenticator apps again.
+
+Restoring a database backup needs every KEK that wrapped a secret at the time
+of the backup.
 
 ## Authentication browser windows
 

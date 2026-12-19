@@ -154,6 +154,12 @@ Some changes need real runtime evidence, not a passing mock suite:
 - recovery protection under concurrent authorization changes;
 - session revocation effects on codes, refresh tokens, and access tokens;
 - step-up and popup reauthentication behaviour.
+- key encryption key rotation across a rolling restart, and an instance that
+  lacks a key its stored secrets need.
+
+Tests that store secrets seal them with a test key ring. Database suites check
+that the owner's data holds only the reference, that the secret opens for its
+owner alone, and that `count_unowned` stays at zero once owners change.
 
 When a behaviour was not verified, say so explicitly in the change description
 rather than implying coverage.
