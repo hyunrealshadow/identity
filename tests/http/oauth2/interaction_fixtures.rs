@@ -304,6 +304,8 @@ pub(super) async fn authorize_first_hop_state() -> (AppState, Uuid) {
         .append_query_results([[symmetric_key.key]])
         .append_query_results([[symmetric_key.secret]])
         .append_query_results([Vec::<key::Model>::new()])
+        // The email delivery settings and the secrets their row owns: none.
+        .append_query_results([Vec::<setting::Model>::new()])
         // Live client, metadata, platforms and exact assigned scopes.
         .append_query_results([[(client_model.clone(), Some(oidc_metadata_model))]])
         .append_query_results([[platform_model]])

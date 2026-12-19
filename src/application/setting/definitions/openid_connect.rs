@@ -233,6 +233,8 @@ mod tests {
         let changes = SettingChanges::default()
             .set_section(&settings)
             .unwrap()
+            .entries()
+            .to_vec()
             .into_iter()
             .collect::<Vec<_>>();
         for (key, value) in [
@@ -266,6 +268,8 @@ mod tests {
             SettingChanges::default()
                 .set_section_field(&settings, "dynamic_registration.enabled")
                 .unwrap()
+                .entries()
+                .to_vec()
                 .into_iter()
                 .collect::<Vec<_>>(),
             vec![(

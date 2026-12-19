@@ -315,6 +315,8 @@ pub fn build_services(
         .with_email(EmailManagementDependencies {
             renderer: Arc::clone(&email_renderer),
             sender: Arc::clone(&email_sender),
+            delivery: settings.email_delivery(),
+            sealer: settings.secret_sealer(),
         })
         .with_events(Arc::clone(&events)),
         install: InstallService {

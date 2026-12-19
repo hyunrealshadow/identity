@@ -232,20 +232,9 @@ fn report_unopenable(oid: KeyOid, error: SecretError) {
     event_sink().emit(
         BusinessEvent::business("key.ring.open")
             .outcome("failure")
-            .reason(secret_error_reason(error))
+            .reason(error.reason())
             .attribute("key_oid", EventValue::Text(oid.as_uuid().to_string())),
     );
-}
-
-fn secret_error_reason(error: SecretError) -> &'static str {
-    match error {
-        SecretError::NotFound => "secret_missing",
-        SecretError::OwnerMismatch => "secret_owner_mismatch",
-        SecretError::KeyUnavailable => "key_encryption_key_unavailable",
-        SecretError::Corrupt => "secret_corrupt",
-        SecretError::UnsupportedScheme => "secret_scheme_unsupported",
-        SecretError::RandomUnavailable | SecretError::EncryptionFailed => "secret_unavailable",
-    }
 }
 
 #[async_trait]

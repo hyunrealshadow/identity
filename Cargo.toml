@@ -164,6 +164,7 @@ url = { workspace = true }
 unic-langid = { workspace = true }
 serial_test = { workspace = true }
 zeroize = { workspace = true }
+async-trait = { workspace = true }
 
 [profile.release]
 # Retain line tables so production stack traces can resolve source locations.

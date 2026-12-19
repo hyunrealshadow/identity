@@ -93,12 +93,12 @@ impl SmtpEmailSender {
 
     async fn credentials(
         &self,
-        authentication: &SmtpAuthentication,
+        authentication: &SmtpAuthentication<String>,
     ) -> Result<Option<(Credentials, Vec<Mechanism>, Option<[u8; 32]>)>, EmailDeliveryError> {
         match authentication {
             SmtpAuthentication::None => Ok(None),
             SmtpAuthentication::Password { username, password } => Ok(Some((
-                Credentials::new(username.clone(), password.expose().to_owned()),
+                Credentials::new(username.clone(), password.clone()),
                 vec![Mechanism::Plain, Mechanism::Login],
                 None,
             ))),
@@ -118,7 +118,7 @@ impl SmtpEmailSender {
     /// mutex across the HTTP request.
     async fn access_token(
         &self,
-        oauth: &Xoauth2Settings,
+        oauth: &Xoauth2Settings<String>,
     ) -> Result<(String, [u8; 32], bool), EmailDeliveryError> {
         // Keyed by everything that selects the token, including the
         // secrets, so replacing one is never answered from the cache.
@@ -156,7 +156,7 @@ impl SmtpEmailSender {
 
     async fn fetch_token(
         &self,
-        oauth: &Xoauth2Settings,
+        oauth: &Xoauth2Settings<String>,
     ) -> Result<TokenResponse, EmailDeliveryError> {
         let mut form: Vec<(&str, String)> = vec![("client_id", oauth.client_id.clone())];
         match oauth.grant {
@@ -166,14 +166,14 @@ impl SmtpEmailSender {
                     .as_ref()
                     .ok_or(EmailDeliveryError::SecretUnavailable)?;
                 form.push(("grant_type", "refresh_token".to_owned()));
-                form.push(("refresh_token", refresh_token.expose().to_owned()));
+                form.push(("refresh_token", refresh_token.clone()));
             }
             Xoauth2Grant::ClientCredentials => {
                 form.push(("grant_type", "client_credentials".to_owned()));
             }
         }
         if let Some(secret) = &oauth.client_secret {
-            form.push(("client_secret", secret.expose().to_owned()));
+            form.push(("client_secret", secret.clone()));
         }
         if let Some(scope) = &oauth.scope {
             form.push(("scope", scope.clone()));
@@ -235,7 +235,7 @@ impl SmtpEmailSender {
     }
 
     fn transport(
-        settings: &EmailDeliverySettings,
+        settings: &EmailDeliverySettings<String>,
     ) -> Result<AsyncSmtpTransportBuilder, EmailDeliveryError> {
         let host = settings.host.trim();
         let builder = match settings.security {
@@ -280,7 +280,7 @@ fn classify_smtp_error(error: &lettre::transport::smtp::Error) -> EmailDeliveryE
 }
 
 fn build_email(
-    settings: &EmailDeliverySettings,
+    settings: &EmailDeliverySettings<String>,
     message: &EmailMessage,
 ) -> Result<Message, EmailDeliveryError> {
     Message::builder()
@@ -313,7 +313,7 @@ fn mailbox(name: Option<&str>, address: &str) -> Result<Mailbox, EmailDeliveryEr
 impl EmailSender for SmtpEmailSender {
     async fn send(
         &self,
-        settings: &EmailDeliverySettings,
+        settings: &EmailDeliverySettings<String>,
         message: EmailMessage,
     ) -> Result<(), EmailDeliveryError> {
         let span = tracing::info_span!(

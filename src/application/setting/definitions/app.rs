@@ -96,6 +96,8 @@ mod tests {
         let mut keys = SettingChanges::default()
             .set_section(&app)
             .unwrap()
+            .entries()
+            .to_vec()
             .into_iter()
             .collect::<Vec<_>>();
         keys.sort_by(|a, b| a.0.cmp(&b.0));

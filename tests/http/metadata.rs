@@ -129,6 +129,8 @@ pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastruct
         .append_query_results([Vec::<BTreeMap<String, DbValue>>::new()])
         .append_query_results([Vec::<key::Model>::new(), Vec::<key::Model>::new()])
         .append_query_results([Vec::<key_jwk::Model>::new(), Vec::<key_jwk::Model>::new()])
+        // The email delivery settings and the secrets their row owns: none.
+        .append_query_results([Vec::<BTreeMap<String, DbValue>>::new()])
         // Discovery lists no scopes; request object encryption reads the
         // active keys and their encryption bindings.
         .append_query_results([Vec::<key::Model>::new(), Vec::<key::Model>::new()])

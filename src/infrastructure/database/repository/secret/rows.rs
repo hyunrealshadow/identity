@@ -211,6 +211,22 @@ pub fn held_for<Owner: EntityTrait>(
         .into()
 }
 
+/// Joins each owner row of `Owner` to every secret stored for it, whatever
+/// its purpose, matching the owner's `oid` column.
+pub fn all_held_for<Owner: EntityTrait>(
+    owner_oid: Owner::Column,
+    kind: SecretOwnerKind,
+) -> sea_orm::RelationDef {
+    Owner::belongs_to(SecretEntity)
+        .from(owner_oid)
+        .to(secret::Column::OwnerOid)
+        .on_condition(move |_, secret_table| {
+            sea_orm::Condition::all()
+                .add(Expr::col((secret_table, secret::Column::OwnerKind)).eq(kind.as_ref()))
+        })
+        .into()
+}
+
 fn owned_by(owner: SecretOwner) -> sea_orm::Condition {
     sea_orm::Condition::all()
         .add(secret::Column::OwnerKind.eq(owner.kind.as_ref()))

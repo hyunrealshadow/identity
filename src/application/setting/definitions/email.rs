@@ -2,8 +2,12 @@
 
 use std::time::Duration;
 
-use identity_domain::authentication::challenge::DeliveryPolicy;
+use identity_domain::{
+    authentication::challenge::DeliveryPolicy,
+    secret::{HoldsSecret, SecretPurpose, SecretRef},
+};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{
     email::template::EmailTemplates,
@@ -21,29 +25,31 @@ pub const EMAIL_LOGIN_MAX_SENDS_RANGE: SettingRange = SettingRange::new(1, 20);
 pub const EMAIL_VERIFICATION_MAX_SENDS_RANGE: SettingRange = SettingRange::new(1, 20);
 pub const EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE: SettingRange = SettingRange::new(1, 168);
 
-/// A secret kept in email delivery settings, redacted in `Debug` and never
-/// returned by management views.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct EmailSecret(String);
+/// How the email delivery settings hold a secret: a reference to the secret
+/// stored apart, owned by the setting row of [`SMTP_AUTHENTICATION_KEY`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmailSecretRef {
+    secret_ref: Uuid,
+}
 
-impl EmailSecret {
-    #[must_use]
-    pub fn new(value: String) -> Self {
-        Self(value)
-    }
-
-    #[must_use]
-    pub fn expose(&self) -> &str {
-        &self.0
+impl From<SecretRef> for EmailSecretRef {
+    fn from(reference: SecretRef) -> Self {
+        Self {
+            secret_ref: reference.as_uuid(),
+        }
     }
 }
 
-impl std::fmt::Debug for EmailSecret {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("EmailSecret(..)")
+impl From<EmailSecretRef> for SecretRef {
+    fn from(reference: EmailSecretRef) -> Self {
+        Self::from_uuid(reference.secret_ref)
     }
 }
+
+/// The setting row holding the SMTP authentication, and with it every
+/// secret of the email delivery settings.
+pub const SMTP_AUTHENTICATION_KEY: &str = "email.delivery.authentication";
 
 /// How the SMTP connection is secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -70,48 +76,121 @@ pub enum Xoauth2Grant {
     ClientCredentials,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Xoauth2Settings {
+/// XOAUTH2 settings holding each secret as `S`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Xoauth2Settings<S = EmailSecretRef> {
     /// The mailbox the access token is for.
     pub username: String,
     pub token_endpoint: String,
     pub client_id: String,
-    pub client_secret: Option<EmailSecret>,
+    pub client_secret: Option<S>,
     pub grant: Xoauth2Grant,
-    pub refresh_token: Option<EmailSecret>,
+    pub refresh_token: Option<S>,
     /// Space-separated scopes requested with the token, if the provider needs them.
     pub scope: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+impl<S> std::fmt::Debug for Xoauth2Settings<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Xoauth2Settings")
+            .field("username", &self.username)
+            .field("token_endpoint", &self.token_endpoint)
+            .field("client_id", &self.client_id)
+            .field("client_secret_set", &self.client_secret.is_some())
+            .field("grant", &self.grant)
+            .field("refresh_token_set", &self.refresh_token.is_some())
+            .field("scope", &self.scope)
+            .finish()
+    }
+}
+
+/// SMTP authentication holding each secret as `S`: a reference as stored,
+/// the plaintext while sending.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
-pub enum SmtpAuthentication {
+pub enum SmtpAuthentication<S = EmailSecretRef> {
     /// An unauthenticated relay.
     #[default]
     None,
     /// `AUTH PLAIN` / `AUTH LOGIN` with a username and password.
-    Password {
-        username: String,
-        password: EmailSecret,
-    },
+    Password { username: String, password: S },
     /// `AUTH XOAUTH2` with an OAuth 2.0 access token.
-    Xoauth2(Xoauth2Settings),
+    Xoauth2(Xoauth2Settings<S>),
 }
 
-/// The SMTP server this instance sends email through.
+impl<S> std::fmt::Debug for SmtpAuthentication<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            Self::Password { username, .. } => f
+                .debug_struct("Password")
+                .field("username", username)
+                .finish_non_exhaustive(),
+            Self::Xoauth2(oauth) => f.debug_tuple("Xoauth2").field(oauth).finish(),
+        }
+    }
+}
+
+impl<S> HoldsSecret<S> for SmtpAuthentication<S> {
+    type Holding<T> = SmtpAuthentication<T>;
+
+    fn try_map_secrets<T, E>(
+        self,
+        mut map: impl FnMut(SecretPurpose, S) -> Result<T, E>,
+    ) -> Result<SmtpAuthentication<T>, E> {
+        Ok(match self {
+            Self::None => SmtpAuthentication::None,
+            Self::Password { username, password } => SmtpAuthentication::Password {
+                username,
+                password: map(SecretPurpose::SmtpPassword, password)?,
+            },
+            Self::Xoauth2(oauth) => SmtpAuthentication::Xoauth2(Xoauth2Settings {
+                username: oauth.username,
+                token_endpoint: oauth.token_endpoint,
+                client_id: oauth.client_id,
+                client_secret: oauth
+                    .client_secret
+                    .map(|secret| map(SecretPurpose::SmtpOauthClientSecret, secret))
+                    .transpose()?,
+                grant: oauth.grant,
+                refresh_token: oauth
+                    .refresh_token
+                    .map(|secret| map(SecretPurpose::SmtpOauthRefreshToken, secret))
+                    .transpose()?,
+                scope: oauth.scope,
+            }),
+        })
+    }
+}
+
+impl<S: Clone> SmtpAuthentication<S> {
+    /// Each secret held, with what it is for.
+    #[must_use]
+    pub fn secrets(&self) -> Vec<(SecretPurpose, S)> {
+        let mut secrets = Vec::new();
+        let _ = self.clone().try_map_secrets(|purpose, secret| {
+            secrets.push((purpose, secret));
+            Ok::<_, std::convert::Infallible>(())
+        });
+        secrets
+    }
+}
+
+/// The SMTP server this instance sends email through, holding each secret
+/// as `S`. The section stores references; sending needs them opened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct EmailDeliverySettings {
+pub struct EmailDeliverySettings<S = EmailSecretRef> {
     pub enabled: bool,
     pub host: String,
     pub port: u16,
     pub security: SmtpSecurity,
     pub sender_address: String,
     pub sender_name: Option<String>,
-    pub authentication: SmtpAuthentication,
+    pub authentication: SmtpAuthentication<S>,
 }
 
-impl Default for EmailDeliverySettings {
+impl<S> Default for EmailDeliverySettings<S> {
     fn default() -> Self {
         Self {
             enabled: false,
@@ -125,11 +204,30 @@ impl Default for EmailDeliverySettings {
     }
 }
 
-impl EmailDeliverySettings {
+impl<S> EmailDeliverySettings<S> {
     /// Whether email can be sent at all.
     #[must_use]
     pub fn is_configured(&self) -> bool {
         self.enabled && !self.host.trim().is_empty() && !self.sender_address.trim().is_empty()
+    }
+}
+
+impl<S> HoldsSecret<S> for EmailDeliverySettings<S> {
+    type Holding<T> = EmailDeliverySettings<T>;
+
+    fn try_map_secrets<T, E>(
+        self,
+        map: impl FnMut(SecretPurpose, S) -> Result<T, E>,
+    ) -> Result<EmailDeliverySettings<T>, E> {
+        Ok(EmailDeliverySettings {
+            enabled: self.enabled,
+            host: self.host,
+            port: self.port,
+            security: self.security,
+            sender_address: self.sender_address,
+            sender_name: self.sender_name,
+            authentication: self.authentication.try_map_secrets(map)?,
+        })
     }
 }
 

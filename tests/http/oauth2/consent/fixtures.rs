@@ -416,7 +416,9 @@ async fn consent_test_state_for(
         // no asymmetric key.
         .append_query_results([[symmetric_key.key]])
         .append_query_results([[symmetric_key.secret]])
-        .append_query_results([Vec::<key::Model>::new()]);
+        .append_query_results([Vec::<key::Model>::new()])
+        // The email delivery settings and the secrets their row owns: none.
+        .append_query_results([Vec::<setting::Model>::new()]);
 
     // The rows below answer the request under test, in the order that
     // interaction reads them.

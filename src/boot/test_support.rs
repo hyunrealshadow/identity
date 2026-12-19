@@ -111,6 +111,8 @@ async fn test_app_state_with_environment_and_cors_origin(
         .append_query_results([cors_rows])
         .append_query_results([Vec::<Model>::new(), Vec::<Model>::new()])
         .append_query_results([Vec::<KeyJwkModel>::new(), Vec::<KeyJwkModel>::new()])
+        // The email delivery settings and the secrets their row owns: none.
+        .append_query_results([Vec::<KeyJwkModel>::new()])
         .append_query_results([[
             BTreeMap::from([("name".to_owned(), Value::String(Some("openid".to_owned())))]),
             BTreeMap::from([("name".to_owned(), Value::String(Some("profile".to_owned())))]),

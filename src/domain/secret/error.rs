@@ -26,3 +26,18 @@ pub enum SecretError {
     #[error("secret encryption failed")]
     EncryptionFailed,
 }
+
+impl SecretError {
+    /// A bounded reason for diagnostics.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::NotFound => "secret_missing",
+            Self::OwnerMismatch => "secret_owner_mismatch",
+            Self::KeyUnavailable => "key_encryption_key_unavailable",
+            Self::Corrupt => "secret_corrupt",
+            Self::UnsupportedScheme => "secret_scheme_unsupported",
+            Self::RandomUnavailable | Self::EncryptionFailed => "secret_unavailable",
+        }
+    }
+}

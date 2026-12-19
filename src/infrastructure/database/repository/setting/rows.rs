@@ -3,11 +3,12 @@ use std::collections::HashMap;
 
 use identity_application::{
     error::AppError,
-    setting::{SettingChanges, SettingSection},
+    setting::{SettingChanges, SettingSection, binding::SettingSecretChange},
 };
+use identity_domain::secret::{SecretOwner, SecretOwnerKind};
 use jiff::Timestamp;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set,
     sea_query::{Alias, Expr, ExprTrait, OnConflict},
 };
 use serde_json::Value;
@@ -18,6 +19,7 @@ use crate::{
         setting,
         setting::{Column as SettingColumn, Entity as SettingEntity},
     },
+    database::repository::secret::rows as secret_rows,
     settings::SettingRegistry,
 };
 
@@ -43,17 +45,29 @@ where
     Ok(snapshot.section::<T>())
 }
 
-/// Writes every change in one statement, replacing stored values.
+/// Writes every change in one statement, replacing stored values, then
+/// stores and deletes the secrets the changed rows start and stop
+/// referencing, owned by their rows.
 ///
-/// Takes any connection, so the writes can join a larger transaction.
+/// Takes any connection, so the writes can join a larger transaction; one
+/// that writes secrets must be one.
 #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "write_settings"))]
 pub async fn write_settings<C>(db: &C, changes: SettingChanges) -> Result<(), AppError>
 where
     C: ConnectionTrait,
 {
+    let rows = changes
+        .entries()
+        .iter()
+        .map(|(key, value)| {
+            let oid = changes.row_oid(key).unwrap_or_else(Uuid::new_v4);
+            (key.clone(), value.clone(), oid)
+        })
+        .collect::<Vec<_>>();
+    let (_, secrets) = changes.into_parts();
     insert_rows(
         db,
-        changes,
+        rows,
         OnConflict::column(SettingColumn::Key)
             .update_column(SettingColumn::Value)
             .value(SettingColumn::UpdatedAt, Expr::current_timestamp())
@@ -63,7 +77,44 @@ where
             )
             .to_owned(),
     )
-    .await
+    .await?;
+    write_secrets(db, secrets).await
+}
+
+async fn write_secrets<C>(db: &C, changes: Vec<SettingSecretChange>) -> Result<(), AppError>
+where
+    C: ConnectionTrait,
+{
+    let now = Timestamp::now();
+    for change in changes {
+        // The secrets belong to the row as stored, whatever oid the change
+        // expected it to have.
+        let row_oid = SettingEntity::find()
+            .select_only()
+            .column(SettingColumn::Oid)
+            .filter(SettingColumn::Key.eq(change.key.as_str()))
+            .into_tuple::<Uuid>()
+            .one(db)
+            .await
+            .map_err(AppError::internal)?;
+        if row_oid != Some(change.row_oid) {
+            return Err(AppError::internal(std::io::Error::other(
+                "setting secrets were sealed for another row",
+            )));
+        }
+        let owner = SecretOwner::new(SecretOwnerKind::Setting, change.row_oid);
+        for sealed in &change.stored {
+            secret_rows::insert_for(db, owner, sealed.purpose, sealed, now)
+                .await
+                .map_err(AppError::internal)?;
+        }
+        for (purpose, reference) in change.detached {
+            secret_rows::delete_detached(db, owner, purpose, reference)
+                .await
+                .map_err(AppError::internal)?;
+        }
+    }
+    Ok(())
 }
 
 /// Stores each value whose key has no row yet, keeping every stored value.
@@ -80,7 +131,9 @@ where
 {
     insert_rows(
         db,
-        values,
+        values
+            .into_iter()
+            .map(|(key, value)| (key, value, Uuid::new_v4())),
         OnConflict::column(SettingColumn::Key)
             .do_nothing()
             .to_owned(),
@@ -90,7 +143,7 @@ where
 
 async fn insert_rows<C>(
     db: &C,
-    values: impl IntoIterator<Item = (String, Value)>,
+    values: impl IntoIterator<Item = (String, Value, Uuid)>,
     on_conflict: OnConflict,
 ) -> Result<(), AppError>
 where
@@ -99,8 +152,8 @@ where
     let now = Timestamp::now().to_db();
     let rows = values
         .into_iter()
-        .map(|(key, value)| setting::ActiveModel {
-            oid: Set(Uuid::new_v4()),
+        .map(|(key, value, oid)| setting::ActiveModel {
+            oid: Set(oid),
             key: Set(key),
             value: Set(value),
             created_at: Set(now),

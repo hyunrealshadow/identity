@@ -35,8 +35,8 @@ pub use super::definitions::{
 };
 use super::{
     AppSettings, EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSettings,
-    InstallationSettings, OpenIdConnectSettings, PasswordSettings, SessionSettings, SettingChanges,
-    SettingSection, SettingsSnapshot, SignInSettings,
+    InstallationSettings, OpenIdConnectSettings, PasswordSettings, SMTP_AUTHENTICATION_KEY,
+    SessionSettings, SettingChanges, SettingSection, SettingsSnapshot, SignInSettings,
     email::{
         EmailManagementDependencies, EmailSettingsView, email_delivery_audit_values,
         email_delivery_secrets_changed, email_template_audit_values,
@@ -216,6 +216,8 @@ pub struct InstanceSettingsState {
     pub session: SessionSettings,
     pub authentication: AuthenticationSettings,
     pub email_delivery: EmailDeliverySettings,
+    /// The `oid` of the stored row owning the delivery secrets, if any.
+    pub email_delivery_owner: Option<Uuid>,
     pub email_policy: EmailPolicySettings,
     pub email_templates: EmailTemplates,
 }
@@ -232,6 +234,7 @@ impl From<&SettingsSnapshot> for InstanceSettingsState {
                 sign_in: snapshot.section::<SignInSettings>(),
             },
             email_delivery: snapshot.section::<EmailDeliverySettings>(),
+            email_delivery_owner: snapshot.row_oid(SMTP_AUTHENTICATION_KEY),
             email_policy: snapshot.section::<EmailPolicySettings>(),
             email_templates: snapshot.section::<EmailTemplatesSettings>().0,
         }
@@ -625,6 +628,7 @@ mod tests {
                 sign_in: SignInSettings::default(),
             },
             email_delivery: EmailDeliverySettings::default(),
+            email_delivery_owner: None,
             email_policy: EmailPolicySettings::default(),
             email_templates: EmailTemplates::new(),
         }
@@ -1030,8 +1034,11 @@ mod tests {
 
     #[test]
     fn email_audit_record_redacts_secrets_and_marks_secret_change() {
-        use crate::setting::{EmailSecret, SmtpAuthentication};
+        use identity_domain::secret::SecretRef;
 
+        use crate::setting::SmtpAuthentication;
+
+        let reference = SecretRef::generate();
         let before = state();
         let mut after = before.clone();
         after.email_delivery.enabled = true;
@@ -1039,7 +1046,7 @@ mod tests {
         after.email_delivery.sender_address = "identity@example.test".to_owned();
         after.email_delivery.authentication = SmtpAuthentication::Password {
             username: "mailer".to_owned(),
-            password: EmailSecret::new("super-secret-smtp-password".to_owned()),
+            password: reference.into(),
         };
 
         let record = EditableSettingGroup::Email.audit_record(&before, &after);
@@ -1047,7 +1054,7 @@ mod tests {
         assert!(serialized.contains("smtp.example.test"), "{serialized}");
         assert!(serialized.contains("[redacted]"), "{serialized}");
         assert!(
-            !serialized.contains("super-secret-smtp-password"),
+            !serialized.contains(&reference.as_uuid().to_string()),
             "{serialized}"
         );
     }

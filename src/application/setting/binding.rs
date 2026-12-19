@@ -1,19 +1,41 @@
-use std::{collections::HashMap, vec::IntoIter};
+use std::collections::HashMap;
 
+use identity_domain::secret::{SealedSecret, SecretPurpose, SecretRef};
 use serde_json::{Map, Value, to_value};
 use tracing::error;
+use uuid::Uuid;
 
 use super::{SettingError, SettingSection};
 
 /// A consistent view of stored setting keys, used by transactional management
-/// reads and writes.
+/// reads and writes. It holds what is stored: a secret only as its reference.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct SettingsSnapshot(HashMap<String, Value>);
+pub struct SettingsSnapshot(HashMap<String, Value>, HashMap<String, Uuid>);
 
 impl SettingsSnapshot {
     #[must_use]
     pub fn from_raw(values: HashMap<String, Value>) -> Self {
-        Self(values)
+        Self(values, HashMap::new())
+    }
+
+    /// Records the `oid` of each stored row, which owns the secrets its
+    /// value references.
+    #[must_use]
+    pub fn with_row_oids(mut self, oids: HashMap<String, Uuid>) -> Self {
+        self.1 = oids;
+        self
+    }
+
+    /// The `oid` of each stored row, by key.
+    #[must_use]
+    pub fn row_oids(&self) -> &HashMap<String, Uuid> {
+        &self.1
+    }
+
+    /// The `oid` of the row stored for `key`, if there is one.
+    #[must_use]
+    pub fn row_oid(&self, key: &str) -> Option<Uuid> {
+        self.1.get(key).copied()
     }
 
     /// Returns the raw validated JSON stored for `key`, if present.
@@ -53,7 +75,11 @@ impl SettingsSnapshot {
         for (key, value) in changes.entries() {
             values.insert(key.clone(), value.clone());
         }
-        Self(values)
+        let mut oids = self.1.clone();
+        for change in &changes.secrets {
+            oids.entry(change.key.clone()).or_insert(change.row_oid);
+        }
+        Self(values, oids)
     }
 }
 
@@ -147,6 +173,20 @@ fn storage_key<T: SettingSection>(path: &str) -> String {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettingChanges {
     values: Vec<(String, Value)>,
+    secrets: Vec<SettingSecretChange>,
+}
+
+/// The secrets one setting row starts and stops referencing. They are stored
+/// and deleted in the transaction that writes the row, owned by its `oid`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingSecretChange {
+    pub key: String,
+    /// The `oid` of the row: the stored one, or the one to create it with.
+    pub row_oid: Uuid,
+    /// New secrets the row's value now references, sealed for the row.
+    pub stored: Vec<SealedSecret>,
+    /// Secrets the row's value no longer references, to be deleted.
+    pub detached: Vec<(SecretPurpose, SecretRef)>,
 }
 
 impl SettingChanges {
@@ -183,7 +223,18 @@ impl SettingChanges {
         Ok(self)
     }
 
-    /// Removes entries whose value already equals the stored value in `current`.
+    /// Stores and deletes secrets of the row of `change.key` with this write.
+    #[must_use]
+    pub fn with_secrets(mut self, change: SettingSecretChange) -> Self {
+        if !change.stored.is_empty() || !change.detached.is_empty() {
+            self.secrets.push(change);
+        }
+        self
+    }
+
+    /// Removes entries whose value already equals the stored value in
+    /// `current`. Secret changes are kept: a new secret always comes with a
+    /// new reference, so its row's value changes too.
     #[must_use]
     pub fn filter_unchanged(mut self, current: &HashMap<String, Value>) -> Self {
         self.values
@@ -197,17 +248,29 @@ impl SettingChanges {
     }
 
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
+    pub fn secrets(&self) -> &[SettingSecretChange] {
+        &self.secrets
     }
-}
 
-impl IntoIterator for SettingChanges {
-    type Item = (String, Value);
-    type IntoIter = IntoIter<Self::Item>;
+    /// The `oid` to create the row of `key` with, when this change brings
+    /// secrets for a row not stored yet.
+    #[must_use]
+    pub fn row_oid(&self, key: &str) -> Option<Uuid> {
+        self.secrets
+            .iter()
+            .find(|change| change.key == key)
+            .map(|change| change.row_oid)
+    }
 
-    fn into_iter(self) -> Self::IntoIter {
-        self.values.into_iter()
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.secrets.is_empty()
+    }
+
+    /// The values and the secret changes, apart.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<(String, Value)>, Vec<SettingSecretChange>) {
+        (self.values, self.secrets)
     }
 }
 
@@ -333,7 +396,7 @@ mod tests {
 
         let changes = SettingChanges::default().set_section(&map).unwrap();
         assert_eq!(
-            changes.into_iter().collect::<Vec<_>>(),
+            changes.entries().to_vec(),
             vec![("test.map".to_owned(), json!({ "welcome": "hi" }))]
         );
     }
@@ -356,7 +419,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            changes.into_iter().collect::<Vec<_>>(),
+            changes.entries().to_vec(),
             vec![("auth.password.min_length".to_owned(), json!(16))]
         );
     }
@@ -386,7 +449,7 @@ mod tests {
             .filter_unchanged(&current);
 
         assert_eq!(
-            changes.into_iter().collect::<Vec<_>>(),
+            changes.entries().to_vec(),
             vec![(
                 "test.device_authorization.request_ttl_seconds".to_owned(),
                 json!(300)

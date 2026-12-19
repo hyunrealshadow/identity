@@ -59,8 +59,15 @@ async fn load_raw_and_snapshot<C: ConnectionTrait>(
     registry: &SettingRegistry,
 ) -> Result<(HashMap<String, Value>, SettingsSnapshot), InstanceSettingRepositoryError> {
     let rows = SettingEntity::find().all(db).await.map_err(storage)?;
+    let oids = rows
+        .iter()
+        .map(|row| (row.key.clone(), row.oid))
+        .collect::<HashMap<_, _>>();
     let raw: HashMap<_, _> = rows.into_iter().map(|row| (row.key, row.value)).collect();
-    let snapshot = registry.resolve_snapshot(&raw).map_err(storage)?;
+    let snapshot = registry
+        .resolve_snapshot(&raw)
+        .map_err(storage)?
+        .with_row_oids(oids);
     Ok((raw, snapshot))
 }
 
@@ -96,7 +103,11 @@ impl InstanceSettingRepository for PgInstanceSettingRepository {
             for (key, value) in changes.entries() {
                 raw.insert(key.clone(), value.clone());
             }
-            self.registry.resolve_snapshot(&raw).map_err(storage)?
+            let oids = current.with_changes(&changes).row_oids().clone();
+            self.registry
+                .resolve_snapshot(&raw)
+                .map_err(storage)?
+                .with_row_oids(oids)
         };
         write_settings(&txn, changes).await.map_err(storage)?;
 

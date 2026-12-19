@@ -48,6 +48,8 @@ mod tests {
             SettingChanges::default()
                 .set_section(&installation)
                 .unwrap()
+                .entries()
+                .to_vec()
                 .into_iter()
                 .collect::<Vec<_>>(),
             vec![

@@ -91,6 +91,8 @@ mod tests {
         let mut entries = SettingChanges::default()
             .set_section(&defaults)
             .unwrap()
+            .entries()
+            .to_vec()
             .into_iter()
             .collect::<Vec<_>>();
         entries.sort_by(|a, b| a.0.cmp(&b.0));

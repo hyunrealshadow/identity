@@ -905,6 +905,8 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
         .append_query_results([Vec::<setting::Model>::new()])
         .append_query_results([Vec::<key::Model>::new()])
         .append_query_results([Vec::<key::Model>::new()])
+        // The email delivery settings and the secrets their row owns: none.
+        .append_query_results([Vec::<setting::Model>::new()])
         // Bearer validation: active JWK binding lookup by kid + key lookup by
         // oid, the joined access-token/client row, the live client (metadata,
         // platforms, exact assigned scopes), the human subject and its session.

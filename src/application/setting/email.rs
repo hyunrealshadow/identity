@@ -21,28 +21,32 @@ pub use super::definitions::{
     EMAIL_VERIFICATION_LIFETIME_HOURS_RANGE, EMAIL_VERIFICATION_MAX_SENDS_RANGE,
     EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE, SMTP_PORT_RANGE,
 };
+use identity_domain::secret::{HoldsSecret, SealedSecret, SecretError, SecretPurpose};
+
 use super::{
-    EmailDeliverySettings, EmailPolicySettings, EmailSecret, EmailTemplatesSettings,
-    SettingChanges, SettingSection, SmtpAuthentication, SmtpSecurity, Xoauth2Grant,
-    Xoauth2Settings,
+    EmailDeliverySettings, EmailPolicySettings, EmailSecretRef, EmailTemplatesSettings,
+    SMTP_AUTHENTICATION_KEY, SettingChanges, SettingSection, SmtpAuthentication, SmtpSecurity,
+    Xoauth2Grant, Xoauth2Settings,
+    binding::SettingSecretChange,
     management::{
         EditableSettingGroup, EditableSettingsView, InstanceSettingService, InstanceSettingsState,
-        InstanceSettingsView, UpdateSettingsCommand, map_repository_error,
-        validate_client_mutation_id,
+        InstanceSettingsView, UpdateSettingsCommand, validate_client_mutation_id,
     },
 };
 use crate::{
     authorization::ManagementAuthority,
     email::{
-        EmailMessage, EmailSender, EmailTemplate, EmailTemplateContent, EmailTemplateKind,
-        EmailTemplatePreviewScenario, EmailTemplateRenderError, EmailTemplateRenderer,
-        RenderedEmail, built_in_template, effective_template, template::MAX_TEMPLATE_TRANSLATIONS,
+        EmailDelivery, EmailDeliverySource, EmailMessage, EmailSender, EmailTemplate,
+        EmailTemplateContent, EmailTemplateKind, EmailTemplatePreviewScenario,
+        EmailTemplateRenderError, EmailTemplateRenderer, RenderedEmail, built_in_template,
+        effective_template, template::MAX_TEMPLATE_TRANSLATIONS,
     },
     error::{
         AppError,
         codes::{common, instance},
     },
     observability::{BusinessEvent, EventValue},
+    secret::SecretSealer,
 };
 
 const MAX_HOST_LENGTH: usize = 253;
@@ -54,6 +58,10 @@ const MAX_SECRET_LENGTH: usize = 8_192;
 pub struct EmailManagementDependencies {
     pub renderer: Arc<dyn EmailTemplateRenderer>,
     pub sender: Arc<dyn EmailSender>,
+    /// The delivery settings with their secrets opened, as a test sends them.
+    pub delivery: Arc<dyn EmailDeliverySource>,
+    /// Seals each newly entered secret for the row that will reference it.
+    pub sealer: Arc<SecretSealer>,
 }
 
 // ─── Views ───────────────────────────────────────────────────────────────────
@@ -79,8 +87,8 @@ pub struct EmailAuthenticationView {
     pub scope: Option<String>,
 }
 
-impl From<&SmtpAuthentication> for EmailAuthenticationView {
-    fn from(authentication: &SmtpAuthentication) -> Self {
+impl<S> From<&SmtpAuthentication<S>> for EmailAuthenticationView {
+    fn from(authentication: &SmtpAuthentication<S>) -> Self {
         let none = Self {
             method: EmailAuthenticationMethod::None,
             username: None,
@@ -186,8 +194,8 @@ impl From<&InstanceSettingsState> for EmailSettingsView {
     }
 }
 
-/// The delivery settings as audited: secrets are redacted so values are never
-/// written to the audit journal.
+/// The delivery settings as audited: secrets are redacted, so neither their
+/// values nor their references are written to the audit journal.
 #[must_use]
 pub fn email_delivery_audit_values(settings: &EmailDeliverySettings) -> Value {
     fn redact(value: &mut Value) {
@@ -197,7 +205,7 @@ pub fn email_delivery_audit_values(settings: &EmailDeliverySettings) -> Value {
                     if matches!(
                         name.as_str(),
                         "password" | "client_secret" | "refresh_token"
-                    ) && matches!(field, Value::String(_))
+                    ) && !field.is_null()
                     {
                         *field = Value::String("[redacted]".to_owned());
                     } else {
@@ -225,6 +233,8 @@ fn has_secret(authentication: &SmtpAuthentication) -> bool {
 }
 
 /// Whether any SMTP authentication secret was added, replaced, or removed.
+/// A secret gets a new reference only when a new value is entered, so a
+/// changed reference means one was entered, whatever its value.
 #[must_use]
 pub fn email_delivery_secrets_changed(
     before: &EmailDeliverySettings,
@@ -387,32 +397,48 @@ enum PreparedAuthentication {
     None,
     Password {
         username: String,
-        password: Option<EmailSecret>,
+        password: Option<String>,
     },
     Xoauth2 {
-        settings: Xoauth2Settings,
-        client_secret: Option<EmailSecret>,
-        refresh_token: Option<EmailSecret>,
+        settings: Xoauth2Settings<EnteredSecret>,
+        client_secret: Option<String>,
+        refresh_token: Option<String>,
     },
+}
+
+/// A secret of the authentication to store: the stored one kept, or a value
+/// entered now.
+#[derive(Clone, PartialEq, Eq)]
+enum EnteredSecret {
+    Kept(EmailSecretRef),
+    New(String),
 }
 
 impl PreparedAuthentication {
     /// Combine with the stored authentication: secrets left out keep their
     /// stored value while the method stays the same.
-    fn resolve(self, stored: &SmtpAuthentication) -> Result<SmtpAuthentication, AppError> {
+    fn resolve(
+        self,
+        stored: &SmtpAuthentication,
+    ) -> Result<SmtpAuthentication<EnteredSecret>, AppError> {
+        let entered = |value: Option<String>, stored: Option<&EmailSecretRef>| {
+            value
+                .map(EnteredSecret::New)
+                .or_else(|| stored.copied().map(EnteredSecret::Kept))
+        };
         match self {
             Self::None => Ok(SmtpAuthentication::None),
             Self::Password { username, password } => {
-                let password = match (password, stored) {
-                    (Some(password), _) => password,
-                    (None, SmtpAuthentication::Password { password, .. }) => password.clone(),
-                    (None, _) => {
-                        return Err(invalid(
-                            instance::error::EmailSettingRequired,
-                            "authentication.password",
-                        ));
-                    }
+                let stored = match stored {
+                    SmtpAuthentication::Password { password, .. } => Some(password),
+                    _ => None,
                 };
+                let password = entered(password, stored).ok_or_else(|| {
+                    invalid(
+                        instance::error::EmailSettingRequired,
+                        "authentication.password",
+                    )
+                })?;
                 Ok(SmtpAuthentication::Password { username, password })
             }
             Self::Xoauth2 {
@@ -424,19 +450,23 @@ impl PreparedAuthentication {
                     SmtpAuthentication::Xoauth2(stored) => Some(stored),
                     _ => None,
                 };
-                settings.client_secret = client_secret
-                    .or_else(|| stored.and_then(|stored| stored.client_secret.clone()));
+                settings.client_secret = entered(
+                    client_secret,
+                    stored.and_then(|stored| stored.client_secret.as_ref()),
+                );
                 settings.refresh_token = match settings.grant {
                     Xoauth2Grant::ClientCredentials => None,
                     Xoauth2Grant::RefreshToken => Some(
-                        refresh_token
-                            .or_else(|| stored.and_then(|stored| stored.refresh_token.clone()))
-                            .ok_or_else(|| {
-                                invalid(
-                                    instance::error::EmailSettingRequired,
-                                    "authentication.refreshToken",
-                                )
-                            })?,
+                        entered(
+                            refresh_token,
+                            stored.and_then(|stored| stored.refresh_token.as_ref()),
+                        )
+                        .ok_or_else(|| {
+                            invalid(
+                                instance::error::EmailSettingRequired,
+                                "authentication.refreshToken",
+                            )
+                        })?,
                     ),
                 };
                 Ok(SmtpAuthentication::Xoauth2(settings))
@@ -445,7 +475,46 @@ impl PreparedAuthentication {
     }
 }
 
-fn check_secret(secret: Option<String>, field: &str) -> Result<Option<EmailSecret>, AppError> {
+/// The authentication to store, holding each secret as a reference: kept
+/// secrets keep theirs, and each entered value is sealed for `owner_oid`,
+/// the row the authentication is stored in, under a new one. Returns it with
+/// the secrets it starts referencing and the stored ones it stops
+/// referencing.
+fn seal_entered(
+    sealer: &SecretSealer,
+    owner_oid: Uuid,
+    stored: &SmtpAuthentication,
+    next: SmtpAuthentication<EnteredSecret>,
+) -> Result<(SmtpAuthentication, SettingSecretChange), SecretError> {
+    let mut sealed: Vec<SealedSecret> = Vec::new();
+    let next = next.try_map_secrets(|purpose, secret| match secret {
+        EnteredSecret::Kept(reference) => Ok(reference),
+        EnteredSecret::New(value) => {
+            let secret = sealer.seal(purpose.owner(owner_oid), purpose, value.as_bytes())?;
+            let reference = secret.reference.into();
+            sealed.push(secret);
+            Ok(reference)
+        }
+    })?;
+    let kept = next.secrets();
+    let detached = stored
+        .secrets()
+        .into_iter()
+        .filter(|held| !kept.contains(held))
+        .map(|(purpose, reference)| (purpose, reference.into()))
+        .collect::<Vec<(SecretPurpose, _)>>();
+    Ok((
+        next,
+        SettingSecretChange {
+            key: SMTP_AUTHENTICATION_KEY.to_owned(),
+            row_oid: owner_oid,
+            stored: sealed,
+            detached,
+        },
+    ))
+}
+
+fn check_secret(secret: Option<String>, field: &str) -> Result<Option<String>, AppError> {
     let Some(secret) = secret.filter(|secret| !secret.is_empty()) else {
         return Ok(None);
     };
@@ -455,7 +524,7 @@ fn check_secret(secret: Option<String>, field: &str) -> Result<Option<EmailSecre
                 .with_field(field.to_owned()),
         );
     }
-    Ok(Some(EmailSecret::new(secret)))
+    Ok(Some(secret))
 }
 
 fn prepare_authentication(
@@ -550,9 +619,15 @@ impl InstanceSettingService {
             if let Some(name) = &sender_name {
                 check_length(name, 255, "sender_name")?;
             }
+            let sealer = Arc::clone(&self.email_dependencies()?.sealer);
             let authentication = prepare_authentication(command.authentication)?;
             let port = u16::try_from(command.port).unwrap_or(587);
             let build = move |state: &InstanceSettingsState| {
+                let stored = &state.email_delivery.authentication;
+                let owner_oid = state.email_delivery_owner.unwrap_or_else(Uuid::new_v4);
+                let (authentication, secrets) =
+                    seal_entered(&sealer, owner_oid, stored, authentication.resolve(stored)?)
+                        .map_err(|error| AppError::internal_at("setting.email.seal", error))?;
                 let next = EmailDeliverySettings {
                     enabled: command.enabled,
                     host,
@@ -560,9 +635,11 @@ impl InstanceSettingService {
                     security: command.security,
                     sender_address,
                     sender_name,
-                    authentication: authentication.resolve(&state.email_delivery.authentication)?,
+                    authentication,
                 };
-                Ok(SettingChanges::default().set_section(&next)?)
+                Ok(SettingChanges::default()
+                    .set_section(&next)?
+                    .with_secrets(secrets))
             };
             self.write(
                 authority,
@@ -673,15 +750,20 @@ impl InstanceSettingService {
             if !recipient.validate_email() {
                 return Err(invalid(instance::error::InvalidEmailAddress, "recipient"));
             }
-            let snapshot = self
-                .repository
-                .load_snapshot()
-                .await
-                .map_err(map_repository_error)?;
-            let state = InstanceSettingsState::from(&snapshot);
-            if !state.email_delivery.is_configured() {
-                return Err(instance::error::EmailDeliveryNotConfigured.into());
-            }
+            // Exactly what is stored now, not what this instance last loaded.
+            let delivery = dependencies.delivery.reload().await?;
+            let settings = match delivery.as_ref() {
+                EmailDelivery::Ready(settings) if settings.is_configured() => settings,
+                EmailDelivery::Ready(_) => {
+                    return Err(instance::error::EmailDeliveryNotConfigured.into());
+                }
+                EmailDelivery::Unavailable => {
+                    return Err(instance::error::TestEmailFailed::new(
+                        crate::email::EmailDeliveryError::SecretUnavailable.reason(),
+                    )
+                    .into());
+                }
+            };
             let message = prepare_test_message(
                 dependencies.renderer.as_ref(),
                 recipient,
@@ -690,7 +772,7 @@ impl InstanceSettingService {
             )?;
             dependencies
                 .sender
-                .send(&state.email_delivery, message)
+                .send(settings, message)
                 .await
                 .map_err(|error| {
                     instance::error::TestEmailFailed::new(error.detail().unwrap_or(error.reason()))
@@ -870,9 +952,21 @@ fn test_message(recipient: String, locale: &str) -> EmailMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::email::hold_email_delivery_secrets;
 
-    fn secret(token: &str) -> EmailSecret {
-        EmailSecret::new(token.to_owned())
+    use identity_domain::secret::{SecretOwnerKind, SecretRef};
+
+    use crate::secret::testing::test_sealer;
+
+    fn reference(value: u128) -> EmailSecretRef {
+        SecretRef::from_uuid(Uuid::from_u128(value)).into()
+    }
+
+    const STORED_SECRET: u128 = 1;
+    const STORED_REFRESH: u128 = 2;
+
+    fn kept(value: u128) -> Option<EnteredSecret> {
+        Some(EnteredSecret::Kept(reference(value)))
     }
 
     fn stored_oauth() -> SmtpAuthentication {
@@ -880,9 +974,9 @@ mod tests {
             username: "mailer@example.com".to_owned(),
             token_endpoint: "https://login.example.com/token".to_owned(),
             client_id: "client".to_owned(),
-            client_secret: Some(secret("stored-secret")),
+            client_secret: Some(reference(STORED_SECRET)),
             grant: Xoauth2Grant::RefreshToken,
-            refresh_token: Some(secret("stored-refresh")),
+            refresh_token: Some(reference(STORED_REFRESH)),
             scope: None,
         })
     }
@@ -911,8 +1005,8 @@ mod tests {
         else {
             panic!("expected XOAUTH2");
         };
-        assert_eq!(kept.client_secret, Some(secret("stored-secret")));
-        assert_eq!(kept.refresh_token, Some(secret("stored-refresh")));
+        assert!(kept.client_secret == self::kept(STORED_SECRET));
+        assert!(kept.refresh_token == self::kept(STORED_REFRESH));
 
         let switched = PreparedAuthentication::Password {
             username: "mailer".to_owned(),
@@ -942,8 +1036,106 @@ mod tests {
         else {
             panic!("expected XOAUTH2");
         };
-        assert_eq!(next.refresh_token, None);
-        assert_eq!(next.client_secret, Some(secret("stored-secret")));
+        assert!(next.refresh_token.is_none());
+        assert!(next.client_secret == kept(STORED_SECRET));
+    }
+
+    #[test]
+    fn an_entered_secret_is_sealed_for_the_row_and_replaces_the_stored_one() {
+        let sealer = test_sealer();
+        let row = Uuid::from_u128(77);
+        let stored = SmtpAuthentication::Password {
+            username: "mailer".to_owned(),
+            password: reference(STORED_SECRET),
+        };
+        let entered = PreparedAuthentication::Password {
+            username: "mailer".to_owned(),
+            password: Some("new-password".to_owned()),
+        }
+        .resolve(&stored)
+        .unwrap();
+
+        let (next, change) = seal_entered(&sealer, row, &stored, entered).unwrap();
+
+        let SmtpAuthentication::Password { password, .. } = &next else {
+            panic!("expected a password");
+        };
+        let [sealed] = change.stored.as_slice() else {
+            panic!("expected one sealed secret");
+        };
+        assert_eq!(SecretRef::from(*password), sealed.reference);
+        assert_eq!(sealed.owner.kind, SecretOwnerKind::Setting);
+        assert_eq!(sealed.owner.oid, row);
+        assert_eq!(sealed.purpose, SecretPurpose::SmtpPassword);
+        assert_eq!(change.key, SMTP_AUTHENTICATION_KEY);
+        assert_eq!(change.row_oid, row);
+        assert_eq!(
+            change.detached,
+            vec![(SecretPurpose::SmtpPassword, reference(STORED_SECRET).into())]
+        );
+        let opened = sealer
+            .open_record(
+                row,
+                hold_email_delivery_secrets(
+                    EmailDeliverySettings {
+                        authentication: next,
+                        ..EmailDeliverySettings::default()
+                    },
+                    &change.stored,
+                ),
+            )
+            .unwrap();
+        assert_eq!(
+            opened.authentication.secrets(),
+            vec![(SecretPurpose::SmtpPassword, "new-password".to_owned())]
+        );
+    }
+
+    #[test]
+    fn kept_secrets_are_not_sealed_again_and_dropped_ones_are_detached() {
+        let sealer = test_sealer();
+        let row = Uuid::from_u128(77);
+        let stored = stored_oauth();
+
+        let (unchanged, change) = seal_entered(
+            &sealer,
+            row,
+            &stored,
+            oauth_input(Xoauth2Grant::RefreshToken)
+                .resolve(&stored)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(unchanged == stored);
+        assert!(change.stored.is_empty() && change.detached.is_empty());
+
+        let (_, change) = seal_entered(
+            &sealer,
+            row,
+            &stored,
+            oauth_input(Xoauth2Grant::ClientCredentials)
+                .resolve(&stored)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(change.stored.is_empty());
+        assert_eq!(
+            change.detached,
+            vec![(
+                SecretPurpose::SmtpOauthRefreshToken,
+                reference(STORED_REFRESH).into()
+            )]
+        );
+
+        let (none, change) = seal_entered(
+            &sealer,
+            row,
+            &stored,
+            PreparedAuthentication::None.resolve(&stored).unwrap(),
+        )
+        .unwrap();
+        assert!(none == SmtpAuthentication::None);
+        assert_eq!(change.detached.len(), 2);
     }
 
     #[test]
@@ -951,7 +1143,7 @@ mod tests {
         let before = EmailDeliverySettings {
             authentication: SmtpAuthentication::Password {
                 username: "mailer".to_owned(),
-                password: secret("first-secret"),
+                password: reference(1),
             },
             ..EmailDeliverySettings::default()
         };
@@ -962,12 +1154,12 @@ mod tests {
         let replaced_secret = EmailDeliverySettings {
             authentication: SmtpAuthentication::Password {
                 username: "mailer".to_owned(),
-                password: secret("second-secret"),
+                password: reference(2),
             },
             ..EmailDeliverySettings::default()
         };
         let audited = email_delivery_audit_values(&before).to_string();
-        assert!(!audited.contains("first-secret"));
+        assert!(!audited.contains(&Uuid::from_u128(1).to_string()));
         assert!(audited.contains("[redacted]"));
         assert!(audited.contains("mailer"));
         assert!(!email_delivery_secrets_changed(&before, &same_secret));

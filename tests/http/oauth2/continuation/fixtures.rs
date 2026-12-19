@@ -514,6 +514,8 @@ pub(super) async fn continue_state(fixture: ContinueFixture) -> (AppState, Strin
         .append_query_results([[symmetric_key.key]])
         .append_query_results([[symmetric_key.secret]])
         .append_query_results([Vec::<key::Model>::new()])
+        // The email delivery settings and the secrets their row owns: none.
+        .append_query_results([Vec::<setting::Model>::new()])
         // `load_continue_context_by_login`: login, its client, its queued
         // authorization request, then the optional bound session.
         .append_query_results([[login_model.clone()]])

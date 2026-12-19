@@ -122,6 +122,8 @@ mod tests {
         let changes: Vec<_> = SettingChanges::default()
             .set_section(&settings)
             .unwrap()
+            .entries()
+            .to_vec()
             .into_iter()
             .collect();
         assert!(changes.contains(&("auth.session.lifetime_hours".to_owned(), json!(24))));

@@ -13,7 +13,7 @@ use apalis::prelude::{
 };
 use apalis_postgres::{Config, PostgresStorage, Pubsub};
 use identity_application::{
-    email::EmailDeliveryError,
+    email::{EmailDelivery, EmailDeliveryError, EmailDeliverySource as _},
     key::runtime::RuntimeKeyRingProvider as _,
     observability::{BusinessEvent, EventValue, event_sink},
     setting::EmailDeliverySettings,
@@ -133,18 +133,31 @@ async fn open_message(state: &AppState, job: &EmailJob) -> Result<EmailMessage, 
     queue.open(job).await.map_err(|_| ())
 }
 
-async fn configured_delivery(state: &AppState, kind: &str) -> Option<EmailDeliverySettings> {
-    let delivery_setting = state.settings().setting::<EmailDeliverySettings>();
-    let delivery = delivery_setting.value();
-    if delivery.is_configured() {
-        return Some(delivery);
+/// The delivery settings in force, if email can be sent with them.
+async fn configured_delivery(
+    state: &AppState,
+    kind: &str,
+) -> Result<EmailDeliverySettings<String>, EmailDeliveryFailure> {
+    let source = state.settings().email_delivery();
+    let mut delivery = source.current();
+    if !ready(&delivery) {
+        // A peer instance may have enabled or updated delivery settings seconds ago.
+        match source.reload().await {
+            Ok(reloaded) => delivery = reloaded,
+            Err(error) => {
+                warn!(email_kind = %kind, error = %error, "email delivery refresh failed")
+            }
+        }
     }
-    // A peer instance may have enabled or updated delivery settings seconds ago.
-    if let Err(error) = state.settings().store().refresh().await {
-        warn!(email_kind = %kind, error = %error, "settings refresh failed");
+    match delivery.as_ref() {
+        EmailDelivery::Ready(settings) if settings.is_configured() => Ok(settings.as_ref().clone()),
+        EmailDelivery::Ready(_) => Err(EmailDeliveryFailure::NotConfigured),
+        EmailDelivery::Unavailable => Err(EmailDeliveryFailure::SecretUnavailable),
     }
-    let delivery = delivery_setting.value();
-    delivery.is_configured().then_some(delivery)
+}
+
+fn ready(delivery: &EmailDelivery) -> bool {
+    matches!(delivery, EmailDelivery::Ready(settings) if settings.is_configured())
 }
 
 async fn deliver(job: EmailJob, state: Data<AppState>) -> Result<(), BoxDynError> {
@@ -164,14 +177,9 @@ async fn deliver(job: EmailJob, state: Data<AppState>) -> Result<(), BoxDynError
             .await);
         };
         // The settings in force now, not when the message was queued.
-        let Some(mut delivery) = configured_delivery(&state, &job.kind).await else {
-            return Err(give_up(
-                &state,
-                &job,
-                EmailDeliveryFailure::NotConfigured,
-                prior_attempts,
-            )
-            .await);
+        let mut delivery = match configured_delivery(&state, &job.kind).await {
+            Ok(delivery) => delivery,
+            Err(failure) => return Err(give_up(&state, &job, failure, prior_attempts).await),
         };
 
         let services = state.services();
@@ -181,15 +189,13 @@ async fn deliver(job: EmailJob, state: Data<AppState>) -> Result<(), BoxDynError
             .send(&delivery, message.clone())
             .await;
         if matches!(outcome, Err(EmailDeliveryError::SecretUnavailable)) {
-            if let Err(error) = state.settings().store().refresh().await {
-                warn!(email_kind = %job.kind, error = %error, "settings refresh failed");
+            if let Err(error) = state.settings().email_delivery().reload().await {
+                warn!(email_kind = %job.kind, error = %error, "email delivery refresh failed");
             }
-            delivery = state.settings().setting::<EmailDeliverySettings>().value();
-            if !delivery.is_configured() {
-                return Err(
-                    give_up(&state, &job, EmailDeliveryFailure::NotConfigured, attempts).await,
-                );
-            }
+            delivery = match configured_delivery(&state, &job.kind).await {
+                Ok(delivery) => delivery,
+                Err(failure) => return Err(give_up(&state, &job, failure, attempts).await),
+            };
             outcome = services
                 .email_sender()
                 .send(&delivery, message.clone())

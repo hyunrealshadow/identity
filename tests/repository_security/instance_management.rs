@@ -6,6 +6,7 @@ use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
 
 use identity_application::{
     authorization::ManagementAuthority,
+    email::{EmailDeliveryError, EmailMessage, EmailSender},
     error::AppError,
     key::{
         asymmetric::{AsymmetricKeyService, GeneratedKeyJwk, KeyJwkGenerator},
@@ -20,11 +21,16 @@ use identity_application::{
     },
     secret::SecretSealer,
     setting::{
-        AppSettings, EmailDeliverySettings, EmailSecret, OpenIdConnectSettings, Setting,
-        SettingChanges, SignInSettings, SmtpAuthentication,
+        AppSettings, EmailDeliverySettings, OpenIdConnectSettings, SMTP_AUTHENTICATION_KEY,
+        Setting, SettingChanges, SignInSettings, SmtpAuthentication, SmtpSecurity, Xoauth2Grant,
+        email::{
+            EmailAuthenticationInput, EmailManagementDependencies, SendTestEmailCommand,
+            UpdateEmailDeliveryCommand,
+        },
         management::{
             EditableSettingGroup, InstanceSettingRepository, InstanceSettingRepositoryError,
-            InstanceSettingsState, UpdateInstanceSettingsTransaction,
+            InstanceSettingService, InstanceSettingsState, InstanceSettingsView,
+            UpdateInstanceSettingsTransaction,
         },
     },
 };
@@ -37,6 +43,7 @@ use identity_domain::{
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
         repository::{KeyRepository, KeyRepositoryError, SetDefaultSigningAlgorithmTransaction},
     },
+    secret::SecretRef,
 };
 use identity_infrastructure::{
     crypto::{
@@ -50,6 +57,8 @@ use identity_infrastructure::{
         },
         seed,
     },
+    email::TeraEmailTemplateRenderer,
+    settings::CachedEmailDelivery,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
@@ -221,13 +230,14 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
         assert!(!before.email_delivery.is_configured());
 
         let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
+        let reference = SecretRef::generate();
         let after = InstanceSettingsState::from(
             &repo
                 .update(UpdateInstanceSettingsTransaction::for_group(
                     owner.clone(),
                     group,
                     group.version(&before),
-                    Box::new(|_| {
+                    Box::new(move |_| {
                         Ok(
                             SettingChanges::default().set_section(&EmailDeliverySettings {
                                 enabled: true,
@@ -235,7 +245,7 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
                                 sender_address: "identity@example.test".to_owned(),
                                 authentication: SmtpAuthentication::Password {
                                     username: "mailer".to_owned(),
-                                    password: EmailSecret::new("protected-secret-token".to_owned()),
+                                    password: reference.into(),
                                 },
                                 ..EmailDeliverySettings::default()
                             })?,
@@ -271,7 +281,7 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
             .unwrap();
         let text = changes.to_string();
         assert!(text.contains("smtp.example.test"), "{text}");
-        assert!(!text.contains("protected-secret-token"), "{text}");
+        assert!(!text.contains(&reference.as_uuid().to_string()), "{text}");
 
         // A stale editor loses without writing or auditing.
         let stale = repo
@@ -301,6 +311,236 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
             .await,
             1
         );
+    })
+    .await;
+}
+
+/// Keeps the settings each message would be sent with.
+#[derive(Default)]
+struct RecordingSender(std::sync::Mutex<Vec<EmailDeliverySettings<String>>>);
+
+#[async_trait::async_trait]
+impl EmailSender for RecordingSender {
+    async fn send(
+        &self,
+        settings: &EmailDeliverySettings<String>,
+        _message: EmailMessage,
+    ) -> Result<(), EmailDeliveryError> {
+        self.0.lock().unwrap().push(settings.clone());
+        Ok(())
+    }
+}
+
+/// The SMTP secrets stored, as `(purpose, reference)` in reference order,
+/// each checked to be owned by the authentication row.
+async fn smtp_secrets(db: &DatabaseConnection) -> Vec<(String, Uuid)> {
+    use identity_infrastructure::database::entity::{secret, setting};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+
+    let row = setting::Entity::find()
+        .filter(setting::Column::Key.eq(SMTP_AUTHENTICATION_KEY))
+        .one(db)
+        .await
+        .unwrap()
+        .expect("authentication row");
+    secret::Entity::find()
+        .filter(secret::Column::OwnerKind.eq("setting"))
+        .order_by_asc(secret::Column::Oid)
+        .all(db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|secret| {
+            assert_eq!(secret.owner_oid, row.oid);
+            (secret.purpose, secret.oid)
+        })
+        .collect()
+}
+
+async fn stored_authentication(db: &DatabaseConnection) -> serde_json::Value {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT value FROM setting WHERE key=$1",
+        [SMTP_AUTHENTICATION_KEY.into()],
+    ))
+    .await
+    .unwrap()
+    .expect("authentication row")
+    .try_get("", "value")
+    .unwrap()
+}
+
+fn delivery_command(
+    expected_version: Uuid,
+    authentication: EmailAuthenticationInput,
+) -> UpdateEmailDeliveryCommand {
+    UpdateEmailDeliveryCommand {
+        enabled: true,
+        host: "smtp.example.test".to_owned(),
+        port: 587,
+        security: SmtpSecurity::StartTls,
+        sender_address: "identity@example.test".to_owned(),
+        sender_name: None,
+        authentication,
+        expected_version,
+        client_mutation_id: None,
+    }
+}
+
+fn password(password: Option<&str>) -> EmailAuthenticationInput {
+    EmailAuthenticationInput::Password {
+        username: "mailer".to_owned(),
+        password: password.map(str::to_owned),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
+    isolated(|db| async move {
+        let sealer = sealer();
+        seed::run_all(&db, &sealer).await.unwrap();
+        owner(&db).await;
+        let authority = administrator(&db, &[ManagementScope::SettingsWrite]).await;
+        let delivery = Arc::new(
+            CachedEmailDelivery::new(db.clone(), Arc::clone(&sealer))
+                .await
+                .unwrap(),
+        );
+        let sender = Arc::new(RecordingSender::default());
+        let service = InstanceSettingService::new(
+            Arc::new(PgInstanceSettingRepository::with_application_registry(
+                db.clone(),
+            )),
+            delivery.clone(),
+        )
+        .with_email(EmailManagementDependencies {
+            renderer: Arc::new(TeraEmailTemplateRenderer),
+            sender: sender.clone(),
+            delivery: delivery.clone(),
+            sealer: Arc::clone(&sealer),
+        });
+        let version = |view: &InstanceSettingsView| view.email.delivery.version;
+        let send_test = || {
+            service.send_test_email(SendTestEmailCommand {
+                recipient: "operator@example.test".to_owned(),
+                locale: "en".to_owned(),
+                template: None,
+            })
+        };
+        let sent_password = |index: usize| match &sender.0.lock().unwrap()[index].authentication {
+            SmtpAuthentication::Password { password, .. } => password.clone(),
+            other => panic!("expected a password, got {other:?}"),
+        };
+
+        let view = service.read().await.unwrap();
+        let view = service
+            .update_email_delivery(
+                &authority,
+                delivery_command(version(&view), password(Some("first-smtp-password"))),
+            )
+            .await
+            .unwrap();
+        let [(ref purpose, first)] = smtp_secrets(&db).await[..] else {
+            panic!("expected one stored secret");
+        };
+        let purpose = purpose.clone();
+        assert_eq!(purpose, "smtp_password");
+        let stored = stored_authentication(&db).await;
+        assert_eq!(
+            stored["password"],
+            serde_json::json!({ "secret_ref": first })
+        );
+        assert!(!stored.to_string().contains("first-smtp-password"));
+        assert!(view.email.delivery.authentication.password_set);
+        send_test().await.unwrap();
+        assert_eq!(sent_password(0), "first-smtp-password");
+
+        // Left out, the stored password is kept as it is.
+        let view = service
+            .update_email_delivery(&authority, delivery_command(version(&view), password(None)))
+            .await
+            .unwrap();
+        assert_eq!(smtp_secrets(&db).await, vec![(purpose.clone(), first)]);
+
+        // Entered again, even unchanged, it is stored anew and the old one
+        // deleted with the change.
+        let view = service
+            .update_email_delivery(
+                &authority,
+                delivery_command(version(&view), password(Some("second-smtp-password"))),
+            )
+            .await
+            .unwrap();
+        let [(_, second)] = smtp_secrets(&db).await.as_slice()[..] else {
+            panic!("expected one stored secret");
+        };
+        assert_ne!(second, first);
+        send_test().await.unwrap();
+        assert_eq!(sent_password(1), "second-smtp-password");
+
+        // Another method drops every secret of the one it replaces.
+        let view = service
+            .update_email_delivery(
+                &authority,
+                delivery_command(
+                    version(&view),
+                    EmailAuthenticationInput::Xoauth2 {
+                        username: "mailer@example.test".to_owned(),
+                        token_endpoint: "https://login.example.test/token".to_owned(),
+                        client_id: "mailer".to_owned(),
+                        client_secret: Some("oauth-client-secret".to_owned()),
+                        grant: Xoauth2Grant::RefreshToken,
+                        refresh_token: Some("oauth-refresh-token".to_owned()),
+                        scope: None,
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+        let purposes = smtp_secrets(&db)
+            .await
+            .into_iter()
+            .map(|(purpose, _)| purpose)
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            purposes,
+            HashSet::from([
+                "smtp_oauth_client_secret".to_owned(),
+                "smtp_oauth_refresh_token".to_owned()
+            ])
+        );
+        service
+            .update_email_delivery(
+                &authority,
+                delivery_command(version(&view), EmailAuthenticationInput::None),
+            )
+            .await
+            .unwrap();
+        assert!(smtp_secrets(&db).await.is_empty());
+
+        let audits: Vec<Option<serde_json::Value>> = db
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT changes FROM audit WHERE action=$1",
+                [AuditAction::SettingEmailUpdate.to_string().into()],
+            ))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.try_get("", "changes").unwrap())
+            .collect();
+        assert_eq!(audits.len(), 5);
+        let audited = serde_json::to_string(&audits).unwrap();
+        for secret in [
+            "first-smtp-password",
+            "second-smtp-password",
+            "oauth-client-secret",
+            "oauth-refresh-token",
+        ] {
+            assert!(!audited.contains(secret), "{audited}");
+        }
+        assert!(!audited.contains(&first.to_string()), "{audited}");
     })
     .await;
 }

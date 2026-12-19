@@ -13,8 +13,8 @@ pub use email::{
     EMAIL_SIGN_IN_CODE_LIFETIME_MINUTES_RANGE, EMAIL_USER_INVITATION_LIFETIME_DAYS_RANGE,
     EMAIL_VERIFICATION_LIFETIME_HOURS_RANGE, EMAIL_VERIFICATION_MAX_SENDS_RANGE,
     EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE, EmailDeliverySettings, EmailPolicySettings,
-    EmailSecret, EmailTemplatesSettings, SMTP_PORT_RANGE, SmtpAuthentication, SmtpSecurity,
-    Xoauth2Grant, Xoauth2Settings,
+    EmailSecretRef, EmailTemplatesSettings, SMTP_AUTHENTICATION_KEY, SMTP_PORT_RANGE,
+    SmtpAuthentication, SmtpSecurity, Xoauth2Grant, Xoauth2Settings,
 };
 pub use installation::InstallationSettings;
 pub use openid_connect::{

@@ -11,6 +11,7 @@ use identity_application::{
 use sea_orm::DatabaseConnection;
 
 use super::{
+    email_delivery::CachedEmailDelivery,
     key_ring::CachedRuntimeKeyRingProvider,
     openid_connect::CachedCorsOrigins,
     refresher::SettingsRefresher,
@@ -24,6 +25,7 @@ pub struct AppRuntimeSettings {
     store: Arc<SettingsStore>,
     cors_origins: Arc<CachedCorsOrigins>,
     key_ring: Arc<CachedRuntimeKeyRingProvider>,
+    email_delivery: Arc<CachedEmailDelivery>,
     secret_sealer: Arc<SecretSealer>,
 }
 
@@ -41,8 +43,15 @@ impl AppRuntimeSettings {
             store,
             cors_origins: Arc::new(CachedCorsOrigins::new(db.clone()).await?),
             key_ring: Arc::new(
-                CachedRuntimeKeyRingProvider::new(db, oidc_settings, Arc::clone(&secret_sealer))
-                    .await?,
+                CachedRuntimeKeyRingProvider::new(
+                    db.clone(),
+                    oidc_settings,
+                    Arc::clone(&secret_sealer),
+                )
+                .await?,
+            ),
+            email_delivery: Arc::new(
+                CachedEmailDelivery::new(db, Arc::clone(&secret_sealer)).await?,
             ),
             secret_sealer,
             registry,
@@ -80,6 +89,7 @@ impl AppRuntimeSettings {
         refresher.register(Arc::clone(&self.store));
         refresher.register(Arc::clone(&self.cors_origins));
         refresher.register(Arc::clone(&self.key_ring));
+        refresher.register(Arc::clone(&self.email_delivery));
         refresher
     }
 
@@ -96,6 +106,12 @@ impl AppRuntimeSettings {
     #[must_use]
     pub fn cors_origins(&self) -> Arc<CachedCorsOrigins> {
         Arc::clone(&self.cors_origins)
+    }
+
+    /// The email delivery settings in force, with their secrets opened.
+    #[must_use]
+    pub fn email_delivery(&self) -> Arc<CachedEmailDelivery> {
+        Arc::clone(&self.email_delivery)
     }
 
     #[must_use]
