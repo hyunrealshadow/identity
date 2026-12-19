@@ -28,6 +28,9 @@ identity:
     # Secret holding the key encryption keys that seal secrets stored in the
     # database: one entry per key id, each standard base64 of 32 random bytes.
     existingSecret: identity-key-encryption
+    # When set, the chart creates its own Secret instead of using existingSecret.
+    # Map each id in keys to the standard base64 text of its 32-byte key.
+    inlineKeys: {}
     # Key id that seals new secrets; it must be one of `keys`.
     activeKey: primary
     # Every key id still needed to open stored secrets. Remove an old id only

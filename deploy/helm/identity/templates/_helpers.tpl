@@ -25,6 +25,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
+{{- define "identity.keyEncryptionSecretName" -}}
+{{- if .Values.identity.keyEncryption.inlineKeys -}}
+{{- printf "%s-key-encryption" (include "identity.fullname" .) -}}
+{{- else -}}
+{{- required "identity.keyEncryption.existingSecret is required when inlineKeys is empty" .Values.identity.keyEncryption.existingSecret -}}
+{{- end -}}
+{{- end }}
+
 {{- define "identity.serverSelectorLabels" -}}
 app.kubernetes.io/name: {{ include "identity.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}

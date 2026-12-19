@@ -1,13 +1,13 @@
 # Identity Helm chart
 
-This chart deploys replicated Identity, Login and Console workloads. PostgreSQL and all
-Secrets are intentionally external to the chart so uninstalling a release
-cannot remove identity data or deployment root credentials.
+This chart deploys replicated Identity, Login and Console workloads. PostgreSQL
+and deployment Secrets are external by default. The chart can also create the
+key encryption Secret from values.
 
 ## Prerequisites
 
 - Kubernetes 1.25 or newer
-- Helm 3
+- Helm
 - PostgreSQL reachable from the Identity Pods
 - Identity, Login and Console images pushed to a registry reachable by the cluster
 - An Identity TLS certificate trusted by Login when
@@ -20,10 +20,14 @@ When Identity terminates TLS itself, its certificate must cover all names used
 by Login:
 
 - the public issuer host recorded during installation;
-- `<release>-server`;
-- `<release>-server-internal`;
+- `<fullname>-server`;
+- `<fullname>-server-internal`;
 - the corresponding namespace-qualified service names if the resolver or TLS
   policy expands them.
+
+The example release `identity` renders `identity-identity-server` and
+`identity-identity-server-internal`. Use the rendered names when setting
+`nameOverride` or `fullnameOverride`.
 
 ## Public application addresses and first installation
 
@@ -120,16 +124,15 @@ kubectl -n identity create secret generic identity-database \
   --from-literal=url='postgres://identity:replace-me@postgres.example:5432/identity'
 
 kubectl -n identity create secret generic identity-login-session \
-  --from-literal=session-secret='replace-with-at-least-32-random-bytes'
+  --from-literal=session-secret="$(openssl rand -base64 32)"
+```
 
+Choose one KEK source. To use the default external Secret, create it in the
+release namespace:
+
+```sh
 kubectl -n identity create secret generic identity-key-encryption \
   --from-literal=primary="$(openssl rand -base64 32)"
-
-kubectl -n identity create secret tls identity-tls \
-  --cert=identity.crt --key=identity.key
-
-kubectl -n identity create secret generic identity-internal-ca \
-  --from-file=ca.crt=identity-ca.crt
 ```
 
 `identity-key-encryption` holds the key encryption keys that seal secrets
@@ -138,9 +141,27 @@ stored in the database, one entry per key id named in
 secrets. Back it up apart from the database: without it no stored secret can
 be opened. Never reuse a key id for a different key.
 
-To rotate the key encryption key:
+To have Helm create the KEK Secret, supply a private values override:
 
-1. Add the new key to `identity-key-encryption` and to
+```yaml
+identity:
+  keyEncryption:
+    activeKey: primary
+    keys: [primary]
+    inlineKeys:
+      primary: "<output of openssl rand -base64 32>"
+```
+
+When `inlineKeys` is non-empty, it takes precedence over `existingSecret` and
+must contain exactly the IDs listed in `keys`. Each value is the standard
+base64 text of a 32-byte KEK. Helm stores these values in release history and
+manages the generated Secret as part of the release. Keep a separate backup
+before uninstalling. When switching sources, copy all existing IDs and their
+original key material.
+
+### KEK rotation and key removal
+
+1. Add the new key to the external Secret or `inlineKeys`, and to
    `identity.keyEncryption.keys`, keeping `activeKey` unchanged, and roll out.
    Every instance must hold the new key before any of them seals with it.
 2. Set `activeKey` to the new key, list the old one in
@@ -148,17 +169,25 @@ To rotate the key encryption key:
    moves the secrets of retired keys to the active key in batches, every
    ten minutes; it is safe to interrupt and to run on every instance.
 3. Watch the `identity.secret.stored` metric (per `kid` and `state`). Once a
-   retired key wraps nothing, remove it from `keys`, `retiredKeys` and the
-   Secret, and roll out.
+   retired key wraps nothing, remove it from `keys`, `retiredKeys` and
+   `inlineKeys` when using inline values, and roll out. When using an external
+   Secret, remove its retired entry after that rollout.
 
 Rewrapping changes only how each secret's data key is wrapped; it does not
 help if a key encryption key was exposed. `identity.secret.unowned` counts
 stored secrets no owner references, which should stay at zero.
 
-The two Identity TLS-related Secrets above are needed only when
-`identity.tls.enabled=true`. The CA Secret contains only the issuer certificate
-chain, never the Identity private key. It is mounted into Login through
-`NODE_EXTRA_CA_CERTS`.
+With `identity.tls.enabled=true` (the default), create Identity's serving
+certificate Secret and the CA bundle used by Login and Console to verify it.
+The Gateway-terminated example below sets this flag to false and skips both:
+
+```sh
+kubectl -n identity create secret tls identity-tls \
+  --cert=identity.crt --key=identity.key
+
+kubectl -n identity create secret generic identity-internal-ca \
+  --from-file=ca.crt=identity-ca.crt
+```
 
 When `login.tls.enabled=true`, also create the configured Login TLS Secret:
 
@@ -191,7 +220,12 @@ is true. These trust directions and Secrets are independent.
 
 ## Values and installation
 
-Create a private values file:
+The example below uses a platform HTTPS Gateway and HTTP backends. Prepare
+the Gateway first, or set `gatewayApi.enabled: false` and configure routes
+through your platform's proxy. Replace the example image repositories and tags
+with matching builds. Set the CIDRs to the source addresses Identity sees from
+the Gateway and Login, respectively, and set the workload issuer to the
+cluster's actual ServiceAccount issuer.
 
 ```yaml
 identity:
@@ -236,17 +270,21 @@ gatewayApi:
       - account.example.com
 ```
 
-The chart creates only application `HTTPRoute` resources. It deliberately does
-not create a cluster-level `Gateway` or `GatewayClass`; those own listener
-addresses and public TLS certificates and should normally be shared or managed
-by the platform operator. Set `gatewayApi.enabled=false` (the default) to create
-no routes. Identity, Login and Console route switches can also be disabled
-independently. Console defaults to Login hostnames and matches `/console` with
-no rewrite; `gatewayApi.console.hostnames` may explicitly select another
-existing hostname. The image always serves `/console`. When Identity and Login
-share a hostname, protocol paths (`/oauth2`, `/openid`, `/.well-known`, `/api/auth`, `/static`)
-and `/graphql` go to Identity; `/console` goes to Console; the remaining paths
-go to Login. The internal workload listener is never exposed by these routes.
+With Gateway API enabled, the chart attaches application `HTTPRoute` resources
+to the platform's Gateway listener. The default `gatewayApi.enabled: false`
+leaves routing to the platform. The three route switches can be set
+independently. Console inherits Login's hostname list unless
+`gatewayApi.console.hostnames` is set.
+
+| Public path | Backend for the example release | Default port |
+| --- | --- | --- |
+| `/oauth2`, `/openid`, `/.well-known`, `/api/auth`, `/static` | `identity-identity-server` | 5150 |
+| `/graphql` | `identity-identity-server` | 5152 |
+| `/console` and descendants, with the prefix preserved | `identity-identity-console` | 8080 |
+| `/` catch-all on the Login host, including `/install` | `identity-identity-login` | 3000 |
+
+Keep `identity-identity-server-internal` (5151) and the health port (8081)
+out of public routes.
 
 `identity.tls.enabled`, `login.tls.enabled`, and `console.tls.enabled`
 independently control whether each Pod terminates TLS. Their Services, named ports, and probes advertise and
@@ -267,12 +305,13 @@ the authenticated internal Service using a separate projected ServiceAccount tok
 When TLS is disabled, the public URL still must be HTTPS and the application
 accepts public traffic only when the upstream proxy reports
 `X-Forwarded-Proto: https` or `Forwarded: proto=https`. Identity additionally
-requires the direct peer to belong to `identity.tls.trustedProxies`. Private
-Login calls over HTTP are allowed only from
-`identity.tls.directHttpClients`. At least one of those lists must be non-empty
+requires the proxy peer to belong to `identity.tls.trustedProxies`. Login's
+direct calls to the protocol and GraphQL listeners use
+`identity.tls.directHttpClients` to permit HTTP without proxy headers.
+At least one of those lists must be non-empty
 when Identity TLS is disabled. Login validates the forwarding metadata,
-so restrict its ingress to the Gateway or reverse-proxy Pods with a downstream
-NetworkPolicy. Never expose either plain-HTTP Service directly outside the
+so restrict its ingress to the Gateway or reverse-proxy Pods when managing
+network policy. Never expose either plain-HTTP Service directly outside the
 cluster.
 
 All Login-to-Identity backchannel URLs automatically follow
@@ -289,11 +328,16 @@ Validate and install:
 
 ```sh
 helm lint deploy/helm/identity -f values.production.yaml
-helm template identity deploy/helm/identity \
-  --namespace identity -f values.production.yaml
 helm upgrade --install identity deploy/helm/identity \
   --namespace identity -f values.production.yaml
+kubectl -n identity rollout status deployment/identity-identity-server
+kubectl -n identity rollout status deployment/identity-identity-login
 ```
+
+For a first install, open `/install` on the Login host after those deployments
+are ready. Console becomes ready after installation completes, so run its
+rollout check afterward. When using inline KEKs, treat `helm template` output
+as secret material.
 
 ## Kubernetes workload verification
 
@@ -318,13 +362,12 @@ discovery and JWKS documents, then requires all of the following:
 Set `identity.workload.issuer` to the exact `iss` claim emitted by the cluster;
 managed Kubernetes issuers commonly differ from the chart default.
 
-For k3s, the default issuer is served by the Kubernetes API server with a
-cluster-private certificate. The chart therefore defaults
-`identity.workload.issuerCa` to the namespace-local `kube-root-ca.crt` ConfigMap
-and mounts only its `ca.crt` bundle into Identity. Identity adds those roots to
-the issuer discovery/JWKS HTTP client while retaining the normal system roots.
-Because k3s disables anonymous API access, the chart also projects a distinct
-token for the Identity ServiceAccount. Identity reloads this rotating token and
+For an issuer served by the Kubernetes API server, the chart defaults
+`identity.workload.issuerCa` to the namespace-local `kube-root-ca.crt` ConfigMap.
+Identity adds its `ca.crt` bundle to the issuer discovery/JWKS HTTP client
+alongside the normal system roots. For issuer endpoints that require
+authentication, the chart projects a distinct token for the Identity
+ServiceAccount. Identity reloads this rotating token and
 attaches it only to URLs with the issuer's exact origin, preventing a discovery
 document from forwarding the credential to an external JWKS host. Disable
 `identity.workload.issuerToken.enabled` only when the issuer endpoints accept
@@ -339,32 +382,6 @@ The Kubernetes root CA is intentionally scoped to issuer verification. The
 `login.internalCa` Secret remains the separate trust anchor for
 Login-to-Identity HTTPS and is mounted only when `identity.tls.enabled=true`.
 
-## k3s Gateway API
-
-Current k3s releases package Traefik's Gateway API CRDs, but the provider is
-optional. Apply the example before enabling the chart routes:
-
-```sh
-kubectl create namespace identity
-kubectl apply -f deploy/kubernetes/k3s-gateway.example.yaml
-kubectl wait --for=condition=Accepted gatewayclass/traefik --timeout=120s
-kubectl -n identity wait --for=condition=Programmed gateway/identity --timeout=120s
-```
-
-Create `identity-public-tls` and `identity-login-public-tls` in the `identity`
-namespace before the Gateway can program its HTTPS listener. If you keep the
-Gateway in another namespace, set `gatewayApi.parentRef.namespace` accordingly
-and configure the listener's `allowedRoutes`; cross-namespace certificate
-references may additionally require a `ReferenceGrant`.
-
-The example uses only the standard-channel `HTTPRoute`, so Traefik's
-`experimentalChannel` option is not needed. On older k3s builds, verify that the
-Gateway API CRDs are present before installing the chart:
-
-```sh
-kubectl api-resources --api-group=gateway.networking.k8s.io
-```
-
 ## Availability and network policy
 
 The default two replicas and PodDisruptionBudgets allow one voluntary
@@ -378,6 +395,8 @@ ports reachable, restrict Identity's internal port to Login Pods (and to Console
 Pods while `console.enabled` is true) in the same namespace, and do not impose
 egress restrictions.
 
-If your Gateway controller runs in a known namespace, tighten public ingress
-rules for that namespace in a downstream policy rather than disabling the
-chart policy.
+To restrict public ingress at the Kubernetes network layer, replace the
+chart policy with policies that preserve the internal workload and backchannel
+rules. Set `networkPolicy.enabled: false` when you manage those policies.
+Kubernetes NetworkPolicy allow rules are additive, so a second allow policy
+cannot narrow the chart's broad public-port rule.

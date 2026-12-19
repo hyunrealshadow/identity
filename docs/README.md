@@ -42,7 +42,7 @@ component-specific setup.
 | [Console](../apps/console/README.md) | Static management frontend, runtime configuration endpoint, workload credentials, build |
 | [Deployment](../deploy/README.md) | Docker Compose stack, images, environment variables, TLS, observability wiring |
 | [Helm chart](../deploy/helm/identity/README.md) | Values model, Secrets, probes, NetworkPolicies, Gateway integration, multi-replica settings |
-| [Raw manifests](../deploy/kubernetes/README.md) | Why the partial manifests were retired in favour of the chart |
+| [Kubernetes routing](../deploy/kubernetes/README.md) | Connect an existing Gateway, Ingress, or reverse proxy |
 | [Test suites](../tests/README.md) | Integration layout, isolated databases, how to run each suite |
 | [Conformance](../conformance/README.md) | OpenID Foundation suite wiring, plans, and result handling |
 | [Migration rules](../migration/AGENTS.md) | One table per migration, naming, builders only, no seed drift |

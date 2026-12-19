@@ -119,7 +119,7 @@ spec:
             name: {{ include "identity.fullname" . }}-config
         - name: key-encryption
           secret:
-            secretName: {{ .Values.identity.keyEncryption.existingSecret }}
+            secretName: {{ include "identity.keyEncryptionSecretName" . | quote }}
             items:
               {{- range .Values.identity.keyEncryption.keys }}
               - key: {{ . | quote }}

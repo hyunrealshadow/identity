@@ -48,9 +48,16 @@
         },
         "keyEncryption": {
           "type": "object",
-          "required": ["existingSecret", "activeKey", "keys"],
+          "required": ["activeKey", "keys"],
           "properties": {
-            "existingSecret": { "type": "string", "minLength": 1 },
+            "existingSecret": { "type": "string" },
+            "inlineKeys": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$"
+              }
+            },
             "activeKey": { "type": "string", "minLength": 1 },
             "keys": {
               "type": "array",

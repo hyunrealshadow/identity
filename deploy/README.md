@@ -144,6 +144,8 @@ for each authentication attempt, and Console re-reads its token file on each
 
 See [`helm/identity/README.md`](helm/identity/README.md) for prerequisites,
 Secret creation, certificate names, issuer requirements, and installation.
+See [Kubernetes routing](kubernetes/README.md) for connecting an existing
+Gateway, Ingress, or reverse proxy.
 The chart creates a narrowly scoped projected ServiceAccount token and does
 not grant Login Kubernetes API permissions.
 
