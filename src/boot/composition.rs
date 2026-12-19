@@ -465,6 +465,14 @@ pub fn build_services(
         ),
         client_key_coverage: ClientKeyCoverageService::new(client_credential_repo.clone()),
         workload_authenticator,
+        secret_maintenance: Arc::new(identity_application::secret::SecretMaintenance::new(
+            Arc::new(
+                identity_infrastructure::database::repository::secret::PgSecretRepository::new(
+                    db.clone(),
+                ),
+            ),
+            Arc::clone(&secret_sealer),
+        )),
         secret_sealer,
         data_protector,
         app_settings: settings.setting(),

@@ -23,11 +23,16 @@ pub enum KekRingError {
     InvalidMaterial(KekId),
     #[error("the active key encryption key {0} is not configured")]
     ActiveMissing(KekId),
+    #[error("retired key encryption key {0} is not configured")]
+    RetiredMissing(KekId),
+    #[error("the active key encryption key {0} cannot be retired")]
+    ActiveRetired(KekId),
 }
 
 /// Key encryption keys supplied by the operator outside the database.
 pub struct StaticKeyEncryptionKeyRing {
     active: KekId,
+    retired: Vec<KekId>,
     keys: HashMap<KekId, Zeroizing<[u8; KEY_SIZE]>>,
 }
 
@@ -53,7 +58,28 @@ impl StaticKeyEncryptionKeyRing {
         if !keys.contains_key(&active) {
             return Err(KekRingError::ActiveMissing(active));
         }
-        Ok(Self { active, keys })
+        Ok(Self {
+            active,
+            retired: Vec::new(),
+            keys,
+        })
+    }
+
+    /// Marks `retired` as keys whose secrets are to be rewrapped with the
+    /// active key. Each must be configured, and none may be the active key.
+    pub fn with_retired(mut self, retired: Vec<KekId>) -> Result<Self, KekRingError> {
+        for kid in &retired {
+            if kid == &self.active {
+                return Err(KekRingError::ActiveRetired(kid.clone()));
+            }
+            if !self.keys.contains_key(kid) {
+                return Err(KekRingError::RetiredMissing(kid.clone()));
+            }
+        }
+        self.retired = retired;
+        self.retired.sort();
+        self.retired.dedup();
+        Ok(self)
     }
 
     fn key(&self, kid: &KekId) -> Result<&[u8; KEY_SIZE], SecretError> {
@@ -82,6 +108,7 @@ impl fmt::Debug for StaticKeyEncryptionKeyRing {
         formatter
             .debug_struct("StaticKeyEncryptionKeyRing")
             .field("active", &self.active)
+            .field("retired", &self.retired)
             .field("kids", &kids)
             .finish()
     }
@@ -90,6 +117,14 @@ impl fmt::Debug for StaticKeyEncryptionKeyRing {
 impl KeyEncryptionKeyRing for StaticKeyEncryptionKeyRing {
     fn active(&self) -> &KekId {
         &self.active
+    }
+
+    fn retired(&self) -> &[KekId] {
+        &self.retired
+    }
+
+    fn holds(&self, kid: &KekId) -> bool {
+        self.keys.contains_key(kid)
     }
 
     fn wrap(

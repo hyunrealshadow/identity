@@ -34,6 +34,13 @@ pub trait KeyEncryptionKeyRing: Send + Sync {
     /// The key new secrets are wrapped with.
     fn active(&self) -> &KekId;
 
+    /// Keys being retired: they still open what they wrapped, and the
+    /// secrets they wrap are to be rewrapped with the active key.
+    fn retired(&self) -> &[KekId];
+
+    /// Whether this instance holds the key `kid`.
+    fn holds(&self, kid: &KekId) -> bool;
+
     fn wrap(
         &self,
         kid: &KekId,
@@ -82,6 +89,18 @@ impl SecretSealer {
     #[must_use]
     pub fn active_kid(&self) -> &KekId {
         self.kek.active()
+    }
+
+    /// The keys whose secrets are to be rewrapped with the active key.
+    #[must_use]
+    pub fn retired_kids(&self) -> &[KekId] {
+        self.kek.retired()
+    }
+
+    /// Whether this instance can open what `kid` wrapped.
+    #[must_use]
+    pub fn holds_kid(&self, kid: &KekId) -> bool {
+        self.kek.holds(kid)
     }
 
     /// Seals `plaintext` as a new secret of `owner` under a fresh reference,

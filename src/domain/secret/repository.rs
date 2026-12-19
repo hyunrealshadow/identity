@@ -34,11 +34,11 @@ pub trait SecretRepository: Send + Sync {
         references: &[SecretRef],
     ) -> Result<Vec<SealedSecret>, SecretRepositoryError>;
 
-    /// Secrets wrapped with any key but `kid`, ordered by reference and
-    /// starting after `after`, at most `limit` of them.
-    async fn list_not_wrapped_with(
+    /// Secrets wrapped with one of `kids`, ordered by reference and starting
+    /// after `after`, at most `limit` of them.
+    async fn list_wrapped_with(
         &self,
-        kid: &KekId,
+        kids: &[KekId],
         after: Option<SecretRef>,
         limit: u64,
     ) -> Result<Vec<SealedSecret>, SecretRepositoryError>;
@@ -54,4 +54,9 @@ pub trait SecretRepository: Send + Sync {
 
     /// Stored secrets per key encryption key, ordered by key id.
     async fn kek_usage(&self) -> Result<Vec<KekUsage>, SecretRepositoryError>;
+
+    /// Stored secrets no owner references: its owner is gone, or holds
+    /// another secret for that purpose. Owners write and delete their secrets
+    /// in their own transactions, so any such secret is a defect to report.
+    async fn count_unowned(&self) -> Result<u64, SecretRepositoryError>;
 }

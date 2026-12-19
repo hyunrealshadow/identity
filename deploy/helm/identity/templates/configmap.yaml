@@ -104,6 +104,12 @@ data:
         {{ . | quote }}:
           file: {{ printf "/etc/identity/key-encryption/%s" . | quote }}
         {{- end }}
+      {{- with .Values.identity.keyEncryption.retiredKeys }}
+      retired_keys:
+        {{- range . }}
+        - {{ . | quote }}
+        {{- end }}
+      {{- end }}
     database:
       uri: {{ "{{ get_env(name=\"DATABASE_URL\") }}" }}
       enable_logging: false

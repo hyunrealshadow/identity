@@ -34,6 +34,11 @@ identity:
     # after nothing is sealed with it any more.
     keys:
       - primary
+    # Key ids among `keys` whose secrets a background job moves to
+    # `activeKey`. Retire a key only once every instance holds the new active
+    # key; remove it from both lists once the `identity.secret.stored` metric
+    # shows it wraps nothing.
+    retiredKeys: []
   workload:
     audience: identity-internal
     expirationSeconds: 3600

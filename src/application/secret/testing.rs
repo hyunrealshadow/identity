@@ -48,8 +48,24 @@ where
 
 /// A sealer whose secrets only it can open.
 pub(crate) fn test_sealer() -> Arc<SecretSealer> {
+    rotating_test_sealer("test", &[], &[])
+}
+
+/// A sealer wrapping with `active`, also holding `held` and retiring
+/// `retired` (both among the keys it holds).
+pub(crate) fn rotating_test_sealer(
+    active: &str,
+    held: &[&str],
+    retired: &[&str],
+) -> Arc<SecretSealer> {
+    let kid = |value: &str| KekId::new(value).expect("a valid test key id");
     Arc::new(SecretSealer::new(
-        Arc::new(TestKeyRing::new("test")),
+        Arc::new(TestKeyRing {
+            kid: kid(active),
+            held: held.iter().map(|value| kid(value)).collect(),
+            retired: retired.iter().map(|value| kid(value)).collect(),
+            key: [7; KEY_SIZE],
+        }),
         Arc::new(TestCipher),
         Arc::new(TestRandom),
     ))
@@ -107,23 +123,26 @@ impl SecretCipher for TestCipher {
     }
 }
 
+/// Holds one key under several ids; wrapping binds the id, so what one id
+/// wrapped never unwraps under another.
 struct TestKeyRing {
     kid: KekId,
+    held: Vec<KekId>,
+    retired: Vec<KekId>,
     key: [u8; KEY_SIZE],
-}
-
-impl TestKeyRing {
-    fn new(kid: &str) -> Self {
-        Self {
-            kid: KekId::new(kid).expect("a valid test key id"),
-            key: [7; KEY_SIZE],
-        }
-    }
 }
 
 impl KeyEncryptionKeyRing for TestKeyRing {
     fn active(&self) -> &KekId {
         &self.kid
+    }
+
+    fn retired(&self) -> &[KekId] {
+        &self.retired
+    }
+
+    fn holds(&self, kid: &KekId) -> bool {
+        kid == &self.kid || self.held.contains(kid)
     }
 
     fn wrap(
@@ -133,7 +152,7 @@ impl KeyEncryptionKeyRing for TestKeyRing {
         dek: &[u8; KEY_SIZE],
         aad: &[u8],
     ) -> Result<Vec<u8>, SecretError> {
-        if kid != &self.kid {
+        if !self.holds(kid) {
             return Err(SecretError::KeyUnavailable);
         }
         TestCipher.encrypt(&self.key, nonce, dek, aad)
@@ -146,7 +165,7 @@ impl KeyEncryptionKeyRing for TestKeyRing {
         wrapped: &[u8],
         aad: &[u8],
     ) -> Result<Zeroizing<[u8; KEY_SIZE]>, SecretError> {
-        if kid != &self.kid {
+        if !self.holds(kid) {
             return Err(SecretError::KeyUnavailable);
         }
         let dek = TestCipher.decrypt(&self.key, nonce, wrapped, aad)?;

@@ -36,6 +36,12 @@ fn rendered_helm_configuration_loads_without_a_public_host() {
                 &format!("identity.tls.enabled={direct_tls}"),
                 "--set",
                 "identity.tls.trustedProxies[0]=10.42.0.0/16",
+                "--set",
+                "identity.keyEncryption.keys={current,previous}",
+                "--set",
+                "identity.keyEncryption.activeKey=current",
+                "--set",
+                "identity.keyEncryption.retiredKeys={previous}",
             ])
             .current_dir(&workspace)
             .output()
@@ -66,6 +72,8 @@ fn rendered_helm_configuration_loads_without_a_public_host() {
         env::set_current_dir(temporary.as_ref()).unwrap();
         let (mut config, _) = AppConfig::load().unwrap();
         assert!(config.server.host.is_none());
+        assert_eq!(config.key_encryption.active_key, "current");
+        assert_eq!(config.key_encryption.retired_keys, ["previous"]);
         assert!(config.graphql.allowed_origins.is_empty());
         if !direct_tls {
             assert_eq!(config.server.tls.termination, TlsTermination::Upstream);

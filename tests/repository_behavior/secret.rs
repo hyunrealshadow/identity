@@ -215,7 +215,7 @@ async fn postgres_rewrap_scans_every_old_secret_once_and_concurrent_rewraps_appl
         let mut after = None;
         loop {
             let page = repository
-                .list_not_wrapped_with(&kid("v2"), after, 2)
+                .list_wrapped_with(&[kid("v1")], after, 2)
                 .await
                 .unwrap();
             let Some(last) = page.last() else { break };
@@ -288,6 +288,129 @@ async fn postgres_rewrap_scans_every_old_secret_once_and_concurrent_rewraps_appl
     .await;
 }
 
+/// A sealed key stored through its repository, holding its private key.
+async fn stored_key(
+    db: &sea_orm::DatabaseConnection,
+    sealer: &SecretSealer,
+) -> (identity_domain::key::KeyOid, identity_domain::key::KeyData) {
+    use identity_domain::key::{
+        AsymmetricKeyAlgorithm, KeyData, KeyOid, KeyRepository,
+        generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
+    };
+    use identity_infrastructure::{
+        crypto::key::AsymmetricKeyGeneratorImpl, database::repository::key::PgKeyRepository,
+    };
+
+    let data = KeyData::Asymmetric(
+        AsymmetricKeyGeneratorImpl
+            .generate(&AsymmetricKeySpec {
+                algorithm: AsymmetricKeyAlgorithm::Ed25519,
+                signing: None,
+            })
+            .unwrap(),
+    );
+    let oid = KeyOid::generate();
+    PgKeyRepository::new(db.clone())
+        .create(
+            oid,
+            &sealer.seal_record(oid.as_uuid(), data.clone()).unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+    (oid, data)
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_secrets_no_owner_references_are_counted_as_unowned() {
+    isolated(|db| async move {
+        let sealer = sealer("v1", &[("v1", 0x11)]);
+        let repository = PgSecretRepository::new(db.clone());
+        let (key, _) = stored_key(&db, &sealer).await;
+        assert_eq!(repository.count_unowned().await.unwrap(), 0);
+
+        // Its owner holds another secret for the purpose.
+        let replaced = sealer
+            .seal(
+                SecretPurpose::KeyPrivate.owner(key.as_uuid()),
+                SecretPurpose::KeyPrivate,
+                b"replaced",
+            )
+            .unwrap();
+        rows::insert(&db, &replaced, Timestamp::now())
+            .await
+            .unwrap();
+        // Its owner is gone.
+        let orphan = seal(&sealer, client_credential(Uuid::new_v4()), b"orphan");
+        rows::insert(&db, &orphan, Timestamp::now()).await.unwrap();
+
+        assert_eq!(repository.count_unowned().await.unwrap(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_maintenance_moves_secrets_off_a_retired_key() {
+    use identity_application::secret::{KekState, SecretMaintenance};
+    use identity_domain::key::KeyRepository;
+    use identity_infrastructure::database::repository::key::PgKeyRepository;
+
+    isolated(|db| async move {
+        let old = sealer("v1", &[("v1", 0x11)]);
+        let (key, data) = stored_key(&db, &old).await;
+        let encoded = [("v1", 0x11_u8), ("v2", 0x22)]
+            .iter()
+            .map(|(id, byte)| {
+                (
+                    kid(id),
+                    Zeroizing::new(STANDARD.encode([*byte; 32]).into_bytes()),
+                )
+            })
+            .collect();
+        let retiring = secret_sealer(
+            StaticKeyEncryptionKeyRing::new(kid("v2"), encoded)
+                .unwrap()
+                .with_retired(vec![kid("v1")])
+                .unwrap(),
+        );
+        let maintenance =
+            SecretMaintenance::new(Arc::new(PgSecretRepository::new(db.clone())), retiring);
+
+        let outcome = maintenance.rewrap_retired(10, 10).await.unwrap();
+        assert_eq!((outcome.rewrapped, outcome.complete), (1, true));
+
+        // Only the new key opens it now, still as the key's own secret.
+        let stored = PgKeyRepository::new(db.clone())
+            .find_by_oid(key)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            sealer("v2", &[("v2", 0x22)])
+                .open_record(key.as_uuid(), stored.clone())
+                .unwrap()
+                .data,
+            data
+        );
+        assert!(old.open_record(key.as_uuid(), stored).is_err());
+
+        let status = maintenance.status().await.unwrap();
+        let keys: Vec<_> = status
+            .keys
+            .iter()
+            .map(|key| (key.kid.as_str(), key.state, key.secrets))
+            .collect();
+        assert_eq!(
+            keys,
+            [("v1", KekState::Retired, 0), ("v2", KekState::Active, 1)]
+        );
+        assert_eq!(status.unowned, 0);
+    })
+    .await;
+}
+
 fn target_plaintext(sealer: &SecretSealer, sealed: &SealedSecret) -> Vec<u8> {
     sealer
         .open(&expect(sealed), sealed)
@@ -318,7 +441,7 @@ async fn postgres_malformed_secret_rows_are_reported_not_skipped() {
             Err(SecretRepositoryError::Malformed(reference)) if reference == damaged.reference
         ));
         assert!(matches!(
-            repository.list_not_wrapped_with(&kid("v2"), None, 10).await,
+            repository.list_wrapped_with(&[kid("v1")], None, 10).await,
             Err(SecretRepositoryError::Malformed(reference)) if reference == damaged.reference
         ));
     })
@@ -463,6 +586,13 @@ async fn postgres_a_totp_seed_is_stored_sealed_and_deleted_with_its_credential()
                 .unwrap()
         );
 
+        assert_eq!(
+            PgSecretRepository::new(db.clone())
+                .count_unowned()
+                .await
+                .unwrap(),
+            0
+        );
         // The credential keeps a reference; the seed is sealed apart, for it.
         let row = user_credential::Entity::find()
             .filter(user_credential::Column::Oid.eq(credential.as_uuid()))
@@ -693,6 +823,13 @@ async fn postgres_a_client_secret_is_stored_sealed_kept_by_oid_and_deleted_with_
         assert_ne!(active[0].0, first);
         assert_eq!(active[0].1, "second-client-secret");
         assert_eq!(stored_client_secrets(&db).await, vec![active[0].0]);
+        assert_eq!(
+            PgSecretRepository::new(db.clone())
+                .count_unowned()
+                .await
+                .unwrap(),
+            0
+        );
 
         // A secret that is gone can be neither presented nor kept.
         for (credentials, presented) in [

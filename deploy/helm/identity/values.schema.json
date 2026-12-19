@@ -46,6 +46,25 @@
             "urlKey": { "type": "string", "minLength": 1 }
           }
         },
+        "keyEncryption": {
+          "type": "object",
+          "required": ["existingSecret", "activeKey", "keys"],
+          "properties": {
+            "existingSecret": { "type": "string", "minLength": 1 },
+            "activeKey": { "type": "string", "minLength": 1 },
+            "keys": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "retiredKeys": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "workload": {
           "type": "object",
           "required": ["audience", "issuer", "expirationSeconds", "issuerCa", "issuerToken"],

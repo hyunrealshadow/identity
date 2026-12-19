@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use application::secret::{SecretRandom, SecretSealer};
+use application::secret::{KeyEncryptionKeyRing, SecretRandom, SecretSealer};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::secret::{
     KekId, SealedSecret, SecretError, SecretExpectation, SecretOwner, SecretOwnerKind,
@@ -318,6 +318,29 @@ fn ring_rejects_unusable_configuration() {
     let mut with_newline = encoded(1);
     with_newline.push(b'\n');
     assert_eq!(build("a", vec![("a", with_newline)]), Ok(()));
+}
+
+#[test]
+fn only_a_held_key_other_than_the_active_one_can_be_retired() {
+    let build = |retired: &[&str]| {
+        StaticKeyEncryptionKeyRing::new(
+            kid("b"),
+            vec![(kid("a"), encoded(1)), (kid("b"), encoded(2))],
+        )
+        .unwrap()
+        .with_retired(retired.iter().map(|id| kid(id)).collect())
+    };
+    let ring = build(&["a"]).unwrap();
+    assert_eq!(ring.retired(), [kid("a")]);
+    assert!(ring.holds(&kid("a")) && !ring.holds(&kid("c")));
+    assert_eq!(
+        build(&["b"]).map(|_| ()),
+        Err(KekRingError::ActiveRetired(kid("b")))
+    );
+    assert_eq!(
+        build(&["c"]).map(|_| ()),
+        Err(KekRingError::RetiredMissing(kid("c")))
+    );
 }
 
 #[test]

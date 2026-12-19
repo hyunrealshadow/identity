@@ -18,11 +18,14 @@ use crate::secret::StaticKeyEncryptionKeyRing;
 ///       file: /run/secrets/identity-kek-2026-12
 ///     2026-06:
 ///       environment: IDENTITY_KEK_2026_06
+///   retired_keys: [2026-06]
 /// ```
 ///
 /// Each key is standard base64 of 32 random bytes. New secrets are sealed
-/// with `active_key`; the others only open what they sealed until it is
-/// rewrapped. A key id must never be reused for different key material.
+/// with `active_key`; the others only open what they sealed. A background
+/// job rewraps the secrets of `retired_keys` with the active key; a retired
+/// key can be removed once it wraps nothing. A key id must never be reused
+/// for different key material.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyEncryptionConfig {
@@ -30,6 +33,8 @@ pub struct KeyEncryptionConfig {
     pub active_key: String,
     #[serde(default)]
     pub keys: BTreeMap<String, SecretSourceConfig>,
+    #[serde(default)]
+    pub retired_keys: Vec<String>,
 }
 
 impl KeyEncryptionConfig {
@@ -52,6 +57,21 @@ impl KeyEncryptionConfig {
             ))
             .into());
         }
+        for id in &self.retired_keys {
+            let kid = kek_id(id, "key_encryption.retired_keys")?;
+            if kid == active {
+                return Err(invalid_config(format!(
+                    "key_encryption.retired_keys cannot retire the active key {kid}"
+                ))
+                .into());
+            }
+            if !self.keys.contains_key(kid.as_str()) {
+                return Err(invalid_config(format!(
+                    "key_encryption.retired_keys {kid} is not one of key_encryption.keys"
+                ))
+                .into());
+            }
+        }
         Ok(())
     }
 
@@ -68,7 +88,13 @@ impl KeyEncryptionConfig {
             encoded.push((kid, Zeroizing::new(material)));
         }
         let active = kek_id(&self.active_key, "key_encryption.active_key")?;
+        let retired = self
+            .retired_keys
+            .iter()
+            .map(|id| kek_id(id, "key_encryption.retired_keys"))
+            .collect::<ConfigResult<Vec<_>>>()?;
         StaticKeyEncryptionKeyRing::new(active, encoded)
+            .and_then(|ring| ring.with_retired(retired))
             .map_err(|error| invalid_config(format!("key_encryption: {error}")).into())
     }
 }
@@ -113,6 +139,26 @@ mod tests {
             config("active_key: a\nkeys:\n  a:\n    token: x\n")
                 .validate()
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn only_a_configured_key_other_than_the_active_one_can_be_retired() {
+        let keys = "keys:\n  a:\n    token: x\n  b:\n    token: y\n";
+        assert!(
+            config(&format!("active_key: b\nretired_keys: [a]\n{keys}"))
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            config(&format!("active_key: b\nretired_keys: [b]\n{keys}"))
+                .validate()
+                .is_err()
+        );
+        assert!(
+            config(&format!("active_key: b\nretired_keys: [c]\n{keys}"))
+                .validate()
+                .is_err()
         );
     }
 

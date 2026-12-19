@@ -17,11 +17,15 @@ mod email;
 mod periodic;
 mod queue_cleanup;
 mod rotation;
+mod secret_maintenance;
 pub(crate) mod tables;
 
 /// Maintenance runs, whose finished queue entries are kept for a day.
-const MAINTENANCE: [periodic::PeriodicJob; 2] =
-    [rotation::ROTATION, authorization_expiration::EXPIRATION];
+const MAINTENANCE: [periodic::PeriodicJob; 3] = [
+    rotation::ROTATION,
+    authorization_expiration::EXPIRATION,
+    secret_maintenance::SECRET_MAINTENANCE,
+];
 
 pub type ShutdownSignal = Pin<Box<dyn Future<Output = Result<(), WorkerError>> + Send>>;
 

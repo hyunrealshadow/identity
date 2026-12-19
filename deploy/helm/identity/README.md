@@ -138,6 +138,23 @@ stored in the database, one entry per key id named in
 secrets. Back it up apart from the database: without it no stored secret can
 be opened. Never reuse a key id for a different key.
 
+To rotate the key encryption key:
+
+1. Add the new key to `identity-key-encryption` and to
+   `identity.keyEncryption.keys`, keeping `activeKey` unchanged, and roll out.
+   Every instance must hold the new key before any of them seals with it.
+2. Set `activeKey` to the new key, list the old one in
+   `identity.keyEncryption.retiredKeys`, and roll out. A background job
+   moves the secrets of retired keys to the active key in batches, every
+   ten minutes; it is safe to interrupt and to run on every instance.
+3. Watch the `identity.secret.stored` metric (per `kid` and `state`). Once a
+   retired key wraps nothing, remove it from `keys`, `retiredKeys` and the
+   Secret, and roll out.
+
+Rewrapping changes only how each secret's data key is wrapped; it does not
+help if a key encryption key was exposed. `identity.secret.unowned` counts
+stored secrets no owner references, which should stay at zero.
+
 The two Identity TLS-related Secrets above are needed only when
 `identity.tls.enabled=true`. The CA Secret contains only the issuer certificate
 chain, never the Identity private key. It is mounted into Login through

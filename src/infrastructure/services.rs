@@ -63,6 +63,7 @@ pub struct AppServices {
     pub client_key_coverage: ClientKeyCoverageService,
     pub workload_authenticator: Arc<dyn WorkloadAuthenticator>,
     pub secret_sealer: Arc<identity_application::secret::SecretSealer>,
+    pub secret_maintenance: Arc<identity_application::secret::SecretMaintenance>,
     pub data_protector: Arc<dyn DataProtector>,
     pub app_settings: Setting<AppSettings>,
     pub session_settings: Setting<SessionSettings>,
@@ -227,6 +228,12 @@ impl AppServices {
     /// Seals and opens secrets at rest.
     pub fn secret_sealer(&self) -> &Arc<identity_application::secret::SecretSealer> {
         &self.secret_sealer
+    }
+
+    #[must_use]
+    /// Rewraps secrets off retired key encryption keys and reports key use.
+    pub fn secret_maintenance(&self) -> &Arc<identity_application::secret::SecretMaintenance> {
+        &self.secret_maintenance
     }
 
     #[must_use]

@@ -510,6 +510,16 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
                 "smtp_oauth_refresh_token".to_owned()
             ])
         );
+        assert_eq!(
+            identity_domain::secret::SecretRepository::count_unowned(
+                &identity_infrastructure::database::repository::secret::PgSecretRepository::new(
+                    db.clone()
+                )
+            )
+            .await
+            .unwrap(),
+            0
+        );
         service
             .update_email_delivery(
                 &authority,
