@@ -189,7 +189,7 @@ pub(super) async fn insert_successor<C: ConnectionTrait>(
 
 /// Store one key, its sealed secret and its JWK bindings, each binding with
 /// its own `kid`.
-pub(super) async fn insert_key<C: ConnectionTrait>(
+pub(crate) async fn insert_key<C: ConnectionTrait>(
     txn: &C,
     oid: KeyOid,
     data: &Sealed<KeyData>,

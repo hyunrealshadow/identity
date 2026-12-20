@@ -8,7 +8,6 @@ use identity_domain::key::{
 };
 use identity_domain::secret::Stored;
 use jiff::Timestamp;
-use uuid::Uuid;
 
 use crate::{
     application::error::{AppError, codes::key},
@@ -16,11 +15,12 @@ use crate::{
     secret::SecretSealer,
 };
 
+/// Builds a key's public JWK bindings. They carry no `kid`: the repository
+/// gives each binding its own when it stores it.
 pub trait KeyJwkGenerator: Send + Sync {
     fn generate(
         &self,
         private_key_pem: &str,
-        key_id: &str,
         certificate_pem: Option<&str>,
     ) -> Result<Vec<GeneratedKeyJwk>, AppError>;
 
@@ -28,7 +28,6 @@ pub trait KeyJwkGenerator: Send + Sync {
     fn generate_for(
         &self,
         private_key_pem: &str,
-        key_id: &str,
         certificate_pem: Option<&str>,
         signing: &[JwaSigningAlgorithm],
     ) -> Result<Vec<GeneratedKeyJwk>, AppError>;
@@ -38,7 +37,6 @@ pub trait KeyJwkGenerator: Send + Sync {
     fn generate_for_encryption(
         &self,
         private_key_pem: &str,
-        key_id: &str,
     ) -> Result<Vec<GeneratedKeyJwk>, AppError>;
 }
 
@@ -214,8 +212,7 @@ fn build_jwk_inputs(
     data: &AsymmetricKeyData,
     jwk_generator: &dyn KeyJwkGenerator,
 ) -> Result<Vec<CreateKeyJwkInput>, AppError> {
-    let key_id = Uuid::from(oid).to_string();
-    let jwks = jwk_generator.generate(&data.private_key, &key_id, data.certificate.as_deref())?;
+    let jwks = jwk_generator.generate(&data.private_key, data.certificate.as_deref())?;
 
     Ok(jwks
         .into_iter()

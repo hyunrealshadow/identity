@@ -358,7 +358,6 @@ impl KeyManagementService {
             // with the chosen algorithm only.
             let jwks = self.jwk_generator.generate_for(
                 &data.private_key,
-                "pending",
                 data.certificate.as_deref(),
                 &[algorithm],
             )?;
@@ -406,7 +405,7 @@ impl KeyManagementService {
                 .generate(&AsymmetricKeySpec::new(algorithm))?;
             let jwks = self
                 .jwk_generator
-                .generate_for_encryption(&data.private_key, "pending")?;
+                .generate_for_encryption(&data.private_key)?;
             let now = Timestamp::now();
             let oid = KeyOid::generate();
             let record = self

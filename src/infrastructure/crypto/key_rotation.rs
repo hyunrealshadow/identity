@@ -15,7 +15,6 @@ use identity_domain::key::{
 use identity_domain::secret::Stored;
 use jiff::Timestamp;
 use rand::{RngExt, rng};
-use uuid::Uuid;
 
 use super::{
     certificate::generate_self_signed_certificate,
@@ -51,8 +50,7 @@ impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
             KeyData::Asymmetric(previous_data) => {
                 let (algorithm, mut next) = generate_same_algorithm(&previous_data.public_key)?;
                 if previous.descriptor.key_use == KeyUse::RequestEncryption {
-                    let jwks = KeyJwkGeneratorImpl
-                        .generate_for_encryption(&next.private_key, &Uuid::new_v4().to_string())?;
+                    let jwks = KeyJwkGeneratorImpl.generate_for_encryption(&next.private_key)?;
                     return Ok(GeneratedKeyMaterial {
                         data: KeyData::Asymmetric(next),
                         jwks,
@@ -77,15 +75,10 @@ impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
                 // The successor signs with what its predecessor published.
                 let published = published_signing_algorithms(previous);
                 let jwks = if published.is_empty() {
-                    KeyJwkGeneratorImpl.generate(
-                        &next.private_key,
-                        &Uuid::new_v4().to_string(),
-                        next.certificate.as_deref(),
-                    )?
+                    KeyJwkGeneratorImpl.generate(&next.private_key, next.certificate.as_deref())?
                 } else {
                     KeyJwkGeneratorImpl.generate_for(
                         &next.private_key,
-                        "pending",
                         next.certificate.as_deref(),
                         &published,
                     )?
@@ -325,7 +318,7 @@ mod tests {
             let public = String::from_utf8(previous.to_pem_public_key()).unwrap();
             let (algorithm, next) = generate_same_algorithm(&public).unwrap();
             assert_eq!(algorithm, AsymmetricKeyAlgorithm::Rsa2048);
-            let jwks = generate_all_jwks_for_key(&next.private_key, "next", None).unwrap();
+            let jwks = generate_all_jwks_for_key(&next.private_key, None).unwrap();
             assert_eq!(jwks[0].0, expected);
         }
     }

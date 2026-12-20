@@ -393,25 +393,22 @@ pub fn public_jwk_from_private_key_pem(
 
 pub fn generate_all_jwks_for_key(
     private_key_pem: &str,
-    key_id: &str,
     certificate_pem: Option<&str>,
 ) -> Result<Vec<(String, Jwk)>, KeyMaterialError> {
     let alg = primary_jwa_algorithm_for_private_key(private_key_pem)?;
-    generate_jwks_for_key(private_key_pem, key_id, certificate_pem, &[alg])
+    generate_jwks_for_key(private_key_pem, certificate_pem, &[alg])
 }
 
 /// Public JWK bindings for a key that signs with `signing` only. Each signing
 /// algorithm must be one the key can sign with.
 pub fn generate_jwks_for_key(
     private_key_pem: &str,
-    key_id: &str,
     certificate_pem: Option<&str>,
     signing: &[JwaSigningAlgorithm],
 ) -> Result<Vec<(String, Jwk)>, KeyMaterialError> {
     let pem = private_key_pem.as_bytes();
     let mut base_jwk = public_jwk_from_private_key_pem_without_alg(private_key_pem)?;
     base_jwk.set_key_use("sig");
-    base_jwk.set_key_id(key_id);
 
     if let Some(cert_pem) = certificate_pem {
         apply_certificate_params(&mut base_jwk, cert_pem)?;
@@ -435,12 +432,10 @@ pub fn generate_jwks_for_key(
 /// its type decrypts. A key that signs never gets these.
 pub fn generate_encryption_jwks_for_key(
     private_key_pem: &str,
-    key_id: &str,
 ) -> Result<Vec<(String, Jwk)>, KeyMaterialError> {
     let algorithm = infer_algorithm_from_private_key_pem(private_key_pem)?;
     let mut base_jwk = public_jwk_from_private_key_pem_without_alg(private_key_pem)?;
     base_jwk.set_key_use("enc");
-    base_jwk.set_key_id(key_id);
     Ok(algorithm
         .encryption_algorithms()
         .iter()

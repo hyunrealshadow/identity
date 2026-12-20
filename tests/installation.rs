@@ -149,6 +149,18 @@ async fn installation_persists_same_origin_console_path_and_bootstraps_both_work
         assert_eq!(audit.try_get::<i64>("", "clients").unwrap(), 2, "account and Console clients");
         assert_eq!(audit.try_get::<i64>("", "keys").unwrap(), 2, "signing and encryption keys");
         assert_eq!(audit.try_get::<i64>("", "others").unwrap(), 0);
+        // Every stored binding is named by its own Global ID, the installed
+        // signing key's included.
+        let bindings = db.query_all_raw(Statement::from_string(DbBackend::Postgres,
+            "SELECT oid, jwk->>'kid' AS kid FROM key_jwk".to_owned())).await.unwrap();
+        assert!(!bindings.is_empty());
+        for binding in &bindings {
+            let oid = binding.try_get::<uuid::Uuid>("", "oid").unwrap();
+            assert_eq!(
+                binding.try_get::<Option<String>>("", "kid").unwrap(),
+                Some(identity_domain::protocol::identifier::key_id(oid)),
+            );
+        }
         let count = db.query_one_raw(Statement::from_string(DbBackend::Postgres,
             "SELECT count(*) AS total FROM client".to_owned())).await.unwrap().unwrap();
         let before = count.try_get::<i64>("", "total").unwrap();

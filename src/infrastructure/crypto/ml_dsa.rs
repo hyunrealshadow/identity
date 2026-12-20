@@ -137,7 +137,6 @@ pub(super) fn infer_ml_dsa_algorithm_from_public_key_pem(
 
 pub(super) fn ml_dsa_public_jwk(
     private_key_pem: &str,
-    key_id: &str,
     certificate_pem: Option<&str>,
 ) -> Result<Option<(JwaSigningAlgorithm, PublicJwk)>, KeyMaterialError> {
     let Some((_, jwa, key_pair)) = parse_ml_dsa_key_pair(private_key_pem) else {
@@ -159,7 +158,7 @@ pub(super) fn ml_dsa_public_jwk(
         PublicJwk::Akp {
             key_use: Some("sig".to_owned()),
             alg: jwa.as_str().to_owned(),
-            kid: Some(key_id.to_owned()),
+            kid: None,
             pub_key,
             x5c,
             x5t,

@@ -346,18 +346,14 @@ mod tests {
         use identity_application::key::{asymmetric::KeyJwkGenerator, jwk_wire::PublicJwkWire};
         let mut jwk_val = serde_json::to_value(PublicJwkWire::from(
             crate::crypto::key_jwk::KeyJwkGeneratorImpl
-                .generate_for(
-                    &data.private_key,
-                    "kid-ml",
-                    None,
-                    &[JwaSigningAlgorithm::MlDsa65],
-                )
+                .generate_for(&data.private_key, None, &[JwaSigningAlgorithm::MlDsa65])
                 .unwrap()
                 .pop()
                 .unwrap()
                 .jwk,
         ))
         .unwrap();
+        jwk_val["kid"] = serde_json::Value::from("kid-ml");
         let with_kid = parse_public_key(&jwk_val.to_string()).unwrap();
         assert_eq!(with_kid.hint, "kid-ml");
 

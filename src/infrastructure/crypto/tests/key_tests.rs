@@ -259,43 +259,44 @@ fn x5c_matches_base64_standard_of_der() {
 }
 
 #[track_caller]
-fn assert_generated_signing_jwk(private_key: &str, key_id: &str, expected_alg: &str) {
-    let jwks = generate_all_jwks_for_key(private_key, key_id, None).unwrap();
+fn assert_generated_signing_jwk(private_key: &str, expected_alg: &str) {
+    let jwks = generate_all_jwks_for_key(private_key, None).unwrap();
 
     let (_, jwk) = jwks
         .iter()
         .find(|(algorithm, _)| algorithm == expected_alg)
         .unwrap();
     assert_eq!(jwk.algorithm().unwrap(), expected_alg);
-    assert_eq!(jwk.key_id().unwrap(), key_id);
+    // The repository names each binding when it stores it.
+    assert_eq!(jwk.key_id(), None);
 }
 
 #[test]
 fn generate_all_jwks_for_rsa_2048_key_produces_rs256_jwk() {
     let data = generate_rsa_key(2048).unwrap();
 
-    assert_generated_signing_jwk(&data.private_key, "kid-rsa", "RS256");
+    assert_generated_signing_jwk(&data.private_key, "RS256");
 }
 
 #[test]
 fn generate_all_jwks_for_rsa_3072_key_produces_rs384_jwk() {
     let data = generate_rsa_key(3072).unwrap();
 
-    assert_generated_signing_jwk(&data.private_key, "kid-rsa", "RS384");
+    assert_generated_signing_jwk(&data.private_key, "RS384");
 }
 
 #[test]
 fn generate_all_jwks_for_rsa_4096_key_produces_rs512_jwk() {
     let data = generate_rsa_key(4096).unwrap();
 
-    assert_generated_signing_jwk(&data.private_key, "kid-rsa", "RS512");
+    assert_generated_signing_jwk(&data.private_key, "RS512");
 }
 
 #[test]
 fn generate_all_jwks_for_plain_rsa_key_publishes_signing_algs_only() {
     let data = generate_rsa_key(2048).unwrap();
 
-    let jwks = generate_all_jwks_for_key(&data.private_key, "kid-rsa", None).unwrap();
+    let jwks = generate_all_jwks_for_key(&data.private_key, None).unwrap();
     let algs: Vec<&str> = jwks.iter().map(|(alg, _)| alg.as_str()).collect();
 
     assert_eq!(algs, vec!["RS256"]);
@@ -306,12 +307,11 @@ fn generate_all_jwks_for_rsa_pss_key_produces_ps_jwk() {
     let key_pair = RsaPssKeyPair::generate(2048, SHA_256, SHA_256, 32).unwrap();
     let private_key = String::from_utf8(key_pair.to_pem_private_key()).unwrap();
 
-    let jwks = generate_all_jwks_for_key(&private_key, "kid-ps", None).unwrap();
+    let jwks = generate_all_jwks_for_key(&private_key, None).unwrap();
 
     assert_eq!(jwks.len(), 1);
     assert_eq!(jwks[0].0, "PS256");
     assert_eq!(jwks[0].1.algorithm().unwrap(), "PS256");
-    assert_eq!(jwks[0].1.key_id().unwrap(), "kid-ps");
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn generate_all_jwks_for_rsa_pss_sha384_key_produces_ps384_jwk() {
     let key_pair = RsaPssKeyPair::generate(2048, SHA_384, SHA_384, 48).unwrap();
     let private_key = String::from_utf8(key_pair.to_pem_private_key()).unwrap();
 
-    assert_generated_signing_jwk(&private_key, "kid-ps", "PS384");
+    assert_generated_signing_jwk(&private_key, "PS384");
 }
 
 #[test]
@@ -327,27 +327,13 @@ fn generate_all_jwks_for_rsa_pss_sha512_key_produces_ps512_jwk() {
     let key_pair = RsaPssKeyPair::generate(2048, SHA_512, SHA_512, 64).unwrap();
     let private_key = String::from_utf8(key_pair.to_pem_private_key()).unwrap();
 
-    assert_generated_signing_jwk(&private_key, "kid-ps", "PS512");
-}
-
-#[test]
-fn generate_all_jwks_for_rsa_key_sets_kid_on_each_jwk() {
-    let data = generate_rsa_key(2048).unwrap();
-    let jwks = generate_all_jwks_for_key(&data.private_key, "kid-rsa", None).unwrap();
-    for (_, jwk) in &jwks {
-        assert_eq!(
-            jwk.key_id().unwrap(),
-            "kid-rsa",
-            "kid should be set on JWK with alg {}",
-            jwk.algorithm().unwrap_or("none")
-        );
-    }
+    assert_generated_signing_jwk(&private_key, "PS512");
 }
 
 #[test]
 fn generate_all_jwks_for_ec_p256_key_produces_the_signing_jwk_only() {
     let data = generate_p256_key().unwrap();
-    let jwks = generate_all_jwks_for_key(&data.private_key, "kid-ec", None).unwrap();
+    let jwks = generate_all_jwks_for_key(&data.private_key, None).unwrap();
     let algs: Vec<&str> = jwks.iter().map(|(alg, _)| alg.as_str()).collect();
     assert_eq!(algs, vec!["ES256"]);
 }
@@ -355,7 +341,7 @@ fn generate_all_jwks_for_ec_p256_key_produces_the_signing_jwk_only() {
 #[test]
 fn generate_all_jwks_for_ed25519_key_produces_one_jwk() {
     let data = generate_ed25519_key().unwrap();
-    let jwks = generate_all_jwks_for_key(&data.private_key, "kid-ed", None).unwrap();
+    let jwks = generate_all_jwks_for_key(&data.private_key, None).unwrap();
     assert_eq!(jwks.len(), 1);
     assert_eq!(jwks[0].0, "EdDSA");
 }
@@ -580,7 +566,7 @@ fn every_offered_signing_algorithm_creates_a_key_that_publishes_and_signs_only_w
         )
         .unwrap_or_else(|error| panic!("{algorithm} {}: certificate: {error}", spec.algorithm));
         let jwks = KeyJwkGeneratorImpl
-            .generate_for(&data.private_key, "kid", Some(&certificate), &[algorithm])
+            .generate_for(&data.private_key, Some(&certificate), &[algorithm])
             .unwrap_or_else(|error| panic!("{algorithm} {}: bindings: {error}", spec.algorithm));
         let signing = jwks
             .iter()
@@ -639,7 +625,7 @@ fn ml_dsa_keys_sign_verify_and_emit_rfc9881_certs_and_akp_jwks() {
         assert!(not_after > jiff::Timestamp::now());
 
         let bindings = KeyJwkGeneratorImpl
-            .generate_for(&data.private_key, "kid-pq", Some(&cert), &[jwa])
+            .generate_for(&data.private_key, Some(&cert), &[jwa])
             .unwrap();
         assert_eq!(bindings.len(), 1);
         match &bindings[0].jwk {
@@ -654,7 +640,7 @@ fn ml_dsa_keys_sign_verify_and_emit_rfc9881_certs_and_akp_jwks() {
             } => {
                 assert_eq!(key_use.as_deref(), Some("sig"));
                 assert_eq!(jwk_alg, jwa.as_str());
-                assert_eq!(kid.as_deref(), Some("kid-pq"));
+                assert_eq!(kid.as_deref(), None);
                 assert!(!pub_key.is_empty());
                 assert_eq!(x5c.as_ref().map(Vec::len), Some(1));
                 assert!(x5t.is_some());
@@ -716,14 +702,16 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
         );
 
         let jwks = KeyJwkGeneratorImpl
-            .generate_for_encryption(&data.private_key, "kid-kem")
+            .generate_for_encryption(&data.private_key)
             .unwrap();
         assert_eq!(jwks.len(), 2);
         assert_eq!(jwks[0].algorithm.as_str(), integrated_alg);
         assert_eq!(jwks[1].algorithm.as_str(), ke_alg);
 
         // Client public key reader accepts AKP enc JWK.
-        let jwk_json = serde_json::to_string(&PublicJwkWire::from(jwks[0].jwk.clone())).unwrap();
+        let mut published = jwks[0].jwk.clone();
+        published.set_key_id("kid-kem");
+        let jwk_json = serde_json::to_string(&PublicJwkWire::from(published)).unwrap();
         let read = ClientPublicKeyReaderImpl.read(&jwk_json).unwrap();
         assert_eq!(read.hint, "kid-kem");
 
@@ -907,7 +895,7 @@ mod request_encryption {
                 .generate(&AsymmetricKeySpec::new(algorithm))
                 .unwrap();
             let jwks = KeyJwkGeneratorImpl
-                .generate_for_encryption(&data.private_key, "kid-enc")
+                .generate_for_encryption(&data.private_key)
                 .unwrap_or_else(|error| panic!("{algorithm:?}: {error:?}"));
             let published: Vec<&str> = jwks.iter().map(|jwk| jwk.algorithm.as_str()).collect();
             let expected: Vec<&str> = algorithm
@@ -917,7 +905,7 @@ mod request_encryption {
                 .collect();
             assert_eq!(published, expected, "{algorithm:?}");
             for (jwk, encryption) in jwks.iter().zip(algorithm.encryption_algorithms()) {
-                assert_eq!(jwk.jwk.key_id(), Some("kid-enc"));
+                assert_eq!(jwk.jwk.key_id(), None);
                 let content = if encryption.is_hpke_integrated() {
                     "int"
                 } else {
@@ -947,7 +935,7 @@ mod request_encryption {
         let data = generate_ed25519_key().unwrap();
         assert!(
             KeyJwkGeneratorImpl
-                .generate_for_encryption(&data.private_key, "kid-ed")
+                .generate_for_encryption(&data.private_key)
                 .is_err()
         );
     }

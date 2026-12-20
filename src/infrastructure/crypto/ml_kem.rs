@@ -234,7 +234,6 @@ pub(super) fn infer_ml_kem_algorithm_from_public_key_pem(
 
 pub(super) fn ml_kem_public_jwks(
     private_key_pem: &str,
-    key_id: &str,
 ) -> Result<Option<Vec<GeneratedKeyJwk>>, KeyMaterialError> {
     let Some((alg, sk_bytes)) = parse_kem_private_key(private_key_pem) else {
         return Ok(None);
@@ -280,7 +279,7 @@ pub(super) fn ml_kem_public_jwks(
             jwk: PublicJwk::Akp {
                 key_use: Some("enc".to_owned()),
                 alg: enc_alg.as_str().to_owned(),
-                kid: Some(key_id.to_owned()),
+                kid: None,
                 pub_key: pub_b64.clone(),
                 x5c: None,
                 x5t: None,

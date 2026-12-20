@@ -243,7 +243,6 @@ impl InstallService {
         // The first key signs with the chosen algorithm only.
         let key_jwks = self.jwk_generator.generate_for(
             &key_data.private_key,
-            &key_oid.as_uuid().to_string(),
             key_data.certificate.as_deref(),
             &[input.signing_algorithm],
         )?;

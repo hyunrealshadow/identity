@@ -43,10 +43,9 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
     fn generate(
         &self,
         private_key_pem: &str,
-        key_id: &str,
         certificate_pem: Option<&str>,
     ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
-        if let Some((alg, jwk)) = ml_dsa_public_jwk(private_key_pem, key_id, certificate_pem)
+        if let Some((alg, jwk)) = ml_dsa_public_jwk(private_key_pem, certificate_pem)
             .map_err(key::error::JwkGenerationFailed::map_source())?
         {
             return Ok(vec![GeneratedKeyJwk {
@@ -54,21 +53,16 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
                 jwk,
             }]);
         }
-        bindings(generate_all_jwks_for_key(
-            private_key_pem,
-            key_id,
-            certificate_pem,
-        ))
+        bindings(generate_all_jwks_for_key(private_key_pem, certificate_pem))
     }
 
     fn generate_for(
         &self,
         private_key_pem: &str,
-        key_id: &str,
         certificate_pem: Option<&str>,
         signing: &[JwaSigningAlgorithm],
     ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
-        if let Some((alg, jwk)) = ml_dsa_public_jwk(private_key_pem, key_id, certificate_pem)
+        if let Some((alg, jwk)) = ml_dsa_public_jwk(private_key_pem, certificate_pem)
             .map_err(key::error::JwkGenerationFailed::map_source())?
         {
             if !signing.contains(&alg) {
@@ -84,7 +78,7 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
                 jwk,
             }]);
         }
-        if ml_kem_public_jwks(private_key_pem, key_id)
+        if ml_kem_public_jwks(private_key_pem)
             .map_err(key::error::JwkGenerationFailed::map_source())?
             .is_some()
         {
@@ -94,7 +88,6 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
         }
         bindings(generate_jwks_for_key(
             private_key_pem,
-            key_id,
             certificate_pem,
             signing,
         ))
@@ -103,14 +96,13 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
     fn generate_for_encryption(
         &self,
         private_key_pem: &str,
-        key_id: &str,
     ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
-        if let Some(jwks) = ml_kem_public_jwks(private_key_pem, key_id)
+        if let Some(jwks) = ml_kem_public_jwks(private_key_pem)
             .map_err(key::error::JwkGenerationFailed::map_source())?
         {
             return Ok(jwks);
         }
-        let jwks = bindings(generate_encryption_jwks_for_key(private_key_pem, key_id))?;
+        let jwks = bindings(generate_encryption_jwks_for_key(private_key_pem))?;
         if jwks.is_empty() {
             return Err(key::error::JwkGenerationFailed.with_source(
                 KeyMaterialError::InvalidInput("the key cannot decrypt".to_owned()),

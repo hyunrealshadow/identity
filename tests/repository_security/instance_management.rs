@@ -1125,7 +1125,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
             })
             .unwrap();
         let jwks = KeyJwkGeneratorImpl
-            .generate(&ed25519.private_key, "pending", None)
+            .generate(&ed25519.private_key, None)
             .unwrap();
         let added = repo
             .create_managed(create_transaction(
@@ -1171,12 +1171,7 @@ async fn postgres_signing_key_rotation_publishes_new_key_ids() {
             ))
             .unwrap();
         let jwks = KeyJwkGeneratorImpl
-            .generate_for(
-                &rsa.private_key,
-                "pending",
-                None,
-                &[JwaSigningAlgorithm::Ps256],
-            )
+            .generate_for(&rsa.private_key, None, &[JwaSigningAlgorithm::Ps256])
             .unwrap();
         let ps256 = repo
             .create_managed(create_transaction(&creator, KeyData::Asymmetric(rsa), jwks))

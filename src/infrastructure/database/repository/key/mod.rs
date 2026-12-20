@@ -13,6 +13,7 @@ use identity_domain::key::{
 use identity_domain::secret::{Sealed, Stored};
 use jiff::Timestamp;
 pub(crate) use material::insert_sealed_key;
+pub(crate) use rotation::insert_key;
 use sea_orm::DatabaseConnection;
 
 pub struct PgKeyRepository {

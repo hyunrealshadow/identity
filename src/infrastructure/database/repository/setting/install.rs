@@ -9,7 +9,7 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     QueryFilter, QuerySelect, QueryTrait, Set, TransactionTrait,
 };
-use serde_json::{json, to_value};
+use serde_json::json;
 use url::Url;
 use uuid::Uuid;
 
@@ -30,7 +30,10 @@ use crate::{
     },
     database::{
         query::advisory_transaction_lock,
-        repository::{audit, key::insert_sealed_key},
+        repository::{
+            audit,
+            key::{insert_key, insert_sealed_key},
+        },
         seed::{console, console::ConsoleClientSeedConfig, login, rbac},
     },
     domain::{
@@ -43,8 +46,7 @@ use crate::{
         entity::{
             client, client_openid_connect, client_openid_connect_platform, client_scope,
             client_scope::Entity as ClientScopeEntity,
-            group_membership, key_jwk,
-            key_jwk::Entity as KeyJwkEntity,
+            group_membership,
             resource::{Column as ResourceColumn, Entity as ResourceEntity},
             scope::{Column as ScopeColumn, Entity as ScopeEntity},
             user,
@@ -319,37 +321,8 @@ impl InstallRepository for PgInstallRepository {
         .await
         .map_err(AppError::internal)?;
 
-        let key_id = insert_sealed_key(
-            &txn,
-            key_oid,
-            &data.key_data,
-            Some(now + KEY_LIFETIME),
-            None,
-            now,
-        )
-        .await
-        .map_err(AppError::internal)?;
-
-        let jwks = data.key_jwks;
-        let jwk_models = jwks
-            .into_iter()
-            .map(|generated| {
-                to_value(crate::application::key::jwk_wire::PublicJwkWire::from(
-                    &generated.jwk,
-                ))
-                .map(|jwk| key_jwk::ActiveModel {
-                    oid: Set(Uuid::new_v4()),
-                    key_id: Set(key_id),
-                    algorithm: Set(generated.algorithm.as_str().to_owned()),
-                    jwk: Set(jwk),
-                    created_at: Set(now.into()),
-                    ..Default::default()
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(AppError::internal)?;
-        KeyJwkEntity::insert_many(jwk_models)
-            .exec(&txn)
+        // Each binding gets its own `kid`, as for every other stored key.
+        insert_key(&txn, key_oid, &data.key_data, data.key_jwks, None, now)
             .await
             .map_err(AppError::internal)?;
 
