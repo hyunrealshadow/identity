@@ -406,6 +406,11 @@ export type CreateGroupInput = {
 };
 
 export type CreateRequestEncryptionKeyInput = {
+  /**
+   * The JOSE `alg` the key decrypts, such as `HPKE-9`: one of the
+   * `algorithms` its key type lists. A key serves one algorithm only.
+   */
+  algorithm: string;
   clientMutationId?: string | null | undefined;
   /** A key from `requestEncryptionKeyAlgorithms`. */
   keyAlgorithm: KeyAlgorithm;

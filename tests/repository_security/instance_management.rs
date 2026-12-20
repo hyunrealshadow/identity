@@ -846,32 +846,56 @@ async fn postgres_request_encryption_keys_live_apart_from_signing_keys() {
             .create_request_encryption_key(
                 &actor,
                 CreateRequestEncryptionKeyCommand {
+                    algorithm: "ECDH-ES".to_owned(),
                     key_algorithm: AsymmetricKeyAlgorithm::Ed25519,
                     client_mutation_id: None,
                 },
             )
             .await;
         assert!(refused.is_err(), "Ed25519 cannot decrypt");
+        // A key serves one JWE algorithm, which its type must decrypt.
+        for (algorithm, key_algorithm) in [
+            ("HPKE-12", AsymmetricKeyAlgorithm::MlKem768X25519),
+            ("RSA-OAEP", AsymmetricKeyAlgorithm::X25519),
+            ("int", AsymmetricKeyAlgorithm::MlKem768),
+        ] {
+            let refused = service
+                .create_request_encryption_key(
+                    &actor,
+                    CreateRequestEncryptionKeyCommand {
+                        algorithm: algorithm.to_owned(),
+                        key_algorithm,
+                        client_mutation_id: None,
+                    },
+                )
+                .await
+                .expect_err(algorithm);
+            let fields: Vec<&str> = refused
+                .validation()
+                .map(|validation| {
+                    validation
+                        .fields()
+                        .iter()
+                        .map(|field| field.field())
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(fields, ["algorithm"], "{algorithm}");
+        }
+        assert_eq!(listed(ManagedKeyUse::RequestEncryption).await, 0);
 
-        for (key_algorithm, algorithms) in [
-            (
-                AsymmetricKeyAlgorithm::MlKem768X25519,
-                vec!["HPKE-9", "HPKE-9-KE"],
-            ),
+        for (key_algorithm, algorithm) in [
+            (AsymmetricKeyAlgorithm::MlKem768X25519, "HPKE-9"),
+            (AsymmetricKeyAlgorithm::MlKem1024, "HPKE-13-KE"),
             // The curve of the signing key above, for another use.
-            (
-                AsymmetricKeyAlgorithm::EcdsaP256,
-                vec!["ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A256KW"],
-            ),
-            (
-                AsymmetricKeyAlgorithm::X25519,
-                vec!["ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A256KW"],
-            ),
+            (AsymmetricKeyAlgorithm::EcdsaP256, "ECDH-ES+A256KW"),
+            (AsymmetricKeyAlgorithm::X25519, "ECDH-ES"),
         ] {
             let added = service
                 .create_request_encryption_key(
                     &actor,
                     CreateRequestEncryptionKeyCommand {
+                        algorithm: algorithm.to_owned(),
                         key_algorithm,
                         client_mutation_id: None,
                     },
@@ -880,9 +904,7 @@ async fn postgres_request_encryption_keys_live_apart_from_signing_keys() {
                 .unwrap();
             let oid = added.record.oid;
             assert_eq!(added.record.key_use, ManagedKeyUse::RequestEncryption);
-            let mut stored = added.record.algorithms.clone();
-            stored.sort();
-            assert_eq!(stored, algorithms);
+            assert_eq!(added.record.algorithms, [algorithm]);
             assert!(!added.record.has_certificate);
             assert!(added.in_use);
             assert_eq!(
@@ -899,9 +921,7 @@ async fn postgres_request_encryption_keys_live_apart_from_signing_keys() {
             assert_eq!(previous.status, ManagedKeyStatus::Retired);
             assert!(!previous.in_use);
             assert_eq!(successor.record.key_use, ManagedKeyUse::RequestEncryption);
-            let mut rotated = successor.record.algorithms.clone();
-            rotated.sort();
-            assert_eq!(rotated, algorithms);
+            assert_eq!(successor.record.algorithms, [algorithm]);
             let visible = published_oids().await;
             assert!(!visible.contains(&oid));
             assert!(visible.contains(&successor.record.oid));

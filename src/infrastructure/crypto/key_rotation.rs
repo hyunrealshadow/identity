@@ -8,8 +8,8 @@ use identity_application::{
     setting::{AppSettings, Setting},
 };
 use identity_domain::key::{
-    AsymmetricKeyAlgorithm, AsymmetricKeyData, JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyUse,
-    KeyWithMaterial, SymmetricKeyData,
+    AsymmetricKeyAlgorithm, AsymmetricKeyData, JwaEncryptionAlgorithm, JwaSigningAlgorithm,
+    JwkAlgorithm, KeyData, KeyUse, KeyWithMaterial, SymmetricKeyData,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 use identity_domain::secret::Stored;
@@ -50,10 +50,14 @@ impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
             KeyData::Asymmetric(previous_data) => {
                 let (algorithm, mut next) = generate_same_algorithm(&previous_data.public_key)?;
                 if previous.descriptor.key_use == KeyUse::RequestEncryption {
-                    let jwks = KeyJwkGeneratorImpl.generate_for_encryption(&next.private_key)?;
+                    // The successor decrypts what its predecessor published.
+                    let encryption = published_encryption_algorithm(previous)
+                        .ok_or_else(|| common::error::InternalError.into_error())?;
+                    let jwk = KeyJwkGeneratorImpl
+                        .generate_for_encryption(&next.private_key, encryption)?;
                     return Ok(GeneratedKeyMaterial {
                         data: KeyData::Asymmetric(next),
-                        jwks,
+                        jwks: vec![jwk],
                     });
                 }
                 let domain = match &previous_data.certificate {
@@ -147,6 +151,16 @@ fn published_signing_algorithms(key: &Stored<KeyWithMaterial>) -> Vec<JwaSigning
             _ => None,
         })
         .collect()
+}
+
+fn published_encryption_algorithm(key: &Stored<KeyWithMaterial>) -> Option<JwaEncryptionAlgorithm> {
+    key.descriptor
+        .algorithms
+        .iter()
+        .find_map(|name| match name.parse::<JwkAlgorithm>() {
+            Ok(JwkAlgorithm::Encryption(algorithm)) => Some(algorithm),
+            _ => None,
+        })
 }
 
 fn certificate_domain(certificate: &str) -> Result<String, AppError> {
@@ -272,7 +286,12 @@ mod tests {
                     oid: KeyOid::generate(),
                     key_type: KeyType::Asymmetric,
                     key_use,
-                    algorithms: vec![],
+                    // A request encryption key publishes its one algorithm.
+                    algorithms: if key_use == KeyUse::RequestEncryption {
+                        vec![algorithm.encryption_algorithms()[0].as_str().to_owned()]
+                    } else {
+                        vec![]
+                    },
                     key_ids: vec![],
                     has_certificate: false,
                     rotated_from: None,

@@ -52,13 +52,13 @@ export function useKeyMutations() {
           [ConsoleKeysDocument, ConsoleSigningKeyDefaultsDocument],
         )
       },
-      createRequestEncryption(keyAlgorithm: KeyAlgorithm) {
+      createRequestEncryption(algorithm: string, keyAlgorithm: KeyAlgorithm) {
         return request<
           ConsoleCreateRequestEncryptionKeyMutation,
           ConsoleCreateRequestEncryptionKeyMutationVariables
         >(
           ConsoleCreateRequestEncryptionKeyDocument,
-          { input: { keyAlgorithm, clientMutationId: nextClientMutationId() } },
+          { input: { algorithm, keyAlgorithm, clientMutationId: nextClientMutationId() } },
           [ConsoleKeysDocument],
         )
       },

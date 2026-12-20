@@ -307,6 +307,10 @@ pub(crate) struct CreateSigningKeyInput {
 
 #[derive(Clone, InputObject)]
 pub(crate) struct CreateRequestEncryptionKeyInput {
+    /// The JOSE `alg` the key decrypts, such as `HPKE-9`: one of the
+    /// `algorithms` its key type lists. A key serves one algorithm only.
+    #[graphql(validator(chars_max_length = 32))]
+    pub algorithm: String,
     /// A key from `requestEncryptionKeyAlgorithms`.
     pub key_algorithm: KeyAlgorithm,
     #[graphql(validator(chars_max_length = 255))]

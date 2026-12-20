@@ -112,45 +112,39 @@ pub(super) fn infer_ml_kem_algorithm_from_public_key_pem(
     }
 }
 
-pub(super) fn ml_kem_public_jwks(
+/// The public JWK of a KEM key for `algorithm`, which must be one its type
+/// decrypts. `None` when the key is not a KEM key.
+pub(super) fn ml_kem_public_jwk(
     private_key_pem: &str,
-) -> Result<Option<Vec<GeneratedKeyJwk>>, KeyMaterialError> {
+    algorithm: JwaEncryptionAlgorithm,
+) -> Result<Option<GeneratedKeyJwk>, KeyMaterialError> {
     let Some(key) = parse_kem_private_key(private_key_pem) else {
         return Ok(None);
     };
-    let enc_algs: [JwaEncryptionAlgorithm; 2] = match key.kind() {
-        KemKind::MlKem768 => [
-            JwaEncryptionAlgorithm::Hpke12,
-            JwaEncryptionAlgorithm::Hpke12Ke,
-        ],
-        KemKind::MlKem1024 => [
-            JwaEncryptionAlgorithm::Hpke13,
-            JwaEncryptionAlgorithm::Hpke13Ke,
-        ],
-        KemKind::XWing => [
-            JwaEncryptionAlgorithm::Hpke9,
-            JwaEncryptionAlgorithm::Hpke9Ke,
-        ],
-    };
-    let pk_bytes = key
+    if !key
+        .kind()
+        .algorithm()
+        .encryption_algorithms()
+        .contains(&algorithm)
+    {
+        return Err(KeyMaterialError::InvalidInput(format!(
+            "a {} key cannot decrypt {algorithm}",
+            key.kind().algorithm()
+        )));
+    }
+    let public_key = key
         .public_key()
         .map_err(|error| internal_msg(error.to_string()))?;
-
-    let pub_b64 = URL_SAFE_NO_PAD.encode(&pk_bytes);
-    let jwks = enc_algs
-        .into_iter()
-        .map(|enc_alg| GeneratedKeyJwk {
-            algorithm: JwkAlgorithm::Encryption(enc_alg),
-            jwk: PublicJwk::Akp {
-                key_use: Some("enc".to_owned()),
-                alg: enc_alg.as_str().to_owned(),
-                kid: None,
-                pub_key: pub_b64.clone(),
-                x5c: None,
-                x5t: None,
-                x5t_s256: None,
-            },
-        })
-        .collect();
-    Ok(Some(jwks))
+    Ok(Some(GeneratedKeyJwk {
+        algorithm: JwkAlgorithm::Encryption(algorithm),
+        jwk: PublicJwk::Akp {
+            key_use: Some("enc".to_owned()),
+            alg: algorithm.as_str().to_owned(),
+            kid: None,
+            pub_key: URL_SAFE_NO_PAD.encode(public_key),
+            x5c: None,
+            x5t: None,
+            x5t_s256: None,
+        },
+    }))
 }

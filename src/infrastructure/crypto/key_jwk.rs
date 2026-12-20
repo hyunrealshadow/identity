@@ -9,11 +9,13 @@ use crate::{
             jwk_wire::PublicJwkWire,
         },
     },
-    domain::key::{JwaSigningAlgorithm, JwkAlgorithm, generator::KeyMaterialError},
+    domain::key::{
+        JwaEncryptionAlgorithm, JwaSigningAlgorithm, JwkAlgorithm, generator::KeyMaterialError,
+    },
     infrastructure::crypto::{
-        key::{generate_all_jwks_for_key, generate_encryption_jwks_for_key, generate_jwks_for_key},
+        key::{generate_all_jwks_for_key, generate_encryption_jwk_for_key, generate_jwks_for_key},
         ml_dsa::ml_dsa_public_jwk,
-        ml_kem::ml_kem_public_jwks,
+        ml_kem::{infer_ml_kem_algorithm_from_private_key_pem, ml_kem_public_jwk},
     },
 };
 
@@ -78,10 +80,7 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
                 jwk,
             }]);
         }
-        if ml_kem_public_jwks(private_key_pem)
-            .map_err(key::error::JwkGenerationFailed::map_source())?
-            .is_some()
-        {
+        if infer_ml_kem_algorithm_from_private_key_pem(private_key_pem).is_some() {
             return Err(key::error::JwkGenerationFailed.with_source(
                 KeyMaterialError::InvalidInput("KEM keys cannot sign".to_owned()),
             ));
@@ -96,18 +95,19 @@ impl KeyJwkGenerator for KeyJwkGeneratorImpl {
     fn generate_for_encryption(
         &self,
         private_key_pem: &str,
-    ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
-        if let Some(jwks) = ml_kem_public_jwks(private_key_pem)
+        encryption: JwaEncryptionAlgorithm,
+    ) -> Result<GeneratedKeyJwk, AppError> {
+        if let Some(jwk) = ml_kem_public_jwk(private_key_pem, encryption)
             .map_err(key::error::JwkGenerationFailed::map_source())?
         {
-            return Ok(jwks);
+            return Ok(jwk);
         }
-        let jwks = bindings(generate_encryption_jwks_for_key(private_key_pem))?;
-        if jwks.is_empty() {
-            return Err(key::error::JwkGenerationFailed.with_source(
-                KeyMaterialError::InvalidInput("the key cannot decrypt".to_owned()),
-            ));
-        }
-        Ok(jwks)
+        bindings(generate_encryption_jwk_for_key(private_key_pem, encryption).map(|jwk| vec![jwk]))?
+            .pop()
+            .ok_or_else(|| {
+                key::error::JwkGenerationFailed.with_source(KeyMaterialError::InvalidInput(
+                    "the key cannot decrypt".to_owned(),
+                ))
+            })
     }
 }

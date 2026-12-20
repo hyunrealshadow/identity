@@ -27,6 +27,11 @@ import { AlgorithmSelect } from './algorithm-select'
 
 const noVariables = {}
 
+/** Integrated or Key Encryption, for the HPKE modes that share a KEM. */
+function hpkeMode(algorithm: string): 'integrated' | 'keyEncryption' | null {
+  if (!algorithm.startsWith('HPKE-')) return null
+  return algorithm.endsWith('-KE') ? 'keyEncryption' : 'integrated'
+}
 
 export function AddRequestEncryptionKeyDialog({
   state,
@@ -48,18 +53,25 @@ export function AddRequestEncryptionKeyDialog({
     'missing_request_encryption_key_algorithms',
   )
   const keys = algorithms.data?.requestEncryptionKeyAlgorithms ?? []
-  // A new key is a deliberate choice: nothing is preselected.
+  // A new key is a deliberate choice: nothing is preselected. It serves the
+  // one JWE algorithm chosen for it.
   const [choice, setChoice] = useState<KeyAlgorithm | null>(null)
+  const [algorithm, setAlgorithm] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState<RbacFeedbackState | null>(null)
   const selected = keys.find((key) => key.keyAlgorithm === choice) ?? null
+  const chosenAlgorithm =
+    algorithm !== null && selected?.algorithms.includes(algorithm) ? algorithm : null
 
   async function submit() {
-    if (pending || !selected) return
+    if (pending || !selected || !chosenAlgorithm) return
     setPending(true)
     setFeedback(null)
     try {
-      const result = await mutations.createRequestEncryption(selected.keyAlgorithm)
+      const result = await mutations.createRequestEncryption(
+        chosenAlgorithm,
+        selected.keyAlgorithm,
+      )
       if (!result.data?.createRequestEncryptionKey) {
         setFeedback(mutationFeedback(result, 'missing_create_request_encryption_key_payload'))
         return
@@ -82,6 +94,7 @@ export function AddRequestEncryptionKeyDialog({
         if (!open) {
           setFeedback(null)
           setChoice(null)
+          setAlgorithm(null)
         }
       }}
     >
@@ -102,7 +115,10 @@ export function AddRequestEncryptionKeyDialog({
             label={t('keysKeyType')}
             placeholder={t('keysChooseKeyType')}
             value={selected?.keyAlgorithm ?? null}
-            onChange={(id) => setChoice(id as KeyAlgorithm)}
+            onChange={(id) => {
+              setChoice(id as KeyAlgorithm)
+              setAlgorithm(null)
+            }}
             isDisabled={pending || keys.length === 0}
             options={keys.map((key) => ({
               id: key.keyAlgorithm,
@@ -110,11 +126,31 @@ export function AddRequestEncryptionKeyDialog({
               detail: key.algorithms.join(', '),
             }))}
           />
+          <AlgorithmSelect
+            label={t('keysEncryptionAlgorithm')}
+            placeholder={t('keysChooseEncryptionAlgorithm')}
+            value={chosenAlgorithm}
+            onChange={setAlgorithm}
+            isDisabled={pending || !selected}
+            options={(selected?.algorithms ?? []).map((name) => {
+              const mode = hpkeMode(name)
+              return {
+                id: name,
+                name,
+                detail:
+                  mode === 'integrated'
+                    ? t('keysHpkeIntegrated')
+                    : mode === 'keyEncryption'
+                      ? t('keysHpkeKeyEncryption')
+                      : '',
+              }
+            })}
+          />
           <DialogFooter>
             <Button type="button" variant="outline" disabled={pending} onClick={() => state.close()}>
               {t('tableCancel')}
             </Button>
-            <Button type="submit" disabled={!selected} loading={pending}>
+            <Button type="submit" disabled={!chosenAlgorithm} loading={pending}>
               {pending ? null : <Plus className="size-4" aria-hidden="true" />}
               {t('keysAdd')}
             </Button>

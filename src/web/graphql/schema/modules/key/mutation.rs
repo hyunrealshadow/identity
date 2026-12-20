@@ -76,6 +76,7 @@ impl KeyMutation {
             .create_request_encryption_key(
                 &request_authority(ctx)?,
                 CreateRequestEncryptionKeyCommand {
+                    algorithm: input.algorithm,
                     key_algorithm: input.key_algorithm.into(),
                     client_mutation_id: input.client_mutation_id,
                 },

@@ -383,7 +383,7 @@ describe('default signing algorithm and setAsDefault', () => {
 })
 
 describe('request encryption keys', () => {
-  it('adds only the key type the administrator chooses', async () => {
+  it('adds a key for the one algorithm the administrator chooses', async () => {
     mocks.createRequestEncryption.mockResolvedValueOnce({
       data: { createRequestEncryptionKey: { key: { id: 'key-2' } } },
       errors: [],
@@ -399,11 +399,22 @@ describe('request encryption keys', () => {
     expect(within(dialog).getByText('Choose a key type')).toBeTruthy()
     expect((add as HTMLButtonElement).disabled).toBe(true)
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Key type' }))
+    await userEvent.click(await screen.findByRole('option', { name: /^MLKEM768-X25519/ }))
+    // The key type alone is not enough: the algorithm is chosen too.
+    expect((add as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Encryption algorithm' }))
+    expect(await screen.findByRole('option', { name: /^HPKE-9\s*Integrated encryption/ })).toBeTruthy()
+    await userEvent.click(await screen.findByRole('option', { name: /^HPKE-9-KE/ }))
+    // Another key type clears the algorithm chosen for the previous one.
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Key type' }))
     await userEvent.click(await screen.findByRole('option', { name: /^EC P-256/ }))
+    expect((add as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Encryption algorithm' }))
+    await userEvent.click(await screen.findByRole('option', { name: /^ECDH-ES/ }))
     await userEvent.click(add)
 
     await waitFor(() => {
-      expect(mocks.createRequestEncryption).toHaveBeenCalledWith('ECDSA_P256')
+      expect(mocks.createRequestEncryption).toHaveBeenCalledWith('ECDH-ES', 'ECDSA_P256')
     })
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
     expect(mocks.createSigning).not.toHaveBeenCalled()

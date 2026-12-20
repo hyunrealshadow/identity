@@ -7,7 +7,7 @@ use base64::{
 use const_oid::ObjectIdentifier;
 use der::{Decode, Reader, SliceReader, asn1::UintRef};
 use identity_domain::key::{
-    JwaSigningAlgorithm,
+    JwaEncryptionAlgorithm, JwaSigningAlgorithm,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec, KeyMaterialError},
     model::{AsymmetricKeyAlgorithm, AsymmetricKeyData},
 };
@@ -428,23 +428,22 @@ pub fn generate_jwks_for_key(
     Ok(jwks)
 }
 
-/// Public JWK bindings for a request encryption key, one per JWE algorithm
-/// its type decrypts. A key that signs never gets these.
-pub fn generate_encryption_jwks_for_key(
+/// The public JWK of a request encryption key for `encryption`, the one JWE
+/// algorithm it decrypts. A key that signs never gets this.
+pub fn generate_encryption_jwk_for_key(
     private_key_pem: &str,
-) -> Result<Vec<(String, Jwk)>, KeyMaterialError> {
+    encryption: JwaEncryptionAlgorithm,
+) -> Result<(String, Jwk), KeyMaterialError> {
     let algorithm = infer_algorithm_from_private_key_pem(private_key_pem)?;
-    let mut base_jwk = public_jwk_from_private_key_pem_without_alg(private_key_pem)?;
-    base_jwk.set_key_use("enc");
-    Ok(algorithm
-        .encryption_algorithms()
-        .iter()
-        .map(|encryption| {
-            let mut jwk = base_jwk.clone();
-            jwk.set_algorithm(encryption.as_str());
-            (encryption.as_str().to_owned(), jwk)
-        })
-        .collect())
+    if !algorithm.encryption_algorithms().contains(&encryption) {
+        return Err(KeyMaterialError::InvalidInput(format!(
+            "a {algorithm} key cannot decrypt {encryption}"
+        )));
+    }
+    let mut jwk = public_jwk_from_private_key_pem_without_alg(private_key_pem)?;
+    jwk.set_key_use("enc");
+    jwk.set_algorithm(encryption.as_str());
+    Ok((encryption.as_str().to_owned(), jwk))
 }
 
 fn primary_jwa_algorithm_for_private_key(

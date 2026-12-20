@@ -20,9 +20,9 @@
 use std::{collections::HashSet, sync::Arc};
 
 use identity_domain::key::{
-    AsymmetricKeyAlgorithm, JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME, KeyData, KeyOid,
-    KeyRepository, KeyWithMaterial, REQUEST_ENCRYPTION_KEY_ALGORITHMS,
-    SetDefaultSigningAlgorithmTransaction,
+    AsymmetricKeyAlgorithm, JwaEncryptionAlgorithm, JwaSigningAlgorithm, JwkAlgorithm,
+    KEY_LIFETIME, KeyData, KeyOid, KeyRepository, KeyWithMaterial,
+    REQUEST_ENCRYPTION_KEY_ALGORITHMS, SetDefaultSigningAlgorithmTransaction,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 pub use identity_domain::key::{
@@ -133,7 +133,9 @@ pub struct CreateSigningKeyCommand {
 
 #[derive(Debug, Clone)]
 pub struct CreateRequestEncryptionKeyCommand {
-    /// One of [`request_encryption_key_algorithms`].
+    /// The JOSE `alg` the key decrypts, its only one.
+    pub algorithm: String,
+    /// One of [`request_encryption_key_algorithms`] that decrypts `algorithm`.
     pub key_algorithm: AsymmetricKeyAlgorithm,
     pub client_mutation_id: Option<String>,
 }
@@ -400,12 +402,24 @@ impl KeyManagementService {
                 )
                 .with_field("key_algorithm"));
             }
+            // One key, one JWE algorithm: draft-ietf-jose-hpke-encrypt
+            // advises against one KEM key in several modes.
+            let encryption = command
+                .algorithm
+                .parse::<JwaEncryptionAlgorithm>()
+                .ok()
+                .filter(|encryption| algorithm.encryption_algorithms().contains(encryption))
+                .ok_or_else(|| {
+                    instance::error::UnsupportedKeyAlgorithm::new(command.algorithm.as_str())
+                        .with_field("algorithm")
+                })?;
             let data = self
                 .key_generator
                 .generate(&AsymmetricKeySpec::new(algorithm))?;
-            let jwks = self
-                .jwk_generator
-                .generate_for_encryption(&data.private_key)?;
+            let jwks = vec![
+                self.jwk_generator
+                    .generate_for_encryption(&data.private_key, encryption)?,
+            ];
             let now = Timestamp::now();
             let oid = KeyOid::generate();
             let record = self

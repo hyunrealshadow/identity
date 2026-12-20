@@ -2,8 +2,9 @@ use std::{collections::HashSet, sync::Arc};
 
 pub use identity_domain::key::GeneratedKeyJwk;
 use identity_domain::key::{
-    AsymmetricKeyAlgorithm, AsymmetricKeyData, CreateKeyJwkInput, JwaSigningAlgorithm,
-    JwkAlgorithm, KEY_LIFETIME, KeyData, KeyJwk, KeyOid, KeyRepository, KeyWithMaterial,
+    AsymmetricKeyAlgorithm, AsymmetricKeyData, CreateKeyJwkInput, JwaEncryptionAlgorithm,
+    JwaSigningAlgorithm, JwkAlgorithm, KEY_LIFETIME, KeyData, KeyJwk, KeyOid, KeyRepository,
+    KeyWithMaterial,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 use identity_domain::secret::Stored;
@@ -32,12 +33,13 @@ pub trait KeyJwkGenerator: Send + Sync {
         signing: &[JwaSigningAlgorithm],
     ) -> Result<Vec<GeneratedKeyJwk>, AppError>;
 
-    /// Bindings for a request encryption key, one per JWE algorithm it
-    /// decrypts.
+    /// The one binding of a request encryption key: it decrypts `encryption`
+    /// only, so no key serves two JWE algorithms (or two HPKE modes).
     fn generate_for_encryption(
         &self,
         private_key_pem: &str,
-    ) -> Result<Vec<GeneratedKeyJwk>, AppError>;
+        encryption: JwaEncryptionAlgorithm,
+    ) -> Result<GeneratedKeyJwk, AppError>;
 }
 
 /// Issues the certificate a signing key is published with (`x5c`, `x5t`,

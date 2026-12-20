@@ -701,10 +701,13 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
             .is_err()
         );
 
-        let jwks = KeyJwkGeneratorImpl
-            .generate_for_encryption(&data.private_key)
-            .unwrap();
-        assert_eq!(jwks.len(), 2);
+        // One binding per call; both modes share this key here only to
+        // exercise the two code paths.
+        let jwks = [integrated_alg, ke_alg].map(|encryption| {
+            KeyJwkGeneratorImpl
+                .generate_for_encryption(&data.private_key, encryption.parse().unwrap())
+                .unwrap()
+        });
         assert_eq!(jwks[0].algorithm.as_str(), integrated_alg);
         assert_eq!(jwks[1].algorithm.as_str(), ke_alg);
 
@@ -793,7 +796,7 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
         assert_eq!(hdr_ke.content_encryption(), Some("A256GCM"));
         assert!(hdr_ke.claim("ek").is_some());
 
-        // Rotation preserves KEM algorithm and emits two new encryption JWKs.
+        // Rotation keeps the KEM and the one JWE algorithm published.
         let now = Timestamp::now();
         let rotated = KeyRotationMaterialGeneratorImpl::default()
             .generate(
@@ -802,7 +805,7 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
                         oid: KeyOid::generate(),
                         key_type: KeyType::Asymmetric,
                         key_use: KeyUse::RequestEncryption,
-                        algorithms: vec![],
+                        algorithms: vec![ke_alg.to_owned()],
                         key_ids: vec![],
                         has_certificate: false,
                         rotated_from: None,
@@ -822,9 +825,8 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
             panic!("expected asymmetric key");
         };
         assert_ne!(next_data.public_key, data.public_key);
-        assert_eq!(rotated.jwks.len(), 2);
-        assert_eq!(rotated.jwks[0].algorithm.as_str(), integrated_alg);
-        assert_eq!(rotated.jwks[1].algorithm.as_str(), ke_alg);
+        assert_eq!(rotated.jwks.len(), 1);
+        assert_eq!(rotated.jwks[0].algorithm.as_str(), ke_alg);
     }
 }
 
@@ -881,6 +883,7 @@ mod request_encryption {
         },
     };
     use identity_domain::key::{
+        AsymmetricKeyAlgorithm, JwaEncryptionAlgorithm, JwkAlgorithm,
         REQUEST_ENCRYPTION_KEY_ALGORITHMS,
         generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
     };
@@ -896,17 +899,11 @@ mod request_encryption {
             let data = AsymmetricKeyGeneratorImpl
                 .generate(&AsymmetricKeySpec::new(algorithm))
                 .unwrap();
-            let jwks = KeyJwkGeneratorImpl
-                .generate_for_encryption(&data.private_key)
-                .unwrap_or_else(|error| panic!("{algorithm:?}: {error:?}"));
-            let published: Vec<&str> = jwks.iter().map(|jwk| jwk.algorithm.as_str()).collect();
-            let expected: Vec<&str> = algorithm
-                .encryption_algorithms()
-                .iter()
-                .map(|encryption| encryption.as_str())
-                .collect();
-            assert_eq!(published, expected, "{algorithm:?}");
-            for (jwk, encryption) in jwks.iter().zip(algorithm.encryption_algorithms()) {
+            for &encryption in algorithm.encryption_algorithms() {
+                let jwk = KeyJwkGeneratorImpl
+                    .generate_for_encryption(&data.private_key, encryption)
+                    .unwrap_or_else(|error| panic!("{algorithm:?} {encryption}: {error:?}"));
+                assert_eq!(jwk.algorithm, JwkAlgorithm::Encryption(encryption));
                 assert_eq!(jwk.jwk.key_id(), None);
                 let content = (!encryption.is_hpke_integrated()).then_some("A256GCM");
                 let compact = encrypt_compact_with_public_jwk_with_content_type(
@@ -929,13 +926,41 @@ mod request_encryption {
     }
 
     #[test]
-    fn a_signing_only_key_gets_no_encryption_jwks() {
+    fn a_key_gets_no_binding_for_an_algorithm_its_type_does_not_decrypt() {
         let data = generate_ed25519_key().unwrap();
         assert!(
             KeyJwkGeneratorImpl
-                .generate_for_encryption(&data.private_key)
+                .generate_for_encryption(&data.private_key, JwaEncryptionAlgorithm::EcdhEs)
                 .is_err()
         );
+        for (algorithm, foreign) in [
+            (
+                AsymmetricKeyAlgorithm::MlKem768X25519,
+                JwaEncryptionAlgorithm::Hpke12,
+            ),
+            (
+                AsymmetricKeyAlgorithm::MlKem768,
+                JwaEncryptionAlgorithm::Hpke13Ke,
+            ),
+            (
+                AsymmetricKeyAlgorithm::Rsa2048,
+                JwaEncryptionAlgorithm::EcdhEs,
+            ),
+            (
+                AsymmetricKeyAlgorithm::EcdsaP256,
+                JwaEncryptionAlgorithm::RsaOaep,
+            ),
+        ] {
+            let data = AsymmetricKeyGeneratorImpl
+                .generate(&AsymmetricKeySpec::new(algorithm))
+                .unwrap();
+            assert!(
+                KeyJwkGeneratorImpl
+                    .generate_for_encryption(&data.private_key, foreign)
+                    .is_err(),
+                "{algorithm:?} {foreign}"
+            );
+        }
     }
 }
 

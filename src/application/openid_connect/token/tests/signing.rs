@@ -164,8 +164,9 @@ impl KeyJwkGenerator for TestKeyJwkGenerator {
     fn generate_for_encryption(
         &self,
         _private_key_pem: &str,
-    ) -> Result<Vec<GeneratedKeyJwk>, AppError> {
-        Ok(vec![])
+        _encryption: identity_domain::key::JwaEncryptionAlgorithm,
+    ) -> Result<GeneratedKeyJwk, AppError> {
+        Err(crate::error::codes::common::error::InternalError.into_error())
     }
 }
 
