@@ -20,7 +20,10 @@ use josekit::{
 use serde_json::json;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use x509_cert::{Certificate, ext::pkix::name::GeneralName};
+use x509_cert::{
+    Certificate,
+    ext::pkix::{KeyUsage, KeyUsages, name::GeneralName},
+};
 
 use crate::crypto::{
     certificate::generate_self_signed_certificate,
@@ -49,6 +52,16 @@ fn test_rsa_key_and_cert() -> (String, String) {
 /// Parses a PEM certificate strictly, as DER.
 fn parse_certificate(pem: &str) -> Certificate {
     Certificate::from_der(&certificate_der(pem).unwrap()).unwrap()
+}
+
+/// The certificate's `keyUsage` extension and whether it is critical.
+fn key_usage(pem: &str) -> (bool, KeyUsage) {
+    let certificate = parse_certificate(pem);
+    certificate
+        .tbs_certificate()
+        .get_extension::<KeyUsage>()
+        .unwrap()
+        .expect("keyUsage extension")
 }
 
 /// The certificate's dNSName subject alternative names.
@@ -162,6 +175,11 @@ fn certificates_are_well_formed_and_self_signed_for_every_signing_algorithm() {
         .unwrap_or_else(|error| panic!("{algorithm} ({jws_alg}): {error}"));
         assert_self_signed(&pem, jws_alg);
         assert_eq!(subject_alt_names(&pem), ["id.example.com"]);
+        // Only signing keys carry a certificate, so every algorithm asserts
+        // digitalSignature and nothing else.
+        let (critical, usage) = key_usage(&pem);
+        assert!(critical, "{algorithm}");
+        assert_eq!(usage.0, KeyUsages::DigitalSignature, "{algorithm}");
         let certificate = parse_certificate(&pem);
         assert_eq!(
             certificate.tbs_certificate().subject(),

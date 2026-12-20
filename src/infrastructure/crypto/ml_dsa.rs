@@ -19,7 +19,7 @@ use pem_rfc7468::LineEnding;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
-use super::x509::{KeyUsage, SelfSignedCertificate};
+use super::x509::SelfSignedCertificate;
 
 const OID_ML_DSA_44: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.17");
 const OID_ML_DSA_65: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.18");
@@ -198,7 +198,6 @@ pub(super) fn generate_ml_dsa_self_signed_certificate(
             not_after,
             spki_der: spki_der.as_ref(),
             signature_algorithm_der: &signature_algorithm_der,
-            key_usage: KeyUsage::DigitalSignature,
         },
         |tbs| {
             let mut signature = vec![0u8; key_pair.algorithm().signature_len()];

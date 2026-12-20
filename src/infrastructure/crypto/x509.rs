@@ -28,30 +28,6 @@ const OID_KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15"
 const OID_SUBJECT_ALT_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.17");
 const OID_BASIC_CONSTRAINTS: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.19");
 
-/// The `keyUsage` bits a self-signed certificate asserts. Every certificate
-/// we issue signs; RSA keys add keyEncipherment and EC keys keyAgreement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum KeyUsage {
-    /// digitalSignature only.
-    DigitalSignature,
-    /// digitalSignature and keyEncipherment.
-    KeyEncipherment,
-    /// digitalSignature and keyAgreement.
-    KeyAgreement,
-}
-
-impl KeyUsage {
-    /// The KeyUsage BIT STRING as (unused bits, first byte): digitalSignature is
-    /// bit 0, keyEncipherment bit 2 and keyAgreement bit 4 (RFC 5280 §4.2.1.3).
-    fn bits(self) -> (u8, u8) {
-        match self {
-            Self::DigitalSignature => (7, 0x80),
-            Self::KeyEncipherment => (5, 0xa0),
-            Self::KeyAgreement => (3, 0x88),
-        }
-    }
-}
-
 /// What a self-signed certificate states about its key.
 pub(super) struct SelfSignedCertificate<'a> {
     pub dns_name: &'a str,
@@ -61,7 +37,6 @@ pub(super) struct SelfSignedCertificate<'a> {
     pub spki_der: &'a [u8],
     /// DER `AlgorithmIdentifier` of the certificate signature.
     pub signature_algorithm_der: &'a [u8],
-    pub key_usage: KeyUsage,
 }
 
 /// Builds and signs a self-signed certificate, returned as PEM. `sign` gets the
@@ -118,7 +93,6 @@ pub(super) fn self_signed_certificate(
     let extensions_der = encode_extensions(
         &subject_public_key_bits(certificate.spki_der)?,
         certificate.dns_name,
-        certificate.key_usage,
     )?;
 
     let tbs_der = encode_sequence(
@@ -288,16 +262,14 @@ fn subject_public_key_bits(spki_der: &[u8]) -> Result<Vec<u8>, KeyMaterialError>
         .ok_or_else(|| internal_msg("subjectPublicKey has unused bits"))
 }
 
-fn encode_extensions(
-    public_key_bits: &[u8],
-    dns_name: &str,
-    key_usage: KeyUsage,
-) -> Result<Vec<u8>, KeyMaterialError> {
+fn encode_extensions(public_key_bits: &[u8], dns_name: &str) -> Result<Vec<u8>, KeyMaterialError> {
     // BasicConstraints (critical, cA absent = end entity)
     let bc = encode_extension(OID_BASIC_CONSTRAINTS, true, &encode_sequence(&[]))?;
 
-    let (unused_bits, usage) = key_usage.bits();
-    let ku_bits = BitStringRef::new(unused_bits, &[usage])
+    // KeyUsage (critical): digitalSignature (bit 0) only. Only signing keys
+    // carry a certificate, and they never encrypt or agree keys (RFC 5280
+    // §4.2.1.3).
+    let ku_bits = BitStringRef::new(7, &[0x80])
         .map_err(der_err)?
         .to_der()
         .map_err(der_err)?;

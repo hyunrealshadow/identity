@@ -17,7 +17,7 @@ use josekit::{
 };
 use url::Url;
 
-use super::x509::{self, KeyUsage, SelfSignedCertificate};
+use super::x509::{self, SelfSignedCertificate};
 
 const OID_SHA256_WITH_RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11");
 const OID_SHA512_WITH_RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.13");
@@ -42,7 +42,6 @@ fn invalid_key(algorithm: &AsymmetricKeyAlgorithm) -> KeyMaterialError {
 struct CertificateKey {
     spki_der: Vec<u8>,
     signature_algorithm_der: Vec<u8>,
-    key_usage: KeyUsage,
     signer: Box<dyn JwsSigner>,
     /// JWS ECDSA signatures are `r || s`; X.509 wants them DER encoded.
     ecdsa: bool,
@@ -85,7 +84,6 @@ pub fn generate_self_signed_certificate(
             not_after,
             spki_der: &key.spki_der,
             signature_algorithm_der: &key.signature_algorithm_der,
-            key_usage: key.key_usage,
         },
         |tbs| {
             let signature = key.signer.sign(tbs).map_err(internal)?;
@@ -133,7 +131,6 @@ fn certificate_key(
             return Ok(CertificateKey {
                 signature_algorithm_der: x509::spki_algorithm_identifier(&spki_der)?,
                 spki_der,
-                key_usage: KeyUsage::KeyEncipherment,
                 signer,
                 ecdsa: false,
             });
@@ -154,7 +151,6 @@ fn certificate_key(
         return Ok(CertificateKey {
             spki_der: key_pair.to_der_public_key(),
             signature_algorithm_der: x509::algorithm_identifier(oid, true)?,
-            key_usage: KeyUsage::KeyEncipherment,
             signer,
             ecdsa: false,
         });
@@ -168,7 +164,6 @@ fn certificate_key(
         Ok(CertificateKey {
             spki_der: key_pair.to_der_public_key(),
             signature_algorithm_der: x509::algorithm_identifier(oid, false)?,
-            key_usage: KeyUsage::KeyAgreement,
             signer: signer.map_err(internal)?,
             ecdsa: true,
         })
@@ -182,7 +177,6 @@ fn certificate_key(
             Ok(CertificateKey {
                 spki_der: key_pair.to_der_public_key(),
                 signature_algorithm_der: x509::algorithm_identifier(oid, false)?,
-                key_usage: KeyUsage::DigitalSignature,
                 signer: Box::new(EdDSA.signer_from_pem(pem).map_err(internal)?),
                 ecdsa: false,
             })
