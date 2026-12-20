@@ -12,3 +12,4 @@ E13009 = Unsupported key algorithm: { $algorithm }.
 E13010 = The application URL must be a valid HTTPS origin without a path, query, or fragment.
 E13011 = Console URL is required.
 E13012 = Enter a valid HTTPS origin without credentials, a path, query, or fragment. The /console path is added automatically.
+E13013 = Choose a token signing algorithm.

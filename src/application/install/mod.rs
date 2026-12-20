@@ -63,8 +63,9 @@ pub struct InstallInput {
     /// Exact HTTPS origin of the management console, e.g.
     /// `https://console.example.com`.
     pub console_url: String,
-    /// The algorithm the first signing key signs with.
-    pub signing_algorithm: JwaSigningAlgorithm,
+    /// The algorithm the first signing key signs with. The installer chooses
+    /// it; there is no default.
+    pub signing_algorithm: Option<JwaSigningAlgorithm>,
     /// Which key the algorithm signs with when it offers several (EdDSA);
     /// `None` selects its default.
     pub key_algorithm: Option<AsymmetricKeyAlgorithm>,
@@ -360,10 +361,10 @@ fn validate_install_input(input: InstallInput) -> Result<ValidatedInstallInput, 
         "console_url",
         normalize_console_url(&input.console_url),
     );
-    let key_algorithm = collect_field(
+    let signing = collect_field(
         &mut validation,
         "signing_algorithm",
-        install_key_algorithm(input.signing_algorithm, input.key_algorithm),
+        install_signing(input.signing_algorithm, input.key_algorithm),
     );
     if validation
         .validation()
@@ -380,7 +381,7 @@ fn validate_install_input(input: InstallInput) -> Result<ValidatedInstallInput, 
         Some(issuer),
         Some(application_url),
         Some(console_url),
-        Some(key_algorithm),
+        Some((signing_algorithm, key_algorithm)),
     ) = (
         username,
         email,
@@ -389,7 +390,7 @@ fn validate_install_input(input: InstallInput) -> Result<ValidatedInstallInput, 
         issuer,
         application_url,
         console_url,
-        key_algorithm,
+        signing,
     )
     else {
         return Err(validation);
@@ -403,7 +404,7 @@ fn validate_install_input(input: InstallInput) -> Result<ValidatedInstallInput, 
         issuer,
         application_url,
         console_url,
-        signing_algorithm: input.signing_algorithm,
+        signing_algorithm,
         key_algorithm,
     })
 }
@@ -527,15 +528,17 @@ fn login_app_domain(application_url: &Url) -> Option<String> {
         .then(|| application_url.origin().ascii_serialization())
 }
 
-/// The key of the first signing key, which must be one the chosen
-/// algorithm signs with.
-fn install_key_algorithm(
-    algorithm: JwaSigningAlgorithm,
+/// The chosen algorithm of the first signing key and its key, which must be
+/// one the algorithm signs with.
+fn install_signing(
+    algorithm: Option<JwaSigningAlgorithm>,
     requested: Option<AsymmetricKeyAlgorithm>,
-) -> Result<AsymmetricKeyAlgorithm, AppError> {
-    algorithm
+) -> Result<(JwaSigningAlgorithm, AsymmetricKeyAlgorithm), AppError> {
+    let algorithm = algorithm.ok_or(install::error::SigningAlgorithmRequired)?;
+    let key = algorithm
         .key_algorithm_for_new_key(requested)
-        .ok_or_else(|| install::error::UnsupportedAlgorithm::new(algorithm.as_str()).into())
+        .ok_or_else(|| install::error::UnsupportedAlgorithm::new(algorithm.as_str()))?;
+    Ok((algorithm, key))
 }
 
 #[cfg(test)]
@@ -592,7 +595,7 @@ mod tests {
             domain: "identity.example.com".to_owned(),
             application_url: "https://login.example.com".to_owned(),
             console_url: "https://console.example.com".to_owned(),
-            signing_algorithm,
+            signing_algorithm: Some(signing_algorithm),
             key_algorithm,
         }
     }
@@ -606,7 +609,7 @@ mod tests {
             domain: "invalid domain".to_owned(),
             application_url: "not-a-url".to_owned(),
             console_url: "not-a-url".to_owned(),
-            signing_algorithm: JwaSigningAlgorithm::Es256,
+            signing_algorithm: None,
             key_algorithm: None,
         })
         .expect_err("invalid form should fail validation");
@@ -616,7 +619,7 @@ mod tests {
             .validation()
             .expect("validation details should be attached")
             .fields();
-        assert_eq!(fields.len(), 6);
+        assert_eq!(fields.len(), 7);
         assert_eq!(
             fields
                 .iter()
@@ -629,6 +632,7 @@ mod tests {
                 ("domain", 13005),
                 ("application_url", 13010),
                 ("console_url", 13012),
+                ("signing_algorithm", 13013),
             ]
         );
     }
@@ -642,7 +646,7 @@ mod tests {
             domain: "identity.example.com".to_owned(),
             application_url: "https://login.example.com".to_owned(),
             console_url: "https://console.example.com".to_owned(),
-            signing_algorithm: JwaSigningAlgorithm::Es256,
+            signing_algorithm: Some(JwaSigningAlgorithm::Es256),
             key_algorithm: None,
         })
         .expect("three different HTTPS origins are allowed");

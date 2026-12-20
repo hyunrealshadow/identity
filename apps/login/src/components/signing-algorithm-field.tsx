@@ -33,27 +33,30 @@ function AlgorithmText({ option }: { option: SigningAlgorithmOption }) {
 /**
  * The signing algorithm of the first key, led by its JWA name with the key
  * behind it after, as in the Console. Submits `signing_algorithm` and
- * `key_algorithm` as the two enum values of the chosen option.
+ * `key_algorithm` as the two enum values of the chosen option. Nothing is
+ * chosen until the installer picks an option.
  */
 export function SigningAlgorithmField({
   label,
   description,
+  placeholder,
   options,
   defaultValue,
 }: {
   label: string
   description?: string
+  placeholder: string
   options: readonly SigningAlgorithmOption[]
-  /** The {@link optionId} selected first, such as `ES256:ECDSA_P256`. */
-  defaultValue: string
+  /** The {@link optionId} submitted before, such as `ES256:ECDSA_P256`. */
+  defaultValue?: string
 }) {
   const id = useId()
   const errorId = `${id}-error`
   const descriptionId = `${id}-description`
   const message = useFieldValidationError('signing_algorithm')
   const byId = new Map(options.map((option) => [optionId(option), option]))
-  const [choice, setChoice] = useState(defaultValue)
-  const selected = byId.get(choice) ?? options[0]
+  const [choice, setChoice] = useState(defaultValue ?? '')
+  const selected = byId.get(choice)
   const describedBy =
     [description ? descriptionId : undefined, message ? errorId : undefined]
       .filter(Boolean)
@@ -69,7 +72,7 @@ export function SigningAlgorithmField({
         </>
       ) : null}
       <Select
-        value={selected ? optionId(selected) : ''}
+        value={selected ? optionId(selected) : null}
         onValueChange={(next: string | null) => {
           if (next !== null) setChoice(String(next))
         }}
@@ -87,7 +90,7 @@ export function SigningAlgorithmField({
           <SelectValue>
             {(value: string | null) => {
               const option = value ? byId.get(value) : undefined
-              return option ? <AlgorithmText option={option} /> : null
+              return option ? <AlgorithmText option={option} /> : placeholder
             }}
           </SelectValue>
         </SelectTrigger>

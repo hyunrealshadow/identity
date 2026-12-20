@@ -337,6 +337,7 @@ export const InstallErrorCode = {
   ApplicationUrlInvalid: 13010,
   ConsoleUrlRequired: 13011,
   ConsoleUrlInvalid: 13012,
+  SigningAlgorithmRequired: 13013,
 } as const
 
 export const InstanceErrorCode = {

@@ -720,6 +720,16 @@
     "module": "install"
   },
   {
+    "code": 13013,
+    "group": "InstallErrorCode",
+    "name": "SigningAlgorithmRequired",
+    "kind": "validation",
+    "fluentKey": "E13013",
+    "requiredParams": [],
+    "optionalParams": [],
+    "module": "install"
+  },
+  {
     "code": 14000,
     "group": "DataProtectionErrorCode",
     "name": "InvalidProtectedPayload",

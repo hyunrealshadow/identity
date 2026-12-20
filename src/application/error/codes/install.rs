@@ -14,5 +14,6 @@ define_error_codes! {
         ApplicationUrlInvalid = 13010 { kind: Validation },
         ConsoleUrlRequired = 13011 { kind: Validation },
         ConsoleUrlInvalid = 13012 { kind: Validation },
+        SigningAlgorithmRequired = 13013 { kind: Validation },
     }
 }

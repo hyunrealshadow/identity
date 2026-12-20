@@ -200,7 +200,7 @@ impl AppBuilder {
                     .ok()
                     .flatten()
                     .unwrap_or_else(|| "https://localhost:3100".to_owned()),
-                signing_algorithm,
+                signing_algorithm: Some(signing_algorithm),
                 key_algorithm: Some(cfg.key_algorithm),
             })
             .await?;

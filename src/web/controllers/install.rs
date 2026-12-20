@@ -72,8 +72,10 @@ struct InstallRequest {
     /// localized "console URL required" error instead of a transport error.
     #[serde(default)]
     console_url: String,
-    #[serde(deserialize_with = "deserialize_jwa_signing_algorithm")]
-    signing_algorithm: JwaSigningAlgorithm,
+    /// Empty or missing reaches install validation as the localized
+    /// "choose a signing algorithm" error: the installer has no default.
+    #[serde(default, deserialize_with = "deserialize_opt_jwa_signing_algorithm")]
+    signing_algorithm: Option<JwaSigningAlgorithm>,
     /// Needed only where the algorithm offers several keys (EdDSA).
     #[serde(default, deserialize_with = "deserialize_opt_asymmetric_key_algorithm")]
     key_algorithm: Option<AsymmetricKeyAlgorithm>,
@@ -86,11 +88,14 @@ fn serialize_jwa_signing_algorithm<S: Serializer>(
     serializer.serialize_str(value.as_str())
 }
 
-fn deserialize_jwa_signing_algorithm<'de, D: Deserializer<'de>>(
+fn deserialize_opt_jwa_signing_algorithm<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> Result<JwaSigningAlgorithm, D::Error> {
-    let raw = String::deserialize(deserializer)?;
-    raw.parse().map_err(D::Error::custom)
+) -> Result<Option<JwaSigningAlgorithm>, D::Error> {
+    let raw = Option::<String>::deserialize(deserializer)?.unwrap_or_default();
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    raw.parse().map(Some).map_err(D::Error::custom)
 }
 
 fn asymmetric_key_algorithm_wire(value: AsymmetricKeyAlgorithm) -> &'static str {
@@ -172,7 +177,10 @@ impl InstallFailureLogContext {
     fn from_request(request: &InstallRequest) -> Self {
         Self {
             domain: request.domain.clone(),
-            signing_algorithm: request.signing_algorithm.as_str().to_owned(),
+            signing_algorithm: request
+                .signing_algorithm
+                .map_or("", |algorithm| algorithm.as_str())
+                .to_owned(),
         }
     }
 }
@@ -274,7 +282,7 @@ mod tests {
             domain: "identity.example.com".to_owned(),
             application_url: "https://login.example.com".to_owned(),
             console_url: "https://console.example.com".to_owned(),
-            signing_algorithm: JwaSigningAlgorithm::EdDsa,
+            signing_algorithm: Some(JwaSigningAlgorithm::EdDsa),
             key_algorithm: Some(AsymmetricKeyAlgorithm::Ed25519),
         };
         let error = crate::application::error::codes::common::error::InternalError.into_error();

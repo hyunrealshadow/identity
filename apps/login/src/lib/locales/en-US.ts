@@ -193,6 +193,7 @@ const enUS = {
   installAdminUsername: 'Administrator username',
   installAdminEmail: 'Administrator email',
   installSigningAlgorithm: 'Token signing algorithm',
+  installSigningAlgorithmPlaceholder: 'Choose a signing algorithm',
   installSigningAlgorithmDescription: 'The first signing key signs with this algorithm. You can add keys for other algorithms in the Console later.',
   installPassword: 'Password',
   installConfirmPassword: 'Confirm password',

@@ -7,9 +7,6 @@ import { TextField } from '#/components/text-field'
 import { translate, type Locale } from '#/lib/i18n'
 import type { SigningAlgorithmOption } from '#/lib/identity-types'
 
-/** Selected by default: NIST FIPS 204 post-quantum signing key (ML-DSA-65). */
-const DEFAULT_SIGNING_OPTION = 'ML-DSA-65:ML_DSA_65'
-
 export interface InstallSearch {
   error?: string
   username?: string
@@ -132,8 +129,9 @@ export function InstallPageView({
         <SigningAlgorithmField
           label={t('installSigningAlgorithm')}
           description={t('installSigningAlgorithmDescription')}
+          placeholder={t('installSigningAlgorithmPlaceholder')}
           options={signingAlgorithms}
-          defaultValue={formValues.signing_option || DEFAULT_SIGNING_OPTION}
+          defaultValue={formValues.signing_option}
         />
 
         <SubmitButton fullWidth>{t('installSubmit')}</SubmitButton>

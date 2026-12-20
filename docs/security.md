@@ -412,7 +412,7 @@ conflict rather than silently replacing the expected version.
 
 ## Post-quantum cryptography
 
-Identity defaults new installations and Console-created signing keys to **ML-DSA-65** (NIST FIPS 204) with pure-Rust RFC 9881 self-signed X.509 v3 certificates (`x5c`/`x5t`/`x5t#S256`), while keeping classical algorithms (`ES256`, `RS256`, `PS256`, `EdDSA`) available for relying-party compatibility.
+Identity defaults Console-created signing keys to **ML-DSA-65** (NIST FIPS 204) with pure-Rust RFC 9881 self-signed X.509 v3 certificates (`x5c`/`x5t`/`x5t#S256`), while keeping classical algorithms (`ES256`, `RS256`, `PS256`, `EdDSA`) available for relying-party compatibility. The installer offers no default: the administrator chooses the first signing key's algorithm. Every signing key certificate asserts only the `digitalSignature` key usage.
 
 - **Transport (TLS 1.3)**: Server and outbound `rustls` connections unconditionally initialize the `aws-lc-rs` crypto provider preferring hybrid `X25519MLKEM768` key exchange.
 - **Crypto backends**: Identity does not link OpenSSL. Classical JOSE signing, verification and key generation go through `josekit`, whose backend is chosen by its feature in the workspace `Cargo.toml`; X.509 certificates are encoded and parsed as plain DER (`crypto::x509`), and hashes outside JOSE use RustCrypto. ML-DSA, ML-KEM and HPKE call `aws-lc-rs` directly, and the `rustls` provider is installed by `identity-boot`. Passkeys verify through `webauthn-rs` on RustCrypto.
