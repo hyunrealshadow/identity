@@ -411,3 +411,4 @@ Identity supports NIST FIPS 204 ML-DSA signing (`ML-DSA-44`, `ML-DSA-65` default
   - `HPKE-9` / `HPKE-9-KE`: `MLKEM768-X25519` (X-Wing)
   - `HPKE-12` / `HPKE-12-KE`: `ML-KEM-768`
   - `HPKE-13` / `HPKE-13-KE`: `ML-KEM-1024`
+  - A KEM private key is stored as its seed, as `draft-ietf-hpke-pq` defines it: the 64-byte `d || z` of ML-KEM in the PKCS#8 `seed` choice, and the 32-byte X-Wing seed, which SHAKE256 expands to the ML-KEM-768 seed and the X25519 key. This is also the JWK `priv` form, and the draft's published examples decrypt in the unit tests.

@@ -22,6 +22,7 @@ jiff = { workspace = true }
 hkdf = { version = "0.13.0" }
 identity-domain = { workspace = true }
 josekit = { workspace = true }
+ml-kem = { workspace = true }
 pem-rfc7468 = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }

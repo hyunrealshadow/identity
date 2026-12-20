@@ -1,34 +1,20 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use anyhow::anyhow;
-use aws_lc_rs::{
-    aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
-    agreement,
-    kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768, ML_KEM_1024},
-    rand::SystemRandom,
-};
+use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use const_oid::ObjectIdentifier;
-use der::{
-    Decode, Reader, SliceReader,
-    asn1::{OctetStringRef, UintRef},
-};
 use josekit::{
     JoseError,
     jwe::{JweAlgorithm, JweDecrypter, JweEncrypter, JweHeader},
 };
 use serde_json::{Map, Value, to_vec};
-use sha3::{Digest, Sha3_256};
 use shake::{ExtendableOutput, Shake256, Update, XofReader};
 
-use crate::domain::key::PublicJwk;
-
-const OID_ML_KEM_768: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.4.2");
-const OID_ML_KEM_1024: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.4.3");
-const OID_ML_KEM_768_X25519: ObjectIdentifier =
-    ObjectIdentifier::new_unwrap("1.3.6.1.4.1.62253.25722");
-
-const XWING_LABEL: [u8; 6] = [0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c];
+use crate::{
+    domain::key::PublicJwk,
+    key::kem::{KemKind, KemPrivateKey, encapsulate},
+};
+use zeroize::Zeroizing;
 
 const HPKE_MODE_BASE: u8 = 0x00;
 const HPKE_KDF_SHAKE256: u16 = 0x0011;
@@ -36,14 +22,6 @@ const HPKE_AEAD_AES_256_GCM: u16 = 0x0002;
 const HPKE_NK: usize = 32;
 const HPKE_NN: usize = 12;
 const HPKE_NH: usize = 64;
-
-const ML_KEM_768_PK_LEN: usize = 1184;
-const ML_KEM_768_DK_LEN: usize = 2400;
-const ML_KEM_768_CT_LEN: usize = 1088;
-const ML_KEM_1024_PK_LEN: usize = 1568;
-const ML_KEM_1024_DK_LEN: usize = 3168;
-const ML_KEM_1024_CT_LEN: usize = 1568;
-const X25519_KEY_LEN: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum HpkeKem {
@@ -62,34 +40,18 @@ impl HpkeKem {
     }
 
     pub(super) const fn pk_len(self) -> usize {
-        match self {
-            Self::MlKem768X25519 => ML_KEM_768_PK_LEN + X25519_KEY_LEN,
-            Self::MlKem768 => ML_KEM_768_PK_LEN,
-            Self::MlKem1024 => ML_KEM_1024_PK_LEN,
-        }
-    }
-
-    const fn sk_len(self) -> usize {
-        match self {
-            Self::MlKem768X25519 => ML_KEM_768_DK_LEN + X25519_KEY_LEN + X25519_KEY_LEN,
-            Self::MlKem768 => ML_KEM_768_DK_LEN,
-            Self::MlKem1024 => ML_KEM_1024_DK_LEN,
-        }
+        self.kem_kind().public_key_len()
     }
 
     const fn ct_len(self) -> usize {
-        match self {
-            Self::MlKem768X25519 => ML_KEM_768_CT_LEN + X25519_KEY_LEN,
-            Self::MlKem768 => ML_KEM_768_CT_LEN,
-            Self::MlKem1024 => ML_KEM_1024_CT_LEN,
-        }
+        self.kem_kind().ciphertext_len()
     }
 
-    const fn oid(self) -> ObjectIdentifier {
+    const fn kem_kind(self) -> KemKind {
         match self {
-            Self::MlKem768X25519 => OID_ML_KEM_768_X25519,
-            Self::MlKem768 => OID_ML_KEM_768,
-            Self::MlKem1024 => OID_ML_KEM_1024,
+            Self::MlKem768X25519 => KemKind::XWing,
+            Self::MlKem768 => KemKind::MlKem768,
+            Self::MlKem1024 => KemKind::MlKem1024,
         }
     }
 }
@@ -215,171 +177,20 @@ pub fn validate_encryption_public_jwk(alg: &str, jwk: &PublicJwk) -> Result<(), 
     extract_akp_encryption_pk(suite, jwk).map(|_| ())
 }
 
-fn parse_kem_pkcs8_pem(kem: HpkeKem, private_key_pem: &[u8]) -> Result<Vec<u8>, JoseError> {
-    let (label, der_bytes) = pem_rfc7468::decode_vec(private_key_pem)
-        .map_err(|error| jwe_err(format!("invalid KEM private key PEM: {error}")))?;
-    if label != "PRIVATE KEY" {
-        return Err(jwe_err("expected PKCS#8 PRIVATE KEY PEM"));
+/// The private key of `kem` in `private_key_pem`, a PKCS#8 seed.
+fn open_private_key(kem: HpkeKem, private_key_pem: &[u8]) -> Result<KemPrivateKey, JoseError> {
+    let pem =
+        std::str::from_utf8(private_key_pem).map_err(|_| jwe_err("invalid KEM private key PEM"))?;
+    let key = KemPrivateKey::from_pkcs8_pem(pem)
+        .map_err(|error| jwe_err(format!("invalid KEM private key: {error}")))?;
+    if key.kind() != kem.kem_kind() {
+        return Err(jwe_err("KEM private key does not match the HPKE suite"));
     }
-    let mut reader = SliceReader::new(&der_bytes)
-        .map_err(|error| jwe_err(format!("invalid PKCS#8 DER: {error}")))?;
-    let sk_bytes = reader
-        .sequence(|seq| {
-            let _version = UintRef::decode(seq)?;
-            let oid = seq.sequence(|alg_id| {
-                let oid = ObjectIdentifier::decode(alg_id)?;
-                Ok::<_, der::Error>(oid)
-            })?;
-            if oid != kem.oid() {
-                return Err(der::Error::new(
-                    der::ErrorKind::OidMalformed,
-                    seq.position(),
-                ));
-            }
-            let private_key: &OctetStringRef = seq.decode()?;
-            Ok(private_key.as_bytes().to_vec())
-        })
-        .map_err(|error| jwe_err(format!("invalid PKCS#8 KEM private key: {error}")))?;
-
-    if sk_bytes.len() != kem.sk_len() {
-        return Err(jwe_err(format!(
-            "invalid KEM private key length: expected {}, got {}",
-            kem.sk_len(),
-            sk_bytes.len()
-        )));
-    }
-    Ok(sk_bytes)
+    Ok(key)
 }
 
-fn kem_encap(kem: HpkeKem, pk: &[u8]) -> Result<(Vec<u8>, [u8; 32]), JoseError> {
-    if pk.len() != kem.pk_len() {
-        return Err(jwe_err("invalid KEM public key length"));
-    }
-    match kem {
-        HpkeKem::MlKem768 => {
-            let ek = EncapsulationKey::new(&ML_KEM_768, pk)
-                .map_err(|_| jwe_err("invalid ML-KEM-768 public key"))?;
-            let (ct, ss) = ek
-                .encapsulate()
-                .map_err(|_| jwe_err("ML-KEM-768 encapsulation failed"))?;
-            let ss_arr: [u8; 32] = ss
-                .as_ref()
-                .try_into()
-                .map_err(|_| jwe_err("unexpected ML-KEM-768 shared secret length"))?;
-            Ok((ct.as_ref().to_vec(), ss_arr))
-        }
-        HpkeKem::MlKem1024 => {
-            let ek = EncapsulationKey::new(&ML_KEM_1024, pk)
-                .map_err(|_| jwe_err("invalid ML-KEM-1024 public key"))?;
-            let (ct, ss) = ek
-                .encapsulate()
-                .map_err(|_| jwe_err("ML-KEM-1024 encapsulation failed"))?;
-            let ss_arr: [u8; 32] = ss
-                .as_ref()
-                .try_into()
-                .map_err(|_| jwe_err("unexpected ML-KEM-1024 shared secret length"))?;
-            Ok((ct.as_ref().to_vec(), ss_arr))
-        }
-        HpkeKem::MlKem768X25519 => {
-            let (pk_m, pk_x) = pk.split_at(ML_KEM_768_PK_LEN);
-            let ek_m = EncapsulationKey::new(&ML_KEM_768, pk_m)
-                .map_err(|_| jwe_err("invalid MLKEM768-X25519 ML-KEM public key"))?;
-            let (ct_m, ss_m) = ek_m
-                .encapsulate()
-                .map_err(|_| jwe_err("MLKEM768-X25519 ML-KEM encapsulation failed"))?;
-
-            let rng = SystemRandom::new();
-            let ek_x = agreement::EphemeralPrivateKey::generate(&agreement::X25519, &rng)
-                .map_err(|_| jwe_err("X25519 ephemeral keygen failed"))?;
-            let ct_x = ek_x
-                .compute_public_key()
-                .map_err(|_| jwe_err("X25519 public key computation failed"))?;
-            let peer_pk_x = agreement::UnparsedPublicKey::new(&agreement::X25519, pk_x);
-
-            let ss = agreement::agree_ephemeral(
-                ek_x,
-                peer_pk_x,
-                jwe_err("X25519 agreement failed"),
-                |ss_x| {
-                    let mut hasher = Sha3_256::new();
-                    Digest::update(&mut hasher, ss_m.as_ref());
-                    Digest::update(&mut hasher, ss_x);
-                    Digest::update(&mut hasher, ct_x.as_ref());
-                    Digest::update(&mut hasher, pk_x);
-                    Digest::update(&mut hasher, XWING_LABEL);
-                    let digest = hasher.finalize();
-                    let ss_arr: [u8; 32] = digest.into();
-                    Ok(ss_arr)
-                },
-            )?;
-
-            let mut ct = Vec::with_capacity(kem.ct_len());
-            ct.extend_from_slice(ct_m.as_ref());
-            ct.extend_from_slice(ct_x.as_ref());
-            Ok((ct, ss))
-        }
-    }
-}
-
-fn kem_decap(kem: HpkeKem, sk: &[u8], ct: &[u8]) -> Result<[u8; 32], JoseError> {
-    if sk.len() != kem.sk_len() || ct.len() != kem.ct_len() {
-        return Err(jwe_err("invalid KEM private key or ciphertext length"));
-    }
-    match kem {
-        HpkeKem::MlKem768 => {
-            let dk = DecapsulationKey::new(&ML_KEM_768, sk)
-                .map_err(|_| jwe_err("invalid ML-KEM-768 private key"))?;
-            let ss = dk
-                .decapsulate(Ciphertext::from(ct))
-                .map_err(|_| jwe_err("ML-KEM-768 decapsulation failed"))?;
-            ss.as_ref()
-                .try_into()
-                .map_err(|_| jwe_err("unexpected ML-KEM-768 shared secret length"))
-        }
-        HpkeKem::MlKem1024 => {
-            let dk = DecapsulationKey::new(&ML_KEM_1024, sk)
-                .map_err(|_| jwe_err("invalid ML-KEM-1024 private key"))?;
-            let ss = dk
-                .decapsulate(Ciphertext::from(ct))
-                .map_err(|_| jwe_err("ML-KEM-1024 decapsulation failed"))?;
-            ss.as_ref()
-                .try_into()
-                .map_err(|_| jwe_err("unexpected ML-KEM-1024 shared secret length"))
-        }
-        HpkeKem::MlKem768X25519 => {
-            let dk_m = &sk[..ML_KEM_768_DK_LEN];
-            let sk_x = &sk[ML_KEM_768_DK_LEN..ML_KEM_768_DK_LEN + X25519_KEY_LEN];
-            let pk_x = &sk[ML_KEM_768_DK_LEN + X25519_KEY_LEN..];
-            let (ct_m, ct_x) = ct.split_at(ML_KEM_768_CT_LEN);
-
-            let dk = DecapsulationKey::new(&ML_KEM_768, dk_m)
-                .map_err(|_| jwe_err("invalid MLKEM768-X25519 ML-KEM private key"))?;
-            let ss_m = dk
-                .decapsulate(Ciphertext::from(ct_m))
-                .map_err(|_| jwe_err("MLKEM768-X25519 ML-KEM decapsulation failed"))?;
-
-            let priv_x = agreement::PrivateKey::from_private_key(&agreement::X25519, sk_x)
-                .map_err(|_| jwe_err("invalid MLKEM768-X25519 X25519 private key"))?;
-            let peer_ct_x = agreement::UnparsedPublicKey::new(&agreement::X25519, ct_x);
-
-            agreement::agree(
-                &priv_x,
-                peer_ct_x,
-                jwe_err("X25519 agreement failed"),
-                |ss_x| {
-                    let mut hasher = Sha3_256::new();
-                    Digest::update(&mut hasher, ss_m.as_ref());
-                    Digest::update(&mut hasher, ss_x);
-                    Digest::update(&mut hasher, ct_x);
-                    Digest::update(&mut hasher, pk_x);
-                    Digest::update(&mut hasher, XWING_LABEL);
-                    let digest = hasher.finalize();
-                    let ss_arr: [u8; 32] = digest.into();
-                    Ok(ss_arr)
-                },
-            )
-        }
-    }
+fn kem_encap(kem: HpkeKem, pk: &[u8]) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), JoseError> {
+    encapsulate(kem.kem_kind(), pk).map_err(|error| jwe_err(format!("HPKE encapsulation: {error}")))
 }
 
 fn suite_id(kem: HpkeKem) -> [u8; 10] {
@@ -471,13 +282,18 @@ fn hpke_seal_base(
 
 fn hpke_open_base(
     kem: HpkeKem,
-    sk: &[u8],
+    sk: &KemPrivateKey,
     enc_key: &[u8],
     info: &[u8],
     aad: &[u8],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, JoseError> {
-    let ss = kem_decap(kem, sk, enc_key)?;
+    if enc_key.len() != kem.ct_len() {
+        return Err(jwe_err("invalid HPKE encapsulated secret length"));
+    }
+    let ss = sk
+        .decapsulate(enc_key)
+        .map_err(|_| jwe_err("HPKE decapsulation failed"))?;
     let (key_bytes, nonce_bytes) = derive_base_key_and_nonce(kem, &ss, info)?;
 
     let unbound = UnboundKey::new(&AES_256_GCM, &key_bytes)
@@ -575,7 +391,7 @@ pub(super) fn decrypt_hpke_integrated(
         .decode(parts[3])
         .map_err(|error| jwe_err(format!("invalid JWE ciphertext base64url: {error}")))?;
 
-    let sk = parse_kem_pkcs8_pem(suite.kem(), private_key_pem)?;
+    let sk = open_private_key(suite.kem(), private_key_pem)?;
     let plaintext = hpke_open_base(suite.kem(), &sk, &enc_key, b"", parts[0].as_bytes(), &ct)?;
     Ok((plaintext, header))
 }
@@ -660,7 +476,7 @@ impl JweEncrypter for HpkeKeyEncrypter {
 #[derive(Debug, Clone)]
 pub(super) struct HpkeKeyDecrypter {
     alg: HpkeJweAlg,
-    sk: Vec<u8>,
+    sk: Arc<KemPrivateKey>,
 }
 
 impl HpkeKeyDecrypter {
@@ -668,7 +484,7 @@ impl HpkeKeyDecrypter {
         if suite.is_integrated() {
             return Err(jwe_err("key decryption requires HPKE-*-KE"));
         }
-        let sk = parse_kem_pkcs8_pem(suite.kem(), private_key_pem)?;
+        let sk = Arc::new(open_private_key(suite.kem(), private_key_pem)?);
         Ok(Self {
             alg: HpkeJweAlg(suite),
             sk,
@@ -759,6 +575,68 @@ mod tests {
                 message.contains("must not carry") || message.contains("psk_id"),
                 "{header}: {message}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod interop_tests {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use serde::Deserialize;
+
+    use crate::{
+        key::kem::{KemKind, KemPrivateKey},
+        openid_connect::jose::decrypt_compact_with_private_pem,
+    };
+
+    /// The ML-KEM-768, ML-KEM-1024 and X-Wing examples of
+    /// draft-ietf-jose-hpke-pq-pqt, from the draft's repository
+    /// (github.com/panva/draft-jose-hpke-pq-pqt, `examples/jose-vectors.json`).
+    const VECTORS: &str = include_str!("testdata/hpke-pq-vectors.json");
+    /// The plaintext of every example, from RFC 7520.
+    const PLAINTEXT: &str = "You can trust us to stick with you through thick and thin\u{2013}to the \
+        bitter end. And you can trust us to keep any secret of yours\u{2013}closer than you keep it \
+        yourself. But you cannot trust us to let you face trouble alone, and go off without a word. \
+        We are your friends, Frodo.";
+
+    #[derive(Deserialize)]
+    struct Vector {
+        alg: String,
+        #[serde(rename = "pub")]
+        public_key: String,
+        #[serde(rename = "priv")]
+        private_key: String,
+        compact: String,
+    }
+
+    fn kind(alg: &str) -> KemKind {
+        match alg.trim_end_matches("-KE") {
+            "HPKE-9" => KemKind::XWing,
+            "HPKE-12" => KemKind::MlKem768,
+            "HPKE-13" => KemKind::MlKem1024,
+            other => panic!("unexpected vector {other}"),
+        }
+    }
+
+    #[test]
+    fn the_drafts_examples_decrypt_from_their_seeds() {
+        let vectors: Vec<Vector> = serde_json::from_str(VECTORS).unwrap();
+        assert_eq!(vectors.len(), 6);
+        for vector in vectors {
+            let seed = URL_SAFE_NO_PAD.decode(&vector.private_key).unwrap();
+            let key = KemPrivateKey::from_seed(kind(&vector.alg), &seed).unwrap();
+            assert_eq!(
+                URL_SAFE_NO_PAD.encode(key.public_key().unwrap()),
+                vector.public_key,
+                "{}: public key from seed",
+                vector.alg
+            );
+            let pem = key.to_pkcs8_pem().unwrap();
+            let (plaintext, header) =
+                decrypt_compact_with_private_pem(&vector.compact, pem.as_bytes(), &vector.alg)
+                    .unwrap_or_else(|error| panic!("{}: {error}", vector.alg));
+            assert_eq!(header.algorithm(), Some(vector.alg.as_str()));
+            assert_eq!(plaintext, PLAINTEXT.as_bytes(), "{}: plaintext", vector.alg);
         }
     }
 }
