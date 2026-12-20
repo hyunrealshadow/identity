@@ -268,7 +268,7 @@ const messages = {
   keysRequestEncryptionListHint:
     'Active keys are published at the JWKS endpoint for clients to encrypt with. Retired keys are no longer published but decrypt until they expire.',
   keysRotateRequestEncryptionHint:
-    'A new key of the same type receives new requests. The current key is no longer published but decrypts requests that use the old public key for up to 30 days.',
+    'A new key of the same type and algorithm receives new requests. The current key is no longer published but decrypts requests that use the old public key for up to 30 days.',
   keysRotateAndRevokeRequestEncryptionHint:
     'Also revokes the current key. Clients still using the old public key fail to authorize until they fetch the JWKS again.',
   keysRevokeRequestEncryptionDescription:

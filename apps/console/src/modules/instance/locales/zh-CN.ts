@@ -267,7 +267,7 @@ const messages = {
   keysRequestEncryptionListHint:
     '有效密钥发布在 JWKS 端点，供客户端加密。已退役的密钥不再发布，过期前仍可解密。',
   keysRotateRequestEncryptionHint:
-    '由同类型的新密钥接收新请求，当前密钥不再发布，最多 30 天内仍可解密使用旧公钥的请求',
+    '由同类型、同算法的新密钥接收新请求，当前密钥不再发布，最多 30 天内仍可解密使用旧公钥的请求',
   keysRotateAndRevokeRequestEncryptionHint:
     '同时撤销当前密钥，仍使用旧公钥的客户端将授权失败，直到重新获取 JWKS',
   keysRevokeRequestEncryptionDescription:
