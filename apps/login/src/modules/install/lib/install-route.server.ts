@@ -14,6 +14,14 @@ import {
 } from '#/lib/responses.server'
 import { verifyInstallCsrf } from '#/modules/install/lib/install-csrf.server'
 
+/** Identity names fields in camelCase; the form posts them in snake_case. */
+const installFields: Record<string, string> = {
+  applicationUrl: 'application_url',
+  consoleUrl: 'console_url',
+  signingAlgorithm: 'signing_algorithm',
+  keyAlgorithm: 'signing_algorithm',
+}
+
 export async function submitInstallPost(request: Request) {
   const form = await request.formData()
   if (!verifyInstallCsrf(request, form)) {
@@ -73,7 +81,7 @@ export async function submitInstallPost(request: Request) {
         values,
         Object.fromEntries(
           error.fields.map((fieldError) => [
-            fieldError.field,
+            installFields[fieldError.field] ?? fieldError.field,
             fieldError.message,
           ]),
         ),

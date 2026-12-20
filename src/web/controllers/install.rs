@@ -153,13 +153,14 @@ fn serialize_asymmetric_key_algorithm<S: Serializer>(
 fn deserialize_opt_asymmetric_key_algorithm<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<AsymmetricKeyAlgorithm>, D::Error> {
-    let raw = Option::<String>::deserialize(deserializer)?;
-    raw.map(|value| {
-        parse_asymmetric_key_algorithm_wire(&value).ok_or_else(|| {
-            D::Error::custom(format!("unsupported asymmetric key algorithm: {value}"))
-        })
-    })
-    .transpose()
+    // The installer submits an empty value while no algorithm is chosen.
+    let raw = Option::<String>::deserialize(deserializer)?.unwrap_or_default();
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    parse_asymmetric_key_algorithm_wire(&raw)
+        .map(Some)
+        .ok_or_else(|| D::Error::custom(format!("unsupported asymmetric key algorithm: {raw}")))
 }
 
 #[derive(Debug, Serialize)]
@@ -292,5 +293,34 @@ mod tests {
         assert!(should_log_install_failure_as_error(&error));
         assert_eq!(context.domain, "identity.example.com");
         assert_eq!(context.signing_algorithm, "EdDSA");
+    }
+
+    #[test]
+    fn an_installer_form_without_a_chosen_algorithm_reaches_install_validation() {
+        let body = serde_json::json!({
+            "username": "admin",
+            "email": "admin@example.com",
+            "password": "secret",
+            "domain": "identity.example.com",
+            "application_url": "https://login.example.com",
+            "signing_algorithm": "",
+            "key_algorithm": "",
+        });
+        let request: InstallRequest = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(request.signing_algorithm, None);
+        assert_eq!(request.key_algorithm, None);
+
+        let mut chosen = body;
+        chosen["signing_algorithm"] = "ML-DSA-65".into();
+        chosen["key_algorithm"] = "ML_DSA_65".into();
+        let request: InstallRequest = serde_json::from_value(chosen.clone()).unwrap();
+        assert_eq!(
+            request.signing_algorithm,
+            Some(JwaSigningAlgorithm::MlDsa65)
+        );
+        assert_eq!(request.key_algorithm, Some(AsymmetricKeyAlgorithm::MlDsa65));
+
+        chosen["key_algorithm"] = "NOT_A_KEY".into();
+        assert!(serde_json::from_value::<InstallRequest>(chosen).is_err());
     }
 }
