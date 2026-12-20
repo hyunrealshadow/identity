@@ -24,7 +24,6 @@ pub(super) async fn encrypt_for_client(
     content_type: Option<&str>,
 ) -> Result<String, ClientEncryptionError> {
     let default_content_encryption = [JweContentEncryption::A128CbcHs256];
-    let default_integrated_encryption = [JweContentEncryption::Int];
     let mut found_key = false;
     for algorithm in algorithms {
         let Some(public_jwk) =
@@ -35,26 +34,26 @@ pub(super) async fn encrypt_for_client(
             continue;
         };
         found_key = true;
-        let candidates = if algorithm.is_hpke_integrated() {
-            match content_encryptions {
-                Some(encs) if encs.contains(&JweContentEncryption::Int) => {
-                    &default_integrated_encryption[..]
-                }
-                Some(_) => continue,
-                None => &default_integrated_encryption[..],
-            }
-        } else {
-            content_encryptions.unwrap_or(&default_content_encryption)
-        };
-        for content_encryption in candidates {
-            if !algorithm.is_hpke_integrated() && content_encryption.is_integrated() {
-                continue;
-            }
+        // HPKE Integrated Encryption carries no "enc", so the client's
+        // registered content encryption applies only to the other algorithms.
+        if algorithm.is_hpke_integrated() {
             if let Ok(encrypted) = encrypt_compact_with_public_jwk_with_content_type(
                 payload,
                 &public_jwk,
                 algorithm.as_str(),
-                content_encryption.as_str(),
+                None,
+                content_type,
+            ) {
+                return Ok(encrypted);
+            }
+            continue;
+        }
+        for content_encryption in content_encryptions.unwrap_or(&default_content_encryption) {
+            if let Ok(encrypted) = encrypt_compact_with_public_jwk_with_content_type(
+                payload,
+                &public_jwk,
+                algorithm.as_str(),
+                Some(content_encryption.as_str()),
                 content_type,
             ) {
                 return Ok(encrypted);

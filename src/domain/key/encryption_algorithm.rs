@@ -108,8 +108,6 @@ pub enum JweContentEncryption {
     A128Gcm,
     A192Gcm,
     A256Gcm,
-    /// `draft-ietf-jose-hpke-encrypt` Integrated Encryption (`"enc": "int"`).
-    Int,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -125,13 +123,7 @@ impl JweContentEncryption {
             Self::A128Gcm => "A128GCM",
             Self::A192Gcm => "A192GCM",
             Self::A256Gcm => "A256GCM",
-            Self::Int => "int",
         }
-    }
-
-    #[must_use]
-    pub const fn is_integrated(self) -> bool {
-        matches!(self, Self::Int)
     }
 }
 
@@ -152,7 +144,6 @@ impl FromStr for JweContentEncryption {
             "A128GCM" => Ok(Self::A128Gcm),
             "A192GCM" => Ok(Self::A192Gcm),
             "A256GCM" => Ok(Self::A256Gcm),
-            "int" => Ok(Self::Int),
             _ => Err(ParseJweContentEncryptionError),
         }
     }
@@ -181,12 +172,8 @@ mod tests {
         }
 
         assert!(!JwaEncryptionAlgorithm::RsaOaep256.is_post_quantum());
-        assert_eq!(
-            "int".parse::<JweContentEncryption>().unwrap(),
-            JweContentEncryption::Int
-        );
-        assert_eq!(JweContentEncryption::Int.as_str(), "int");
-        assert!(JweContentEncryption::Int.is_integrated());
-        assert!(!JweContentEncryption::A256Gcm.is_integrated());
+        // Integrated Encryption omits "enc" (draft-ietf-jose-hpke-encrypt-22),
+        // so "int" is no content encryption algorithm.
+        assert!("int".parse::<JweContentEncryption>().is_err());
     }
 }

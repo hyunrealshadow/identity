@@ -141,6 +141,30 @@ impl HpkeSuite {
     }
 }
 
+/// HPKE `info` of a Key Encryption recipient: the `Recipient_structure` of
+/// draft-ietf-jose-hpke-encrypt-22, Section 6.1, with empty
+/// `recipient_extra_info`. It binds the encrypted CEK to the "enc" algorithm.
+fn recipient_structure(content_encryption: &str) -> Vec<u8> {
+    const LABEL: &[u8] = b"JOSE-HPKE rcpt";
+    let mut info = Vec::with_capacity(LABEL.len() + 2 + content_encryption.len());
+    info.extend_from_slice(LABEL);
+    info.push(0xff);
+    info.extend_from_slice(content_encryption.as_bytes());
+    info.push(0xff);
+    info
+}
+
+/// Pre-shared key mode (`psk_id`) is not supported: a JWE asking for it is
+/// rejected rather than opened in base mode.
+fn reject_psk(header: &JweHeader) -> Result<(), JoseError> {
+    if header.claim("psk_id").is_some() {
+        return Err(jwe_err(
+            "HPKE pre-shared key mode (psk_id) is not supported",
+        ));
+    }
+    Ok(())
+}
+
 fn jwe_err(msg: impl Into<String>) -> JoseError {
     JoseError::InvalidJweFormat(anyhow!(msg.into()))
 }
@@ -470,26 +494,23 @@ fn hpke_open_base(
     Ok(plaintext.to_vec())
 }
 
+/// Integrated Encryption (draft-ietf-jose-hpke-encrypt-22, Section 5): the
+/// header carries no "enc" and no "ek", the encapsulated secret is the JWE
+/// Encrypted Key, the IV and tag are empty, and the HPKE aad is the encoded
+/// protected header.
 pub(super) fn encrypt_hpke_integrated(
     plaintext: &[u8],
     public_jwk: &PublicJwk,
     suite: HpkeSuite,
-    content_enc: &str,
     content_type: Option<&str>,
 ) -> Result<String, JoseError> {
     if !suite.is_integrated() {
         return Err(jwe_err("integrated encryption requires HPKE-9/12/13"));
     }
-    if content_enc != "int" {
-        return Err(jwe_err(format!(
-            "HPKE integrated encryption requires enc='int', got '{content_enc}'"
-        )));
-    }
     let pk = extract_akp_encryption_pk(suite, public_jwk)?;
 
     let mut header_map = Map::new();
     header_map.insert("alg".to_owned(), Value::String(suite.alg_name().to_owned()));
-    header_map.insert("enc".to_owned(), Value::String("int".to_owned()));
     if let Some(kid) = public_jwk.key_id() {
         header_map.insert("kid".to_owned(), Value::String(kid.to_owned()));
     }
@@ -534,9 +555,18 @@ pub(super) fn decrypt_hpke_integrated(
     if header.algorithm() != Some(suite.alg_name()) {
         return Err(jwe_err("JWE header alg does not match expected HPKE suite"));
     }
-    if header.content_encryption() != Some("int") {
-        return Err(jwe_err("HPKE integrated JWE requires enc='int'"));
+    // Section 7.2, step 18; and Section 5: no "ek" either.
+    if header.content_encryption().is_some() {
+        return Err(jwe_err(
+            "HPKE Integrated Encryption JWE must not carry \"enc\"",
+        ));
     }
+    if header.claim("ek").is_some() {
+        return Err(jwe_err(
+            "HPKE Integrated Encryption JWE must not carry \"ek\"",
+        ));
+    }
+    reject_psk(&header)?;
 
     let enc_key = URL_SAFE_NO_PAD
         .decode(parts[1])
@@ -603,10 +633,19 @@ impl JweEncrypter for HpkeKeyEncrypter {
     fn encrypt(
         &self,
         key: &[u8],
-        _in_header: &JweHeader,
+        in_header: &JweHeader,
         out_header: &mut JweHeader,
     ) -> Result<Option<Vec<u8>>, JoseError> {
-        let (enc_key, encrypted_cek) = hpke_seal_base(self.alg.0.kem(), &self.pk, b"", b"", key)?;
+        let content_encryption = in_header
+            .content_encryption()
+            .ok_or_else(|| jwe_err("HPKE Key Encryption requires \"enc\""))?;
+        let (enc_key, encrypted_cek) = hpke_seal_base(
+            self.alg.0.kem(),
+            &self.pk,
+            &recipient_structure(content_encryption),
+            b"",
+            key,
+        )?;
         out_header
             .set_claim("ek", Some(Value::String(URL_SAFE_NO_PAD.encode(enc_key))))
             .map_err(|error| jwe_err(format!("failed to set HPKE ek header: {error}")))?;
@@ -653,6 +692,10 @@ impl JweDecrypter for HpkeKeyDecrypter {
         header: &JweHeader,
     ) -> Result<Cow<'_, [u8]>, JoseError> {
         let encrypted_cek = data.ok_or_else(|| jwe_err("missing JWE encrypted_key"))?;
+        reject_psk(header)?;
+        let content_encryption = header
+            .content_encryption()
+            .ok_or_else(|| jwe_err("HPKE Key Encryption requires \"enc\""))?;
         let ek_b64 = header
             .claim("ek")
             .and_then(Value::as_str)
@@ -664,7 +707,7 @@ impl JweDecrypter for HpkeKeyDecrypter {
             self.alg.0.kem(),
             &self.sk,
             &enc_key,
-            b"",
+            &recipient_structure(content_encryption),
             b"",
             encrypted_cek,
         )?;
@@ -680,5 +723,42 @@ impl JweDecrypter for HpkeKeyDecrypter {
 
     fn box_clone(&self) -> Box<dyn JweDecrypter> {
         Box::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    use super::{HpkeSuite, decrypt_hpke_integrated, recipient_structure};
+
+    #[test]
+    fn recipient_structure_matches_the_draft_example() {
+        // draft-ietf-jose-hpke-encrypt-22, Section 6.1: "A128GCM" with empty
+        // recipient_extra_info.
+        let hex: String = recipient_structure("A128GCM")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(hex, "4a4f53452d48504b452072637074ff4131323847434dff");
+    }
+
+    #[test]
+    fn integrated_decryption_rejects_enc_ek_and_psk_id_before_opening() {
+        for header in [
+            r#"{"alg":"HPKE-12","enc":"int"}"#,
+            r#"{"alg":"HPKE-12","enc":"A256GCM"}"#,
+            r#"{"alg":"HPKE-12","ek":"AQAB"}"#,
+            r#"{"alg":"HPKE-12","psk_id":"AQAB"}"#,
+        ] {
+            let compact = format!("{}.AQAB..AQAB.", URL_SAFE_NO_PAD.encode(header));
+            let error = decrypt_hpke_integrated(&compact, b"not a key", HpkeSuite::Hpke12)
+                .expect_err(header);
+            let message = error.to_string();
+            assert!(
+                message.contains("must not carry") || message.contains("psk_id"),
+                "{header}: {message}"
+            );
+        }
     }
 }

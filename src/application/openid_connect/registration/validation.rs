@@ -8,7 +8,7 @@ use crate::{
     client::{MAX_REDIRECT_URIS, MAX_URI_LENGTH},
     domain::{
         client::{GrantType, OpenIdConnectClientPlatformType},
-        key::{JwaSigningAlgorithm, JwsAlgorithm},
+        key::{JwaEncryptionAlgorithm, JwaSigningAlgorithm, JwsAlgorithm},
         oauth_grant::ResponseType,
         protocol::{TokenEndpointAuthMethod, claim::StandardScopes},
     },
@@ -148,13 +148,24 @@ pub(super) fn validate_request_object_encryption(
             enc.filter(|value| !REQUEST_OBJECT_CONTENT_ENCRYPTION_ALGORITHMS.contains(value))
                 .map(|_| "request_object_encryption_enc")
         })
-        .or_else(|| (enc.is_some() && alg.is_none()).then_some("request_object_encryption_alg"));
+        .or_else(|| (enc.is_some() && alg.is_none()).then_some("request_object_encryption_alg"))
+        .or_else(|| {
+            (enc.is_some() && alg.is_some_and(is_hpke_integrated))
+                .then_some("request_object_encryption_enc")
+        });
 
     if invalid_field.is_some() {
         return Err(registration::error::InvalidClientMetadata.into_error());
     }
 
     Ok(())
+}
+
+/// HPKE Integrated Encryption carries no "enc" (draft-ietf-jose-hpke-encrypt-22,
+/// Section 5), so a client cannot register one beside it.
+fn is_hpke_integrated(alg: &str) -> bool {
+    alg.parse::<JwaEncryptionAlgorithm>()
+        .is_ok_and(JwaEncryptionAlgorithm::is_hpke_integrated)
 }
 
 pub(super) fn validate_request_object_signing(value: Option<&str>) -> Result<(), AppError> {
@@ -325,15 +336,19 @@ pub(super) fn validate_algorithms(
     response_types: &[ResponseType],
     token_auth_method: TokenEndpointAuthMethod,
 ) -> Result<(), AppError> {
-    if request.id_token_encrypted_response_enc.is_some()
-        && request.id_token_encrypted_response_alg.is_none()
-    {
-        return Err(registration::error::InvalidClientMetadata.into_error());
-    }
-    if request.userinfo_encrypted_response_enc.is_some()
-        && request.userinfo_encrypted_response_alg.is_none()
-    {
-        return Err(registration::error::InvalidClientMetadata.into_error());
+    for (alg, enc) in [
+        (
+            request.id_token_encrypted_response_alg.as_deref(),
+            request.id_token_encrypted_response_enc.as_deref(),
+        ),
+        (
+            request.userinfo_encrypted_response_alg.as_deref(),
+            request.userinfo_encrypted_response_enc.as_deref(),
+        ),
+    ] {
+        if enc.is_some() && (alg.is_none() || alg.is_some_and(is_hpke_integrated)) {
+            return Err(registration::error::InvalidClientMetadata.into_error());
+        }
     }
     for (field, value) in [
         (

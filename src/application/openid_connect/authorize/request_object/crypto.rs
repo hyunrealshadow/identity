@@ -119,38 +119,34 @@ impl AuthorizeService {
         let algorithm = header
             .algorithm()
             .ok_or_else(|| authorize::error::RequestObjectHeaderInvalid.into_error())?;
-        let content_encryption = header
-            .content_encryption()
-            .ok_or_else(|| authorize::error::RequestObjectHeaderInvalid.into_error())?;
+        // HPKE Integrated Encryption has no "enc"; every other algorithm needs
+        // one (draft-ietf-jose-hpke-encrypt-22, Sections 5 and 7.2).
+        let content_encryption = header.content_encryption();
 
-        if !REQUEST_OBJECT_ENCRYPTION_ALGORITHMS.contains(&algorithm)
-            || !REQUEST_OBJECT_CONTENT_ENCRYPTION_ALGORITHMS.contains(&content_encryption)
-        {
+        if !REQUEST_OBJECT_ENCRYPTION_ALGORITHMS.contains(&algorithm) {
             return Err(authorize::error::RequestObjectEncryptionUnsupported.into_error());
         }
         let encryption = algorithm
             .parse::<JwaEncryptionAlgorithm>()
             .map_err(|_| authorize::error::RequestObjectEncryptionUnsupported.into_error())?;
-        let is_hpke_integrated = encryption.is_hpke_integrated();
-        if (is_hpke_integrated && content_encryption != "int")
-            || (!is_hpke_integrated && content_encryption == "int")
-        {
-            return Err(authorize::error::RequestObjectEncryptionUnsupported.into_error());
+        match (encryption.is_hpke_integrated(), content_encryption) {
+            (true, None) => {}
+            (false, Some(enc)) if REQUEST_OBJECT_CONTENT_ENCRYPTION_ALGORITHMS.contains(&enc) => {}
+            _ => return Err(authorize::error::RequestObjectEncryptionUnsupported.into_error()),
         }
         if client
             .metadata()
             .request_object_encryption_algs
             .as_ref()
             .is_some_and(|registered| !registered.iter().any(|value| value.as_str() == algorithm))
-            || client
-                .metadata()
-                .request_object_encryption_encs
-                .as_ref()
-                .is_some_and(|registered| {
-                    !registered
-                        .iter()
-                        .any(|value| value.as_str() == content_encryption)
-                })
+            // A registered "enc" applies only where the JWE has one.
+            || content_encryption.is_some_and(|enc| {
+                client
+                    .metadata()
+                    .request_object_encryption_encs
+                    .as_ref()
+                    .is_some_and(|registered| !registered.iter().any(|value| value.as_str() == enc))
+            })
         {
             return Err(authorize::error::RequestObjectEncryptionUnsupported.into_error());
         }
@@ -187,7 +183,7 @@ impl AuthorizeService {
             if let Ok((bytes, authenticated_header)) =
                 decrypt_compact_with_private_pem(raw, data.private_key.as_bytes(), algorithm)
                 && authenticated_header.algorithm() == Some(algorithm)
-                && authenticated_header.content_encryption() == Some(content_encryption)
+                && authenticated_header.content_encryption() == content_encryption
                 && let Ok(payload) = String::from_utf8(bytes)
             {
                 return Ok(payload);

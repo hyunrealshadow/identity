@@ -88,7 +88,6 @@ impl Default for OpenIdProviderCapabilities {
                 JwaEncryptionAlgorithm::EcdhEsA256Kw,
             ],
             id_token_encryption_enc_values_supported: vec![
-                JweContentEncryption::Int,
                 JweContentEncryption::A128CbcHs256,
                 JweContentEncryption::A256CbcHs512,
                 JweContentEncryption::A128Gcm,
@@ -109,7 +108,6 @@ impl Default for OpenIdProviderCapabilities {
                 JwaEncryptionAlgorithm::EcdhEsA256Kw,
             ],
             userinfo_encryption_enc_values_supported: vec![
-                JweContentEncryption::Int,
                 JweContentEncryption::A128CbcHs256,
                 JweContentEncryption::A256CbcHs512,
                 JweContentEncryption::A128Gcm,

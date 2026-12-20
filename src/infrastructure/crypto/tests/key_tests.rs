@@ -715,13 +715,14 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
         let read = ClientPublicKeyReaderImpl.read(&jwk_json).unwrap();
         assert_eq!(read.hint, "kid-kem");
 
-        // Integrated encryption requires enc="int" and produces empty IV and tag.
+        // Integrated Encryption takes no "enc" and produces empty IV and tag
+        // (draft-ietf-jose-hpke-encrypt-22, Section 5).
         assert!(
             encrypt_compact_with_public_jwk_with_content_type(
                 b"secret",
                 &jwks[0].jwk,
                 integrated_alg,
-                "A256GCM",
+                Some("A256GCM"),
                 None,
             )
             .is_err()
@@ -730,7 +731,7 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
             b"hello-pq-integrated",
             &jwks[0].jwk,
             integrated_alg,
-            "int",
+            None,
             Some("JWT"),
         )
         .unwrap();
@@ -747,7 +748,8 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
         .unwrap();
         assert_eq!(pt_int, b"hello-pq-integrated");
         assert_eq!(hdr_int.algorithm(), Some(integrated_alg));
-        assert_eq!(hdr_int.content_encryption(), Some("int"));
+        assert_eq!(hdr_int.content_encryption(), None);
+        assert!(hdr_int.claim("ek").is_none());
         assert_eq!(hdr_int.content_type(), Some("JWT"));
 
         // Tampering AAD (protected header) must fail decryption.
@@ -764,13 +766,13 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
             .is_err()
         );
 
-        // Key encryption rejects enc="int" and round-trips A256GCM.
+        // Key Encryption needs an "enc" and round-trips A256GCM.
         assert!(
             encrypt_compact_with_public_jwk_with_content_type(
                 b"secret",
                 &jwks[1].jwk,
                 ke_alg,
-                "int",
+                None,
                 None,
             )
             .is_err()
@@ -779,7 +781,7 @@ fn pq_hpke_suites_round_trip_compact_jwe_enforce_enc_and_reject_tampered_aad() {
             b"hello-pq-ke",
             &jwks[1].jwk,
             ke_alg,
-            "A256GCM",
+            Some("A256GCM"),
             Some("JWT"),
         )
         .unwrap();
@@ -906,11 +908,7 @@ mod request_encryption {
             assert_eq!(published, expected, "{algorithm:?}");
             for (jwk, encryption) in jwks.iter().zip(algorithm.encryption_algorithms()) {
                 assert_eq!(jwk.jwk.key_id(), None);
-                let content = if encryption.is_hpke_integrated() {
-                    "int"
-                } else {
-                    "A256GCM"
-                };
+                let content = (!encryption.is_hpke_integrated()).then_some("A256GCM");
                 let compact = encrypt_compact_with_public_jwk_with_content_type(
                     b"request",
                     &jwk.jwk,

@@ -666,6 +666,31 @@ async fn register_rejects_invalid_request_object_encryption_metadata() {
             request_object_encryption_enc: Some("A128GCM".to_owned()),
             ..DynamicClientRegistrationRequest::default()
         },
+        // HPKE Integrated Encryption carries no "enc", and "int" is none.
+        DynamicClientRegistrationRequest {
+            redirect_uris: vec!["https://rp.example.com/callback".to_owned()],
+            request_object_encryption_alg: Some("HPKE-12".to_owned()),
+            request_object_encryption_enc: Some("A256GCM".to_owned()),
+            ..DynamicClientRegistrationRequest::default()
+        },
+        DynamicClientRegistrationRequest {
+            redirect_uris: vec!["https://rp.example.com/callback".to_owned()],
+            request_object_encryption_alg: Some("HPKE-12".to_owned()),
+            request_object_encryption_enc: Some("int".to_owned()),
+            ..DynamicClientRegistrationRequest::default()
+        },
+        DynamicClientRegistrationRequest {
+            redirect_uris: vec!["https://rp.example.com/callback".to_owned()],
+            id_token_encrypted_response_alg: Some("HPKE-9".to_owned()),
+            id_token_encrypted_response_enc: Some("A256GCM".to_owned()),
+            ..DynamicClientRegistrationRequest::default()
+        },
+        DynamicClientRegistrationRequest {
+            redirect_uris: vec!["https://rp.example.com/callback".to_owned()],
+            userinfo_encrypted_response_alg: Some("HPKE-13".to_owned()),
+            userinfo_encrypted_response_enc: Some("A128GCM".to_owned()),
+            ..DynamicClientRegistrationRequest::default()
+        },
     ] {
         let captured = Arc::new(Mutex::new(None));
         let deleted = Arc::new(Mutex::new(Vec::new()));

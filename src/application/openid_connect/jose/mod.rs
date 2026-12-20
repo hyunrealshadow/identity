@@ -40,13 +40,10 @@ pub const REQUEST_OBJECT_ENCRYPTION_ALGORITHMS: &[&str] = &[
     "ECDH-ES+A256KW",
 ];
 
-pub const REQUEST_OBJECT_CONTENT_ENCRYPTION_ALGORITHMS: &[&str] = &[
-    "int",
-    "A128CBC-HS256",
-    "A256CBC-HS512",
-    "A128GCM",
-    "A256GCM",
-];
+/// Content encryption for every algorithm but HPKE Integrated Encryption,
+/// whose JWE carries no "enc" (draft-ietf-jose-hpke-encrypt-22, Section 5).
+pub const REQUEST_OBJECT_CONTENT_ENCRYPTION_ALGORITHMS: &[&str] =
+    &["A128CBC-HS256", "A256CBC-HS512", "A128GCM", "A256GCM"];
 
 pub fn request_object_encryption_algorithms() -> Vec<String> {
     REQUEST_OBJECT_ENCRYPTION_ALGORITHMS
@@ -245,28 +242,30 @@ pub fn public_jwk_to_jose(jwk: &PublicJwk) -> Result<Jwk, JoseError> {
     Jwk::from_bytes(&jwk_json)
 }
 
+/// Encrypts to `public_jwk`. `content_enc` is the "enc" algorithm, which HPKE
+/// Integrated Encryption has none of and every other algorithm requires.
 pub fn encrypt_compact_with_public_jwk_with_content_type(
     plaintext: &[u8],
     public_jwk: &PublicJwk,
     encryption_alg: &str,
-    content_enc: &str,
+    content_enc: Option<&str>,
     content_type: Option<&str>,
 ) -> Result<String, JoseError> {
-    if let Some(suite) = hpke::HpkeSuite::from_alg(encryption_alg) {
-        if suite.is_integrated() {
-            return hpke::encrypt_hpke_integrated(
-                plaintext,
-                public_jwk,
-                suite,
-                content_enc,
-                content_type,
-            );
-        }
-        if content_enc == "int" {
+    let suite = hpke::HpkeSuite::from_alg(encryption_alg);
+    if let Some(suite) = suite
+        && suite.is_integrated()
+    {
+        if content_enc.is_some() {
             return Err(JoseError::InvalidJweFormat(anyhow!(
-                "enc='int' is only valid for HPKE integrated encryption"
+                "HPKE Integrated Encryption takes no \"enc\""
             )));
         }
+        return hpke::encrypt_hpke_integrated(plaintext, public_jwk, suite, content_type);
+    }
+    let content_enc = content_enc.ok_or_else(|| {
+        JoseError::InvalidJweFormat(anyhow!("{encryption_alg} requires an \"enc\""))
+    })?;
+    if let Some(suite) = suite {
         let encrypter = hpke::HpkeKeyEncrypter::from_public_jwk(suite, public_jwk)?;
         let mut header = JweHeader::new();
         header.set_algorithm(encryption_alg);
@@ -278,11 +277,6 @@ pub fn encrypt_compact_with_public_jwk_with_content_type(
             header.set_content_type(content_type);
         }
         return serialize_compact(plaintext, &header, &encrypter);
-    }
-    if content_enc == "int" {
-        return Err(JoseError::InvalidJweFormat(anyhow!(
-            "enc='int' is only valid for HPKE integrated encryption"
-        )));
     }
 
     let jwk = public_jwk_to_jose(public_jwk)?;
