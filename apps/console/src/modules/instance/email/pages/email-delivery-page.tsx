@@ -15,7 +15,7 @@ import {
 } from '#/components/settings-section'
 import { fieldErrorMap } from '#/lib/graphql/transport'
 import { useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import { SettingsFieldError, SettingsFormFooter } from '../../settings/components/settings-form-footer'
@@ -148,7 +148,7 @@ function EmailDeliveryForm({ delivery }: { delivery: EmailDelivery }) {
         setFeedback(mutationFeedback(result, 'missing_update_email_delivery_payload'))
         return
       }
-      toast.success(t('settingsSavedToast'))
+      flash.success(t('settingsSavedToast'))
     } catch {
       setFeedback(networkFeedback('email_delivery_request_failed'))
     } finally {

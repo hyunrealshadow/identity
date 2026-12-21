@@ -2,7 +2,7 @@ import { ConsoleSetGroupEnabledDocument } from '#/generated/graphql'
 import { ConsoleDeleteGroupDocument } from '#/generated/graphql'
 import { TableRowActions, copyIdAction } from '#/components/table-row-actions'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import {
   GroupDeleteDialog,
   GroupStateDialog,
@@ -269,7 +269,7 @@ function GroupsTable({
             state={deleteDialog}
             group={target}
             onCommitted={() => {
-              toast.success(t('groupsDeletedToast'))
+              flash.success(t('groupsDeletedToast'))
               onChanged()
             }}
             onReload={onChanged}

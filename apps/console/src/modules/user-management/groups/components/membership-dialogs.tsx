@@ -9,7 +9,7 @@ import { UserPlus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { TableRowActions, type TableRowAction } from '#/components/table-row-actions'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import {
   ConsoleGroupsDocument,
   ConsoleUsersDocument,
@@ -175,7 +175,7 @@ function AddMembershipDialog({
         return
       clearDraft(draftKey)
       state.close()
-      toast.success(
+      flash.success(
         t(fixedGroup ? 'groupMembersAddedToast' : 'userGroupsAddedToast'),
         {
           description: t(
@@ -185,7 +185,7 @@ function AddMembershipDialog({
           ),
         },
       )
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       onAdded()
     }, 'add_group_member_request_failed')
   }
@@ -445,7 +445,7 @@ function RemoveMembershipDialog({
               )
                 return
               state.close()
-              toast.success(
+              flash.success(
                 t(
                   fromUser
                     ? 'userGroupsRemovedToast'
@@ -459,7 +459,7 @@ function RemoveMembershipDialog({
                   ),
                 },
               )
-              if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+              if (result.partial) flash.warning(t('rbacPartialMutationNote'))
               onRemoved()
             }, 'remove_group_member_request_failed')
           }

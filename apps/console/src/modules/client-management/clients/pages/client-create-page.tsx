@@ -12,7 +12,7 @@ import {
   restoreLocalizedDraft,
   type LocalizedDraft,
 } from '#/lib/localized-values'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { useWorkspace } from '#/lib/workspace'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { ConsoleWorkspaceGate } from '#/components/workspace-gate'
@@ -255,7 +255,7 @@ export function ClientCreatePage({ search }: { search: CreateSearch }) {
       }
       clearDraft(DRAFT_KEY)
       const needsSecret = kindUsesSecret(draft.kind)
-      toast.success(t('clientsCreatedToast'), {
+      flash.success(t('clientsCreatedToast'), {
         description: t(needsSecret ? 'clientsCreatedNeedsSecret' : 'clientsCreatedCommitted'),
       })
       void navigate({

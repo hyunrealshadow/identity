@@ -9,7 +9,7 @@ import {
 } from '#/components/settings-section'
 import { useTranslator, type MessageKey } from '#/lib/i18n'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import {
   useInstanceSettings,
   useSettingsBlocker,
@@ -91,7 +91,7 @@ function EmailPolicyForm({ policy }: { policy: EmailPolicy }) {
         setFeedback(mutationFeedback(result, 'missing_update_email_policy_settings_payload'))
         return
       }
-      toast.success(t('settingsSavedToast'))
+      flash.success(t('settingsSavedToast'))
     } catch {
       setFeedback(networkFeedback('email_policy_settings_request_failed'))
     } finally {

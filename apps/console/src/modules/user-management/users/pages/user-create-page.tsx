@@ -39,7 +39,7 @@ import {
   type UserProfileField,
 } from '#/modules/user-management/users/lib/user-form'
 import { clearDraft, readDraft, writeDraft } from '#/lib/draft-storage'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { useUserMutations } from '#/modules/user-management/users/hooks/user-mutations'
 import { userManagementScope } from '#/modules/user-management/users/lib/user-scope'
 import { BEFORE_AUTH_REDIRECT_EVENT } from '#/lib/auth/events'
@@ -429,13 +429,13 @@ export function UserCreatePage() {
       // Clear the sensitive local password immediately after a committed write.
       leaveCreate()
       changeDraft((current) => ({ ...current, password: '' }))
-      toast.success(t('usersCreateSuccessToast'), {
+      flash.success(t('usersCreateSuccessToast'), {
         description: t(
           firstSignIn === 'invite' ? 'usersInvitationSentToast' : 'usersCreateCommitted',
         ),
       })
       if (result.partial) {
-        toast.warning(t('usersPartialMutationNote'))
+        flash.warning(t('usersPartialMutationNote'))
       }
 
       if (scope.read) {

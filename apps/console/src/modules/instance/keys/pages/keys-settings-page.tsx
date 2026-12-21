@@ -45,7 +45,7 @@ import { formatDateTime } from '#/lib/format'
 import { failureDescriptionKey, failureTitleKey } from '#/lib/graphql/presentation'
 import { useConsoleQuery } from '#/lib/graphql/use-console-query'
 import { useLocale, useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { useCursorPagination } from '#/lib/use-cursor-pagination'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
@@ -246,7 +246,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
         }
         confirmDialog.close()
         refresh()
-        toast.success(t('keysDefaultSigningAlgorithmUpdatedToast'))
+        flash.success(t('keysDefaultSigningAlgorithmUpdatedToast'))
         return
       }
       let result: Parameters<typeof mutationFeedback>[0]
@@ -269,7 +269,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
         return
       }
       confirmDialog.close()
-      toast.success(
+      flash.success(
         t(
           action === 'rotate'
             ? 'keysRotatedToast'
@@ -589,7 +589,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
           state={createDialog}
           onCreated={() => {
             refresh()
-            toast.success(t('keysAddedToast'))
+            flash.success(t('keysAddedToast'))
           }}
         />
       ) : null}
@@ -598,7 +598,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
           state={createDialog}
           onCreated={() => {
             refresh()
-            toast.success(t('keysRequestEncryptionAddedToast'))
+            flash.success(t('keysRequestEncryptionAddedToast'))
           }}
         />
       ) : null}

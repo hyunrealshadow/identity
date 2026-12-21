@@ -25,7 +25,7 @@ import {
 } from '#/components/settings-section'
 import { formatDateTime } from '#/lib/format'
 import { useLocale, useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import { ApplicationLinkRows } from '../components/advanced-fields'
@@ -176,7 +176,7 @@ function ClientLifecycle({ client }: { client: ConsoleClient }) {
         setFeedback(mutationFeedback(result, 'missing_update_client_payload'))
         return
       }
-      toast.success(t('clientsSavedToast'), {
+      flash.success(t('clientsSavedToast'), {
         description: t('clientsSavedPendingWithdrawn'),
       })
     } catch {

@@ -36,7 +36,7 @@ import {
 } from '#/lib/graphql/presentation'
 import { useConsoleQuery } from '#/lib/graphql/use-console-query'
 import { useLocale, useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import { RbacAccessRestricted } from '#/components/role-access'
@@ -267,7 +267,7 @@ export function ClientCredentialsPage() {
         setFeedback(feedbackFrom(result, 'missing_revoke_credential_payload'))
         return
       }
-      toast.success(t('clientsCredentialRevokedToast'))
+      flash.success(t('clientsCredentialRevokedToast'))
       refreshAll()
     } finally {
       setPending(false)
@@ -671,7 +671,7 @@ function useAddCredential(state: OverlayState) {
     try {
       const failure = await run()
       if (!failure) {
-        toast.success(t('clientsCredentialAddedToast'))
+        flash.success(t('clientsCredentialAddedToast'))
         state.close()
         onDone()
         return

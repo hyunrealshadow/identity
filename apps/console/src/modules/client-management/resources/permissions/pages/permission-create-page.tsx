@@ -15,7 +15,7 @@ import { PageHeader } from '#/components/page-header'
 
 import { type CreateScopeInput } from '#/generated/graphql'
 import { useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { localizedMetadata, type LocalizedValues } from '#/lib/localized-values'
 import { useWorkspace } from '#/lib/workspace'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
@@ -225,8 +225,8 @@ export function PermissionCreatePage({ resourceId }: { resourceId: string }) {
       }
 
       clearDraft(DRAFT_KEY)
-      toast.success(t('permissionsCreateSuccessToast'))
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      flash.success(t('permissionsCreateSuccessToast'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
 
       if (scope.permissionRead) {
         void navigate({

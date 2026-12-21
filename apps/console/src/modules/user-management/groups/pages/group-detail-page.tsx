@@ -22,7 +22,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { Save, Trash2, Power, PowerOff, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { AsyncState } from '#/components/async-state'
 import { ErrorDetails } from '#/components/error-details'
 import { LocalizedTextField } from '#/components/localized-text-field'
@@ -290,10 +290,10 @@ export function GroupDetailPage() {
       }
       setEditing(false)
       clearDraft(draftKey(readyGroup.id))
-      toast.success(t('groupSettingsSavedToast'), {
+      flash.success(t('groupSettingsSavedToast'), {
         description: t('groupSettingsCommitted'),
       })
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       const ok = await reloadGroup()
       if (ok) {
         setNotice({
@@ -555,7 +555,7 @@ export function GroupDetailPage() {
                   group={readyGroup}
                   onCommitted={() => {
                     clearDraft(draftKey(readyGroup.id))
-                    toast.success(t('groupsDeletedToast'))
+                    flash.success(t('groupsDeletedToast'))
                     void navigate({ to: '/groups' })
                   }}
                   onReload={() => void reloadGroup()}

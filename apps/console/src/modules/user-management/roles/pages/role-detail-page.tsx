@@ -30,7 +30,7 @@ import {
 } from '#/lib/graphql/presentation'
 import { formatDateTime } from '#/lib/format'
 import { useLocale, useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import {
   createLocalizedDraft,
   hasLocalizedDraftChanges,
@@ -299,10 +299,10 @@ export function RoleDetailPage() {
       }
       setEditing(false)
       clearDraft(draftKey(readyRole.id))
-      toast.success(t('roleSettingsSavedToast'), {
+      flash.success(t('roleSettingsSavedToast'), {
         description: t('roleSettingsCommitted'),
       })
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       const ok = await reloadRole()
       if (ok) {
         setNotice({

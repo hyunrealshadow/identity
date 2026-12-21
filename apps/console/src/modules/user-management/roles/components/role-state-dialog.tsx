@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { RoleStateInput } from '#/generated/graphql'
 import { useLocale, useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import { useRoleMutations } from '../hooks/role-mutations'
@@ -86,11 +86,11 @@ export function RoleStateDialog({
         return
       }
       state.close()
-      toast.success(
+      flash.success(
         t(action === 'enable' ? 'rolesEnabledToast' : 'rolesDisabledToast'),
         { description: t('roleSettingsCommitted') },
       )
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       onCommitted()
     } catch {
       setFeedback({

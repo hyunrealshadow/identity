@@ -9,7 +9,7 @@ import {
   SettingsSwitch,
 } from '#/components/settings-section'
 import { useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
 import { SettingsFieldError, SettingsFormFooter } from '../components/settings-form-footer'
@@ -95,7 +95,7 @@ function AuthenticationSettingsForm({ settings }: { settings: AuthenticationSett
         setFeedback(mutationFeedback(result, 'missing_update_authentication_settings_payload'))
         return
       }
-      toast.success(t('settingsSavedToast'))
+      flash.success(t('settingsSavedToast'))
     } catch {
       setFeedback(networkFeedback('authentication_settings_request_failed'))
     } finally {

@@ -7,7 +7,7 @@ import {
   SettingsRow,
 } from '#/components/settings-section'
 import { useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
 import { SettingsFieldError, SettingsFormFooter } from '../components/settings-form-footer'
@@ -89,7 +89,7 @@ function SessionSettingsForm({ settings }: { settings: SessionSettings }) {
         setFeedback(mutationFeedback(result, 'missing_update_session_settings_payload'))
         return
       }
-      toast.success(t('settingsSavedToast'))
+      flash.success(t('settingsSavedToast'))
     } catch {
       setFeedback(networkFeedback('session_settings_request_failed'))
     } finally {

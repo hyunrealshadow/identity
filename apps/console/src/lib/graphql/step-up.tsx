@@ -9,7 +9,7 @@ import { useContext, useMemo, useRef, type ReactNode } from 'react'
 import { ReauthenticationControlContext } from '#/lib/auth/reauthentication-control'
 import { getAuthSession } from '#/lib/auth/session'
 import { useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RequestableAccessContext } from './access-context'
 import { evaluateConsoleAccess, preflightStepUp, type RequestableAccess } from './preflight'
 import type { AnyDocument } from './query-keys'
@@ -52,7 +52,7 @@ export function ConsoleStepUpProvider({ children }: { children: ReactNode }) {
       }
       const decision = evaluateConsoleAccess(operation, undefined, session, requestableRef.current)
       if (decision?.status === 'forbidden') {
-        toast.error(t('forbiddenDescription'))
+        flash.error(t('forbiddenDescription'))
         return { status: 'stopped' }
       }
       if (decision?.status !== 'reauthentication') return { status: 'ready' }
@@ -73,12 +73,12 @@ export function ConsoleStepUpProvider({ children }: { children: ReactNode }) {
     }
 
     return {
-      // Console triggers have no inline error slot, so a failure is a toast.
+      // Console triggers have no inline error slot, so a failure is a page notification.
       async ensure(operation) {
         try {
           return await ensure(operation)
         } catch {
-          toast.error(t('authPopupFailedTitle'))
+          flash.error(t('authPopupFailedTitle'))
           return { status: 'stopped' }
         }
       },

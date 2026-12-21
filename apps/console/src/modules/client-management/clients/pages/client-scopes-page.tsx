@@ -20,7 +20,7 @@ import {
   failureTitleKey,
 } from '#/lib/graphql/presentation'
 import { useLocale, useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { useWorkspace } from '#/lib/workspace'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { resolveLocalizedText } from '#/lib/localized-metadata'
@@ -245,7 +245,7 @@ export function ClientScopesPage() {
         return
       }
       setDraft(null)
-      toast.success(t('clientsScopesSavedToast'), {
+      flash.success(t('clientsScopesSavedToast'), {
         description: t('clientsScopesSavedApplied'),
       })
       void query.reload()

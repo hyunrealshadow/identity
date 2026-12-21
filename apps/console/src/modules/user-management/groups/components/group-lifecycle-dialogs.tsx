@@ -11,7 +11,7 @@ import { useRef, useState } from 'react'
 
 import type { GroupStateInput, SetGroupEnabledInput } from '#/generated/graphql'
 import { useLocale, useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { useGroupMutations } from '#/modules/user-management/groups/hooks/group-mutations'
 import {
@@ -80,11 +80,11 @@ export function GroupStateDialog({
         return
       }
       state.close()
-      toast.success(
+      flash.success(
         t(action === 'enable' ? 'groupsEnabledToast' : 'groupsDisabledToast'),
         { description: t('groupSettingsCommitted') },
       )
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       onCommitted()
     } catch {
       setFeedback({
@@ -210,7 +210,7 @@ export function GroupDeleteDialog({
         return
       }
       state.close()
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       onCommitted()
     } catch {
       setFeedback({

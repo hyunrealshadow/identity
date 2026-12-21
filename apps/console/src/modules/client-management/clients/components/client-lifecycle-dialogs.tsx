@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 
 import { ConfirmationDialog } from '#/components/confirmation-dialog'
 import { useLocale, useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import {
   resolveLocalizedText,
@@ -64,7 +64,7 @@ export function ClientStateDialog({
         }
       }
       state.close()
-      toast.success(t(client.enabled ? 'clientsDisabledToast' : 'clientsEnabledToast'))
+      flash.success(t(client.enabled ? 'clientsDisabledToast' : 'clientsEnabledToast'))
       onCommitted?.()
     } catch {
       setFeedback({
@@ -120,7 +120,7 @@ export function ClientDeleteDialog({
         return
       }
       state.close()
-      toast.success(t('clientsDeletedToast'))
+      flash.success(t('clientsDeletedToast'))
       onCommitted?.()
     } catch {
       setFeedback({

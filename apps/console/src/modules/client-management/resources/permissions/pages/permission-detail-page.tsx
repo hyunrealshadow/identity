@@ -44,7 +44,7 @@ import {
 } from '#/lib/graphql/presentation'
 import { formatDateTime } from '#/lib/format'
 import { useLocale, useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { localizedMetadata, type LocalizedValues } from '#/lib/localized-values'
 import { useWorkspace } from '#/lib/workspace'
 import {
@@ -388,10 +388,10 @@ export function PermissionDetailPage({
       }
       setEditing(false)
       clearDraft(draftKey(readyPermission.id))
-      toast.success(t('permissionSettingsSavedToast'), {
+      flash.success(t('permissionSettingsSavedToast'), {
         description: t('permissionSettingsCommitted'),
       })
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       const ok = await reloadPermission()
       if (ok) {
         setNotice({
@@ -784,7 +784,7 @@ export function PermissionStateDialog({
       completed.current = true
       clearPendingPermissionStateConfirmation(permission.id)
       state.close()
-      toast.success(
+      flash.success(
         t(
           action === 'enable'
             ? 'permissionsEnabledToast'
@@ -792,7 +792,7 @@ export function PermissionStateDialog({
         ),
         { description: t('permissionSettingsCommitted') },
       )
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       onCommitted()
     } catch {
       setFeedback({

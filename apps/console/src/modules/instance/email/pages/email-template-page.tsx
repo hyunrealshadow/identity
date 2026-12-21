@@ -24,7 +24,7 @@ import { TranslationLanguagePicker } from '#/components/translation-language-pic
 import { fieldErrorMap } from '#/lib/graphql/transport'
 import { useLocale, useTranslator } from '#/lib/i18n'
 import { MAX_TRANSLATIONS } from '#/lib/localized-values'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { translationLocaleLabel } from '#/lib/translation-locales'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
@@ -236,7 +236,7 @@ function EmailTemplateForm({ template }: { template: EmailTemplate }) {
         setFeedback(mutationFeedback(result, 'missing_update_email_template_payload'))
         return
       }
-      toast.success(t('settingsSavedToast'))
+      flash.success(t('settingsSavedToast'))
     } catch {
       setFeedback(networkFeedback('email_template_request_failed'))
     } finally {

@@ -20,7 +20,7 @@ import { useOverlayState, type OverlayState } from '@unrealshadow/ui-kit/hooks/u
 import { Ellipsis, LockOpen, Power, PowerOff, Trash2, TriangleAlert } from 'lucide-react'
 import { useRef, useState } from 'react'
 
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { MutationFeedback } from '#/modules/user-management/users/components/user-feedback'
 import type { ProjectedUser } from '#/modules/user-management/users/lib/user-form'
 import type {
@@ -340,11 +340,11 @@ export function UserStateDialog({
     }
 
     state.close()
-    toast.success(t(meta.toast), {
+    flash.success(t(meta.toast), {
       description: t('usersStateCommitted'),
     })
     if (result.partial) {
-      toast.warning(t('usersPartialMutationNote'))
+      flash.warning(t('usersPartialMutationNote'))
     }
     onCommitted(
       action,

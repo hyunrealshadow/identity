@@ -23,7 +23,7 @@ import {
   failureTitleKey,
 } from '#/lib/graphql/presentation'
 import { useLocale, useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { useWorkspace } from '#/lib/workspace'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { ConsoleWorkspaceGate } from '#/components/workspace-gate'
@@ -337,10 +337,10 @@ export function RolePermissionsPage({ roleId }: { roleId: string }) {
           })
           return
         }
-        toast.success(t('rolePermissionsSavedToast'), {
+        flash.success(t('rolePermissionsSavedToast'), {
           description: t('rolePermissionsSavedDescription'),
         })
-        if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+        if (result.partial) flash.warning(t('rbacPartialMutationNote'))
         setNotice(t('rolePermissionsReloadHint'))
         await Promise.all([roleQuery.refresh(), membership.reload()])
       })

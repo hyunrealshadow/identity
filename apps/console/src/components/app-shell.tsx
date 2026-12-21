@@ -6,7 +6,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@unrealshadow/ui-kit/components/dropdown-menu'
-import { Toaster } from '@unrealshadow/ui-kit/components/sonner'
+import { Flashbar } from '@unrealshadow/ui-kit/components/flashbar'
 import { Outlet, useNavigate } from '@tanstack/react-router'
 import { ArrowLeftRight, ChevronDown, ExternalLink, LogOut } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -179,7 +179,6 @@ function AppShellLayout() {
 
   return (
     <>
-      <Toaster position="bottom-right" closeButton />
       <div className="flex min-h-screen bg-background text-foreground">
         <aside
           id="console-sidebar"
@@ -228,6 +227,10 @@ function AppShellLayout() {
           </header>
 
           <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-5 lg:px-6">
+            {/* Outcomes of operations, above the page they changed. It stays
+                in view under the header while the page scrolls, on a strip of
+                page colour as wide as <main> so nothing shows around it. */}
+            <Flashbar className="sticky top-16 z-10 -mx-4 -mt-6 mb-2 bg-background px-4 pt-6 pb-4 sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6" />
             <Outlet />
           </main>
         </div>

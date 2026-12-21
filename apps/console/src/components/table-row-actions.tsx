@@ -12,7 +12,7 @@ import { Ellipsis } from 'lucide-react'
 import { Fragment, useRef, useState } from 'react'
 
 import { useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 
 /**
  * Where an action sits in a row menu. Sections always appear in this order,
@@ -54,8 +54,8 @@ export function copyIdAction(
     section: 'copy',
     onAction: () => {
       void navigator.clipboard.writeText(id).then(
-        () => toast.success(t('valueCopied')),
-        () => toast.error(t('valueCopyFailed')),
+        () => flash.success(t('valueCopied')),
+        () => flash.error(t('valueCopyFailed')),
       )
     },
   }

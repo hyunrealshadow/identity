@@ -8,7 +8,7 @@ import {
   localizedMetadata,
   type LocalizedDraft,
 } from '#/lib/localized-values'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import type { ConsoleClient } from '../components/client-detail-shell'
 import {
@@ -177,7 +177,7 @@ export function useClientEditor(client: ConsoleClient) {
           : withdrawal === 'pending_flows'
             ? 'clientsSavedPendingWithdrawn'
             : 'clientsSavedCommitted'
-      toast.success(t('clientsSavedToast'), {
+      flash.success(t('clientsSavedToast'), {
         description: t(toastDescription),
       })
       return true

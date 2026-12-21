@@ -42,7 +42,7 @@ import type { GraphQLFailure, GraphQLIssue, GraphQLStepUp } from '#/lib/graphql/
 import { sameVariable, useConsoleQuery } from '#/lib/graphql/use-console-query'
 import { useLocale, useTranslator, type MessageKey } from '#/lib/i18n'
 import { useRuntimeConfig } from '#/lib/runtime-config'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import {
   useCursorPagination,
   type PageCursor,
@@ -281,7 +281,7 @@ export function UserSecurityPage() {
         if (!result.data?.resetUserMfa) {
           return setFeedback(feedbackFrom(result, 'missing_reset_mfa_payload'))
         }
-        toast.success(t('usersSecurityMfaResetToast'))
+        flash.success(t('usersSecurityMfaResetToast'))
         void detail.reload()
         void sessionsQuery.refresh()
         return
@@ -294,7 +294,7 @@ export function UserSecurityPage() {
       if (!result.data?.revokeUserSessions) {
         return setFeedback(feedbackFrom(result, 'missing_revoke_sessions_payload'))
       }
-      toast.success(
+      flash.success(
         t(confirm === 'revokeAll' ? 'usersSessionsRevokedAllToast' : 'usersSessionRevokedToast'),
       )
       void sessionsQuery.refresh()
@@ -319,7 +319,7 @@ export function UserSecurityPage() {
       if (!result.data?.sendUserInvitation) {
         return setFeedback(feedbackFrom(result, 'missing_send_invitation_payload'))
       }
-      toast.success(t('usersInvitationSentToast'))
+      flash.success(t('usersInvitationSentToast'))
       queuedRefreshes.current = 0
       void detail.reload()
     } catch {
@@ -350,7 +350,7 @@ export function UserSecurityPage() {
       if (!result.data?.updateUser) {
         return setFeedback(feedbackFrom(result, 'missing_update_user_payload'))
       }
-      toast.success(
+      flash.success(
         t(required ? 'usersSecurityChangeRequiredToast' : 'usersSecurityChangeNotRequiredToast'),
       )
       void detail.reload()

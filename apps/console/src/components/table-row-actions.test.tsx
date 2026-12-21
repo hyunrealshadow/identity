@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { TableRowActions, copyIdAction } from './table-row-actions'
 import { renderWithLocale } from '#/test/render'
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
-vi.mock('#/lib/toast', () => ({ toast }))
+const flash = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+vi.mock('#/lib/flash', () => ({ flash }))
 
 describe('table row actions', () => {
   it('supports keyboard selection, disabled items and restoring trigger focus', async () => {
@@ -81,7 +81,7 @@ describe('table row actions', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     const action = copyIdAction('VXNlcjox', (key) => key)
     action.onAction()
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('valueCopied'))
+    await waitFor(() => expect(flash.success).toHaveBeenCalledWith('valueCopied'))
     expect(writeText).toHaveBeenCalledWith('VXNlcjox')
     expect(action.section).toBe('copy')
   })

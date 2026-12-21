@@ -220,6 +220,9 @@ export function LocaleProvider({
   const uiLabels = useMemo<Partial<UiLabels>>(
     () => ({
       close: t('close'),
+      notifications: t('notifications'),
+      notificationsExpand: (count) => t('notificationsExpand', { count }),
+      notificationsCollapse: t('notificationsCollapse'),
       loading: t('loading'),
       breadcrumb: t('breadcrumbLabel'),
       sidebarToggle: t('openNavigation'),

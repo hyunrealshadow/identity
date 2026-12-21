@@ -46,7 +46,7 @@ import {
   type UserProfileField,
 } from '#/modules/user-management/users/lib/user-form'
 import { clearDraft, readDraft, writeDraft } from '#/lib/draft-storage'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { useUserMutations } from '#/modules/user-management/users/hooks/user-mutations'
 import { userManagementScope } from '#/modules/user-management/users/lib/user-scope'
 import { useUserDetail } from '#/modules/user-management/users/hooks/use-user-detail'
@@ -477,11 +477,11 @@ export function UserEditPage({ userId }: { userId: string }) {
       }
 
       leaveEditor()
-      toast.success(t('usersEditSuccessToast'), {
+      flash.success(t('usersEditSuccessToast'), {
         description: t('usersEditCommitted'),
       })
       if (result.partial) {
-        toast.warning(t('usersPartialMutationNote'))
+        flash.warning(t('usersPartialMutationNote'))
       }
       void navigate({
         to: '/users/$userId',

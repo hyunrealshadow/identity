@@ -21,7 +21,7 @@ import {
 } from '#/generated/graphql'
 
 import { useLocale, useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 
 import { resolveLocalizedText } from '#/lib/localized-metadata'
 
@@ -137,12 +137,12 @@ export function AssignRolesDialog({
         return
       clearDraft(draftKey)
       state.close()
-      toast.success(t('userRolesAssignedToast'), {
+      flash.success(t('userRolesAssignedToast'), {
         description: t('userRolesAssignedCommitted', {
           count: payload.createdCount,
         }),
       })
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       onAssigned()
     }, 'assign_user_roles_request_failed')
   }

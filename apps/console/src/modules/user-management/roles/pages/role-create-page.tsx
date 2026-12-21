@@ -16,7 +16,7 @@ import { PageHeader } from '#/components/page-header'
 
 import type { CreateRoleInput } from '#/generated/graphql'
 import { useTranslator, type MessageKey } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import {
   createLocalizedDraft,
   localizedMetadata,
@@ -204,10 +204,10 @@ export function RoleCreatePage() {
       }
 
       clearDraft(DRAFT_KEY)
-      toast.success(t('rolesCreateSuccessToast'), {
+      flash.success(t('rolesCreateSuccessToast'), {
         description: t('rolesCreateCommitted'),
       })
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
 
       if (scope.rolesRead) {
         void navigate({

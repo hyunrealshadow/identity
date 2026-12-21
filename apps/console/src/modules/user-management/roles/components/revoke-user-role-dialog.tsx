@@ -4,7 +4,7 @@ import { useNavigate } from '@tanstack/react-router'
 
 import { TableRowActions, type TableRowAction } from '#/components/table-row-actions'
 import { useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RelationDialog } from '../../components/relation-dialog'
 import { useRelationMutation } from '../../lib/relation-mutation'
 import { useRoleMutations } from '../hooks/role-mutations'
@@ -109,7 +109,7 @@ function RevokeAssignmentDialog({
               )
                 return
               state.close()
-              toast.success(
+              flash.success(
                 t(fromUser ? 'userRolesRevokedToast' : 'roleUserRevokedToast'),
                 {
                   description: t(
@@ -120,7 +120,7 @@ function RevokeAssignmentDialog({
                   ),
                 },
               )
-              if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+              if (result.partial) flash.warning(t('rbacPartialMutationNote'))
               onRevoked()
             }, 'revoke_user_roles_request_failed')
           }

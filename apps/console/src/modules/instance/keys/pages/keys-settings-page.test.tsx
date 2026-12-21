@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   createRequestEncryption: vi.fn(),
   setDefaultSigningAlgorithm: vi.fn(),
   refresh: vi.fn(),
-  toastSuccess: vi.fn(),
+  flashSuccess: vi.fn(),
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -40,9 +40,9 @@ vi.mock('#/lib/auth/context', () => ({
   }),
 }))
 
-vi.mock('#/lib/toast', () => ({
-  toast: {
-    success: mocks.toastSuccess,
+vi.mock('#/lib/flash', () => ({
+  flash: {
+    success: mocks.flashSuccess,
     error: vi.fn(),
     info: vi.fn(),
   },
@@ -178,7 +178,7 @@ beforeEach(() => {
   mocks.createRequestEncryption.mockReset()
   mocks.setDefaultSigningAlgorithm.mockReset()
   mocks.refresh.mockReset()
-  mocks.toastSuccess.mockReset()
+  mocks.flashSuccess.mockReset()
 })
 
 describe('keys confirmation dialog', () => {
@@ -206,7 +206,7 @@ describe('keys confirmation dialog', () => {
       expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeNull()
     })
     expect(screen.queryByRole('dialog')).not.toBeNull()
-    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+    expect(mocks.flashSuccess).not.toHaveBeenCalled()
     expect(mocks.signIn).not.toHaveBeenCalled()
   })
 
@@ -227,7 +227,7 @@ describe('keys confirmation dialog', () => {
     await waitFor(() => {
       expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeNull()
     })
-    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+    expect(mocks.flashSuccess).not.toHaveBeenCalled()
 
     await userEvent.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Rotate key' }),
@@ -236,7 +236,7 @@ describe('keys confirmation dialog', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
-    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
+    expect(mocks.flashSuccess).toHaveBeenCalledTimes(1)
     // The previous key still verifies the session's token.
     expect(mocks.signIn).not.toHaveBeenCalled()
     expect(mocks.refresh).toHaveBeenCalled()
@@ -301,7 +301,7 @@ describe('default signing algorithm and setAsDefault', () => {
     await waitFor(() => {
       expect(mocks.setDefaultSigningAlgorithm).toHaveBeenCalledWith('ES256')
     })
-    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
+    expect(mocks.flashSuccess).toHaveBeenCalledTimes(1)
     // Nothing the console holds was withdrawn, so it stays signed in.
     expect(mocks.signIn).not.toHaveBeenCalled()
   })
@@ -390,7 +390,7 @@ describe('default signing algorithm and setAsDefault', () => {
     await waitFor(() => {
       expect(mocks.createSigning).toHaveBeenCalledWith('ML_DSA_65', 'ML_DSA_65', true)
     })
-    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
+    expect(mocks.flashSuccess).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -428,7 +428,7 @@ describe('request encryption keys', () => {
     await waitFor(() => {
       expect(mocks.createRequestEncryption).toHaveBeenCalledWith('ECDH-ES', 'ECDSA_P256')
     })
-    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1)
+    expect(mocks.flashSuccess).toHaveBeenCalledTimes(1)
     expect(mocks.createSigning).not.toHaveBeenCalled()
   })
 

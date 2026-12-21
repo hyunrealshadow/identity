@@ -17,7 +17,7 @@ import type { EmailTemplateKind, EmailTemplatePreviewScenario } from '#/generate
 import { useAuth } from '#/lib/auth/context'
 import { fieldErrorMap } from '#/lib/graphql/transport'
 import { useLocale, useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
@@ -95,7 +95,7 @@ export function SendTestEmailDialog({
         return
       }
       state.close()
-      toast.success(t('settingsEmailTestSent', { recipient: trimmed }))
+      flash.success(t('settingsEmailTestSent', { recipient: trimmed }))
     } catch {
       setFeedback(networkFeedback('send_test_email_request_failed'))
     } finally {

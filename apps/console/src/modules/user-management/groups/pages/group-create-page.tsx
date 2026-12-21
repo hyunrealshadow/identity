@@ -12,7 +12,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, Plus, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 
 import { LocalizedTextField } from '#/components/localized-text-field'
 import { PageHeader } from '#/components/page-header'
@@ -199,10 +199,10 @@ export function GroupCreatePage() {
       }
 
       clearDraft(DRAFT_KEY)
-      toast.success(t('groupsCreateSuccessToast'), {
+      flash.success(t('groupsCreateSuccessToast'), {
         description: t('groupsCreateCommitted'),
       })
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
 
       if (scope.groupsRead) {
         void navigate({

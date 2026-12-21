@@ -47,7 +47,7 @@ function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
 
 /**
  * Predict the backend withdrawal tier for a client settings/advanced edit so
- * the editor displays accurate pre-save warnings and post-save toast feedback.
+ * the editor displays accurate pre-save warnings and post-save notifications.
  */
 export function predictClientWithdrawal(
   initialSettings: ClientSettingsDraft,

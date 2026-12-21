@@ -16,7 +16,7 @@ vi.mock('#/lib/i18n', () => ({
   useTranslator: () => (key: string) => key,
 }))
 
-vi.mock('#/lib/toast', () => ({ toast: { error: mocks.forbidden } }))
+vi.mock('#/lib/flash', () => ({ flash: { error: mocks.forbidden } }))
 
 function session(authAge: number, grantedScopes: string[] = ['management.key.read', 'management.key.write']): AuthSession {
   const now = Math.floor(Date.now() / 1_000)

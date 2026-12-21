@@ -25,7 +25,7 @@ import {
 } from '#/generated/graphql'
 
 import { useLocale, useTranslator } from '#/lib/i18n'
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { useGraphQL } from '#/lib/graphql/use-graphql'
 
 import { useRoleMutations } from '#/modules/user-management/roles/hooks/role-mutations'
@@ -146,13 +146,13 @@ export function AssignUserDialog({
         return
       clearDraft(draftKey)
       state.close()
-      toast.success(t('roleUserAssignedToast'), {
+      flash.success(t('roleUserAssignedToast'), {
         description:
           payload.createdCount > 0
             ? t('roleUserAssignedCommitted', { count: payload.createdCount })
             : t('roleUserAlreadyAssigned'),
       })
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       onAssigned()
     }, 'assign_user_roles_request_failed')
   }

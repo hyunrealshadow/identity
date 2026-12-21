@@ -21,7 +21,7 @@ import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { Pencil, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { toast } from '#/lib/toast'
+import { flash } from '#/lib/flash'
 import { AsyncState } from '#/components/async-state'
 import { ErrorDetails } from '#/components/error-details'
 import { RequestCorrelation } from '#/components/request-correlation'
@@ -283,13 +283,13 @@ export function EditRolesDialog({
       completed.current = true
       clearDraft(draftKey)
       state.close()
-      toast.success(t('groupRolesSavedToast'), {
+      flash.success(t('groupRolesSavedToast'), {
         description: t('groupRolesSavedCommitted', {
           addedCount: payload.addedCount,
           removedCount: payload.removedCount,
         }),
       })
-      if (result.partial) toast.warning(t('rbacPartialMutationNote'))
+      if (result.partial) flash.warning(t('rbacPartialMutationNote'))
       onSaved(payload.addedCount, payload.removedCount)
     }, 'set_group_roles_request_failed')
   }
