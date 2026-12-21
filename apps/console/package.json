@@ -20,6 +20,7 @@
     "@date-fns/tz": "^1.5.0",
     "@identity/codemirror": "workspace:*",
     "@identity/graphql-access": "workspace:*",
+    "@identity/hooks": "workspace:*",
     "@identity/lucene-input": "workspace:*",
     "@internationalized/date": "3.12.4",
     "@noble/post-quantum": "^0.8.0",
