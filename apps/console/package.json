@@ -26,7 +26,7 @@
     "@noble/post-quantum": "^0.8.0",
     "@tanstack/react-query": "5.102.8",
     "@tanstack/react-router": "1.170.45",
-    "@unrealshadow/ui-kit": "^0.1.4",
+    "@unrealshadow/ui-kit": "^0.1.6",
     "date-fns": "^4.4.0",
     "graphql": "17.0.2",
     "lucide-react": "1.52.0",
