@@ -540,14 +540,23 @@ Details that matter for implementers:
 ## Reauthentication for API calls
 
 The Console and the account center call the GraphQL API with the user's session.
-The Console evaluates the operation's generated `@access` metadata against
-the current token before opening a management form or confirmation dialog.
-If reauthentication is required, the business dialog stays closed while the
-popup runs. After successful authentication, the user can choose the action
-again with the new token. The Console rechecks when sending the operation
-because authentication can age while a form is open. The account center also
-prechecks sensitive editors before opening them. Preparation checks can
-request reauthentication without sending form data or running the write.
+Both open a form or confirmation dialog that needs fresh authentication through
+one shared step-up gate (`@identity/hooks`). Each application supplies only how
+it checks the operation and how reauthentication continues:
+
+- The Console evaluates the operation's generated `@access` metadata against
+  the current token. The account center asks its server, which runs a
+  preparation check, or a preparation such as starting an authenticator
+  enrollment, without sending form data or running the write.
+- If reauthentication is required, the dialog stays closed and its trigger
+  waits while the popup runs. After successful authentication the dialog opens
+  on its own. The Console resumes when the popup replaces the session; the
+  account center returns to the dialog's page with `?resume=<dialog>`, which
+  also survives a full-page sign-in. A cancelled or failed attempt leaves the
+  dialog closed.
+
+The Console rechecks when sending the operation because authentication can age
+while a form is open.
 
 The server remains authoritative and returns an
 `insufficient_user_authentication` challenge when the request needs stronger
