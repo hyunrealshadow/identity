@@ -79,9 +79,9 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
           title={t('accountMfaRowTitle')}
           description={t('accountMfaDescription')}
         >
-          <div className="divide-y divide-border">
+          <div className="divide-y divide-border [&>*]:py-5 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
             {(data.passkeys?.length ?? 0) > 0 ? (
-              <div className="pb-5">
+              <div>
                 <MfaPriority
                   locale={locale}
                   preference={security.preferredMfaMethod}
@@ -89,7 +89,7 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
                 />
               </div>
             ) : null}
-            <div className={(data.passkeys?.length ?? 0) > 0 ? 'py-5' : 'pb-5'}>
+            <div>
               <PasskeySettings
                 totpEnabled={security.totpEnabled}
                 loginHint={loginHint}
@@ -98,7 +98,7 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
                 keys={data.passkeys ?? []}
               />
             </div>
-            <div className={security.totpEnabled ? 'py-5' : 'pt-5'}>
+            <div>
               <SettingsRow
                 title={t('accountMfa')}
                 description={
@@ -128,7 +128,7 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
               />
             </div>
             {security.totpEnabled || (data.passkeys?.length ?? 0) > 0 ? (
-              <div className="pt-5">
+              <div>
                 <SettingsRow
                   title={t('accountRecoveryCodes')}
                   description={t('accountRecoveryCodesManageDescription')}
