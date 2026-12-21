@@ -372,9 +372,7 @@ function RoleCreateForm({
 
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={disabled} loading={pending}>
-              {pending ? null : (
-                <Plus className="size-4" aria-hidden="true" />
-              )}
+              <Plus className="size-4" aria-hidden="true" />
               {t('rolesCreateAction')}
             </Button>
             <Button

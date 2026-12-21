@@ -633,9 +633,7 @@ export function UserEditPage({ userId }: { userId: string }) {
                 disabled={!dirty || !versionReady}
                 loading={pending}
               >
-                {pending ? null : (
-                  <Save className="size-4" aria-hidden="true" />
-                )}
+                <Save className="size-4" aria-hidden="true" />
                 {t('usersEditSaveAction')}
               </Button>
               <Button

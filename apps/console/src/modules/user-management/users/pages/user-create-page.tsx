@@ -659,9 +659,7 @@ export function UserCreatePage() {
 
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-6">
             <Button type="submit" loading={pending}>
-              {pending ? null : (
-                <Plus className="size-4" aria-hidden="true" />
-              )}
+              <Plus className="size-4" aria-hidden="true" />
               {t('usersCreateAction')}
             </Button>
             <Button

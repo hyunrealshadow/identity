@@ -618,9 +618,7 @@ export function PermissionDetailPage({
                     loading={pending}
                     onClick={() => void submit()}
                   >
-                    {pending ? null : (
-                      <Save className="size-4" aria-hidden="true" />
-                    )}
+                    <Save className="size-4" aria-hidden="true" />
                     {t('permissionSettingsSaveAction')}
                   </Button>
                   <Button

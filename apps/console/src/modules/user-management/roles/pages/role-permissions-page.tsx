@@ -573,9 +573,7 @@ export function RolePermissionsPage({ roleId }: { roleId: string }) {
                   loading={pending}
                   onOpen={confirmState.open}
                 >
-                  {pending ? null : (
-                    <Save className="size-4" aria-hidden="true" />
-                  )}
+                  <Save className="size-4" aria-hidden="true" />
                   {t('rolePermissionsSaveAction')}
                 </OperationDialogButton>
                 <Button

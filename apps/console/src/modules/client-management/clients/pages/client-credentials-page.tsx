@@ -341,13 +341,11 @@ export function ClientCredentialsPage() {
             />
           </div>
           <Button
-            disabled={pending || full}
+            disabled={full || (pending && Boolean(target))}
             loading={pending && !target}
             onClick={() => void issue()}
           >
-            {pending && !target ? null : (
-              <Plus className="size-4" aria-hidden="true" />
-            )}
+            <Plus className="size-4" aria-hidden="true" />
             {t('clientsSecretCreate')}
           </Button>
         </div>

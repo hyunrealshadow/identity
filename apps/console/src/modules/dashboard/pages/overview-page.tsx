@@ -50,9 +50,7 @@ function LastUpdated({
         loading={refreshing}
         onClick={onRefresh}
       >
-        {refreshing ? null : (
-          <RefreshCw className="size-4" aria-hidden="true" />
-        )}
+        <RefreshCw className="size-4" aria-hidden="true" />
         <span>{t('refresh')}</span>
       </Button>
     </div>

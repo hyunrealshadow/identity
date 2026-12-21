@@ -488,9 +488,7 @@ export function GroupDetailPage() {
                     loading={pending}
                     onClick={() => void submit()}
                   >
-                    {pending ? null : (
-                      <Save className="size-4" aria-hidden="true" />
-                    )}
+                    <Save className="size-4" aria-hidden="true" />
                     {t('groupSettingsSaveAction')}
                   </Button>
                   <Button

@@ -463,9 +463,7 @@ export function ClientScopesPage() {
             <span className="text-xs text-muted-foreground">{t('clientsScopesUnsaved')}</span>
           ) : null}
           <Button disabled={!dirty} loading={pending} onClick={() => void save()}>
-            {pending ? null : (
-              <Save className="size-4" aria-hidden="true" />
-            )}
+            <Save className="size-4" aria-hidden="true" />
             {t('clientsScopesSave')}
           </Button>
         </div>
