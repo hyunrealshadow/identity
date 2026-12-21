@@ -1,5 +1,4 @@
 import { useConsoleStepUp } from '#/lib/graphql/step-up'
-import { OperationStepUpHint } from '#/components/operation-step-up-hint'
 import type { AnyDocument } from '#/lib/graphql/query-keys'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
@@ -118,7 +117,6 @@ export function TableRowActions({
                   }}
                 >
                   {action.label}
-                  {action.operation ? <OperationStepUpHint operation={action.operation} /> : null}
                 </DropdownMenuItem>
               ))}
             </Fragment>

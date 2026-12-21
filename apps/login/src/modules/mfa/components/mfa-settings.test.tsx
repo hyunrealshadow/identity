@@ -30,7 +30,6 @@ import { Route } from '#/routes/account/security'
 const Security = Route.options.component as ComponentType & { preload?: () => Promise<unknown> }
 const adapter: AccountStepUpAdapter = {
   ensure: (action) => fixture.ensure(action),
-  useRequired: () => false,
   resumeKey: accountResumeKey,
   useResume: (key) => ({
     requested: key !== undefined && fixture.search.resume === key,

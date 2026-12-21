@@ -44,8 +44,6 @@ export interface StepUpAdapter<Operation> {
    * It never replays a mutation the user submitted.
    */
   ensure: (operation: Operation) => Promise<StepUpOutcome>
-  /** Advisory: whether the operation currently needs reauthentication. */
-  useRequired: (operation: Operation | undefined) => boolean
   /**
    * The dialog an operation reopens after a continuation that leaves the
    * page. Without one, the operation resumes only through `ensure`.
@@ -117,11 +115,6 @@ export function createStepUp<Operation>(fallback?: StepUpAdapter<Operation>) {
     )
   }
 
-  /** Whether the operation currently needs reauthentication. */
-  function useStepUpRequired(operation: Operation | undefined): boolean {
-    return useAdapter().useRequired(operation)
-  }
-
   /**
    * One trigger that opens a dialog or editor for an operation. Running it
    * checks freshness first; after a reauthentication the dialog opens on its
@@ -136,7 +129,6 @@ export function createStepUp<Operation>(fallback?: StepUpAdapter<Operation>) {
     onReady: (context: { resumed: boolean }) => void
   }) {
     const adapter = useAdapter()
-    const required = adapter.useRequired(operation)
     const resume = adapter.useResume(adapter.resumeKey?.(operation))
     const [pending, setPending] = useState(false)
     const [error, setError] = useState<string>()
@@ -168,8 +160,8 @@ export function createStepUp<Operation>(fallback?: StepUpAdapter<Operation>) {
       void start(true)
     }, [requested, acknowledge, start])
 
-    return { run, pending, error, required }
+    return { run, pending, error }
   }
 
-  return { StepUpProvider, useStepUp, useStepUpGate, useStepUpRequired }
+  return { StepUpProvider, useStepUp, useStepUpGate }
 }

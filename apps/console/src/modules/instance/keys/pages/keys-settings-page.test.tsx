@@ -342,10 +342,12 @@ describe('default signing algorithm and setAsDefault', () => {
       )
 
       const trigger = screen.getByRole('button', { name: new RegExp('^' + button) })
-      expect(within(trigger).getByTitle('Reauthentication required')).toBeTruthy()
       await userEvent.click(trigger)
       expect(reauthenticate).toHaveBeenCalledOnce()
       expect(screen.queryByRole('dialog')).toBeNull()
+      // While the popup is open the button is busy.
+      expect((trigger as HTMLButtonElement).disabled).toBe(true)
+      expect(trigger.getAttribute('aria-busy')).toBe('true')
       expect(mocks.createSigning).not.toHaveBeenCalled()
       expect(mocks.createRequestEncryption).not.toHaveBeenCalled()
 

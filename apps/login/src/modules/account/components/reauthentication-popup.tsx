@@ -176,12 +176,10 @@ export function AccountReauthProvider({ locale, access, children }: { locale: Lo
       await router.invalidate()
       return result.ok ? { status: 'ready' } : { status: 'stopped' }
     },
-    useRequired: (action) =>
-      action !== undefined && preflightAccountAction(action, access).status === 'reauthentication',
     resumeKey: accountResumeKey,
     useResume: useAccountResume,
     failureMessage: () => translate(locale, 'accountRequestFailed'),
-  }), [access, executeAction, locale, queryClient, requestReauth, router])
+  }), [executeAction, locale, queryClient, requestReauth, router])
   const noticeMessage = notice === 'blocked' ? t('accountReauthPopupBlocked') : t('accountReauthFailed')
   return <AccountReauthContext.Provider value={value}>
     <AccountStepUpProvider adapter={stepUp}>{children}</AccountStepUpProvider>

@@ -1,6 +1,5 @@
 import { OperationDialogButton } from '#/components/operation-dialog-button'
-import { ConsoleAddClientJwksUriDocument, ConsoleAddClientPublicKeyDocument, ConsoleCreateClientSecretDocument, ConsoleRevokeClientCredentialDocument, ConsoleRotateClientSecretDocument } from '#/generated/graphql'
-import { OperationStepUpHint } from '#/components/operation-step-up-hint'
+import { ConsoleAddClientJwksUriDocument, ConsoleAddClientPublicKeyDocument, ConsoleRevokeClientCredentialDocument, ConsoleRotateClientSecretDocument } from '#/generated/graphql'
 import {
   Alert,
   AlertDescription,
@@ -350,7 +349,6 @@ export function ClientCredentialsPage() {
               <Plus className="size-4" aria-hidden="true" />
             )}
             {t('clientsSecretCreate')}
-            <OperationStepUpHint operation={ConsoleCreateClientSecretDocument} />
           </Button>
         </div>
       )

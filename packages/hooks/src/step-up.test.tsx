@@ -17,7 +17,6 @@ function deferred<T>() {
 function adapter(overrides: Partial<StepUpAdapter<string>> = {}): StepUpAdapter<string> {
   return {
     ensure: async () => ({ status: 'ready' }),
-    useRequired: () => false,
     useResume: () => ({ requested: false, acknowledge: () => {} }),
     failureMessage: () => 'Request failed',
     ...overrides,
@@ -34,7 +33,7 @@ function Gate() {
   return (
     <>
       <button type="button" disabled={gate.pending} onClick={() => void gate.run()}>
-        Edit{gate.required ? ' (verify)' : ''}
+        Edit
       </button>
       {gate.error ? <p role="alert">{gate.error}</p> : null}
       <output>{open}</output>

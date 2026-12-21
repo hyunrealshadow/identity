@@ -78,7 +78,6 @@ afterEach(() => clearAuthSession())
 describe('Console dialog step-up', () => {
   it('opens directly with a fresh token that already covers the operation', async () => {
     const action = renderKeyAction(session(0))
-    expect(action.result.current.required).toBe(false)
     await action.click()
     expect(action.open).toHaveBeenCalledOnce()
     expect(action.reauthenticate).not.toHaveBeenCalled()
@@ -86,7 +85,6 @@ describe('Console dialog step-up', () => {
 
   it('opens the dialog once the popup replaces a stale session', async () => {
     const action = renderKeyAction(session(301))
-    expect(action.result.current.required).toBe(true)
     await action.click()
     expect(action.open).not.toHaveBeenCalled()
     expect(action.result.current.pending).toBe(true)

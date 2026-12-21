@@ -13,7 +13,6 @@ export const {
   StepUpProvider: AccountStepUpProvider,
   useStepUp: useAccountStepUp,
   useStepUpGate: useAccountStepUpGate,
-  useStepUpRequired: useAccountStepUpRequired,
 } = createStepUp<string>()
 
 export type AccountStepUpAdapter = StepUpAdapter<string>

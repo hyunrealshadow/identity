@@ -1,6 +1,5 @@
 import { ConsoleDeleteUserDocument, ConsoleDisableUserDocument, ConsoleEnableUserDocument, ConsoleUnlockUserDocument } from '#/generated/graphql'
 import { useConsoleStepUp } from '#/lib/graphql/step-up'
-import { OperationStepUpHint } from '#/components/operation-step-up-hint'
 import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { Alert, AlertDescription } from '@unrealshadow/ui-kit/components/alert'
 import { Button } from '@unrealshadow/ui-kit/components/button'
@@ -182,7 +181,6 @@ export function UserStateActions({
                     aria-hidden="true"
                   />
                   {t('usersEnableAction')}
-                  <OperationStepUpHint operation={ConsoleEnableUserDocument} />
                 </DropdownMenuItem>
               ) : null}
               {showDisable ? (
@@ -193,7 +191,6 @@ export function UserStateActions({
                 >
                   <PowerOff className="size-4" aria-hidden="true" />
                   {t('usersDisableAction')}
-                  <OperationStepUpHint operation={ConsoleDisableUserDocument} />
                 </DropdownMenuItem>
               ) : null}
               {showUnlock ? (
@@ -206,7 +203,6 @@ export function UserStateActions({
                     aria-hidden="true"
                   />
                   {t('usersUnlockAction')}
-                  <OperationStepUpHint operation={ConsoleUnlockUserDocument} />
                 </DropdownMenuItem>
               ) : null}
               {showDelete ? (
@@ -217,7 +213,6 @@ export function UserStateActions({
                 >
                   <Trash2 className="size-4" aria-hidden="true" />
                   {t('usersDeleteAction')}
-                  <OperationStepUpHint operation={ConsoleDeleteUserDocument} />
                 </DropdownMenuItem>
               ) : null}
             </DropdownMenuContent>

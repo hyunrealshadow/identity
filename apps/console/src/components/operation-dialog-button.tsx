@@ -3,14 +3,16 @@ import type { ComponentProps } from 'react'
 
 import type { AnyDocument } from '#/lib/graphql/query-keys'
 import { useConsoleStepUpGate } from '#/lib/graphql/step-up'
-import { OperationStepUpHint } from './operation-step-up-hint'
 
-/** Opens a dialog once its operation allows it, reauthenticating first when needed. */
+/**
+ * Opens a dialog once its operation allows it, reauthenticating first when needed.
+ * While it waits the button shows its loading state.
+ */
 export function OperationDialogButton({
   operation,
   onOpen,
   children,
-  disabled,
+  loading,
   ...props
 }: Omit<ComponentProps<typeof Button>, 'onClick' | 'type'> & {
   operation: AnyDocument
@@ -21,12 +23,10 @@ export function OperationDialogButton({
     <Button
       {...props}
       type="button"
-      disabled={disabled || gate.pending}
-      aria-busy={gate.pending || undefined}
+      loading={loading || gate.pending}
       onClick={() => void gate.run()}
     >
       {children}
-      <OperationStepUpHint operation={operation} />
     </Button>
   )
 }
