@@ -8,6 +8,7 @@ const AUTH_SESSION_NAME = '__Host-login.account'
 const FLOW_SESSION_PREFIX = '__Host-login.oauth.'
 const ACCOUNT_HINT_SESSION_NAME = '__Host-login.account-hint'
 const MFA_UI_SESSION_NAME = '__Host-login.mfa-ui'
+const MFA_ENROLLMENT_SESSION_NAME = '__Host-login.mfa-enrollment'
 const ACCOUNT_FLASH_SESSION_NAME = '__Host-login.flash'
 const AUTH_SESSION_MAX_AGE = 30 * 24 * 60 * 60
 const FLOW_SESSION_MAX_AGE = 10 * 60
@@ -70,13 +71,23 @@ export interface AccountHintSession {
 
 export interface MfaUiSession {
   totp_enabled?: boolean
+  /** What the setup dialog shows; the enrollment token is kept apart. */
   mfa_enrollment?: {
     secret: string
     otp_auth_uri: string
-    enrollment_token: string
     recovery_codes: Array<string>
   }
   regenerated_recovery_codes?: Array<string>
+}
+
+/**
+ * The sealed token that completes a pending authenticator enrollment. It
+ * carries the pending credential and recovery codes and outgrows a single
+ * cookie, so it spans chunks of its own, never shares them with the dialog
+ * state and never reaches the browser's page data.
+ */
+export interface MfaEnrollmentSession {
+  enrollment_token?: string
 }
 
 export interface AccountFlashSession {
@@ -140,6 +151,16 @@ export async function useMfaUiSession() {
     name: MFA_UI_SESSION_NAME,
     password: await sessionPassword('mfa-ui'),
     maxAge: MFA_UI_SESSION_MAX_AGE,
+  })
+}
+
+export async function useMfaEnrollmentSession() {
+  return createSessionCookie<MfaEnrollmentSession>({
+    name: MFA_ENROLLMENT_SESSION_NAME,
+    password: await sessionPassword('mfa-enrollment'),
+    maxAge: MFA_UI_SESSION_MAX_AGE,
+    // Identity seals the token itself, so sealing it again cannot shrink it.
+    maxChunks: 3,
   })
 }
 

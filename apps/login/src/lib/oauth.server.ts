@@ -20,6 +20,7 @@ import {
   useAuthorizationSession,
   useAccountFlashSession,
   useOAuthFlowSession,
+  useMfaEnrollmentSession,
   useMfaUiSession,
   storeAccountFlash,
 } from './oauth-session.server'
@@ -543,7 +544,7 @@ async function finishAuthorizationInner(request: Request): Promise<CallbackOutco
     // The previous account stays usable until the new grant succeeds. Only
     // then is the old account's elevated access and account-specific UI state
     // cleared, so a canceled or failed switch cannot destroy it first.
-    await (await useMfaUiSession()).clear()
+    await clearMfaSessions()
     await (await useAccountFlashSession()).clear()
   }
   await flow.clear()
@@ -672,7 +673,7 @@ async function clearFailedAuthorization(
 export async function clearAuthorizationCookie() {
   await (await useAuthorizationSession()).clear()
   await (await useAccountHintSession()).clear()
-  await (await useMfaUiSession()).clear()
+  await clearMfaSessions()
   await (await useAccountFlashSession()).clear()
 }
 
@@ -683,7 +684,7 @@ export async function finishLogout(applicationUrl: string) {
   const oauthClient = await loadOAuthClient()
   await authorization.clear()
   await (await useAccountHintSession()).clear()
-  await (await useMfaUiSession()).clear()
+  await clearMfaSessions()
   await (await useAccountFlashSession()).clear()
   const logoutUrl = providerLogoutUrl(
     applicationUrl,
@@ -734,6 +735,12 @@ async function clearElevatedAuthorization() {
   ).update(NO_ELEVATION)
 }
 
+/** Account-specific MFA state: the dialog state and any pending enrollment. */
+async function clearMfaSessions() {
+  await (await useMfaUiSession()).clear()
+  await (await useMfaEnrollmentSession()).clear()
+}
+
 export async function mfaUiState() {
   const session = await useMfaUiSession()
   return {
@@ -755,17 +762,23 @@ export async function completeTotpStateChange(enabled: boolean) {
     mfa_enrollment: undefined,
     regenerated_recovery_codes: undefined,
   })
+  await (await useMfaEnrollmentSession()).clear()
 }
 
-export async function storeMfaEnrollment(enrollment: {
+export async function storeMfaEnrollment({ enrollment_token, ...visible }: {
   secret: string
   otp_auth_uri: string
   enrollment_token: string
   recovery_codes: Array<string>
 }) {
-  await (await useMfaUiSession()).update({
-    mfa_enrollment: enrollment,
-  })
+  await (await useMfaEnrollmentSession()).update({ enrollment_token })
+  await (await useMfaUiSession()).update({ mfa_enrollment: visible })
+}
+
+/** The pending enrollment's token, only while its dialog state is current. */
+export async function mfaEnrollmentToken(): Promise<string | undefined> {
+  if (!(await useMfaUiSession()).data.mfa_enrollment) return undefined
+  return (await useMfaEnrollmentSession()).data.enrollment_token
 }
 
 export async function clearMfaUiState() {
@@ -773,6 +786,7 @@ export async function clearMfaUiState() {
     mfa_enrollment: undefined,
     regenerated_recovery_codes: undefined,
   })
+  await (await useMfaEnrollmentSession()).clear()
 }
 
 export async function storeRegeneratedRecoveryCodes(recoveryCodes: Array<string>) {

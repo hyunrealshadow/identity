@@ -17,7 +17,7 @@ import {
   clearMfaUiState,
   completeTotpStateChange,
   finishLogout,
-  mfaUiState,
+  mfaEnrollmentToken,
   startAccountSwitch,
   startPopupReauthorization,
   startPopupRenewal,
@@ -210,8 +210,8 @@ export async function executeAccountAction(
         recovery_codes: result.beginTotpEnrollment.recoveryCodes,
       })
     } else if (action === 'use-legacy-totp') {
-      const mfa = await mfaUiState()
-      if (!mfa.enrollment) {
+      const enrollmentToken = await mfaEnrollmentToken()
+      if (!enrollmentToken) {
         throw new AccountActionError(
           translate(locale, 'accountMfaSetupExpired'),
           { code: translate(locale, 'accountMfaSetupExpired') },
@@ -228,7 +228,7 @@ export async function executeAccountAction(
         accountOperations["use-legacy-totp"].document,
         {
           input: {
-            enrollmentToken: mfa.enrollment.enrollment_token,
+            enrollmentToken,
             algorithm: 'SHA1',
           },
         },
@@ -241,8 +241,8 @@ export async function executeAccountAction(
         recovery_codes: result.changeTotpEnrollmentAlgorithm.recoveryCodes,
       })
     } else if (action === 'confirm-totp') {
-      const mfa = await mfaUiState()
-      if (!mfa.enrollment) {
+      const enrollmentToken = await mfaEnrollmentToken()
+      if (!enrollmentToken) {
         throw new AccountActionError(
           translate(locale, 'accountMfaSetupExpired'),
           { code: translate(locale, 'accountMfaSetupExpired') },
@@ -252,7 +252,7 @@ export async function executeAccountAction(
         accountOperations["confirm-totp"].document,
         {
           input: {
-            enrollmentToken: mfa.enrollment.enrollment_token,
+            enrollmentToken,
             code: values.code ?? '',
           },
         },

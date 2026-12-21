@@ -22,6 +22,11 @@ export interface SessionCookieConfig {
   /** Hex-encoded 32-byte key derived from the deployment session secret. */
   password: string
   maxAge: number
+  /**
+   * Cookies one value may span: `name`, then `name.1`, `name.2`... For a
+   * payload that is already sealed elsewhere and so cannot shrink further.
+   */
+  maxChunks?: number
 }
 
 export interface SessionCookie<T> {
@@ -85,23 +90,54 @@ export function createSessionCookie<T extends object>({
   name,
   password,
   maxAge,
+  maxChunks = 1,
 }: SessionCookieConfig): SessionCookie<T> {
-  const stored = getCookie(name)
+  const chunkName = (index: number) => (index === 0 ? name : `${name}.${index}`)
+  // A chunk sized for the longest chunk name keeps every cookie within limit.
+  const chunkSize = MAX_COOKIE_BYTES - chunkName(maxChunks - 1).length
+  const stored = readChunks()
   const decoded = stored ? unseal<T>(stored, password) : null
   const data = (decoded ?? {}) as T
+
+  function readChunks() {
+    const first = getCookie(name)
+    if (!first) return undefined
+    let value = first
+    for (let index = 1; index < maxChunks; index += 1) {
+      const next = getCookie(chunkName(index))
+      if (!next) break
+      value += next
+    }
+    // A missing or stale chunk fails authentication and reads as absent.
+    return value
+  }
 
   return {
     data,
     update(value) {
       const sealed = seal({ ...data, ...value }, password)
-      const size = name.length + sealed.length
-      if (size > MAX_COOKIE_BYTES) throw new SessionCookieTooLargeError(name, size)
+      const chunks = Math.ceil(sealed.length / chunkSize)
+      if (chunks > maxChunks) {
+        throw new SessionCookieTooLargeError(name, name.length + sealed.length)
+      }
       // Keep the in-request view in sync with what a later read would decode.
       Object.assign(data, value)
-      setCookie(name, sealed, cookieOptions(maxAge))
+      for (let index = 0; index < maxChunks; index += 1) {
+        if (index < chunks) {
+          setCookie(
+            chunkName(index),
+            sealed.slice(index * chunkSize, (index + 1) * chunkSize),
+            cookieOptions(maxAge),
+          )
+        } else if (index > 0) {
+          deleteCookie(chunkName(index), cookieOptions(maxAge))
+        }
+      }
     },
     clear() {
-      deleteCookie(name, cookieOptions(maxAge))
+      for (let index = 0; index < maxChunks; index += 1) {
+        deleteCookie(chunkName(index), cookieOptions(maxAge))
+      }
     },
   }
 }

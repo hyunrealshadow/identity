@@ -80,7 +80,6 @@ export interface AccountMfaUiState {
   enrollment?: {
     secret: string
     otp_auth_uri: string
-    enrollment_token: string
     recovery_codes: Array<string>
   }
   recoveryCodes?: Array<string>

@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   authorization: { data: {}, clear: vi.fn(), update: vi.fn() },
   hint: { data: {} as { subject?: string; username?: string }, clear: vi.fn(), update: vi.fn() },
   mfa: { data: {}, clear: vi.fn(), update: vi.fn() },
+  mfaEnrollment: { data: {}, clear: vi.fn(), update: vi.fn() },
   flash: { data: {}, clear: vi.fn(), update: vi.fn() },
   storeAccountFlash: vi.fn(),
   getRequestHeader: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock('./oauth-session.server', () => ({
   useAccountHintSession: vi.fn(async () => mocks.hint),
   useAuthorizationSession: vi.fn(async () => mocks.authorization),
   useMfaUiSession: vi.fn(async () => mocks.mfa),
+  useMfaEnrollmentSession: vi.fn(async () => mocks.mfaEnrollment),
   useAccountFlashSession: vi.fn(async () => mocks.flash),
   storeAccountFlash: mocks.storeAccountFlash,
 }))
@@ -200,6 +202,7 @@ describe('expired account token', () => {
       access_token: 'other-token', elevated_access_token: undefined, elevated_expires_at: undefined,
     }))
     expect(mocks.mfa.clear).toHaveBeenCalledOnce()
+    expect(mocks.mfaEnrollment.clear).toHaveBeenCalledOnce()
   })
 
   it('remembers the account name once per change', async () => {
@@ -384,6 +387,7 @@ describe('OAuth callback errors', () => {
     expect(mocks.flow.clear).toHaveBeenCalledOnce()
     expect(mocks.authorization.clear).toHaveBeenCalledOnce()
     expect(mocks.mfa.clear).toHaveBeenCalledOnce()
+    expect(mocks.mfaEnrollment.clear).toHaveBeenCalled()
     expect(mocks.flash.clear).toHaveBeenCalledOnce()
   })
 
@@ -473,6 +477,7 @@ describe('OAuth callback errors', () => {
       'https://identity.example/account/profile',
     )
     expect(mocks.mfa.clear).toHaveBeenCalledOnce()
+    expect(mocks.mfaEnrollment.clear).toHaveBeenCalledOnce()
     expect(mocks.flash.clear).toHaveBeenCalledOnce()
     expect(mocks.authorization.update).toHaveBeenCalledWith(expect.objectContaining({
       access_token: 'new-access',
@@ -495,6 +500,7 @@ describe('OAuth callback errors', () => {
     // Nothing of the old account is withdrawn before a successful switch.
     expect(mocks.authorization.clear).not.toHaveBeenCalled()
     expect(mocks.mfa.clear).not.toHaveBeenCalled()
+    expect(mocks.mfaEnrollment.clear).not.toHaveBeenCalled()
     expect(mocks.flash.clear).not.toHaveBeenCalled()
   })
 

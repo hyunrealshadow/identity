@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   identityGraphql: vi.fn(),
   preflightIdentityGraphql: vi.fn(),
   loadApplicationUrl: vi.fn(),
-  mfaUiState: vi.fn(),
+  mfaEnrollmentToken: vi.fn(),
   requestLocale: vi.fn(),
   storeAccountFlash: vi.fn(),
   storeMfaEnrollment: vi.fn(),
@@ -47,7 +47,7 @@ vi.mock('#/lib/oauth.server', () => ({
   clearMfaUiState: mocks.clearMfaUiState,
   completeTotpStateChange: mocks.completeTotpStateChange,
   finishLogout: mocks.finishLogout,
-  mfaUiState: mocks.mfaUiState,
+  mfaEnrollmentToken: mocks.mfaEnrollmentToken,
   storeMfaEnrollment: mocks.storeMfaEnrollment,
   storeRegeneratedRecoveryCodes: mocks.storeRegeneratedRecoveryCodes,
   storeTotpEnabled: mocks.storeTotpEnabled,
@@ -71,7 +71,7 @@ beforeEach(() => {
   mocks.identityGraphql.mockResolvedValue({ changed: true, account: { username: 'alice' } })
   mocks.restartAccountSignIn.mockResolvedValue(new URL('https://identity.example.com/oauth2/authorize?state=signin'))
   mocks.preflightIdentityGraphql.mockReset().mockResolvedValue(undefined)
-  mocks.mfaUiState.mockResolvedValue({})
+  mocks.mfaEnrollmentToken.mockResolvedValue(undefined)
   mocks.finishLogout.mockResolvedValue(new Response(null, {
     status: 303,
     headers: { location: 'https://identity.example.com/openid/logout' },
@@ -186,14 +186,7 @@ describe('executeAccountAction', () => {
   })
 
   it('switches a pending MFA enrollment to SHA-1 without replacing its secret or recovery codes', async () => {
-    mocks.mfaUiState.mockResolvedValue({
-      enrollment: {
-        secret: 'SAME-BASE32-SECRET',
-        otp_auth_uri: 'otpauth://totp/Identity:user?algorithm=SHA256',
-        enrollment_token: 'sha256-enrollment',
-        recovery_codes: ['SAME-RECOVERY-CODE'],
-      },
-    })
+    mocks.mfaEnrollmentToken.mockResolvedValue('sha256-enrollment')
     mocks.identityGraphql.mockResolvedValue({
       changeTotpEnrollmentAlgorithm: {
         secret: 'SAME-BASE32-SECRET',
@@ -228,7 +221,7 @@ describe('executeAccountAction', () => {
   it('checks authentication freshness before confirming MFA enrollment', async () => {
     mocks.identityGraphql.mockRejectedValueOnce(new GraphqlRequestError([{ message: 'step up', extensions: { kind: 'unauthorized', challenge: { error: 'insufficient_user_authentication' } } }], { acrValues: 'aal1', maxAge: 300 }))
 
-    mocks.mfaUiState.mockResolvedValue({ enrollment: { enrollment_token: 'sealed-enrollment' } })
+    mocks.mfaEnrollmentToken.mockResolvedValue('sealed-enrollment')
     const result = await executeAccountAction({
       action: 'confirm-totp',
       values: { code: '123456', login_hint: 'alice' },
@@ -248,17 +241,13 @@ describe('executeAccountAction', () => {
         maxAge: 300,
       },
     )
-    expect(mocks.mfaUiState).toHaveBeenCalledOnce()
+    expect(mocks.mfaEnrollmentToken).toHaveBeenCalledOnce()
     expect(mocks.identityGraphql).toHaveBeenCalledTimes(2)
     expect(mocks.identityGraphql).toHaveBeenLastCalledWith(expect.stringContaining('query ReauthenticationLoginHint'))
   })
 
   it('records TOTP as enabled when enrollment succeeds', async () => {
-    mocks.mfaUiState.mockResolvedValue({
-      enrollment: {
-        enrollment_token: 'enrollment-token',
-      },
-    })
+    mocks.mfaEnrollmentToken.mockResolvedValue('enrollment-token')
 
     await expect(executeAccountAction({
       action: 'confirm-totp',
