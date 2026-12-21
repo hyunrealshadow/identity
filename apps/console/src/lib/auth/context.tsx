@@ -16,7 +16,7 @@ import {
   useSessionVersionCounter,
 } from '#/lib/auth/session-version'
 import { clearCurrentDrafts } from '#/lib/draft-storage'
-import { DialogReauthenticationContext } from '#/lib/graphql/dialog-reauthentication-context'
+import { ReauthenticationControlContext } from './reauthentication-control'
 import { queryClient } from '#/lib/graphql/query-client'
 
 import { emitAuthLogout, emitBeforeAuthRedirect } from '#/lib/auth/events'
@@ -187,12 +187,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const popupAttemptRef = useRef(0)
   const popupGuardRef = useRef<PopupCallbackGuard | null>(null)
   const popupWindowRef = useRef<Window | null>(null)
+  const popupSettledRef = useRef<Array<() => void>>([])
+
+  const settlePopupWaiters = useCallback(() => {
+    for (const resolve of popupSettledRef.current.splice(0)) resolve()
+  }, [])
 
   const updatePopupPrompt = useCallback(
     (next: PopupReauthenticationPrompt | null) => {
       popupPromptRef.current = next
       setPopupPrompt(next)
+      if (!next) settlePopupWaiters()
     },
+    [settlePopupWaiters],
+  )
+
+  const waitForReauthentication = useCallback(
+    () =>
+      popupPromptRef.current
+        ? new Promise<void>((resolve) => { popupSettledRef.current.push(resolve) })
+        : Promise.resolve(),
     [],
   )
 
@@ -208,7 +222,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     popupGuardRef.current = null
     closePopupWindow()
     setPopupPrompt(null)
-  }, [closePopupWindow])
+    settlePopupWaiters()
+  }, [closePopupWindow, settlePopupWaiters])
 
   const signIn = useCallback(
     async (options: SignInOptions = {}) => {
@@ -1067,6 +1082,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return true
   }, [applyAccountLocale, applyAccountTimeZone, closePopupPrompt, config])
 
+  const reauthenticationControl = useMemo(
+    () => ({ requireReauthentication, waitForReauthentication }),
+    [requireReauthentication, waitForReauthentication],
+  )
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
@@ -1108,9 +1128,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <SessionVersionContext.Provider value={sessionVersion}>
       <AuthContext.Provider value={value}>
-        <DialogReauthenticationContext.Provider value={requireReauthentication}>
+        <ReauthenticationControlContext.Provider value={reauthenticationControl}>
           {children}
-        </DialogReauthenticationContext.Provider>
+        </ReauthenticationControlContext.Provider>
         {popupPrompt ? (
           <ReauthenticationPopup
             prompt={popupPrompt}

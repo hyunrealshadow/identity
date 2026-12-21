@@ -1,12 +1,12 @@
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ConsoleCreateSigningKeyDocument } from '#/generated/graphql'
+import { ReauthenticationControlContext } from '#/lib/auth/reauthentication-control'
 import { clearAuthSession, setAuthSession, type AuthSession } from '#/lib/auth/session'
 import { RequestableAccessContext } from './access-context'
-import { DialogReauthenticationContext } from './dialog-reauthentication-context'
-import { useDialogPreflight } from './use-dialog-preflight'
+import { ConsoleStepUpProvider, useConsoleStepUpGate } from './step-up'
 
 const mocks = vi.hoisted(() => ({
   forbidden: vi.fn(),
@@ -42,71 +42,93 @@ function renderKeyAction(
   requestable: { session: AuthSession; scopes: string[] } | null = null,
 ) {
   setAuthSession(current)
+  let finishPopup!: () => void
   const reauthenticate = vi.fn().mockResolvedValue(undefined)
+  const waitForReauthentication = vi.fn(() => new Promise<void>((resolve) => { finishPopup = resolve }))
   const open = vi.fn()
-  const { result } = renderHook(useDialogPreflight, {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <DialogReauthenticationContext.Provider value={reauthenticate}>
-        <RequestableAccessContext.Provider value={requestable}>
-          {children}
-        </RequestableAccessContext.Provider>
-      </DialogReauthenticationContext.Provider>
-    ),
-  })
+  const { result } = renderHook(
+    () => useConsoleStepUpGate({ operation: ConsoleCreateSigningKeyDocument, onReady: open }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <ReauthenticationControlContext.Provider
+          value={{ requireReauthentication: reauthenticate, waitForReauthentication }}
+        >
+          <RequestableAccessContext.Provider value={requestable}>
+            <ConsoleStepUpProvider>{children}</ConsoleStepUpProvider>
+          </RequestableAccessContext.Provider>
+        </ReauthenticationControlContext.Provider>
+      ),
+    },
+  )
   return {
     open,
     reauthenticate,
-    click: () => result.current(ConsoleCreateSigningKeyDocument, open),
+    result,
+    click: () => act(async () => { void result.current.run() }),
+    finishPopup: (next?: AuthSession) =>
+      act(async () => {
+        if (next) setAuthSession(next)
+        finishPopup()
+      }),
   }
 }
 
 afterEach(() => clearAuthSession())
 
-describe('Console modal admission', () => {
-  it('opens directly with a fresh token that already covers the operation', () => {
+describe('Console dialog step-up', () => {
+  it('opens directly with a fresh token that already covers the operation', async () => {
     const action = renderKeyAction(session(0))
-    action.click()
+    expect(action.result.current.required).toBe(false)
+    await action.click()
     expect(action.open).toHaveBeenCalledOnce()
     expect(action.reauthenticate).not.toHaveBeenCalled()
   })
 
-  it('keeps the modal closed until the user chooses the action with a fresh token', () => {
+  it('opens the dialog once the popup replaces a stale session', async () => {
     const action = renderKeyAction(session(301))
-    action.click()
+    expect(action.result.current.required).toBe(true)
+    await action.click()
     expect(action.open).not.toHaveBeenCalled()
+    expect(action.result.current.pending).toBe(true)
     expect(action.reauthenticate).toHaveBeenCalledWith(
       expect.objectContaining({
         acrValues: 'aal2',
         maxAge: 300,
         requiredScopes: ['management.key.read', 'management.key.write'],
       }),
-      expect.objectContaining({ reason: 'step_up' }),
+      expect.objectContaining({ reason: 'step_up', manual: true }),
     )
 
-    setAuthSession(session(0))
-    expect(action.open).not.toHaveBeenCalled()
-    action.click()
+    await action.finishPopup(session(0))
     expect(action.open).toHaveBeenCalledOnce()
-    expect(action.reauthenticate).toHaveBeenCalledOnce()
+    expect(action.result.current.pending).toBe(false)
   })
 
-  it('uses the current session snapshot for scopes clipped from a stale token', () => {
+  it('keeps the dialog closed when the popup ends without a new session', async () => {
+    const action = renderKeyAction(session(301))
+    await action.click()
+    await action.finishPopup()
+    expect(action.open).not.toHaveBeenCalled()
+    expect(action.result.current.pending).toBe(false)
+  })
+
+  it('uses the current session snapshot for scopes clipped from a stale token', async () => {
     const current = session(301, ['management.key.read'])
     const action = renderKeyAction(current, {
       session: current,
       scopes: ['management.key.write'],
     })
-    action.click()
+    await action.click()
     expect(action.open).not.toHaveBeenCalled()
     expect(action.reauthenticate).toHaveBeenCalledOnce()
   })
 
-  it('blocks a denied operation without asking for reauthentication', () => {
+  it('blocks a denied operation without asking for reauthentication', async () => {
     const action = renderKeyAction(session(301, []), {
       session: session(301, []),
       scopes: ['management.key.write'],
     })
-    action.click()
+    await action.click()
     expect(action.open).not.toHaveBeenCalled()
     expect(action.reauthenticate).not.toHaveBeenCalled()
     expect(mocks.forbidden).toHaveBeenCalledOnce()

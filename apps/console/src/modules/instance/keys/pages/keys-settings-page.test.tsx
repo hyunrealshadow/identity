@@ -1,10 +1,11 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ConsoleKeysQuery } from '#/generated/graphql'
 import { clearAuthSession, setAuthSession } from '#/lib/auth/session'
-import { DialogReauthenticationContext } from '#/lib/graphql/dialog-reauthentication-context'
+import { ReauthenticationControlContext } from '#/lib/auth/reauthentication-control'
+import { ConsoleStepUpProvider } from '#/lib/graphql/step-up'
 import { KeysSettingsPage } from '#/modules/instance/keys/pages/keys-settings-page'
 import { renderWithLocale } from '#/test/render'
 
@@ -326,12 +327,18 @@ describe('default signing algorithm and setAsDefault', () => {
       },
     }
     const reauthenticate = vi.fn().mockResolvedValue(undefined)
+    let finishPopup!: () => void
+    const waitForReauthentication = () => new Promise<void>((resolve) => { finishPopup = resolve })
     setAuthSession(session)
     try {
       renderWithLocale(
-        <DialogReauthenticationContext.Provider value={reauthenticate}>
-          <KeysSettingsPage use={use} search={{}} />
-        </DialogReauthenticationContext.Provider>,
+        <ReauthenticationControlContext.Provider
+          value={{ requireReauthentication: reauthenticate, waitForReauthentication }}
+        >
+          <ConsoleStepUpProvider>
+            <KeysSettingsPage use={use} search={{}} />
+          </ConsoleStepUpProvider>
+        </ReauthenticationControlContext.Provider>,
       )
 
       const trigger = screen.getByRole('button', { name: new RegExp('^' + button) })
@@ -342,8 +349,11 @@ describe('default signing algorithm and setAsDefault', () => {
       expect(mocks.createSigning).not.toHaveBeenCalled()
       expect(mocks.createRequestEncryption).not.toHaveBeenCalled()
 
-      setAuthSession({ ...session, claims: { ...session.claims, auth_time: now } })
-      await userEvent.click(trigger)
+      // The popup replaces the session; the dialog opens without another click.
+      await act(async () => {
+        setAuthSession({ ...session, claims: { ...session.claims, auth_time: now } })
+        finishPopup()
+      })
       expect(await screen.findByRole('dialog')).toBeTruthy()
       expect(reauthenticate).toHaveBeenCalledOnce()
       expect(mocks.createSigning).not.toHaveBeenCalled()

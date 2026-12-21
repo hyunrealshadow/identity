@@ -22,6 +22,7 @@ import {
   type GraphQLStepUp,
 } from '#/lib/graphql/transport'
 import { RequestableAccessContext } from '#/lib/graphql/access-context'
+import { ConsoleStepUpProvider } from '#/lib/graphql/step-up'
 import { consoleQueryKeys } from '#/lib/graphql/query-keys'
 import { useGraphQL } from '#/lib/graphql/use-graphql'
 import { useLocale } from '#/lib/i18n'
@@ -190,7 +191,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   return (
     <WorkspaceContext.Provider value={value}>
       <RequestableAccessContext.Provider value={requestableAccess}>
-        {children}
+        <ConsoleStepUpProvider>{children}</ConsoleStepUpProvider>
       </RequestableAccessContext.Provider>
     </WorkspaceContext.Provider>
   )

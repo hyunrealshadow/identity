@@ -1,18 +1,12 @@
 import { ShieldAlert } from 'lucide-react'
 
 import type { AnyDocument } from '#/lib/graphql/query-keys'
-import { useOperationStepUp } from '#/lib/graphql/use-operation-step-up'
+import { useConsoleStepUpRequired } from '#/lib/graphql/step-up'
 import { useTranslator } from '#/lib/i18n'
 
-export function OperationStepUpHint({
-  operation,
-  variables,
-}: {
-  operation?: AnyDocument
-  variables?: unknown
-}) {
+export function OperationStepUpHint({ operation }: { operation?: AnyDocument }) {
   const t = useTranslator()
-  const stepUp = useOperationStepUp(operation, variables)
+  const stepUp = useConsoleStepUpRequired(operation)
   if (!stepUp) return null
 
   const label = t('operationStepUpRequired')

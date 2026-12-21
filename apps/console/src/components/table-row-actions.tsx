@@ -1,4 +1,4 @@
-import { useDialogPreflight } from '#/lib/graphql/use-dialog-preflight'
+import { useConsoleStepUp } from '#/lib/graphql/step-up'
 import { OperationStepUpHint } from '#/components/operation-step-up-hint'
 import type { AnyDocument } from '#/lib/graphql/query-keys'
 import { Button } from '@unrealshadow/ui-kit/components/button'
@@ -73,7 +73,7 @@ export function TableRowActions({
   const [isOpen, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const t = useTranslator()
-  const open = useDialogPreflight()
+  const stepUp = useConsoleStepUp()
   if (!actions.length) return null
   const label = t('tableRowActionsFor', { name: subject })
   const sections = SECTION_ORDER.map((section) =>
@@ -113,7 +113,7 @@ export function TableRowActions({
                   onClick={() => {
                     // Dialogs must restore focus to the persistent row trigger, not a menu item that is removed.
                     triggerRef.current?.focus()
-                    if (action.operation) open(action.operation, action.onAction)
+                    if (action.operation) void stepUp(action.operation, action.onAction)
                     else action.onAction()
                   }}
                 >

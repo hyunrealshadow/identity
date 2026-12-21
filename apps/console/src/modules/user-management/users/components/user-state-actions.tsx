@@ -1,5 +1,5 @@
 import { ConsoleDeleteUserDocument, ConsoleDisableUserDocument, ConsoleEnableUserDocument, ConsoleUnlockUserDocument } from '#/generated/graphql'
-import { useDialogPreflight } from '#/lib/graphql/use-dialog-preflight'
+import { useConsoleStepUp } from '#/lib/graphql/step-up'
 import { OperationStepUpHint } from '#/components/operation-step-up-hint'
 import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { Alert, AlertDescription } from '@unrealshadow/ui-kit/components/alert'
@@ -102,7 +102,7 @@ export function UserStateActions({
   canDelete?: boolean
 }) {
   const t = useTranslator()
-  const open = useDialogPreflight()
+  const stepUp = useConsoleStepUp()
   const enableState = useOverlayState()
   const disableState = useOverlayState()
   const unlockState = useOverlayState()
@@ -175,7 +175,7 @@ export function UserStateActions({
               {showEnable ? (
                 <DropdownMenuItem
                   disabled={!versionReady}
-                  onClick={() => open(ConsoleEnableUserDocument, enableState.open)}
+                  onClick={() => void stepUp(ConsoleEnableUserDocument, enableState.open)}
                 >
                   <Power
                     className="size-4 text-muted-foreground"
@@ -189,7 +189,7 @@ export function UserStateActions({
                 <DropdownMenuItem
                   variant="destructive"
                   disabled={!versionReady}
-                  onClick={() => open(ConsoleDisableUserDocument, disableState.open)}
+                  onClick={() => void stepUp(ConsoleDisableUserDocument, disableState.open)}
                 >
                   <PowerOff className="size-4" aria-hidden="true" />
                   {t('usersDisableAction')}
@@ -199,7 +199,7 @@ export function UserStateActions({
               {showUnlock ? (
                 <DropdownMenuItem
                   disabled={!versionReady}
-                  onClick={() => open(ConsoleUnlockUserDocument, unlockState.open)}
+                  onClick={() => void stepUp(ConsoleUnlockUserDocument, unlockState.open)}
                 >
                   <LockOpen
                     className="size-4 text-muted-foreground"
@@ -213,7 +213,7 @@ export function UserStateActions({
                 <DropdownMenuItem
                   variant="destructive"
                   disabled={!versionReady}
-                  onClick={() => open(ConsoleDeleteUserDocument, deleteState.open)}
+                  onClick={() => void stepUp(ConsoleDeleteUserDocument, deleteState.open)}
                 >
                   <Trash2 className="size-4" aria-hidden="true" />
                   {t('usersDeleteAction')}
