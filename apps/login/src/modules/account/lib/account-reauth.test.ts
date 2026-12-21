@@ -18,12 +18,12 @@ describe('account reauthentication', () => {
     }], { acrValues: 'aal2', maxAge: 300 }))).toBe(true)
   })
 
-  it('returns identifier changes to their dedicated page', () => {
-    expect(accountReauthenticationReturnTo('update-username')).toBe(
-      '/account/identifiers',
-    )
-    expect(accountReauthenticationReturnTo('update-email')).toBe(
-      '/account/identifiers',
-    )
+  it('returns to the page that reopens the dialog the action belongs to', () => {
+    expect(accountReauthenticationReturnTo('prepare-update-username')).toBe('/account/identifiers?resume=update-username')
+    expect(accountReauthenticationReturnTo('update-email')).toBe('/account/identifiers?resume=update-email')
+    expect(accountReauthenticationReturnTo('begin-totp')).toBe('/account/security?resume=mfa-setup')
+    expect(accountReauthenticationReturnTo('confirm-totp')).toBe('/account/security?resume=mfa-setup')
+    expect(accountReauthenticationReturnTo('passkey-finish')).toBe('/account/security?resume=passkeys')
+    expect(accountReauthenticationReturnTo('revoke-session')).toBe('/account/sessions')
   })
 })

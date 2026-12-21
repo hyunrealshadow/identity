@@ -6,7 +6,6 @@ import { localePreferenceValue } from '#/modules/account/lib/account-locale'
 import { themePreferenceValue } from '#/lib/appearance'
 import { timeZonePreferenceValue } from '#/lib/time-zone'
 import {
-  accountActionDestination,
   accountReauthenticationReturnTo,
   requiresAccountReauthentication,
 } from '#/modules/account/lib/account-reauth'
@@ -282,7 +281,8 @@ export async function executeAccountAction(
       throw new AccountActionError(translate(locale, 'accountUnknownAction'))
     }
 
-    if (action !== 'use-legacy-totp') {
+    // Starting or switching an enrollment saves nothing yet.
+    if (action !== 'begin-totp' && action !== 'use-legacy-totp') {
       await storeAccountFlash({ message: 'saved' })
     }
     return { ok: true }
@@ -328,7 +328,7 @@ export async function executeAccountAction(
 async function recoverAccountSession(action: string): Promise<AccountActionResult> {
   const reauth = await startPopupRenewal(accountReauthenticationReturnTo(action))
   if (reauth) return { reauth }
-  return { redirect: (await restartAccountSignIn(accountActionDestination(action))).toString() }
+  return { redirect: (await restartAccountSignIn(accountReauthenticationReturnTo(action))).toString() }
 }
 
 async function currentAccountLoginHint() {

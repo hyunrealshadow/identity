@@ -4,13 +4,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ action: vi.fn(), recovery: vi.fn(), create: vi.fn(), supported: vi.fn(), invalidate: vi.fn(), prepare: vi.fn(), navigate: vi.fn() }))
+const mocks = vi.hoisted(() => ({ action: vi.fn(), recovery: vi.fn(), create: vi.fn(), supported: vi.fn(), invalidate: vi.fn(), prepare: vi.fn(), navigate: vi.fn(), search: {} as Record<string, unknown> }))
 vi.mock('@tanstack/react-start', () => {
   const invoke = (input: { data: { action: string } }) => input.data.action === 'prepare' ? mocks.recovery(input) : mocks.action(input)
   const builder = { handler: () => invoke, validator: () => builder }
   return { createServerFn: () => builder, useServerFn: () => mocks.prepare }
 })
-vi.mock('@tanstack/react-router', () => ({ useRouter: () => ({ invalidate: mocks.invalidate }), useNavigate: () => mocks.navigate }))
+vi.mock('@tanstack/react-router', () => ({
+  useRouter: () => ({ invalidate: mocks.invalidate, navigate: mocks.navigate }),
+  useNavigate: () => mocks.navigate,
+  useLocation: () => ({ pathname: '/account/security', search: mocks.search }),
+}))
 vi.mock('#/modules/account/lib/account-actions', () => ({ runAccountAction: vi.fn() }))
 vi.mock('#/modules/passkey/lib/passkey-account.server', () => ({ passkeyAccountAction: vi.fn() }))
 vi.mock('#/modules/passkey/lib/passkey', async (original) => ({
@@ -18,6 +22,7 @@ vi.mock('#/modules/passkey/lib/passkey', async (original) => ({
 }))
 
 import { ACCOUNT_QUERY_KEY } from '#/modules/account/lib/account-query'
+import { AccountReauthProvider } from '#/modules/account/components/reauthentication-popup'
 import { PasskeySettings } from '#/modules/passkey/components/passkey-settings'
 
 const options = { challenge_id: 'challenge', public_key: {} }
@@ -25,12 +30,17 @@ const storedKeys = Array.from({ length: 5 }, (_, index) => ({ id: String(index),
 let queryClient: QueryClient
 
 function renderWithQuery(ui: ReactElement) {
-  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>)
+  return render(withProviders(ui))
+}
+
+function withProviders(ui: ReactElement) {
+  return <QueryClientProvider client={queryClient}><AccountReauthProvider locale="en-US">{ui}</AccountReauthProvider></QueryClientProvider>
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   queryClient = new QueryClient()
+  mocks.search = {}
   mocks.supported.mockReturnValue(true)
   mocks.create.mockReset().mockResolvedValue({ id: 'registered-key' })
   mocks.action.mockReset().mockResolvedValue({ ok: true })
@@ -44,7 +54,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 async function openRegistration(keys = storedKeys.slice(0, 4)) {
-  renderWithQuery(<PasskeySettings loginHint="person" locale="en-US" keys={keys} />)
+  renderWithQuery(<PasskeySettings locale="en-US" keys={keys} />)
   expect(screen.queryByRole('textbox', { name: /Passkey name/ })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Manage passkeys' }))
   const dialog = await screen.findByRole('dialog')
@@ -99,7 +109,7 @@ it('keeps cancellation in the dialog and allows an explicit retry', async () => 
 
 it('keeps keys inside management and permits deletion at the five-key limit', async () => {
   const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries')
-  const view = renderWithQuery(<PasskeySettings loginHint="person" locale="zh-CN" keys={storedKeys} />)
+  const view = renderWithQuery(<PasskeySettings locale="zh-CN" keys={storedKeys} />)
   expect(screen.queryByText('Key 1')).toBeNull()
   expect(screen.queryByRole('button', { name: '添加通行密钥' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '管理通行密钥' }))
@@ -112,7 +122,7 @@ it('keeps keys inside management and permits deletion at the five-key limit', as
   await waitFor(() => expect(mocks.invalidate).toHaveBeenCalledTimes(1))
   expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ACCOUNT_QUERY_KEY })
   expect(mocks.action).toHaveBeenCalledWith({ data: { action: 'delete', id: '0' } })
-  view.rerender(<QueryClientProvider client={queryClient}><PasskeySettings loginHint="person" locale="zh-CN" keys={storedKeys.slice(1)} /></QueryClientProvider>)
+  view.rerender(withProviders(<PasskeySettings locale="zh-CN" keys={storedKeys.slice(1)} />))
   fireEvent.click(within(dialog).getByRole('button', { name: '添加通行密钥' }))
   const name = within(dialog).getByRole('textbox') as HTMLInputElement
   await waitFor(() => expect(name.disabled).toBe(false))
@@ -123,9 +133,9 @@ it('keeps keys inside management and permits deletion at the five-key limit', as
 it('waits for server authorization before opening management without creating a challenge', async () => {
   let resolve!: (value: { ok: boolean }) => void
   mocks.prepare.mockReturnValue(new Promise((r) => { resolve = r }))
-  renderWithQuery(<PasskeySettings loginHint="person" locale="en-US" keys={storedKeys} />)
+  renderWithQuery(<PasskeySettings locale="en-US" keys={storedKeys} />)
   fireEvent.click(screen.getByRole('button', { name: 'Manage passkeys' }))
-  expect(mocks.prepare).toHaveBeenCalledWith({ data: { action: 'prepare-manage-passkeys', values: { login_hint: 'person' } } })
+  await waitFor(() => expect(mocks.prepare).toHaveBeenCalledWith({ data: { action: 'prepare-manage-passkeys', values: {} } }))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(mocks.action).not.toHaveBeenCalled()
   await act(async () => { resolve({ ok: true }) })
@@ -134,7 +144,7 @@ it('waits for server authorization before opening management without creating a 
 
 it('does not open management when authorization fails', async () => {
   mocks.prepare.mockResolvedValue({ ok: false })
-  renderWithQuery(<PasskeySettings loginHint="person" locale="en-US" keys={[]} />)
+  renderWithQuery(<PasskeySettings locale="en-US" keys={[]} />)
   fireEvent.click(screen.getByRole('button', { name: 'Manage passkeys' }))
   await waitFor(() => expect(mocks.invalidate).toHaveBeenCalledTimes(1))
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -142,7 +152,8 @@ it('does not open management when authorization fails', async () => {
 })
 
 it('rechecks authorization on continuation and clears the continuation after opening', async () => {
-  renderWithQuery(<PasskeySettings loginHint="person" locale="en-US" keys={storedKeys} openRequested />)
+  mocks.search = { resume: 'passkeys' }
+  renderWithQuery(<PasskeySettings locale="en-US" keys={storedKeys} />)
   expect(await screen.findByRole('dialog')).toBeTruthy()
   expect(mocks.prepare).toHaveBeenCalledTimes(1)
   expect(mocks.navigate).toHaveBeenCalledWith({ to: '/account/security', replace: true })
@@ -171,7 +182,7 @@ it('requires saving missing recovery codes before naming or creating a passkey',
     recoveryCodes: ['ABCD-EFGH', 'JKLM-NPQR'], enrollmentToken: 'protected-recovery-batch',
   } })
   mocks.action.mockResolvedValueOnce({ optionsJson: JSON.stringify(options) }).mockResolvedValueOnce({ ok: true })
-  renderWithQuery(<PasskeySettings loginHint="person" locale="en-US" keys={[]} />)
+  renderWithQuery(<PasskeySettings locale="en-US" keys={[]} />)
   fireEvent.click(screen.getByRole('button', { name: 'Manage passkeys' }))
   const dialog = await screen.findByRole('dialog')
   const saved = await within(dialog).findByRole('button', { name: 'Continue' })
@@ -201,7 +212,7 @@ it('requires saving missing recovery codes before naming or creating a passkey',
 
 it('does not enroll a key when recovery-code preparation fails', async () => {
   mocks.recovery.mockResolvedValue({ error: 'Recovery setup failed' })
-  renderWithQuery(<PasskeySettings loginHint="person" locale="en-US" keys={[]} />)
+  renderWithQuery(<PasskeySettings locale="en-US" keys={[]} />)
   fireEvent.click(screen.getByRole('button', { name: 'Manage passkeys' }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'Recovery setup failed')

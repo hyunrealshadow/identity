@@ -6,6 +6,7 @@ import { translate, type Locale } from '#/lib/i18n'
 import { AccountActionForm } from '#/modules/account/components/account-action-form'
 import { useAccount } from '#/modules/account/components/account-context'
 import { AccountDialog } from '#/modules/account/components/account-dialog'
+import { AccountStepUpButton } from '#/modules/account/components/account-step-up-button'
 import {
   PageHeading,
   ProfileField,
@@ -144,15 +145,9 @@ function UsernameModal({
   const modal = useDialogState()
   return (
     <>
-      <AccountActionForm
-        action="prepare-update-username"
-        requestFailedMessage={t('accountRequestFailed')}
-        onSuccess={modal.open}
-      >
-        <Button type="submit" variant="outline">
-          {t('accountChangeUsername')}
-        </Button>
-      </AccountActionForm>
+      <AccountStepUpButton action="prepare-update-username" onOpen={modal.open}>
+        {t('accountChangeUsername')}
+      </AccountStepUpButton>
       <AccountDialog
         state={modal}
         title={t('accountChangeUsername')}
@@ -195,15 +190,9 @@ function EmailModal({
   const modal = useDialogState()
   return (
     <>
-      <AccountActionForm
-        action="prepare-update-email"
-        requestFailedMessage={t('accountRequestFailed')}
-        onSuccess={modal.open}
-      >
-        <Button type="submit" variant="outline">
-          {t('accountChangeEmail')}
-        </Button>
-      </AccountActionForm>
+      <AccountStepUpButton action="prepare-update-email" onOpen={modal.open}>
+        {t('accountChangeEmail')}
+      </AccountStepUpButton>
       <AccountDialog
         state={modal}
         title={t('accountChangeEmail')}

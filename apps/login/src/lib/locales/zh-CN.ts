@@ -145,7 +145,6 @@ const zhCN = {
   accountMfaDeleteTitle: '删除身份验证器？',
   accountMfaDeleteDescription: '删除后无法再使用此验证器生成的验证码',
   cancel: '取消',
-  accountMfaSetupDescription: '将此账号添加到身份验证器，然后输入它生成的验证码',
   accountMfaRecoveryStep: '第 1 步 保存恢复码',
   accountMfaRecoveryStepDescription: '添加验证方式前，请先保存这些恢复码',
   accountMfaStepScan: '第 2 步 配置身份验证器',

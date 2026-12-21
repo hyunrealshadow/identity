@@ -1,18 +1,22 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ execute: vi.fn(), invalidate: vi.fn(), navigate: vi.fn(), success: vi.fn() }))
 vi.mock('@tanstack/react-start', () => ({ useServerFn: () => mocks.execute }))
 vi.mock('#/modules/account/lib/account-actions', () => ({ runAccountAction: vi.fn() }))
 const router = { invalidate: mocks.invalidate, navigate: mocks.navigate }
-vi.mock('@tanstack/react-router', () => ({ useRouter: () => router, useNavigate: () => mocks.navigate }))
+vi.mock('@tanstack/react-router', () => ({
+  useRouter: () => router,
+  useNavigate: () => mocks.navigate,
+  useLocation: () => ({ pathname: '/account/security', search: {} }),
+}))
 
 import { AccountReauthProvider, useAccountReauth } from '#/modules/account/components/reauthentication-popup'
 import { AccountActionForm } from '#/modules/account/components/account-action-form'
-import { useSecurityModal } from '#/modules/account/components/use-security-modal'
+import { useAccountStepUpGate } from '#/modules/account/components/account-step-up'
 import { ACCOUNT_QUERY_KEY } from '#/modules/account/lib/account-query'
 import type { AccountAccessContext } from '#/modules/account/lib/account-operations'
 import { ACCOUNT_REAUTH_MESSAGE_TYPE, type AccountReauthResult } from '#/lib/popup-reauth'
@@ -38,7 +42,7 @@ function Controls({ action = 'prepare-change-password' }: { action?: string }) {
 function setup(access?: AccountAccessContext, action?: string) { renderWithQuery(<AccountReauthProvider locale="zh-CN" access={access}><Controls action={action} /></AccountReauthProvider>) }
 function send(source: Window, state = request.state, origin = window.location.origin, result: AccountReauthResult = 'success') {
   const event = new MessageEvent('message', { origin, data: {
-    type: ACCOUNT_REAUTH_MESSAGE_TYPE, state, result, returnTo: '/account/security?confirm=change-password',
+    type: ACCOUNT_REAUTH_MESSAGE_TYPE, state, result, returnTo: '/account/security?resume=change-password',
   } })
   Object.defineProperty(event, 'source', { value: source })
   act(() => window.dispatchEvent(event))
@@ -71,7 +75,7 @@ it('opens a real window and accepts one callback only from that window and origi
   await waitFor(() => expect(mocks.navigate).toHaveBeenCalledOnce())
   expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ACCOUNT_QUERY_KEY })
   expect(close).toHaveBeenCalledOnce()
-  expect(mocks.navigate).toHaveBeenCalledWith({ href: '/account/security?confirm=change-password' })
+  expect(mocks.navigate).toHaveBeenCalledWith({ href: '/account/security?resume=change-password' })
 })
 
 it('dismisses cleanly without an error dialog when popup authentication is cancelled', async () => {
@@ -155,8 +159,9 @@ it('prepares an expired request without submitting the draft, then opens only fo
 })
 
 function PasskeysControl() {
-  const state = useSecurityModal({ action: 'prepare-manage-passkeys', locale: 'zh-CN', loginHint: 'user' })
-  return <><button onClick={() => void state.prepare()}>passkeys</button>{state.modal.isOpen ? <span>editor open</span> : null}</>
+  const [open, setOpen] = useState(false)
+  const gate = useAccountStepUpGate({ operation: 'prepare-manage-passkeys', onReady: () => setOpen(true) })
+  return <><button onClick={() => void gate.run()}>passkeys</button>{open ? <span>editor open</span> : null}</>
 }
 it('opens the passkey editor with no browser window when access is fresh', async () => {
   mocks.execute.mockResolvedValueOnce({ ok: true })

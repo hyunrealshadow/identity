@@ -263,7 +263,7 @@ describe('authorization request selection', () => {
 
   it('records the popup flag for account-center reauthentication only', async () => {
     const request = await startPopupReauthorization(
-      '/account/security?confirm=change-password',
+      '/account/security?resume=change-password',
       'password',
       { loginHint: 'alice', acrValues: 'aal2', maxAge: 300 },
     )
@@ -276,7 +276,7 @@ describe('authorization request selection', () => {
     expect(location.searchParams.get('prompt')).toBeNull()
     expect(mocks.flow.update).toHaveBeenCalledWith(expect.objectContaining({
       mode: 'reauth',
-      return_to: '/account/security?confirm=change-password',
+      return_to: '/account/security?resume=change-password',
       popup: true,
       reauth_requirements: {
         loginHint: 'alice',
@@ -303,7 +303,7 @@ describe('popup reauthentication retry', () => {
     vi.clearAllMocks()
     mocks.getRequestHeader.mockReturnValue(undefined)
     mocks.flow.data.mode = 'reauth'
-    mocks.flow.data.return_to = '/account/security?confirm=passkeys'
+    mocks.flow.data.return_to = '/account/security?resume=passkeys'
     mocks.flow.data.popup = true
     mocks.flow.data.reauth_requirements = {
       loginHint: 'alice',
@@ -323,7 +323,7 @@ describe('popup reauthentication retry', () => {
     expect(location.searchParams.get('max_age')).toBe('300')
     expect(mocks.flow.update).toHaveBeenCalledWith(expect.objectContaining({
       mode: 'reauth',
-      return_to: '/account/security?confirm=passkeys',
+      return_to: '/account/security?resume=passkeys',
       popup: true,
     }))
   })
@@ -500,7 +500,7 @@ describe('OAuth callback errors', () => {
 
   it('opens the password form after reauthentication without a resubmit notice', async () => {
     mocks.flow.data.mode = 'reauth'
-    mocks.flow.data.return_to = '/account/security?confirm=change-password'
+    mocks.flow.data.return_to = '/account/security?resume=change-password'
     mocks.authorization.data = {
       access_token: 'opaque', claims: { sub: 'user', scope: 'openid' }, expires_at: Date.now() + 600_000,
     }
@@ -520,7 +520,7 @@ describe('OAuth callback errors', () => {
     )
 
     expect(response.headers.get('location')).toBe(
-      'https://identity.example/account/security?confirm=change-password',
+      'https://identity.example/account/security?resume=change-password',
     )
     expect(mocks.authorization.update).toHaveBeenCalledWith({
       elevated_access_token: 'elevated-token',
@@ -537,7 +537,7 @@ describe('popup reauthentication callback', () => {
     vi.unstubAllGlobals()
     mocks.getRequestHeader.mockReturnValue(undefined)
     mocks.flow.data.mode = 'reauth'
-    mocks.flow.data.return_to = '/account/security?confirm=change-password'
+    mocks.flow.data.return_to = '/account/security?resume=change-password'
     mocks.flow.data.popup = true
     mocks.flow.data.select_account = undefined
     mocks.authorization.data = {
@@ -566,7 +566,7 @@ describe('popup reauthentication callback', () => {
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(html).toContain('identity.account-reauth')
     expect(html).toContain('"state":"expected-state"')
-    expect(html).toContain('"returnTo":"/account/security?confirm=change-password"')
+    expect(html).toContain('"returnTo":"/account/security?resume=change-password"')
     expect(html).toContain('"result":"success"')
     expect(html).toContain('"https://identity.example"')
     expect(html).not.toContain('elevated-token')

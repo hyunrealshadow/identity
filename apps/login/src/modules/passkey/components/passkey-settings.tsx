@@ -13,7 +13,8 @@ import { SettingsRow } from '#/modules/account/components/account-settings'
 import { MfaRecoverySetup } from '#/modules/mfa/components/mfa-recovery-setup'
 import { MfaStepper } from '#/modules/mfa/components/mfa-stepper'
 import { useAccountReauth } from '#/modules/account/components/reauthentication-popup'
-import { useSecurityModal } from '#/modules/account/components/use-security-modal'
+import { AccountStepUpButton } from '#/modules/account/components/account-step-up-button'
+import { useDialogState } from '#/components/use-dialog-state'
 import { ACCOUNT_QUERY_KEY } from '#/modules/account/lib/account-query'
 import { translate, type Locale } from '#/lib/i18n'
 import { startPopupPasskeyReauthFromRedirect } from '#/lib/popup-reauth.server'
@@ -35,11 +36,9 @@ const action = createServerFn({ method: 'POST' })
     }
   })
 
-export function PasskeySettings({ locale, keys, loginHint, openRequested, totpEnabled = false }: {
+export function PasskeySettings({ locale, keys, totpEnabled = false }: {
   locale: Locale
   keys: Array<{ id: string; name: string }>
-  loginHint: string
-  openRequested?: boolean
   totpEnabled?: boolean
 }) {
   const router = useRouter()
@@ -57,9 +56,7 @@ export function PasskeySettings({ locale, keys, loginHint, openRequested, totpEn
   const inFlight = useRef(false)
   const registration = useRef<AbortController | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
-  const { modal, prepare, pending, error: preparationError } = useSecurityModal({
-    action: 'prepare-manage-passkeys', locale, loginHint, openRequested,
-  })
+  const modal = useDialogState()
 
   async function executePasskey(data: Parameters<typeof passkeyAccountAction>[0]): ReturnType<typeof action> {
     const prepared = await prepareAction(`passkey-${data.action}`)
@@ -183,7 +180,7 @@ export function PasskeySettings({ locale, keys, loginHint, openRequested, totpEn
         title={t('passkeys')}
         description={t('passkeysDescription')}
         detail={t('passkeyCount', { count: keys.length, limit: MAX_PASSKEYS_PER_ACCOUNT })}
-        action={<Button variant="outline" onClick={() => void prepare()} disabled={busy} loading={pending}>{t('passkeyManage')}</Button>}
+        action={<AccountStepUpButton action="prepare-manage-passkeys" disabled={busy} onOpen={modal.open}>{t('passkeyManage')}</AccountStepUpButton>}
       />
       <AccountDialog
         state={modal}
@@ -247,7 +244,6 @@ export function PasskeySettings({ locale, keys, loginHint, openRequested, totpEn
         </div>
       </AccountDialog>
       <p className="no-js-only mt-3 text-xs text-muted-foreground">{t('passkeyRequiresJavascript')}</p>
-      {preparationError ? <p role="alert" className="mt-3 text-sm text-destructive">{preparationError}</p> : null}
     </section>
   )
 }

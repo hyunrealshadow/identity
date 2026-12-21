@@ -11,6 +11,12 @@ import type { AccountActionInput, AccountActionResult } from '#/modules/account/
 import { preflightAccountAction, type AccountAccessContext } from '#/modules/account/lib/account-operations'
 import { runAccountAction } from '#/modules/account/lib/account-actions'
 import { ACCOUNT_QUERY_KEY } from '#/modules/account/lib/account-query'
+import { accountResumeKey } from '#/modules/account/lib/account-reauth'
+import {
+  AccountStepUpProvider,
+  useAccountResume,
+  type AccountStepUpAdapter,
+} from '#/modules/account/components/account-step-up'
 import { openAccountReauthPopup, safeAccountReauthReturnTo, verifyAccountReauthMessage, type AccountReauthRequest } from '#/lib/popup-reauth'
 import { translate, type Locale } from '#/lib/i18n'
 
@@ -149,9 +155,36 @@ export function AccountReauthProvider({ locale, access, children }: { locale: Lo
   }, [cancel, execute, requestReauth])
 
   const value = useMemo(() => ({ requestReauth, executeAction, prepareAction }), [requestReauth, executeAction, prepareAction])
+  const stepUp = useMemo<AccountStepUpAdapter>(() => ({
+    async ensure(action) {
+      // The server checks live access, or runs a preparation that renders
+      // the dialog, and answers with a reauthentication when it must.
+      const result: AccountActionResult & { localError?: string } =
+        await executeAction({ action, values: {} })
+      if (result.localError) return { status: 'failed', message: result.localError }
+      if (result.reauth) {
+        requestReauth(result.reauth)
+        return { status: 'pending' }
+      }
+      if (result.redirect) {
+        window.location.assign(result.redirect)
+        return { status: 'stopped' }
+      }
+      // A preparation may have stored what the dialog shows, and a refusal
+      // leaves its message in the flash only the loader reads.
+      await queryClient.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY })
+      await router.invalidate()
+      return result.ok ? { status: 'ready' } : { status: 'stopped' }
+    },
+    useRequired: (action) =>
+      action !== undefined && preflightAccountAction(action, access).status === 'reauthentication',
+    resumeKey: accountResumeKey,
+    useResume: useAccountResume,
+    failureMessage: () => translate(locale, 'accountRequestFailed'),
+  }), [access, executeAction, locale, queryClient, requestReauth, router])
   const noticeMessage = notice === 'blocked' ? t('accountReauthPopupBlocked') : t('accountReauthFailed')
   return <AccountReauthContext.Provider value={value}>
-    {children}
+    <AccountStepUpProvider adapter={stepUp}>{children}</AccountStepUpProvider>
     <Dialog open={Boolean(notice && request)} onOpenChange={(open) => { if (!open) cancel() }}>
       {notice && request ? (
         <DialogContent showCloseButton={false} className="sm:max-w-md">

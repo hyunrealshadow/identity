@@ -143,7 +143,6 @@ const enUS = {
   accountMfaDeleteTitle: 'Delete authenticator app?',
   accountMfaDeleteDescription: 'You can no longer use codes from this authenticator after removing it',
   cancel: 'Cancel',
-  accountMfaSetupDescription: 'Add this account to your authenticator app, then enter the code it generates.',
   accountMfaRecoveryStep: 'Step 1 Save your recovery codes',
   accountMfaRecoveryStepDescription: 'Save these recovery codes before adding a verification method',
   accountMfaStepScan: 'Step 2 Configure your authenticator',

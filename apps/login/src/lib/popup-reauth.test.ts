@@ -14,7 +14,7 @@ function message(overrides: Record<string, unknown> = {}) {
   return {
     type: ACCOUNT_REAUTH_MESSAGE_TYPE,
     state: 'issued-state',
-    returnTo: '/account/security?confirm=change-password',
+    returnTo: '/account/security?resume=change-password',
     result: 'success',
     ...overrides,
   }
@@ -75,8 +75,8 @@ describe('popup reauthentication messages', () => {
   })
 
   it('only resumes safe same-origin account paths', () => {
-    expect(safeAccountReauthReturnTo('/account/security?confirm=passkeys')).toBe(
-      '/account/security?confirm=passkeys',
+    expect(safeAccountReauthReturnTo('/account/security?resume=passkeys')).toBe(
+      '/account/security?resume=passkeys',
     )
     expect(safeAccountReauthReturnTo('https://attacker.example')).toBeUndefined()
     expect(safeAccountReauthReturnTo('//attacker.example')).toBeUndefined()

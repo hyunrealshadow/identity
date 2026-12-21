@@ -7,7 +7,6 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@unrealshadow/ui-kit/components/input-group'
-import { useNavigate } from '@tanstack/react-router'
 import { Check, Copy, ExternalLink, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
@@ -22,6 +21,7 @@ import {
   SettingsCard,
   SettingsRow,
 } from '#/modules/account/components/account-settings'
+import { AccountStepUpButton } from '#/modules/account/components/account-step-up-button'
 import { MfaPriority } from '#/modules/mfa/components/mfa-priority'
 import { MfaRecoverySetup } from '#/modules/mfa/components/mfa-recovery-setup'
 import { MfaStepper, stepTitle } from '#/modules/mfa/components/mfa-stepper'
@@ -33,12 +33,6 @@ import { TotpInput } from '#/modules/mfa/components/totp-input'
 import { TotpQrCode } from '#/modules/mfa/components/totp-qr-code'
 import { PasskeySettings } from '#/modules/passkey/components/passkey-settings'
 
-export interface SecuritySearch {
-  setup?: 'mfa'
-  step?: 'verify'
-  confirm?: 'disable-mfa' | 'change-password' | 'recovery-codes' | 'passkeys'
-}
-
 type Flash = ReturnType<typeof useAccount>['flash']
 type Mfa = ReturnType<typeof useAccount>['mfa']
 type Translator = (
@@ -46,7 +40,7 @@ type Translator = (
   values?: Parameters<typeof translate>[2],
 ) => string
 
-export function SecurityPageView({ search }: { search: SecuritySearch }) {
+export function SecurityPageView() {
   const { locale, data, flash, mfa } = useAccount()
   const security = data.security
   const loginHint = data.account.username
@@ -66,12 +60,7 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
           <SettingsRow
             title="••••••••"
             action={
-              <PasswordModal
-                flash={flash}
-                loginHint={loginHint}
-                openForm={search.confirm === 'change-password'}
-                t={t}
-              />
+              <PasswordModal flash={flash} loginHint={loginHint} t={t} />
             }
           />
         </SettingsCard>
@@ -92,8 +81,6 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
             <div>
               <PasskeySettings
                 totpEnabled={security.totpEnabled}
-                loginHint={loginHint}
-                openRequested={search.confirm === 'passkeys'}
                 locale={locale}
                 keys={data.passkeys ?? []}
               />
@@ -111,7 +98,6 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
                     <DeleteMfaModal
                       lastMethod={(data.passkeys?.length ?? 0) === 0}
                       loginHint={loginHint}
-                      openConfirm={search.confirm === 'disable-mfa'}
                       t={t}
                     />
                   ) : (
@@ -119,8 +105,6 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
                       flash={flash}
                       mfa={mfa}
                       loginHint={loginHint}
-                      openSetup={search.setup === 'mfa'}
-                      initialStep={search.step === 'verify' ? 3 : undefined}
                       t={t}
                     />
                   )
@@ -140,7 +124,6 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
                       mfa={mfa}
                       remaining={security.recoveryCodesRemaining}
                       loginHint={loginHint}
-                      openManage={search.confirm === 'recovery-codes'}
                       t={t}
                     />
                   }
@@ -157,35 +140,19 @@ export function SecurityPageView({ search }: { search: SecuritySearch }) {
 function PasswordModal({
   flash,
   loginHint,
-  openForm,
   t,
 }: {
   flash: Flash
   loginHint: string
-  openForm: boolean
   t: Translator
 }) {
   const modal = useDialogState()
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    if (!openForm) return
-    modal.open()
-    void navigate({ to: '/account/security', replace: true })
-  }, [openForm])
 
   return (
     <>
-      <AccountActionForm
-        action="prepare-change-password"
-        requestFailedMessage={t('accountRequestFailed')}
-        onSuccess={() => modal.open()}
-      >
-        <input type="hidden" name="login_hint" value={loginHint} />
-        <Button type="submit" variant="outline">
-          {t('accountChangePassword')}
-        </Button>
-      </AccountActionForm>
+      <AccountStepUpButton action="prepare-change-password" onOpen={modal.open}>
+        {t('accountChangePassword')}
+      </AccountStepUpButton>
       <AccountDialog
         state={modal}
         title={t('accountChangePassword')}
@@ -221,58 +188,39 @@ function MfaSetupAction({
   flash,
   mfa,
   loginHint,
-  openSetup,
-  initialStep,
   t,
 }: {
   flash: Flash
   mfa: Mfa
   loginHint: string
-  openSetup: boolean
-  initialStep?: 3
   t: Translator
 }) {
-  const hasModalContent = Boolean(mfa.enrollment)
+  const enrollment = mfa.enrollment
   const modal = useDialogState()
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    if (!openSetup) return
-    modal.open()
-    void navigate({ to: '/account/security', replace: true })
-  }, [hasModalContent, openSetup])
+  const [initialStep, setInitialStep] = useState<3>()
 
   return (
     <>
-      {!hasModalContent ? (
-        <AccountActionForm
-          action="begin-totp"
-          requestFailedMessage={t('accountRequestFailed')}
-          onSuccess={() => modal.open()}
-        >
-          <Button type="submit" variant="outline">
-            {t('accountMfaEnable')}
-          </Button>
-        </AccountActionForm>
-      ) : (
-        <AccountActionForm
-          action="prepare-confirm-totp"
-          requestFailedMessage={t('accountRequestFailed')}
-          onSuccess={modal.open}
-        >
-          <Button type="submit" variant="outline">
-            {t('accountMfaEnable')}
-          </Button>
-        </AccountActionForm>
-      )}
+      {/* An unfinished enrollment reopens where it stopped; otherwise the
+          backend starts one once authentication is fresh enough. */}
+      <AccountStepUpButton
+        action={enrollment ? 'prepare-confirm-totp' : 'begin-totp'}
+        onOpen={({ resumed }) => {
+          // Reauthentication requested while verifying returns to that step.
+          setInitialStep(resumed && enrollment ? 3 : undefined)
+          modal.open()
+        }}
+      >
+        {t('accountMfaEnable')}
+      </AccountStepUpButton>
       <AccountDialog
         state={modal}
         title={t('accountMfa')}
         closeLabel={t('close')}
       >
-        {mfa.enrollment ? (
+        {enrollment ? (
           <MfaEnrollmentWizard
-            enrollment={mfa.enrollment}
+            enrollment={enrollment}
             loginHint={loginHint}
             initialStep={initialStep}
             codeError={flash.fields?.code}
@@ -280,24 +228,7 @@ function MfaSetupAction({
             close={modal.close}
             t={t}
           />
-        ) : (
-          <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              {t('accountMfaSetupDescription')}
-            </p>
-            <AccountActionForm
-              action="begin-totp"
-              requestFailedMessage={t('accountRequestFailed')}
-              onSuccess={() => modal.open()}
-              className="flex justify-end gap-2"
-            >
-              <Button type="button" variant="outline" onClick={modal.close}>
-                {t('cancel')}
-              </Button>
-              <Button type="submit">{t('accountMfaEnable')}</Button>
-            </AccountActionForm>
-          </div>
-        )}
+        ) : null}
       </AccountDialog>
     </>
   )
@@ -305,36 +236,24 @@ function MfaSetupAction({
 
 function DeleteMfaModal({
   loginHint,
-  openConfirm,
   t,
   lastMethod,
 }: {
   lastMethod: boolean
   loginHint: string
-  openConfirm: boolean
   t: Translator
 }) {
   const modal = useDialogState()
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    if (!openConfirm) return
-    modal.open()
-    void navigate({ to: '/account/security', replace: true })
-  }, [openConfirm])
 
   return (
     <>
-      <AccountActionForm
+      <AccountStepUpButton
         action="prepare-disable-totp"
-        requestFailedMessage={t('accountRequestFailed')}
-        onSuccess={() => modal.open()}
+        variant="destructive"
+        onOpen={modal.open}
       >
-        <input type="hidden" name="login_hint" value={loginHint} />
-        <Button type="submit" variant="destructive">
-          {t('accountMfaDelete')}
-        </Button>
-      </AccountActionForm>
+        {t('accountMfaDelete')}
+      </AccountStepUpButton>
       <AccountDialog
         state={modal}
         title={t('accountMfaDeleteTitle')}
@@ -371,24 +290,15 @@ function RecoveryCodesModal({
   mfa,
   remaining,
   loginHint,
-  openManage,
   t,
 }: {
   mfa: Mfa
   remaining: number
   loginHint: string
-  openManage: boolean
   t: Translator
 }) {
   const modal = useDialogState()
-  const navigate = useNavigate()
   const codes = mfa.recoveryCodes
-
-  useEffect(() => {
-    if (!openManage) return
-    modal.open()
-    void navigate({ to: '/account/security', replace: true })
-  }, [openManage])
 
   return (
     <>
@@ -397,15 +307,12 @@ function RecoveryCodesModal({
           {t('accountRecoveryCodesManage')}
         </Button>
       ) : (
-        <AccountActionForm
+        <AccountStepUpButton
           action="prepare-regenerate-recovery-codes"
-          requestFailedMessage={t('accountRequestFailed')}
-          onSuccess={modal.open}
+          onOpen={modal.open}
         >
-          <Button type="submit" variant="outline">
-            {t('accountRecoveryCodesManage')}
-          </Button>
-        </AccountActionForm>
+          {t('accountRecoveryCodesManage')}
+        </AccountStepUpButton>
       )}
       <AccountDialog
         state={modal}

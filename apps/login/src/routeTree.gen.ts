@@ -39,7 +39,6 @@ import { Route as LoginPasskeySetupRouteImport } from './routes/login.passkey-se
 import { Route as LoginRegisterRouteImport } from './routes/login.register'
 import { Route as LoginResetPasswordRouteImport } from './routes/login.reset-password'
 import { Route as VerifyEmailOutcomeRouteImport } from './routes/verify-email_.$outcome'
-import { Route as AccountMfaSetupRouteImport } from './routes/account/mfa/setup'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -191,11 +190,6 @@ const VerifyEmailOutcomeRoute = VerifyEmailOutcomeRouteImport.update({
   path: '/verify-email/$outcome',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AccountMfaSetupRoute = AccountMfaSetupRouteImport.update({
-  id: '/mfa/setup',
-  path: '/mfa/setup',
-  getParentRoute: () => AccountRouteRoute,
-} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -228,7 +222,6 @@ export interface FileRoutesByFullPath {
   '/login/reset-password': typeof LoginResetPasswordRoute
   '/verify-email/$outcome': typeof VerifyEmailOutcomeRoute
   '/account/': typeof AccountIndexRoute
-  '/account/mfa/setup': typeof AccountMfaSetupRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -260,7 +253,6 @@ export interface FileRoutesByTo {
   '/login/reset-password': typeof LoginResetPasswordRoute
   '/verify-email/$outcome': typeof VerifyEmailOutcomeRoute
   '/account': typeof AccountIndexRoute
-  '/account/mfa/setup': typeof AccountMfaSetupRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -294,7 +286,6 @@ export interface FileRoutesById {
   '/login/reset-password': typeof LoginResetPasswordRoute
   '/verify-email_/$outcome': typeof VerifyEmailOutcomeRoute
   '/account/': typeof AccountIndexRoute
-  '/account/mfa/setup': typeof AccountMfaSetupRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -329,7 +320,6 @@ export interface FileRouteTypes {
     | '/login/reset-password'
     | '/verify-email/$outcome'
     | '/account/'
-    | '/account/mfa/setup'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -361,7 +351,6 @@ export interface FileRouteTypes {
     | '/login/reset-password'
     | '/verify-email/$outcome'
     | '/account'
-    | '/account/mfa/setup'
   id:
     | '__root__'
     | '/'
@@ -394,7 +383,6 @@ export interface FileRouteTypes {
     | '/login/reset-password'
     | '/verify-email_/$outcome'
     | '/account/'
-    | '/account/mfa/setup'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -630,13 +618,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VerifyEmailOutcomeRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/account/mfa/setup': {
-      id: '/account/mfa/setup'
-      path: '/mfa/setup'
-      fullPath: '/account/mfa/setup'
-      preLoaderRoute: typeof AccountMfaSetupRouteImport
-      parentRoute: typeof AccountRouteRoute
-    }
   }
 }
 
@@ -646,7 +627,6 @@ interface AccountRouteRouteChildren {
   AccountSecurityRoute: typeof AccountSecurityRoute
   AccountSessionsRoute: typeof AccountSessionsRoute
   AccountIndexRoute: typeof AccountIndexRoute
-  AccountMfaSetupRoute: typeof AccountMfaSetupRoute
 }
 
 const AccountRouteRouteChildren: AccountRouteRouteChildren = {
@@ -655,7 +635,6 @@ const AccountRouteRouteChildren: AccountRouteRouteChildren = {
   AccountSecurityRoute: AccountSecurityRoute,
   AccountSessionsRoute: AccountSessionsRoute,
   AccountIndexRoute: AccountIndexRoute,
-  AccountMfaSetupRoute: AccountMfaSetupRoute,
 }
 
 const AccountRouteRouteWithChildren = AccountRouteRoute._addFileChildren(

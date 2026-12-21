@@ -40,7 +40,7 @@ it('binds reauthentication to the current account and honors AAL2', async () => 
   mocks.graphql.mockResolvedValueOnce({ account: { username: 'person' } })
   mocks.reauthorize.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/reauth' } }))
   expect(await passkeyAccountAction({ action: 'delete', id: 'key' })).toEqual({ redirect: '/reauth' })
-  expect(mocks.reauthorize).toHaveBeenCalledWith('/account/security?confirm=passkeys', 'account', { loginHint: 'person', acrValues: 'aal2', maxAge: 3600 })
+  expect(mocks.reauthorize).toHaveBeenCalledWith('/account/security?resume=passkeys', 'account', { loginHint: 'person', acrValues: 'aal2', maxAge: 3600 })
 })
 
 it('returns an actionable passkey-limit message from either registration phase', async () => {
@@ -68,7 +68,7 @@ it.each(['prepare', 'begin', 'finish', 'delete'] as const)('uses ordinary sign-i
   mocks.graphql.mockResolvedValueOnce(undefined)
   expect(await passkeyAccountAction({ action })).toEqual({ redirect: 'https://identity.example.com/oauth2/authorize?state=signin' })
   expect(mocks.reauthorize).not.toHaveBeenCalled()
-  expect(mocks.restart).toHaveBeenCalledWith('/account/security?confirm=passkeys')
+  expect(mocks.restart).toHaveBeenCalledWith('/account/security?resume=passkeys')
 })
 
 it('returns localized fallback on malformed credential JSON or generic errors without leaking message', async () => {

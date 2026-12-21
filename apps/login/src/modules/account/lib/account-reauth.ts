@@ -1,12 +1,41 @@
 import type { GraphqlRequestError } from '#/lib/graphql.server'
 import { preparedAccountAction } from './account-operations'
 
-export const MFA_SETUP_CONTINUATION = '/account/security?setup=mfa'
-export const MFA_VERIFICATION_CONTINUATION = '/account/security?setup=mfa&step=verify'
-export const MFA_DISABLE_CONTINUATION = '/account/security?confirm=disable-mfa'
-export const RECOVERY_CODES_CONTINUATION = '/account/security?confirm=recovery-codes'
-export const PASSWORD_CHANGE_CONTINUATION = '/account/security?confirm=change-password'
-export const PASSKEY_MANAGEMENT_CONTINUATION = '/account/security?confirm=passkeys'
+/**
+ * Each account dialog that checks authentication freshness before it opens
+ * has one resume key. Reauthentication returns to its page with
+ * `?resume=<key>` and the dialog's step-up gate opens it again.
+ */
+export const ACCOUNT_RESUME_KEYS = {
+  'prepare-manage-passkeys': 'passkeys',
+  'passkey-prepare': 'passkeys',
+  'passkey-begin': 'passkeys',
+  'passkey-finish': 'passkeys',
+  'passkey-delete': 'passkeys',
+  'begin-totp': 'mfa-setup',
+  'prepare-confirm-totp': 'mfa-setup',
+  'confirm-totp': 'mfa-setup',
+  'use-legacy-totp': 'mfa-setup',
+  'prepare-disable-totp': 'disable-mfa',
+  'disable-totp': 'disable-mfa',
+  'prepare-regenerate-recovery-codes': 'recovery-codes',
+  'regenerate-recovery-codes': 'recovery-codes',
+  'prepare-change-password': 'change-password',
+  'change-password': 'change-password',
+  'prepare-update-username': 'update-username',
+  'update-username': 'update-username',
+  'prepare-update-email': 'update-email',
+  'update-email': 'update-email',
+} as const satisfies Record<string, string>
+
+export function accountResumeKey(action: string): string | undefined {
+  return Object.hasOwn(ACCOUNT_RESUME_KEYS, action)
+    ? ACCOUNT_RESUME_KEYS[action as keyof typeof ACCOUNT_RESUME_KEYS]
+    : undefined
+}
+
+export const PASSKEY_MANAGEMENT_CONTINUATION = accountReauthenticationReturnTo('prepare-manage-passkeys')
+export const PASSWORD_CHANGE_CONTINUATION = accountReauthenticationReturnTo('prepare-change-password')
 
 export function requiresAccountReauthentication(error: GraphqlRequestError) {
   return error.challenge !== undefined || error.errors.some(
@@ -15,13 +44,9 @@ export function requiresAccountReauthentication(error: GraphqlRequestError) {
 }
 
 export function accountReauthenticationReturnTo(action: string) {
-  if (action === 'prepare-manage-passkeys' || ['passkey-prepare', 'passkey-begin', 'passkey-finish', 'passkey-delete'].includes(action)) return PASSKEY_MANAGEMENT_CONTINUATION
-  if (action === 'begin-totp') return MFA_SETUP_CONTINUATION
-  if (action === 'confirm-totp' || action === 'prepare-confirm-totp') return MFA_VERIFICATION_CONTINUATION
-  if (action === 'prepare-disable-totp') return MFA_DISABLE_CONTINUATION
-  if (action === 'regenerate-recovery-codes' || action === 'prepare-regenerate-recovery-codes') return RECOVERY_CODES_CONTINUATION
-  if (action === 'prepare-change-password') return PASSWORD_CHANGE_CONTINUATION
-  return accountActionDestination(action)
+  const destination = accountActionDestination(action)
+  const key = accountResumeKey(action)
+  return key ? `${destination}?resume=${key}` : destination
 }
 
 export function accountActionDestination(input: string) {

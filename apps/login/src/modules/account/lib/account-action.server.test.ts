@@ -240,7 +240,7 @@ describe('executeAccountAction', () => {
       state: 'new',
     })
     expect(mocks.startPopupReauthorization).toHaveBeenCalledWith(
-      '/account/security?setup=mfa&step=verify',
+      '/account/security?resume=mfa-setup',
       'account',
       {
         loginHint: 'alice',
@@ -286,7 +286,7 @@ describe('executeAccountAction', () => {
       state: 'new',
     })
     expect(mocks.startPopupReauthorization).toHaveBeenCalledWith(
-      '/account/security?setup=mfa',
+      '/account/security?resume=mfa-setup',
       'account',
       {
         loginHint: 'alice',
@@ -326,7 +326,7 @@ describe('executeAccountAction', () => {
     })
     expect(result.reauth).toBeTruthy()
     expect(mocks.startPopupReauthorization).toHaveBeenCalledWith(
-      '/account/security?confirm=change-password', 'password', { loginHint: 'alice', acrValues: 'aal2', maxAge: 3600 },
+      '/account/security?resume=change-password', 'password', { loginHint: 'alice', acrValues: 'aal2', maxAge: 3600 },
     )
     expect(mocks.identityGraphql).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('query ReauthenticationLoginHint'))
   })
@@ -344,7 +344,7 @@ describe('executeAccountAction', () => {
       state: 'new',
     })
     expect(mocks.startPopupReauthorization).toHaveBeenCalledWith(
-      '/account/security?confirm=change-password',
+      '/account/security?resume=change-password',
       'password',
       {
         loginHint: 'alice',
@@ -383,7 +383,7 @@ describe('executeAccountAction', () => {
       state: 'new',
     })
     expect(mocks.startPopupReauthorization).toHaveBeenCalledWith(
-      '/account/security?confirm=disable-mfa',
+      '/account/security?resume=disable-mfa',
       'mfa',
       {
         loginHint: 'alice',
@@ -407,7 +407,7 @@ describe('executeAccountAction', () => {
       state: 'new',
     })
     expect(mocks.startPopupReauthorization).toHaveBeenCalledWith(
-      '/account/security?confirm=recovery-codes',
+      '/account/security?resume=recovery-codes',
       'mfa',
       {
         loginHint: 'alice',
@@ -600,14 +600,14 @@ it.each([
   const result = await executeAccountAction({ action, values: { login_hint: 'person', preferred_mfa_method: 'passkey' } })
   expect(result.reauth).toBeTruthy()
   expect(mocks.startPopupReauthorization).toHaveBeenCalledWith(
-    `/account/security?confirm=${continuation}`, 'account', { loginHint: 'alice', acrValues: 'aal2', maxAge: 3600 },
+    `/account/security?resume=${continuation}`, 'account', { loginHint: 'alice', acrValues: 'aal2', maxAge: 3600 },
   )
 })
 
 it.each([
   ['update-profile', '/account/profile'],
-  ['change-password', '/account/security'],
-  ['prepare-manage-passkeys', '/account/security'],
+  ['change-password', '/account/security?resume=change-password'],
+  ['prepare-manage-passkeys', '/account/security?resume=passkeys'],
 ])('starts ordinary sign-in after %s loses its session', async (action, returnTo) => {
   mocks.identityGraphql.mockResolvedValueOnce(undefined)
   const result = await executeAccountAction({ action, values: {} })
@@ -619,7 +619,7 @@ it.each([
 it('does not treat a missing preflight credential as an elevation request', async () => {
   mocks.preflightIdentityGraphql.mockRejectedValueOnce(new AccountSessionExpiredError())
   expect(await executeAccountAction({ action: 'update-username', values: { login_hint: 'stale-page' }, preflightOnly: true })).toHaveProperty('redirect')
-  expect(mocks.restartAccountSignIn).toHaveBeenCalledWith('/account/identifiers')
+  expect(mocks.restartAccountSignIn).toHaveBeenCalledWith('/account/identifiers?resume=update-username')
   expect(mocks.startPopupReauthorization).not.toHaveBeenCalled()
 })
 
@@ -660,7 +660,7 @@ it('does not turn a failed live-session lookup into either a popup or a login re
 
 it.each([
   ['update-profile', '/account/profile'],
-  ['prepare-change-password', '/account/security?confirm=change-password'],
+  ['prepare-change-password', '/account/security?resume=change-password'],
 ])('renews an expired token beside the drafts of %s', async (action, returnTo) => {
   const renewal = { url: 'https://identity.example.com/oauth2/authorize?state=renew', state: 'renew' }
   mocks.identityGraphql.mockResolvedValueOnce(undefined)
