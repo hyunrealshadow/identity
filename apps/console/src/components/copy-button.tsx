@@ -122,7 +122,13 @@ export function CopyableValue({
       <CopyButton
         value={value}
         label={label}
-        className="self-start not-disabled:hover:bg-background dark:not-disabled:hover:bg-background/60"
+        className={cn(
+          'self-start not-disabled:hover:bg-background dark:not-disabled:hover:bg-background/60',
+          // Inline chips sit in table rows and headers: a 20px button inside
+          // the 2px inset keeps the chip at 24px, the height a bare value and
+          // its copy button had before they shared a surface.
+          layout === 'inline' && 'size-5',
+        )}
       />
     </span>
   )
