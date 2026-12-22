@@ -18,6 +18,9 @@
 
 :root {
   color-scheme: light;
+  /* A page here holds a link or two, always underlined, so they keep the text
+     colour; Console's tables of links need the kit's blue. */
+  --link: var(--foreground);
 }
 
 .dark {
