@@ -427,7 +427,7 @@ pub(super) async fn sign_access_token_jwt(
         .include_scoped_claims_in_access_token
         && let Some(user) = input.user
     {
-        let scope = ScopeSet::parse(input.scope)?;
+        let scope = ScopeSet::parse_for_resources(input.scope, input.resources)?;
         for (name, value) in scoped_standard_claims(user, &scope, None, input.issuer.as_str()) {
             set_claim(&mut payload, &name, value)?;
         }

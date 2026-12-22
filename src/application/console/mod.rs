@@ -62,7 +62,7 @@ impl ConsoleRuntimeService {
             redirect_uri: endpoint(console, "callback")?,
             post_logout_redirect_uri: endpoint(console, "logout")?,
             account_url: endpoint(login, "account")?,
-            scope: "openid profile email user.read management.*",
+            scope: "openid profile email *",
             display_name: CONSOLE_CLIENT_NAME,
             environment: environment.to_owned(),
         }))

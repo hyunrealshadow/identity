@@ -681,7 +681,7 @@ async fn postgres_seed_removes_retired_management_scopes_and_their_relations() {
         sql(&db, r#"
             INSERT INTO scope(oid,resource_id,code,name,names,description,descriptions,built_in,enabled,version)
                 SELECT gen_random_uuid(),resource_id,'management.administrator.read','Read administrators','{}'::jsonb,'','{}'::jsonb,true,true,gen_random_uuid()
-                FROM scope WHERE code='management.user.read';
+                FROM scope WHERE code='user.read';
             INSERT INTO "role"(oid,name,names,description,descriptions,built_in,enabled,version)
                 VALUES(gen_random_uuid(),'Auditors','{}'::jsonb,'','{}'::jsonb,false,true,gen_random_uuid());
             INSERT INTO role_permission(oid,role_id,scope_id)
@@ -706,6 +706,74 @@ async fn postgres_seed_removes_retired_management_scopes_and_their_relations() {
         seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
             .await
             .unwrap();
+    }).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_seed_renames_prefixed_scopes_in_place_and_withdraws_old_credentials() {
+    isolated(|db| async move {
+        let run = || async {
+            seed::run_all(&db, &identity_infrastructure::secret::ephemeral_secret_sealer().unwrap())
+                .await
+                .unwrap();
+        };
+        run().await;
+        // Put the catalog back under its former codes: management scopes carried a
+        // prefix and `user.read` was the self-service scope.
+        sql(&db, r#"
+            UPDATE scope SET code='management.'||code, oid=gen_random_uuid()
+                WHERE built_in AND resource_id IS NOT NULL AND code NOT LIKE 'self.%';
+            UPDATE scope SET code=v.old FROM (VALUES
+                ('self.read','user.read'),('self.write','user.write'),
+                ('self.session.read','session.read'),('self.session.revoke','session.revoke'),
+                ('self.password.change','password.change')
+            ) AS v(new,old) WHERE scope.code=v.new;
+            INSERT INTO client(oid,name,protocol) VALUES(gen_random_uuid(),'self-service','openid_connect'),
+                (gen_random_uuid(),'machine','openid_connect');
+            INSERT INTO client_scope(client_id,scope_id,client_granted)
+                SELECT c.id,s.id,false FROM client c, scope s WHERE c.name='self-service' AND s.code='user.read';
+            INSERT INTO client_scope(client_id,scope_id,client_granted)
+                SELECT c.id,s.id,true FROM client c, scope s WHERE c.name='machine' AND s.code='management.user.read';
+            INSERT INTO "role"(oid,name,names,description,descriptions,built_in,enabled,version)
+                VALUES(gen_random_uuid(),'Readers','{}'::jsonb,'','{}'::jsonb,false,true,gen_random_uuid());
+            INSERT INTO role_permission(oid,role_id,scope_id)
+                SELECT gen_random_uuid(),r.id,s.id FROM "role" r, scope s WHERE r.name='Readers' AND s.code='management.user.read';
+            INSERT INTO client_authorization(oid,client_id,type,data,expires_at)
+                SELECT gen_random_uuid(),c.id,v.type,'{"scope":"user.read"}'::jsonb,now()+interval '1 hour'
+                FROM client c, (VALUES ('access_token'),('registration_access_token')) AS v(type)
+                WHERE c.name='self-service';
+        "#).await;
+        let scope_ids = "SELECT string_agg(id::text, ',' ORDER BY id) AS value FROM scope";
+        let before = scalar::<String>(&db, scope_ids).await;
+
+        run().await;
+
+        // Rows moved in place, so nothing attached to them changed hands.
+        assert_eq!(scalar::<String>(&db, scope_ids).await, before);
+        assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM scope WHERE code LIKE 'management.%' OR code IN ('session.revoke','password.change')").await, 0);
+        let assigned = |client: &'static str| {
+            let db = &db;
+            async move {
+                scalar::<String>(db, &format!("SELECT string_agg(s.code||':'||cs.client_granted, ',') AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.name='{client}'")).await
+            }
+        };
+        assert_eq!(assigned("self-service").await, "self.read:false");
+        assert_eq!(assigned("machine").await, "user.read:true");
+        assert_eq!(scalar::<String>(&db, "SELECT string_agg(s.code, ',') AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id JOIN scope s ON s.id=rp.scope_id WHERE r.name='Readers'").await, "user.read");
+
+        // A token that recorded the former self-service `user.read` must not come
+        // to read every user.
+        let live = "SELECT string_agg(type::text, ',') AS value FROM client_authorization WHERE revoked_at IS NULL";
+        assert_eq!(scalar::<String>(&db, live).await, "registration_access_token");
+
+        // Under the current codes the seed leaves scopes and credentials alone.
+        sql(&db, "UPDATE client_authorization SET revoked_at=NULL").await;
+        run().await;
+        assert_eq!(scalar::<String>(&db, scope_ids).await, before);
+        assert_eq!(scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM client_authorization WHERE revoked_at IS NULL").await, 2);
+        assert_eq!(assigned("self-service").await, "self.read:false");
+        assert_eq!(assigned("machine").await, "user.read:true");
     }).await;
 }
 
@@ -738,7 +806,7 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
 
             INSERT INTO scope(oid,resource_id,code,name,names,description,descriptions,built_in,enabled,version)
             SELECT gen_random_uuid(),res.resource_id,legacy.code,legacy.code,'{{}}'::jsonb,'','{{}}'::jsonb,true,true,gen_random_uuid()
-            FROM (SELECT DISTINCT resource_id FROM scope WHERE built_in=true AND code='management.user.read') res
+            FROM (SELECT DISTINCT resource_id FROM scope WHERE built_in=true AND code='user.read') res
             CROSS JOIN (VALUES
                 ('account.read'),
                 ('account.update'),
@@ -801,8 +869,8 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
             DELETE FROM role_permission rp
                 USING "role" r, scope s
                 WHERE rp.role_id=r.id AND rp.scope_id=s.id
-                  AND r.oid='{owner_role_oid}' AND s.code='management.setting.write';
-            UPDATE scope SET enabled=false WHERE built_in=true AND code='management.user.read';
+                  AND r.oid='{owner_role_oid}' AND s.code='setting.write';
+            UPDATE scope SET enabled=false WHERE built_in=true AND code='user.read';
         "#)).await;
 
         let legacy_app_oid = scalar::<Uuid>(&db, "SELECT oid AS value FROM client WHERE name='legacy-app'").await;
@@ -817,7 +885,7 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
             scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM scope WHERE code IN ('account.read','account.update','management.user.create','management.group_membership.read','management.group_membership.write','management.group_role.read','management.permission.read')").await,
             0
         );
-        assert!(scalar::<bool>(&db, "SELECT enabled AS value FROM scope WHERE built_in=true AND code='management.user.read'").await);
+        assert!(scalar::<bool>(&db, "SELECT enabled AS value FROM scope WHERE built_in=true AND code='user.read'").await);
 
         let role_codes = db
             .query_all_raw(Statement::from_string(
@@ -829,7 +897,7 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
             .into_iter()
             .map(|row| row.try_get::<String>("", "code").unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(role_codes, vec!["management.group_member.read", "management.group_member.write"]);
+        assert_eq!(role_codes, vec!["group_member.read", "group_member.write"]);
 
         let legacy_client_scopes = db
             .query_all_raw(Statement::from_string(
@@ -844,10 +912,10 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
         assert_eq!(
             legacy_client_scopes,
             vec![
-                ("management.group_member.read".to_owned(), true),
-                ("management.group_member.write".to_owned(), false),
-                ("user.read".to_owned(), false),
-                ("user.write".to_owned(), false),
+                ("group_member.read".to_owned(), true),
+                ("group_member.write".to_owned(), false),
+                ("self.read".to_owned(), false),
+                ("self.write".to_owned(), false),
             ]
         );
 
@@ -861,7 +929,7 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
             .into_iter()
             .map(|row| row.try_get::<String>("", "code").unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(consent_codes, vec!["management.group_member.read", "user.read"]);
+        assert_eq!(consent_codes, vec!["group_member.read", "self.read"]);
 
         assert!(audit_count(&db, AuditAction::ClientScopeUpdate, legacy_app_oid).await >= 1);
         assert!(audit_count(&db, AuditAction::ClientUpdate, login_oid).await >= 1);
@@ -881,9 +949,9 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM group_membership gm JOIN user_group g ON g.id=gm.group_id JOIN \"user\" u ON u.id=gm.user_id WHERE g.oid='{admin_group_oid}' AND u.name='bob' AND gm.enabled=false AND gm.revoked_at IS NOT NULL")).await, 1);
 
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.oid='{login_oid}'")).await, 9);
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{login_oid}' AND s.code IN ('user.read','user.write')")).await, 2);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{login_oid}' AND s.code IN ('self.read','self.write')")).await, 2);
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.oid='{console_oid}'")).await, 33);
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{console_oid}' AND (s.code='user.read' OR s.code LIKE 'management.%')")).await, 30);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{console_oid}' AND s.resource_id IS NOT NULL")).await, 30);
 
         let role_ver = scalar::<Uuid>(&db, "SELECT version AS value FROM \"role\" WHERE name='LegacyEditors'").await;
         let app_ver = scalar::<Uuid>(&db, &format!("SELECT version AS value FROM client WHERE oid='{legacy_app_oid}'")).await;

@@ -118,7 +118,7 @@ pub(super) async fn persist_registration(
                 && registration
                     .assigned_scopes
                     .iter()
-                    .any(|scope| catalog::is_reserved_management_name(scope))
+                    .any(|scope| catalog::is_management_scope_name(scope))
             {
                 return Err(DbErr::Custom("registration_invalid_scope".into()));
             }
@@ -384,11 +384,11 @@ pub(super) async fn persist_registration(
                         Condition::any().add(ScopeColumn::ResourceId.is_null()).add(
                             Condition::all()
                                 .add(ScopeColumn::Code.is_in([
-                                    "user.read",
-                                    "user.write",
-                                    "session.read",
-                                    "session.revoke",
-                                    "password.change",
+                                    "self.read",
+                                    "self.write",
+                                    "self.session.read",
+                                    "self.session.revoke",
+                                    "self.password.change",
                                 ]))
                                 .add(
                                     ScopeColumn::ResourceId.in_subquery(

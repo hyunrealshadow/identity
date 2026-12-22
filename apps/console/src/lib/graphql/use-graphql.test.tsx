@@ -240,11 +240,11 @@ describe('useGraphQL automatic reauthentication', () => {
     mocks.preflightOperation
       .mockReturnValueOnce({
         status: 'forbidden',
-        requiredScopes: ['management.group.write'],
+        requiredScopes: ['group.write'],
       })
       .mockReturnValue({
         status: 'reauthentication',
-        requiredScopes: ['management.group.write'],
+        requiredScopes: ['group.write'],
         acrValues: 'aal2',
         maxAge: 300,
       })
@@ -259,7 +259,7 @@ describe('useGraphQL automatic reauthentication', () => {
       ),
     )
     vi.stubGlobal('fetch', fetchMock)
-    renderProbe(['management.group.write'])
+    renderProbe(['group.write'])
     let result: GraphQLResult<unknown> | undefined
     await act(async () => {
       result = await requestApi?.(
@@ -267,7 +267,7 @@ describe('useGraphQL automatic reauthentication', () => {
         { input: { name: 'draft' } },
       )
     })
-    expect(result?.stepUp?.requiredScopes).toEqual(['management.group.write'])
+    expect(result?.stepUp?.requiredScopes).toEqual(['group.write'])
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(
       JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).query,
@@ -279,7 +279,7 @@ describe('useGraphQL automatic reauthentication', () => {
     setAuthSession(session())
     mocks.preflightOperation.mockReturnValue({
       status: 'forbidden',
-      requiredScopes: ['management.user.write'],
+      requiredScopes: ['user.write'],
     })
     const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)

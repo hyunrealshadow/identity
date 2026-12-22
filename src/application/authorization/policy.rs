@@ -15,7 +15,6 @@ use identity_domain::{
     authorization::{
         actor::{ActorContext, ActorPrincipal, HumanAuthenticationContext},
         authority::{ClientScopeAuthority, UserPermissionAuthority},
-        catalog,
         catalog::{HumanAuthenticationRequirement, ManagementScope},
     },
     user::UserOid,
@@ -113,24 +112,6 @@ pub struct ManagementAuthorizationDecision {
     pub scope: ManagementScope,
     pub grant_oid: Uuid,
     pub required_authentication: HumanAuthenticationRequirement,
-}
-
-/// Exact-match conversion of token scope names. Non-management scopes are
-/// ignored here; unknown names with the reserved prefix are rejected.
-pub fn parse_token_management_scopes<'a>(
-    names: impl IntoIterator<Item = &'a str>,
-) -> Result<BTreeSet<ManagementScope>, ManagementAuthorizationError> {
-    let mut scopes = BTreeSet::new();
-    for name in names {
-        if let Some(scope) = ManagementScope::from_name(name) {
-            scopes.insert(scope);
-        } else if catalog::is_reserved_management_name(name) {
-            return Err(ManagementAuthorizationError::InvalidTokenScope {
-                scope: name.to_owned(),
-            });
-        }
-    }
-    Ok(scopes)
 }
 
 /// Evaluate one management operation. The caller must pass authoritative
@@ -250,7 +231,7 @@ mod tests {
 
     use super::{
         CurrentManagementAuthority, ManagementAuthorizationError, ManagementAuthorizationRequest,
-        ManagementTarget, evaluate_management_authority, parse_token_management_scopes,
+        ManagementTarget, evaluate_management_authority,
     };
     use identity_domain::{
         authorization::{
@@ -498,19 +479,5 @@ mod tests {
         );
         // Unrelated additions and a regrant leave the token usable.
         assert!(evaluate(&[ManagementScope::UsersRead, ManagementScope::UsersWrite]).is_ok());
-    }
-
-    #[test]
-    fn token_scope_parser_rejects_unknown_reserved_names() {
-        assert_eq!(
-            parse_token_management_scopes(["management.user.read", "openid"]).unwrap(),
-            scopes(&[ManagementScope::UsersRead])
-        );
-        assert_eq!(
-            parse_token_management_scopes(["management.users"]),
-            Err(ManagementAuthorizationError::InvalidTokenScope {
-                scope: "management.users".to_owned()
-            })
-        );
     }
 }

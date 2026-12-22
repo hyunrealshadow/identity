@@ -95,7 +95,7 @@ describe('UsersListPage row actions', () => {
   })
 
   it('offers state changes in a fixed order and confirms before disabling', async () => {
-    mocks.permissions = permissions(['management.user.read', 'management.user.write'])
+    mocks.permissions = permissions(['user.read', 'user.write'])
     renderWithLocale(<UsersListPage search={{}} />)
 
     expect(await openMenu('alice')).toEqual(['View details', 'Edit profile', 'Copy ID', 'Disable'])
@@ -104,7 +104,7 @@ describe('UsersListPage row actions', () => {
   })
 
   it('offers unlock and enable on a locked, disabled user', async () => {
-    mocks.permissions = permissions(['management.user.read', 'management.user.write'])
+    mocks.permissions = permissions(['user.read', 'user.write'])
     renderWithLocale(<UsersListPage search={{}} />)
 
     expect(await openMenu('bob')).toEqual([
@@ -117,14 +117,14 @@ describe('UsersListPage row actions', () => {
   })
 
   it('never offers disabling the signed-in user from the list', async () => {
-    mocks.permissions = permissions(['management.user.read', 'management.user.write'])
+    mocks.permissions = permissions(['user.read', 'user.write'])
     renderWithLocale(<UsersListPage search={{}} />)
 
     expect(await openMenu('operator')).not.toContain('Disable')
   })
 
   it('hides write actions from read-only operators', async () => {
-    mocks.permissions = permissions(['management.user.read'])
+    mocks.permissions = permissions(['user.read'])
     renderWithLocale(<UsersListPage search={{}} />)
 
     expect(await openMenu('alice')).toEqual(['View details', 'Copy ID'])

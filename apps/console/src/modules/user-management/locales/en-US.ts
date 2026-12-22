@@ -46,7 +46,7 @@ const enUS = {
   usersClearFilters: 'Clear filters',
   usersNoReadTitle: 'User records cannot be read',
   usersNoReadWriteOnlyDescription:
-    'This account has user write grants but does not have management.user.read. No user records were requested, displayed, or inferred. You can still create a user when management.user.write is granted.',
+    'This account has user write grants but does not have user.read. No user records were requested, displayed, or inferred. You can still create a user when user.write is granted.',
   usersNoManagementTitle: 'You do not have user management access',
   usersNoManagementDescription:
     'This account can sign in, but it does not have any effective user management permission.',
@@ -56,7 +56,7 @@ const enUS = {
     'After authenticating, return to this page and continue. No action was replayed automatically.',
   usersCreateNoPermissionTitle: 'You cannot create users',
   usersCreateNoPermissionDescription:
-    'This account does not have the management.user.write permission.',
+    'This account does not have the user.write permission.',
   usersCreateOnlyAccessTitle: 'Write-only user access',
   usersCreateReadWarning:
     'This account can create users but cannot read user records. After creation, only the new user ID and version will be shown.',
@@ -219,7 +219,7 @@ const enUS = {
   usersEditCommitted: 'Changes saved.',
   usersEditNoPermissionTitle: 'You cannot edit this user',
   usersEditNoPermissionDescription:
-    'This account does not have the management.user.write permission.',
+    'This account does not have the user.write permission.',
   usersBackToDetail: 'Back to user details',
 
   rbacStepUpDescription:
@@ -332,10 +332,10 @@ const enUS = {
   rolesResetFilters: 'Reset filters',
   rolesNoReadTitle: 'Role records cannot be read',
   rolesNoReadDescription:
-    'This account does not have management.role.read, so no role records were requested or inferred.',
+    'This account does not have role.read, so no role records were requested or inferred.',
   rolesCreateNoPermissionTitle: 'You cannot create roles',
   rolesCreateNoPermissionDescription:
-    'This account does not have management.role.write.',
+    'This account does not have role.write.',
   rolesCreateWriteOnlyTitle: 'The role was created but cannot be viewed',
   rolesCreateWriteOnlyDescription:
     'The role was created with ID {roleId}. This account cannot read role records, so no role details are shown.',
@@ -472,7 +472,7 @@ const enUS = {
   roleUsersTitle: 'Role users',
   roleUsersNoReadTitle: 'Role assignments cannot be read',
   roleUsersNoReadDescription:
-    'This account does not have management.role_assignment.read, so user-role assignments were not requested.',
+    'This account does not have role_assignment.read, so user-role assignments were not requested.',
   roleUsersListTitle: 'User assignments',
   roleUsersListDescription:
     'Review current assignments and previously revoked assignments.',
@@ -528,11 +528,11 @@ const enUS = {
     'The role is disabled. The assignment itself is still active and is not shown as revoked.',
 
   userAuthorizationUsersReadDescription:
-    'This account does not have management.user.read, so the user record and related authorization pages are not requested.',
+    'This account does not have user.read, so the user record and related authorization pages are not requested.',
   userRolesTitle: 'User roles',
   userRolesNoReadTitle: 'User roles cannot be read',
   userRolesNoReadDescription:
-    'This account does not have management.role_assignment.read, so role assignments were not requested.',
+    'This account does not have role_assignment.read, so role assignments were not requested.',
   userRolesListTitle: 'Roles',
   userRolesListDescription: 'Roles assigned directly or inherited through groups',
   userRolesLoading: 'Loading user roles…',
@@ -572,7 +572,7 @@ const enUS = {
   userPermissionsTitle: 'Permissions',
   userPermissionsNoReadTitle: 'Effective permissions cannot be read',
   userPermissionsNoReadDescription:
-    'This account does not have management.role_assignment.read, so effective permissions were not requested.',
+    'This account does not have role_assignment.read, so effective permissions were not requested.',
   userPermissionsResourceLoadFailed:
     'The resource list could not be loaded. Enter a resource ID instead.',
   userPermissionsPagination: 'Effective permission pagination',
@@ -752,7 +752,7 @@ const enUS = {
     'This built-in group’s metadata and role links are fixed, but its memberships can still be adjusted with the membership write permission.',
   groupMembersNoUsersReadTitle: 'User profiles are not available',
   groupMembersNoUsersReadDescription:
-    'This account does not have management.user.read, so group members are not requested.',
+    'This account does not have user.read, so group members are not requested.',
   groupMembersGrantedByLabel: 'Granted by',
   groupMembersStatusActive: 'Active',
   groupMembersStatusRemoved: 'Removed',

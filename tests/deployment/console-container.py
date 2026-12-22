@@ -27,7 +27,7 @@ def verify(image):
         "redirectUri": "https://login.example/console/callback",
         "postLogoutRedirectUri": "https://login.example/console/logout",
         "accountUrl": "https://login.example/account",
-        "scope": "openid profile email management.*",
+        "scope": "openid profile email *",
         "displayName": 'Console "测试"',
         "environment": "test",
     }

@@ -37,7 +37,7 @@ const config: RuntimeConfig = {
   redirectUri: 'https://console.example.test/callback',
   postLogoutRedirectUri: 'https://console.example.test/logout',
   accountUrl: 'https://account.example.test',
-  scope: 'openid profile email management.user.read',
+  scope: 'openid profile email user.read',
   displayName: 'Identity Console',
   environment: 'test',
 }
@@ -104,7 +104,7 @@ describe('authorization request', () => {
       config,
       locale: 'zh-CN',
       returnTo: '/users?filter=a#section',
-      stepUp: { acrValues: 'aal2', maxAge: 0, requiredScopes: ['management.user.write'] },
+      stepUp: { acrValues: 'aal2', maxAge: 0, requiredScopes: ['user.write'] },
       loginHint: 'user-a',
       expectedSubject: 'user-a',
       fetchImpl: discoveryFetch(),

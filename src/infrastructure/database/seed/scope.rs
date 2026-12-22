@@ -1,15 +1,12 @@
 use identity_domain::audit::AuditAction;
 
 use async_trait::async_trait;
-use identity_domain::authorization::{
-    built_in_permission_oid,
-    catalog::{ManagementScope, RETIRED_MANAGEMENT_SCOPE_NAMES},
-};
+use identity_domain::authorization::{built_in_permission_oid, catalog::ManagementScope};
 use jiff::Timestamp;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait, Set, Statement, TransactionTrait,
+    DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set,
+    TransactionTrait,
     sea_query::{Expr, ExprTrait, Func, OnConflict, Query},
 };
 use serde_json::json;
@@ -27,11 +24,14 @@ use crate::{
     domain::protocol::{ApiScope, claim::StandardScopes, is_scope_pattern, scope_pattern_matches},
     infrastructure::database::{
         entity::{
-            client, client_scope, role, role_permission, scope,
+            client, client_authorization, client_scope, role, role_permission, scope,
             scope::{Column as ScopeColumn, Entity as ScopeEntity},
             user_client_consent,
         },
-        repository::authorization::lifecycle as authorization_lifecycle,
+        repository::{
+            authorization::lifecycle as authorization_lifecycle,
+            oauth_grant::withdrawal::withdraw_artifacts,
+        },
     },
 };
 
@@ -87,14 +87,14 @@ pub const BUILT_IN_OPENID_CONNECT_SCOPES: &[BuiltInScopeDefinition] = &[
         description_zh_cn: "在你未使用应用时继续使用已授权的权限",
     },
     BuiltInScopeDefinition {
-        code: ApiScope::USER_WRITE,
+        code: ApiScope::SELF_WRITE,
         name: "Write user profile",
         name_zh_cn: "修改用户资料",
         description: "Update your profile, account identifiers, and MFA settings",
         description_zh_cn: "修改个人资料、账户标识和多因素认证设置",
     },
     BuiltInScopeDefinition {
-        code: ApiScope::USER_READ,
+        code: ApiScope::SELF_READ,
         name: "Read user profile",
         name_zh_cn: "查看用户资料",
         description: "Read your profile, groups, roles, permissions, and security status",
@@ -177,8 +177,8 @@ fn unresolved_scope_error(selector: &str) -> AppError {
 }
 
 /// Resolve exact codes and trusted selectors to concrete, resource-owned scope
-/// IDs. `user.*`, `session.*` and `management.*` expand only against the
-/// compiled catalog; duplicate codes under another resource never participate.
+/// IDs. Selectors expand only against the compiled catalog; duplicate codes under
+/// another resource never participate.
 pub(crate) async fn resolve_builtin_scope_ids<S: AsRef<str>>(
     db: &impl ConnectionTrait,
     selectors: &[S],
@@ -322,60 +322,6 @@ pub(crate) fn management_description_zh_cn(scope: ManagementScope) -> &'static s
     }
 }
 
-/// Reads every store that can retain a scope token. Rows from `scope.code`
-/// carry the trusted built-in status so a custom
-/// `management.*` row cannot be silently adopted. Reads only; no historical
-/// grant is renamed, deleted or reinterpreted.
-// Static SQL: the lateral `regexp_split_to_table` over stored grants has no
-// SeaQuery form.
-const COLLISION_SCAN_SQL: &str = r#"
-WITH stored_scopes AS (
-    SELECT 'scope.code'::text AS source,
-           s.code::text AS token,
-           s.built_in AS built_in
-    FROM scope s
-    UNION ALL
-    SELECT 'client_scope', s.code, NULL::boolean
-    FROM client_scope cs
-    JOIN scope s ON s.id = cs.scope_id
-    UNION ALL
-    SELECT 'user_client_consent', s.code, NULL::boolean
-    FROM user_client_consent c
-    JOIN scope s ON s.id = c.scope_id
-    UNION ALL
-    SELECT 'client_authorization.scope', token, NULL::boolean
-    FROM client_authorization ca
-    CROSS JOIN LATERAL regexp_split_to_table(COALESCE(ca.data->>'scope', ''), '\s+') AS token
-    WHERE ca.revoked_at IS NULL AND ca.expires_at > now()
-    UNION ALL
-    SELECT 'client_authorization.approved_scope', token, NULL::boolean
-    FROM client_authorization ca
-    CROSS JOIN LATERAL regexp_split_to_table(COALESCE(ca.data->>'approved_scope', ''), '\s+') AS token
-    WHERE ca.revoked_at IS NULL AND ca.expires_at > now()
-    UNION ALL
-    SELECT 'client_authorization.request.scope', token, NULL::boolean
-    FROM client_authorization ca
-    CROSS JOIN LATERAL regexp_split_to_table(COALESCE(ca.data->'request'->>'scope', ''), '\s+') AS token
-    WHERE ca.revoked_at IS NULL AND ca.expires_at > now()
-    UNION ALL
-    SELECT 'client_authorization.parameters.scope', token, NULL::boolean
-    FROM client_authorization ca
-    CROSS JOIN LATERAL regexp_split_to_table(COALESCE(ca.data->'parameters'->>'scope', ''), '\s+') AS token
-    WHERE ca.revoked_at IS NULL AND ca.expires_at > now()
-    UNION ALL
-    SELECT 'client_authorization.approval.approved_scope', token, NULL::boolean
-    FROM client_authorization ca
-    CROSS JOIN LATERAL regexp_split_to_table(COALESCE(ca.data->'approval'->>'approved_scope', ''), '\s+') AS token
-    WHERE ca.revoked_at IS NULL AND ca.expires_at > now()
-)
-SELECT source, token, built_in
-FROM stored_scopes
-WHERE token IS NOT NULL
-  AND token <> ''
-  AND token LIKE 'management.%'
-ORDER BY source, token
-"#;
-
 pub struct BuiltInScopeSeed;
 
 #[async_trait]
@@ -392,11 +338,8 @@ impl Seed for BuiltInScopeSeed {
 pub async fn ensure_built_in_scopes(db: &DatabaseConnection) -> Result<(), AppError> {
     let transaction = db.begin().await.map_err(AppError::internal)?;
 
-    // Collision detection is deliberately before any write so a failure rolls
-    // back the whole catalog refresh and `run_all` never proceeds to RBAC.
-    ensure_no_reserved_scope_collisions(&transaction).await?;
-
     let graphql_resource_id = oauth_resource::graphql_resource_id(&transaction).await?;
+    rename_built_in_scopes(&transaction, graphql_resource_id).await?;
 
     for definition in BUILT_IN_OPENID_CONNECT_SCOPES {
         upsert_scope(
@@ -430,67 +373,134 @@ pub async fn ensure_built_in_scopes(db: &DatabaseConnection) -> Result<(), AppEr
         .await?;
     }
 
-    reconcile_non_management_built_in_scopes(&transaction, graphql_resource_id).await?;
+    retire_obsolete_built_in_scopes(&transaction, graphql_resource_id).await?;
 
     transaction.commit().await.map_err(AppError::internal)?;
     Ok(())
 }
 
-async fn ensure_no_reserved_scope_collisions(db: &impl ConnectionTrait) -> Result<(), AppError> {
-    let rows = db
-        .query_all_raw(Statement::from_string(
-            DbBackend::Postgres,
-            COLLISION_SCAN_SQL.to_owned(),
-        ))
-        .await
-        .map_err(AppError::internal)?;
-
-    for row in rows {
-        let token = row
-            .try_get::<String>("", "token")
-            .map_err(AppError::internal)?;
-        let source = row
-            .try_get::<String>("", "source")
-            .map_err(AppError::internal)?;
-        let built_in = row
-            .try_get::<Option<bool>>("", "built_in")
-            .map_err(AppError::internal)?;
-        if source == "scope.code" && built_in != Some(true) {
-            // A historical custom row must never become a trusted built-in
-            // entry merely because its spelling matches the catalog or uses a
-            // retired reserved name.
-            return Err(reserved_scope_error(token));
-        }
-        if RETIRED_MANAGEMENT_SCOPE_NAMES.contains(&token.as_str()) {
-            // Removed by the RBAC seed together with its relations.
-            continue;
-        }
-        if ManagementScope::from_name(&token).is_none() {
-            return Err(reserved_scope_error(token));
-        }
-    }
-
-    Ok(())
-}
-
-/// Exact 1-to-1 self-service built-in scope renames migrated before retiring
-/// obsolete non-management built-in scope definitions.
-const RENAMED_SELF_SERVICE_SCOPES: [(&str, &str); 2] = [
-    ("account.read", ApiScope::USER_READ),
-    ("account.update", ApiScope::USER_WRITE),
+/// Former self-service codes. `user.read`, `user.write` and `session.read` now
+/// name management scopes, so these rows must move away before the management
+/// rows take their codes.
+const RENAMED_SELF_SERVICE_SCOPES: [(&str, &str); 7] = [
+    ("user.read", ApiScope::SELF_READ),
+    ("user.write", ApiScope::SELF_WRITE),
+    ("account.read", ApiScope::SELF_READ),
+    ("account.update", ApiScope::SELF_WRITE),
+    ("session.read", ApiScope::SESSION_READ),
+    ("session.revoke", ApiScope::SESSION_REVOKE),
+    ("password.change", ApiScope::PASSWORD_CHANGE),
 ];
 
-/// Reconcile non-management built-in scopes after an upgrade: migrate exact
-/// 1-to-1 self-service renames onto the new rows, then retire any obsolete
-/// built-in protocol or self-service scope rows.
-async fn reconcile_non_management_built_in_scopes(
+/// Former management codes that did not simply carry the `management.` prefix.
+const RENAMED_MANAGEMENT_SCOPES: [(&str, ManagementScope); 2] = [
+    (
+        "management.group_membership.read",
+        ManagementScope::GroupMembersRead,
+    ),
+    (
+        "management.group_membership.write",
+        ManagementScope::GroupMembersWrite,
+    ),
+];
+
+/// Move built-in scopes of an existing database to their current codes, keeping
+/// the rows so that roles, clients and consents stay attached.
+///
+/// Credentials record scopes by code. Because some old self-service codes now
+/// name management scopes, every credential issued under the old codes is
+/// withdrawn; people sign in again.
+async fn rename_built_in_scopes(
     transaction: &DatabaseTransaction,
     graphql_resource_id: i64,
 ) -> Result<(), AppError> {
-    let (protocol, self_service): (Vec<_>, Vec<_>) = BUILT_IN_OPENID_CONNECT_SCOPES
-        .iter()
-        .map(|definition| definition.code)
-        .partition(|code| is_protocol_scope_code(code));
+    let mut renamed = false;
+    for (old_code, new_code) in RENAMED_SELF_SERVICE_SCOPES {
+        renamed |=
+            rename_built_in_scope(transaction, graphql_resource_id, old_code, new_code, None)
+                .await?;
+    }
+    let prefixed = ManagementScope::ALL
+        .into_iter()
+        .map(|scope| (format!("management.{}", scope.name()), scope));
+    let former = RENAMED_MANAGEMENT_SCOPES
+        .into_iter()
+        .map(|(old_code, scope)| (old_code.to_owned(), scope));
+    for (old_code, scope) in prefixed.chain(former) {
+        renamed |= rename_built_in_scope(
+            transaction,
+            graphql_resource_id,
+            &old_code,
+            scope.name(),
+            Some(scope),
+        )
+        .await?;
+    }
+    if renamed {
+        withdraw_artifacts(
+            transaction,
+            Condition::all()
+                .add(client_authorization::Column::Type.ne("registration_access_token")),
+        )
+        .await
+        .map_err(AppError::internal)?;
+    }
+    Ok(())
+}
+
+/// Returns whether a row under `old_code` was found. When the new code already
+/// has a row, relations are copied onto it and the old row is left to
+/// [`retire_obsolete_built_in_scopes`].
+async fn rename_built_in_scope(
+    transaction: &DatabaseTransaction,
+    graphql_resource_id: i64,
+    old_code: &str,
+    new_code: &str,
+    management: Option<ManagementScope>,
+) -> Result<bool, AppError> {
+    // A management scope that already carries this code has its catalog identity.
+    let current_identity =
+        ManagementScope::from_name(old_code).map(|scope| built_in_permission_oid(scope).as_uuid());
+    let Some(old) = ScopeEntity::find()
+        .filter(ScopeColumn::BuiltIn.eq(true))
+        .filter(ScopeColumn::ResourceId.eq(graphql_resource_id))
+        .filter(ScopeColumn::Code.eq(old_code))
+        .one(transaction)
+        .await
+        .map_err(AppError::internal)?
+        .filter(|row| Some(row.oid) != current_identity)
+    else {
+        return Ok(false);
+    };
+    if let Some(new_id) = find_builtin_scope_id(transaction, new_code, graphql_resource_id).await? {
+        let allow_client_granted = management.is_some_and(ManagementScope::m2m_allowed);
+        copy_scope_relations(transaction, old.id, new_id, allow_client_granted).await?;
+        return Ok(true);
+    }
+    let mut active: scope::ActiveModel = old.into();
+    active.code = Set(new_code.to_owned());
+    if let Some(scope) = management {
+        active.oid = Set(built_in_permission_oid(scope).as_uuid());
+    }
+    active.version = Set(Uuid::new_v4());
+    active.updated_at = Set(Some(Timestamp::now().into()));
+    active
+        .update(transaction)
+        .await
+        .map_err(AppError::internal)?;
+    Ok(true)
+}
+
+/// Retire built-in protocol, self-service and management scope rows that the
+/// current catalog no longer defines. Every role that still references one loses
+/// that permission with version rotation and audit; client assignments and
+/// consents follow through their cascading foreign keys.
+async fn retire_obsolete_built_in_scopes(
+    transaction: &DatabaseTransaction,
+    graphql_resource_id: i64,
+) -> Result<(), AppError> {
+    let (protocol, api): (Vec<_>, Vec<_>) =
+        trusted_concrete_scope_codes().partition(|code| is_protocol_scope_code(code));
     let obsolete_ids = ScopeEntity::find()
         .select_only()
         .column(ScopeColumn::Id)
@@ -505,8 +515,7 @@ async fn reconcile_non_management_built_in_scopes(
                 .add(
                     Condition::all()
                         .add(ScopeColumn::ResourceId.eq(graphql_resource_id))
-                        .add(ScopeColumn::Code.not_like("management.%"))
-                        .add(ScopeColumn::Code.is_not_in(self_service)),
+                        .add(ScopeColumn::Code.is_not_in(api)),
                 ),
         )
         .order_by_asc(ScopeColumn::Id)
@@ -521,19 +530,6 @@ async fn reconcile_non_management_built_in_scopes(
     authorization_lifecycle::lock_owner_lifecycle(transaction)
         .await
         .map_err(AppError::internal)?;
-
-    for (old_code, new_code) in RENAMED_SELF_SERVICE_SCOPES {
-        let Some(old_id) =
-            find_resource_scope_id(transaction, graphql_resource_id, old_code).await?
-        else {
-            continue;
-        };
-        let new_id = find_builtin_scope_id(transaction, new_code, graphql_resource_id)
-            .await?
-            .ok_or_else(|| unresolved_scope_error(new_code))?;
-        copy_scope_relations(transaction, old_id, new_id, false).await?;
-    }
-
     retire_built_in_scopes(transaction, &obsolete_ids).await
 }
 
@@ -541,7 +537,7 @@ async fn reconcile_non_management_built_in_scopes(
 /// `old_id` is retired. When `allow_client_granted` is `true`, existing
 /// `client_granted` flags carry over (`true` wins over `false` on conflict);
 /// when `false`, `client_granted` is forced to `false`.
-pub(super) async fn copy_scope_relations(
+async fn copy_scope_relations(
     transaction: &DatabaseTransaction,
     old_id: i64,
     new_id: i64,
@@ -656,30 +652,11 @@ pub(super) async fn copy_scope_relations(
     Ok(())
 }
 
-/// Row id of a built-in scope owned by the resource `resource_id`, under its
-/// exact code.
-pub(super) async fn find_resource_scope_id(
-    db: &impl ConnectionTrait,
-    resource_id: i64,
-    code: &str,
-) -> Result<Option<i64>, AppError> {
-    ScopeEntity::find()
-        .select_only()
-        .column(ScopeColumn::Id)
-        .filter(ScopeColumn::BuiltIn.eq(true))
-        .filter(ScopeColumn::ResourceId.eq(resource_id))
-        .filter(ScopeColumn::Code.eq(code))
-        .into_tuple::<i64>()
-        .one(db)
-        .await
-        .map_err(AppError::internal)
-}
-
 /// Remove retired built-in scope rows cleanly: reconcile affected roles
 /// (version rotation, affected-user authority withdrawal, semantic audit),
 /// withdraw authorizations and rotate versions for affected clients, and delete
 /// the obsolete scope rows.
-pub(super) async fn retire_built_in_scopes(
+async fn retire_built_in_scopes(
     transaction: &DatabaseTransaction,
     obsolete_scope_ids: &[i64],
 ) -> Result<(), AppError> {

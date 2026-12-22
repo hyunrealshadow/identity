@@ -18,19 +18,18 @@ use async_trait::async_trait;
 use identity_domain::authorization::{
     ADMIN_PRESET, BUILT_IN_PRESETS, BuiltInPreset, LocalizedMetadata, LocalizedText,
     ManagementScope, OWNER_PRESET, RolePermissionOid, VIEWER_PRESET, built_in_permission_oid,
-    catalog::{RENAMED_MANAGEMENT_SCOPES, RETIRED_MANAGEMENT_SCOPE_NAMES, validate_catalog},
+    catalog::validate_catalog,
 };
 use jiff::Timestamp;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait,
+    QueryFilter, QuerySelect, Set, TransactionTrait,
 };
 use uuid::Uuid;
 
 use super::{
     Seed, oauth_resource,
     reconcile::{record_group_role_change, record_role_permission_change},
-    scope::{copy_scope_relations, find_resource_scope_id, retire_built_in_scopes},
 };
 use crate::{
     application::error::{AppError, codes::rbac},
@@ -98,9 +97,6 @@ pub async fn ensure_built_in_rbac(transaction: &DatabaseTransaction) -> Result<(
         scope_ids.insert(scope, id);
     }
 
-    migrate_renamed_management_scopes(transaction, resource_id, &scope_ids).await?;
-    retire_management_scopes(transaction, resource_id).await?;
-
     for preset in &BUILT_IN_PRESETS {
         let text = preset_text(preset)?;
         let role_id = ensure_role(transaction, preset.role_oid.as_uuid(), text.role).await?;
@@ -110,59 +106,6 @@ pub async fn ensure_built_in_rbac(transaction: &DatabaseTransaction) -> Result<(
     }
 
     Ok(())
-}
-
-/// Migrate exact 1-to-1 built-in management renames onto the new scope rows
-/// before [`retire_management_scopes`] deletes the old definitions.
-async fn migrate_renamed_management_scopes(
-    transaction: &DatabaseTransaction,
-    resource_id: i64,
-    scope_ids: &BTreeMap<ManagementScope, i64>,
-) -> Result<(), AppError> {
-    for (old_code, new_scope) in RENAMED_MANAGEMENT_SCOPES {
-        let Some(old_id) = find_resource_scope_id(transaction, resource_id, old_code).await? else {
-            continue;
-        };
-        let new_id = *scope_ids
-            .get(&new_scope)
-            .ok_or_else(|| internal("a built-in scope id is missing"))?;
-        copy_scope_relations(transaction, old_id, new_id, new_scope.m2m_allowed()).await?;
-    }
-    Ok(())
-}
-
-/// Remove retired and obsolete built-in management scope definitions from an
-/// existing database. Every role that still references one loses that
-/// permission with version rotation, authority withdrawal and audit; client
-/// assignments and consents follow through their cascading foreign keys and
-/// trigger client authorization withdrawal.
-async fn retire_management_scopes(
-    transaction: &DatabaseTransaction,
-    resource_id: i64,
-) -> Result<(), AppError> {
-    let obsolete_ids = scope::Entity::find()
-        .select_only()
-        .column(scope::Column::Id)
-        .filter(scope::Column::BuiltIn.eq(true))
-        .filter(
-            Condition::any()
-                .add(scope::Column::Code.is_in(RETIRED_MANAGEMENT_SCOPE_NAMES))
-                .add(
-                    Condition::all()
-                        .add(scope::Column::ResourceId.eq(resource_id))
-                        .add(scope::Column::Code.like("management.%"))
-                        .add(
-                            scope::Column::Code
-                                .is_not_in(ManagementScope::ALL.map(|scope| scope.name())),
-                        ),
-                ),
-        )
-        .order_by_asc(scope::Column::Id)
-        .into_tuple::<i64>()
-        .all(transaction)
-        .await
-        .map_err(AppError::internal)?;
-    retire_built_in_scopes(transaction, &obsolete_ids).await
 }
 
 fn internal(message: &'static str) -> AppError {

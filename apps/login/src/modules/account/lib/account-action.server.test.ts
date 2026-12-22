@@ -624,7 +624,7 @@ it('checks live access even when a stale page supplies a login hint', async () =
 
 it('keeps permission denial separate from authentication recovery', async () => {
   mocks.identityGraphql.mockRejectedValueOnce(new GraphqlRequestError([
-    { message: 'Permission denied', extensions: { kind: 'forbidden', challenge: { error: 'insufficient_scope', scopes: ['user.write'] } } },
+    { message: 'Permission denied', extensions: { kind: 'forbidden', challenge: { error: 'insufficient_scope', scopes: ['self.write'] } } },
   ]))
   expect(await executeAccountAction({ action: 'update-username', values: { username: 'someone' } })).toEqual({ ok: false })
   expect(mocks.startPopupReauthorization).not.toHaveBeenCalled()

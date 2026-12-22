@@ -71,7 +71,7 @@ repeatable `@access(policy: AccessPolicy!)` directive. Repeated declarations are
 ```graphql
 createGroup(input: CreateGroupInput!): GroupPayload!
   @access(policy: {
-    scopes: ["management.group.write"]
+    scopes: ["group.write"]
     authentication: RECENT_AAL2
     maxAge: 300
     elevatedMaxAge: null
@@ -136,7 +136,7 @@ zone changes affect presentation and calendar boundaries, not elapsed durations
 or date-only values such as birthdays.
 
 **Account self-service reads.** `account`, `accountGroups`, `accountRoles`, and
-`accountPermissions` require a user principal and only `user.read` (no
+`accountPermissions` require a user principal and only `self.read` (no
 management scopes or management-guarded admin fields such as `User.version`,
 audit metadata, or revoked grant history). `account` returns the authenticated
 user's own `User` fields, including standard profile, phone, and postal address
@@ -173,7 +173,7 @@ mean that a device is online. Aggregate reads produce query spans, not
 security-change audit facts.
 
 **Audit log queries.** `auditEvents(category:query:timeZone:orderBy:first:after:last:before:)`
-and `auditEvent(id:)` require `management.audit.read` (`AAL2`). Every
+and `auditEvent(id:)` require `audit.read` (`AAL2`). Every
 enumerable attribute of `AuditEvent` — `category`, `action`, `outcome`,
 `failureReason`, actor and target kinds, `authMethods`, and changed `field`s —
 is a GraphQL enum, so the schema is the action catalog. `category` selects one
@@ -195,7 +195,7 @@ input's `disabledSyntax`. Both sides run the cases in
 `timeZone` (default `UTC`). Encrypted cursors bind the category, normalized query, time zone, sort
 order, and initial `snapshot_at` timestamp so relative ranges such as `now-24h`
 stay consistent across pages. `AuditActor.user` and `AuditActor.client` carry
-separate `@access` guards (`management.user.read` and `management.client.read`)
+separate `@access` guards (`user.read` and `client.read`)
 and are batch preloaded only when selected and permitted; `AuditActor.label`
 keeps the recorded name for callers without those scopes. Validation failures
 return typed localized codes `30000`–`30014` attached to `query` / `timeZone` /
@@ -255,42 +255,42 @@ Responses use a single envelope:
 
 ## Management scope catalog
 
-These 29 scopes are reserved, defined by the server, and regenerated into
+These 29 scopes of `urn:identity:graphql` are defined by the server and regenerated into
 `graphql/management-scopes.json`. `authentication` is the human requirement;
 `machine` indicates whether client-credentials tokens may use the scope, always
 subject to the client's live granted-scope ceiling.
 
 | Scope | Authentication | Machine |
 | --- | --- | --- |
-| `management.audit.read` | AAL2 | yes |
-| `management.user.read` | AAL2 | yes |
-| `management.user.write` | AAL2 | yes |
-| `management.session.read` | AAL2 | yes |
-| `management.client.read` | AAL2 | yes |
-| `management.client.write` | AAL2 | yes |
-| `management.client.delete` | RECENT_AAL2 | no |
-| `management.client_credential.read` | AAL2 | yes |
-| `management.client_credential.write` | RECENT_AAL2 | no |
-| `management.client_credential.revoke` | RECENT_AAL2 | no |
-| `management.resource.read` | AAL2 | yes |
-| `management.resource.write` | AAL2 | yes |
-| `management.scope.read` | AAL2 | yes |
-| `management.scope.write` | AAL2 | yes |
-| `management.setting.read` | AAL2 | yes |
-| `management.setting.write` | RECENT_AAL2 | no |
-| `management.key.read` | AAL2 | yes |
-| `management.key.write` | RECENT_AAL2 | no |
-| `management.key.revoke` | RECENT_AAL2 | no |
-| `management.role.read` | AAL2 | yes |
-| `management.role.write` | RECENT_AAL2 | no |
-| `management.role_assignment.read` | AAL2 | yes |
-| `management.role_assignment.write` | RECENT_AAL2 | no |
-| `management.group.read` | AAL2 | yes |
-| `management.group.write` | RECENT_AAL2 | no |
-| `management.group.delete` | RECENT_AAL2 | no |
-| `management.group_member.read` | AAL2 | yes |
-| `management.group_member.write` | RECENT_AAL2 | no |
-| `management.permission.delegate` | RECENT_AAL2 | no |
+| `audit.read` | AAL2 | yes |
+| `user.read` | AAL2 | yes |
+| `user.write` | AAL2 | yes |
+| `session.read` | AAL2 | yes |
+| `client.read` | AAL2 | yes |
+| `client.write` | AAL2 | yes |
+| `client.delete` | RECENT_AAL2 | no |
+| `client_credential.read` | AAL2 | yes |
+| `client_credential.write` | RECENT_AAL2 | no |
+| `client_credential.revoke` | RECENT_AAL2 | no |
+| `resource.read` | AAL2 | yes |
+| `resource.write` | AAL2 | yes |
+| `scope.read` | AAL2 | yes |
+| `scope.write` | AAL2 | yes |
+| `setting.read` | AAL2 | yes |
+| `setting.write` | RECENT_AAL2 | no |
+| `key.read` | AAL2 | yes |
+| `key.write` | RECENT_AAL2 | no |
+| `key.revoke` | RECENT_AAL2 | no |
+| `role.read` | AAL2 | yes |
+| `role.write` | RECENT_AAL2 | no |
+| `role_assignment.read` | AAL2 | yes |
+| `role_assignment.write` | RECENT_AAL2 | no |
+| `group.read` | AAL2 | yes |
+| `group.write` | RECENT_AAL2 | no |
+| `group.delete` | RECENT_AAL2 | no |
+| `group_member.read` | AAL2 | yes |
+| `group_member.write` | RECENT_AAL2 | no |
+| `permission.delegate` | RECENT_AAL2 | no |
 
 Read scopes read; write scopes change the definition or relationship. There is
 no implicit read inheritance from a write scope, and no wildcard management

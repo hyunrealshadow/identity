@@ -3,7 +3,7 @@ import { preflightAccountAction } from '#/modules/account/lib/account-operations
 
 function access(age: number, mfaEnabled = true) {
   const context = {
-    scopes: ['user.read', 'user.write', 'password.change'], user: true,
+    scopes: ['self.read', 'self.write', 'self.password.change'], user: true,
     acr: 'aal2', authTime: Math.floor(Date.now() / 1000) - age, mfaEnabled,
   }
   return { default: context, elevated: context }
@@ -36,7 +36,7 @@ describe('browser account preflight from executable schema directives', () => {
     expect(preflightAccountAction(action, access(3_601)).status).toBe('reauthentication')
   })
   it('asks the ordinary sign-in about an operation the elevation does not cover', () => {
-    const elevated = { ...access(0).elevated, scopes: ['user.read', 'user.write'] }
+    const elevated = { ...access(0).elevated, scopes: ['self.read', 'self.write'] }
     const check = (age: number) =>
       preflightAccountAction('change-password', { default: access(age).default, elevated }).status
     expect(check(0)).toBe('allowed')

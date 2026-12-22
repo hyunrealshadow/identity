@@ -39,10 +39,9 @@ pub use builtin::{
     VIEWER_PRESET, built_in_permission_oid, deterministic_oid, is_built_in_permission_oid,
 };
 pub use catalog::{
-    HUMAN_ONLY_SCOPES, HumanAuthenticationRequirement, MANAGEMENT_SCOPE_COUNT,
-    MANAGEMENT_SCOPE_PREFIX, MANAGEMENT_SCOPES, ManagementCatalogError, ManagementFlowAllowance,
-    ManagementScope, ManagementScopeDefinition, ManagementScopeError, is_management_scope_name,
-    is_reserved_management_name, m2m_allowed_scopes, validate_catalog,
+    HUMAN_ONLY_SCOPES, HumanAuthenticationRequirement, MANAGEMENT_SCOPE_COUNT, MANAGEMENT_SCOPES,
+    ManagementCatalogError, ManagementFlowAllowance, ManagementScope, ManagementScopeDefinition,
+    ManagementScopeError, is_management_scope_name, m2m_allowed_scopes, validate_catalog,
 };
 pub use group::{
     AccountGroup, AccountGroupQuery, AddGroupMemberTransaction, CreateGroupTransaction,

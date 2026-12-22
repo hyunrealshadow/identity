@@ -213,13 +213,13 @@ async fn machine_access_token_introspects_with_the_client_subject() {
     let user_oid = Uuid::new_v4();
     let mut service = fixtures::build_token_service(repo.clone(), user_oid);
     service.client_repo = Arc::new(fixtures::AssignedScopesClientRepository {
-        scopes: vec!["management.user.read".to_owned()],
+        scopes: vec!["user.read".to_owned()],
     });
     let record = repo
         .create(
             ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AccessToken(AccessTokenData {
-                scope: "management.user.read".to_owned(),
+                scope: "user.read".to_owned(),
                 resources: Vec::new(),
                 user_oid: None,
                 principal: AccessTokenPrincipal::Client,
@@ -263,7 +263,7 @@ async fn machine_access_token_introspects_with_the_client_subject() {
             client: &client,
             user: None,
             protected_session_id: None,
-            scope: "management.user.read",
+            scope: "user.read",
             auth_time: None,
             acr: None,
             amr: &[],
@@ -274,7 +274,7 @@ async fn machine_access_token_introspects_with_the_client_subject() {
     let result = service.introspect_token(request(token)).await.unwrap();
     assert_eq!(result["active"], true);
     assert_eq!(result["sub"], client_id);
-    assert_eq!(result["scope"], "management.user.read");
+    assert_eq!(result["scope"], "user.read");
 }
 
 #[tokio::test]

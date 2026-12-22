@@ -48,7 +48,7 @@ impl AuthorizeService {
         response_type: ResponseType,
         authentication: AuthenticationContext<'_>,
     ) -> Result<Url, AppError> {
-        if ScopeSet::parse(&request.scope)
+        if ScopeSet::parse_for_resources(&request.scope, &request.resources)
             .map(|scope| scope.has_management_scopes())
             .unwrap_or(false)
         {
@@ -93,8 +93,8 @@ impl AuthorizeService {
         let auth_time_val = authentication
             .auth_time
             .unwrap_or_else(|| Timestamp::now().as_second());
-        let scope =
-            ScopeSet::parse(&request.scope).map_err(authorize::error::ScopeInvalid::map_source())?;
+        let scope = ScopeSet::parse_for_resources(&request.scope, &request.resources)
+            .map_err(authorize::error::ScopeInvalid::map_source())?;
         let access_token_audience = if scope.has_api_scopes() {
             API_RESOURCE
         } else {
@@ -255,8 +255,8 @@ impl AuthorizeService {
         let (signing_key_id, signing_key_pem, signing_alg) =
             self.load_access_token_signing_key_impl(&client).await?;
         let audience = identity_domain::protocol::identifier::client_id(client_id);
-        let scope =
-            ScopeSet::parse(&request.scope).map_err(authorize::error::ScopeInvalid::map_source())?;
+        let scope = ScopeSet::parse_for_resources(&request.scope, &request.resources)
+            .map_err(authorize::error::ScopeInvalid::map_source())?;
         let access_token_audience = if scope.has_api_scopes() {
             API_RESOURCE
         } else {

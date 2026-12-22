@@ -90,7 +90,7 @@ async fn public_registration_never_self_declares_api_scopes() {
                 vec![
                     "openid".into(),
                     "profile".into(),
-                    "user.read".into(),
+                    "self.read".into(),
                     "orders.read".into(),
                 ],
             ))),
@@ -99,7 +99,7 @@ async fn public_registration_never_self_declares_api_scopes() {
         "openid missing",
         "openid orders\tread",
         "openid orders.read",
-        "management.user.read",
+        "user.read",
     ] {
         let request = from_value(
             json!({"redirect_uris": ["https://rp.example.com/callback"], "scope": scope}),
@@ -111,11 +111,11 @@ async fn public_registration_never_self_declares_api_scopes() {
     }
     let request = from_value(json!({
         "redirect_uris": ["https://rp.example.com/callback"],
-        "scope": "openid profile user.read user.read"
+        "scope": "openid profile self.read self.read"
     }))
     .unwrap();
     let response = service.register(request, &issuer()).await.unwrap();
-    let expected = ["user.read", "openid", "profile"]
+    let expected = ["self.read", "openid", "profile"]
         .into_iter()
         .collect::<BTreeSet<_>>();
     assert_eq!(

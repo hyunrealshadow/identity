@@ -69,11 +69,16 @@ so there is no second permission catalog to drift.
 - `openid`, `profile`, `email`, `address`, `phone`, and `offline_access` are
   global protocol scopes. They have no resource owner, cannot be added to a role
   as business permissions, and confer no instance authority.
-- Request selectors such as `user.*`, `session.*`, or `management.*` expand
-  only against registered scopes at the requested resource. A selector may be
-  used at any hierarchy level, selects descendants rather than the prefix
-  itself, and never creates a permission. Persistent assignments store concrete
-  scope IDs, never wildcard definitions.
+- Built-in codes carry no service prefix: `user.read` reads any user of the
+  instance, and `self.*` covers what people do to their own account. They have
+  this meaning only at `urn:identity:graphql`; another resource may define its
+  own `user.read` without gaining any authority here.
+- Request selectors expand only against registered scopes at the requested
+  resource, within what the client may request there. `user.*` selects
+  descendants at any hierarchy level rather than the prefix itself, and `*`
+  selects every scope of the resource. A selector never includes a protocol scope
+  such as `offline_access` and never creates a permission. Persistent assignments
+  store concrete scope IDs, never wildcard definitions.
 - Resource ownership and code are fixed after creation. Re-enabling a resource
   restores its enabled scopes, which is an authorization change and is checked
   against the actor's delegation ceiling.
@@ -190,7 +195,7 @@ permission set, captured before the mutation.
 Writing outside that set is refused with a delegation error unless all of the
 following hold:
 
-1. the presented token carries `management.permission.delegate`,
+1. the presented token carries `permission.delegate`,
 2. the actor's *live* authority also contains it,
 3. the actor authenticated with recent AAL2 (300 s window).
 
@@ -297,10 +302,12 @@ Seed identities are deterministic: UUIDv8 values derived from SHA-256 over
 `identity/rbac/permission/<scope name>`. The seed uses those identities only to
 stay idempotent; runtime authorization reads effective permissions and the
 `built_in` flag. Startup seed execution automatically reconciles built-in
-scopes, roles, groups, and built-in client scope ceilings: exact 1-to-1
-renames migrate existing relations cleanly, obsolete built-in scopes are retired
-without widening narrowed custom roles, and built-in group memberships or
-revoked custom grants are never restored.
+scopes, roles, groups, and built-in client scope ceilings. Exact 1-to-1 renames
+keep existing relations. They also withdraw every credential issued under the old
+codes, because a stored code could otherwise change meaning; people sign in
+again. Obsolete built-in scopes are retired without widening narrowed custom
+roles, and built-in group memberships or revoked custom grants are never
+restored.
 
 Custom roles may reference built-in permissions, and an instance administrator
 is simply a user holding the relevant permissions — losing them removes the

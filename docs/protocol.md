@@ -221,11 +221,14 @@ it cannot declare arbitrary API permissions. Registration metadata updates retai
 existing exact scope IDs and cannot turn delegated user authority into a new
 client-credentials grant.
 
-Request selectors such as `user.*`, `session.*` and `management.*` expand only
-against registered scopes at the requested resource. A selector can be used at
-any hierarchy level, includes descendants rather than the prefix itself, and
-cannot create a permission. Persistent assignments contain concrete scope IDs,
-not wildcard definitions.
+Request selectors expand only against registered scopes at the requested
+resource, within what the client may request there. `user.*` works at any
+hierarchy level and includes descendants rather than the prefix itself; `*`
+includes every scope of the resource. Selectors never include protocol scopes, so
+`offline_access` must be named, and cannot create a permission. A selector that
+matches nothing the client may request is rejected as `invalid_scope`. The token
+response lists the concrete scopes granted. Persistent assignments contain
+concrete scope IDs, not wildcard definitions.
 
 Scope display fields are `name`/`names` and `description`/`descriptions`. The
 JSONB maps use language tags as keys and translations as string values. Display

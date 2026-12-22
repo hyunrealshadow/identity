@@ -558,7 +558,7 @@ async fn scope_must_be_assigned_to_the_client() {
     );
 
     let error = service
-        .authorize(params(Some("secret-123"), Some("openid user.write")))
+        .authorize(params(Some("secret-123"), Some("openid self.write")))
         .await
         .unwrap_err();
 
@@ -594,16 +594,13 @@ async fn management_scopes_are_rejected_at_device_request_issuance() {
         test_client(ClientOid::from_uuid(CLIENT_ID)),
         metadata,
         test_platforms(),
-        vec!["openid".to_owned(), "management.user.read".to_owned()],
+        vec!["openid".to_owned(), "user.read".to_owned()],
     )
     .unwrap();
     let service = build_service(client, Arc::new(MockGrantArtifactRepository::new()));
 
     let error = service
-        .authorize(params(
-            Some("secret-123"),
-            Some("openid management.user.read"),
-        ))
+        .authorize(params(Some("secret-123"), Some("openid user.read")))
         .await
         .unwrap_err();
     assert_eq!(
@@ -616,7 +613,7 @@ async fn management_scopes_are_rejected_at_device_request_issuance() {
 async fn management_scopes_are_rejected_at_device_approval() {
     let mut record = pending_record(
         "WDJBMJHT",
-        "openid management.user.read",
+        "openid user.read",
         Timestamp::now() + SignedDuration::from_mins(5),
     );
     let login = bound_login(&mut record);

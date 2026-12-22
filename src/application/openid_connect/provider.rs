@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use identity_domain::{
-    authorization::{AuthorityQueryRepository, catalog, catalog::ManagementScope},
+    authorization::{AuthorityQueryRepository, catalog::ManagementScope},
     client::{AccessTokenFormat, OAuthProtocolVersion, OpenIdConnectClient},
     key::repository::KeyRepository,
     oauth_grant::AccessTokenPrincipal,
@@ -138,6 +138,49 @@ impl OpenIdProviderService {
         self.resolve_scope(scope).await.map(|_| ())
     }
 
+    /// Resolve a client's request for `scope` at `resources`.
+    ///
+    /// A selector stands for the matching scopes the client may request there, so
+    /// `*` asks for everything open to this client instead of failing on scopes
+    /// it was never assigned. Exact names are not narrowed: the caller rejects one
+    /// outside the client's ceiling.
+    pub async fn resolve_client_scope(
+        &self,
+        client: &OpenIdConnectClient,
+        principal: AccessTokenPrincipal,
+        resources: &[String],
+        scope: &str,
+    ) -> Result<ScopeSet, AppError> {
+        if !scope.contains('*') {
+            return self.resolve_scope_for_resources(resources, scope).await;
+        }
+        let mut ceiling = BTreeSet::new();
+        if resources.is_empty() {
+            ceiling = self
+                .client_scopes_for_resource(client, API_RESOURCE, principal)
+                .await?;
+        }
+        for resource in resources {
+            ceiling.extend(
+                self.client_scopes_for_resource(client, resource, principal)
+                    .await?,
+            );
+        }
+        self.expand_scope(resources, scope, Some(&ceiling)).await
+    }
+
+    /// Resolve a request that narrows `granted`; selectors stand for the
+    /// matching scopes of the grant.
+    pub async fn resolve_granted_scope(
+        &self,
+        granted: &ScopeSet,
+        resources: &[String],
+        scope: &str,
+    ) -> Result<ScopeSet, AppError> {
+        let granted = granted.names().into_iter().map(str::to_owned).collect();
+        self.expand_scope(resources, scope, Some(&granted)).await
+    }
+
     pub async fn supported_scopes_for_resources(
         &self,
         resources: &[String],
@@ -155,7 +198,19 @@ impl OpenIdProviderService {
         resources: &[String],
         scope: &str,
     ) -> Result<ScopeSet, AppError> {
-        ScopeSet::parse(scope).map_err(common::error::InvalidScope::map_source())?;
+        self.expand_scope(resources, scope, None).await
+    }
+
+    /// `selectable` bounds what selectors expand to; exact names only have to be
+    /// registered.
+    async fn expand_scope(
+        &self,
+        resources: &[String],
+        scope: &str,
+        selectable: Option<&BTreeSet<String>>,
+    ) -> Result<ScopeSet, AppError> {
+        ScopeSet::parse_for_resources(scope, resources)
+            .map_err(common::error::InvalidScope::map_source())?;
         let mut supported = self.supported_scopes_for_resources(resources).await?;
         if resources.is_empty() || resources.iter().any(|resource| resource == API_RESOURCE) {
             supported.extend(
@@ -164,16 +219,14 @@ impl OpenIdProviderService {
                     .map(|item| item.name().to_owned()),
             );
         }
-        supported.retain(|name| {
-            !is_scope_pattern(name)
-                && (!catalog::is_reserved_management_name(name)
-                    || ManagementScope::from_name(name).is_some())
-        });
+        supported.retain(|name| !is_scope_pattern(name));
         let mut resolved = BTreeSet::new();
         for requested in scope.split(' ').filter(|name| !name.is_empty()) {
-            let matches = supported
-                .iter()
-                .filter(|name| scope_pattern_matches(requested, name));
+            let selector = is_scope_pattern(requested);
+            let matches = supported.iter().filter(|name| {
+                scope_pattern_matches(requested, name)
+                    && (!selector || selectable.is_none_or(|allowed| allowed.contains(*name)))
+            });
             let mut found = false;
             for name in matches {
                 found = true;
@@ -183,7 +236,8 @@ impl OpenIdProviderService {
                 return Err(common::error::InvalidScope.into_error());
             }
         }
-        ScopeSet::parse(&resolved.into_iter().collect::<Vec<_>>().join(" "))
+        let resolved = resolved.into_iter().collect::<Vec<_>>().join(" ");
+        ScopeSet::parse_for_resources(&resolved, resources)
             .map_err(common::error::InvalidScope::map_source())
     }
 

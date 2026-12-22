@@ -339,17 +339,9 @@ fn map_localized_metadata_error(error: LocalizedTextError) -> AppError {
 fn map_business_scope_error(error: BusinessScopeBoundaryError, field: &'static str) -> AppError {
     use identity_domain::authorization::BusinessScopeBoundaryError as Error;
     match error {
-        Error::ManagementScopeReserved => {
-            authz_codes::error::ReservedManagementScope::new("management").with_field(field)
-        }
         Error::StandardOidcScope(scope) => {
             authz_codes::error::BusinessScopeBoundaryViolation::new(scope)
                 .reason_code("standard_oidc")
-                .with_field(field)
-        }
-        Error::SelfServiceScope(scope) => {
-            authz_codes::error::BusinessScopeBoundaryViolation::new(scope)
-                .reason_code("self_service")
                 .with_field(field)
         }
         Error::InvalidScopeToken => rbac_codes::error::InvalidScopeName::new()

@@ -140,8 +140,8 @@ pub(super) async fn record_authorization_request_consent(
                 )
             })?
             .as_uuid();
-        let scope =
-            ScopeSet::parse(&stored.request.scope).map_err(consent_query_error(OPERATION))?;
+        let scope = ScopeSet::parse_for_resources(&stored.request.scope, &stored.request.resources)
+            .map_err(consent_query_error(OPERATION))?;
         Some((user_oid, scope, stored.request.resources.clone()))
     } else {
         None

@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('#/lib/auth/context', () => ({ useAuth: () => mocks.auth }))
 vi.mock('#/lib/graphql/use-graphql', () => ({ useGraphQL: () => mocks.request }))
 
-const config = { scope: 'management.*' } as RuntimeConfig
+const config = { scope: '*' } as RuntimeConfig
 function session(token: string): AuthSession {
   return {
     accessToken: token, idToken: token, expiresAt: Date.now() + 60_000,
@@ -30,8 +30,8 @@ function bootstrap(recent: boolean) {
   return {
     data: {
       effectivePermissions: {
-        requestableScopes: ['management.user.write'],
-        effectiveScopes: recent ? ['management.user.write'] : [],
+        requestableScopes: ['user.write'],
+        effectiveScopes: recent ? ['user.write'] : [],
         authentication: { aal2: true, recent },
       },
       instanceInfo: { name: 'Identity' },

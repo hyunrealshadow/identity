@@ -18,7 +18,7 @@ vi.mock('#/lib/i18n', () => ({
 
 vi.mock('#/lib/flash', () => ({ flash: { error: mocks.forbidden } }))
 
-function session(authAge: number, grantedScopes: string[] = ['management.key.read', 'management.key.write']): AuthSession {
+function session(authAge: number, grantedScopes: string[] = ['key.read', 'key.write']): AuthSession {
   const now = Math.floor(Date.now() / 1_000)
   return {
     accessToken: 'access-token',
@@ -92,7 +92,7 @@ describe('Console dialog step-up', () => {
       expect.objectContaining({
         acrValues: 'aal2',
         maxAge: 300,
-        requiredScopes: ['management.key.read', 'management.key.write'],
+        requiredScopes: ['key.read', 'key.write'],
       }),
       expect.objectContaining({ reason: 'step_up', manual: true }),
     )
@@ -111,10 +111,10 @@ describe('Console dialog step-up', () => {
   })
 
   it('uses the current session snapshot for scopes clipped from a stale token', async () => {
-    const current = session(301, ['management.key.read'])
+    const current = session(301, ['key.read'])
     const action = renderKeyAction(current, {
       session: current,
-      scopes: ['management.key.write'],
+      scopes: ['key.write'],
     })
     await action.click()
     expect(action.open).not.toHaveBeenCalled()
@@ -124,7 +124,7 @@ describe('Console dialog step-up', () => {
   it('blocks a denied operation without asking for reauthentication', async () => {
     const action = renderKeyAction(session(301, []), {
       session: session(301, []),
-      scopes: ['management.key.write'],
+      scopes: ['key.write'],
     })
     await action.click()
     expect(action.open).not.toHaveBeenCalled()

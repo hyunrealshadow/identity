@@ -4,9 +4,9 @@ import { dashboardScope } from './dashboard-scope'
 
 it('selects authorized overview fields without reviving historical grants', () => {
   const scope = dashboardScope({
-    effectiveScopes: ['management.session.read'],
-    requestableScopes: ['management.user.read'],
-    grantedScopes: ['management.client.read', 'management.resource.read'],
+    effectiveScopes: ['session.read'],
+    requestableScopes: ['user.read'],
+    grantedScopes: ['client.read', 'resource.read'],
     authentication: { acr: 'aal1', authTime: null, aal2: false, recent: false },
   })
   expect(scope).toEqual({

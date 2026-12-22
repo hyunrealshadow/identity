@@ -88,10 +88,7 @@ mod tests {
 
     #[test]
     fn clipping_uses_exact_effective_permissions_and_never_role_names() {
-        let requested = ScopeSet::parse(
-            "openid management.user.read management.user.write management.setting.write",
-        )
-        .unwrap();
+        let requested = ScopeSet::parse("openid user.read user.write setting.write").unwrap();
         assert_eq!(
             allowed_human_management_scopes(
                 &requested,
@@ -115,7 +112,7 @@ mod tests {
 
     #[test]
     fn missing_authority_or_aal1_yields_an_empty_management_set() {
-        let requested = ScopeSet::parse("openid management.user.read").unwrap();
+        let requested = ScopeSet::parse("openid user.read").unwrap();
         assert!(allowed_human_management_scopes(&requested, None, true).is_empty());
         assert!(
             allowed_human_management_scopes(
@@ -139,13 +136,9 @@ mod tests {
 
     #[test]
     fn clipping_keeps_base_scopes_and_removes_unapproved_management() {
-        let requested =
-            ScopeSet::parse("openid profile management.user.read management.user.write").unwrap();
+        let requested = ScopeSet::parse("openid profile user.read user.write").unwrap();
         let clipped = clipped_scope(&requested, [ManagementScope::UsersRead]);
-        assert_eq!(
-            clipped.to_scope_string(),
-            "openid profile management.user.read"
-        );
+        assert_eq!(clipped.to_scope_string(), "openid profile user.read");
     }
 
     #[test]

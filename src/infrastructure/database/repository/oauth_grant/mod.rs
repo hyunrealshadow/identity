@@ -488,7 +488,7 @@ mod tests {
     fn machine_tokens_never_select_a_fake_user_subject() {
         let subject = UserOid::generate();
         let machine = ClientAuthorizationData::AccessToken(AccessTokenData {
-            scope: "management.session.read".to_owned(),
+            scope: "session.read".to_owned(),
             resources: Vec::new(),
             user_oid: Some(subject),
             principal: AccessTokenPrincipal::Client,

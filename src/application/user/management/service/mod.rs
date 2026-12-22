@@ -5,7 +5,7 @@
 //! to the repository, which re-loads the authoritative binding/grant, policy
 //! version, owner state and target row inside the mutation transaction.
 //!
-//! Reads remain guarded by the adapter (`management.user.read`). Read methods
+//! Reads remain guarded by the adapter (`user.read`). Read methods
 //! intentionally do not start a write transaction or emit fake audit facts.
 
 use std::sync::Arc;
@@ -127,7 +127,7 @@ impl UserManagementService {
     }
 
     /// The user's outstanding invitation, for a field already admitted with
-    /// `management.user.read`.
+    /// `user.read`.
     pub async fn invitation_status(
         &self,
         user_oid: UserOid,
@@ -241,7 +241,7 @@ impl UserManagementService {
     }
 
     /// Read one user for a root already admitted with
-    /// `management.user.read`.
+    /// `user.read`.
     #[tracing::instrument(skip_all, name = "user.management.find")]
     pub async fn find_user(&self, user_oid: UserOid) -> Result<Option<User>, AppError> {
         self.repository
@@ -251,7 +251,7 @@ impl UserManagementService {
     }
 
     /// Users referenced by one page of relation edges, for a field already
-    /// admitted with `management.user.read`.
+    /// admitted with `user.read`.
     #[tracing::instrument(skip_all, name = "user.management.find_many")]
     pub async fn find_users(&self, user_oids: Vec<UserOid>) -> Result<Vec<User>, AppError> {
         let user_oids = user_oids
@@ -268,7 +268,7 @@ impl UserManagementService {
     }
 
     /// Read a keyset page for a root already admitted with
-    /// `management.user.read`.
+    /// `user.read`.
     #[tracing::instrument(skip_all, name = "user.management.list")]
     pub async fn list_users(
         &self,

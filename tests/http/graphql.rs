@@ -85,7 +85,7 @@ impl Default for FixtureOptions {
     fn default() -> Self {
         Self {
             audience: RESOURCE_AUDIENCE,
-            scope: "openid user.read",
+            scope: "openid self.read",
             revoked: false,
             tail: FixtureTail::SelfService,
             config: GraphqlConfig::default(),
@@ -316,7 +316,7 @@ async fn graphql_http_reports_the_required_scope() {
     assert_eq!(body["errors"][0]["extensions"]["code"], 28005);
     assert_eq!(
         body["errors"][0]["extensions"]["challenge"],
-        serde_json::json!({ "error": "insufficient_scope", "scopes": ["user.read"] })
+        serde_json::json!({ "error": "insufficient_scope", "scopes": ["self.read"] })
     );
     assert!(body["data"]["account"].is_null());
     assert_eq!(
@@ -379,7 +379,7 @@ async fn graphql_http_returns_empty_management_permissions_for_an_ordinary_user(
 #[tokio::test]
 async fn graphql_http_effective_permissions_allows_user_read_selection_only() {
     let fixture = fixture(FixtureOptions {
-        scope: "openid user.read",
+        scope: "openid self.read",
         tail: FixtureTail::EffectivePermissions,
         ..FixtureOptions::default()
     })
@@ -628,7 +628,7 @@ async fn graphql_http_account_access_queries_require_only_user_read() {
         assert_eq!(error["extensions"]["code"], 28005);
         assert_eq!(
             error["extensions"]["challenge"],
-            serde_json::json!({ "error": "insufficient_scope", "scopes": ["user.read"] })
+            serde_json::json!({ "error": "insufficient_scope", "scopes": ["self.read"] })
         );
         assert!(body["data"].is_null());
     }
@@ -688,7 +688,7 @@ async fn graphql_http_rejects_an_unconfigured_origin() {
 #[tokio::test]
 async fn graphql_http_rejects_a_raw_uuid_session_id() {
     let fixture = fixture(FixtureOptions {
-        scope: "openid session.revoke",
+        scope: "openid self.session.revoke",
         ..FixtureOptions::default()
     })
     .await;
@@ -864,13 +864,13 @@ async fn fixture(options: FixtureOptions) -> GraphqlFixture {
     let scope_rows = || {
         [
             "openid",
-            "user.*",
-            "user.read",
-            "user.write",
-            "session.*",
-            "session.read",
-            "session.revoke",
-            "password.change",
+            "self.*",
+            "self.read",
+            "self.write",
+            "self.session.*",
+            "self.session.read",
+            "self.session.revoke",
+            "self.password.change",
         ]
         .map(|name| BTreeMap::from([("code".to_owned(), SeaOrmValue::from(name))]))
     };

@@ -19,7 +19,7 @@ pub use authority::ManagementAuthority;
 pub use policy::{
     CurrentManagementAuthority, DEFAULT_RECENT_AAL2_TTL, ManagementAuthorizationDecision,
     ManagementAuthorizationError, ManagementAuthorizationRequest, ManagementTarget,
-    ManagementTargetKind, evaluate_management_authority, parse_token_management_scopes,
+    ManagementTargetKind, evaluate_management_authority,
 };
 
 pub use validation::{

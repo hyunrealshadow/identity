@@ -298,7 +298,14 @@ pub(super) async fn verify_live_token_authorization(
     }
 
     let scope_source = check.presented_scope.unwrap_or(check.persisted_scope);
-    let scope = ScopeSet::parse(scope_source).map_err(|_| LiveTokenError::Inactive)?;
+    let resources = check
+        .audience
+        .iter()
+        .filter(|uri| valid_resource_uri(uri))
+        .cloned()
+        .collect::<Vec<_>>();
+    let scope = ScopeSet::parse_for_resources(scope_source, &resources)
+        .map_err(|_| LiveTokenError::Inactive)?;
     if check.presented_scope.is_some() && scope.to_scope_string() != check.persisted_scope {
         return Err(LiveTokenError::Inactive);
     }
@@ -306,12 +313,6 @@ pub(super) async fn verify_live_token_authorization(
     if check.principal == AccessTokenPrincipal::Client && scope.has_api_scopes() {
         return Err(LiveTokenError::Inactive);
     }
-    let resources = check
-        .audience
-        .iter()
-        .filter(|uri| valid_resource_uri(uri))
-        .cloned()
-        .collect::<Vec<_>>();
     let usable = current_scope(
         &LiveScopePorts {
             authority: ports.authority_repo,

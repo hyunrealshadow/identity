@@ -145,8 +145,8 @@ describe('AuditEventsPage', () => {
     mocks.eventsCalls.length = 0
   })
 
-  it('denies view when management.audit.read is missing', () => {
-    mocks.permissions = permissions(['management.user.read'])
+  it('denies view when audit.read is missing', () => {
+    mocks.permissions = permissions(['user.read'])
 
     renderWithLocale(<AuditEventsPage search={{}} />)
 
@@ -155,7 +155,7 @@ describe('AuditEventsPage', () => {
   })
 
   it('gates actorUser and actorClient inclusions by caller read scopes and expands event inline', async () => {
-    mocks.permissions = permissions(['management.audit.read'])
+    mocks.permissions = permissions(['audit.read'])
 
     const view = renderWithLocale(
       <AuditEventsPage
@@ -205,9 +205,9 @@ describe('AuditEventsPage', () => {
 
   it('includes actorUser and actorClient when caller holds both read scopes and applies quick preset', async () => {
     mocks.permissions = permissions([
-      'management.audit.read',
-      'management.user.read',
-      'management.client.read',
+      'audit.read',
+      'user.read',
+      'client.read',
     ])
 
     renderWithLocale(<AuditEventsPage search={{}} />)
@@ -228,7 +228,7 @@ describe('AuditEventsPage', () => {
   })
 
   it('does not send an invalid query opened from a link and explains it at the query bar', () => {
-    mocks.permissions = permissions(['management.audit.read'])
+    mocks.permissions = permissions(['audit.read'])
 
     renderWithLocale(<AuditEventsPage search={{ q: 'targetKind:' }} />)
 
@@ -241,7 +241,7 @@ describe('AuditEventsPage', () => {
   })
 
   it('toggles event parameter when clicking a row action title button', async () => {
-    mocks.permissions = permissions(['management.audit.read', 'management.user.read'])
+    mocks.permissions = permissions(['audit.read', 'user.read'])
 
     const first = renderWithLocale(<AuditEventsPage search={{}} />)
 
@@ -278,7 +278,7 @@ describe('AuditEventsPage', () => {
   })
 
   it('narrows by category through the query and stays on the audit log route', async () => {
-    mocks.permissions = permissions(['management.audit.read'])
+    mocks.permissions = permissions(['audit.read'])
 
     renderWithLocale(<AuditEventsPage search={{ q: 'category:sign_in' }} />)
 
@@ -294,7 +294,7 @@ describe('AuditEventsPage', () => {
   })
 
   it('omits the actions column and shows a standalone card when deep-linked event is not on the page', async () => {
-    mocks.permissions = permissions(['management.audit.read'])
+    mocks.permissions = permissions(['audit.read'])
     renderWithLocale(<AuditEventsPage search={{ event: 'other-event-not-on-page' }} />)
 
     expect(screen.queryByRole('columnheader', { name: 'Actions' })).toBeNull()

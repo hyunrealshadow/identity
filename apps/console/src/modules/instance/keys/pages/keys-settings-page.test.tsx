@@ -315,8 +315,8 @@ describe('default signing algorithm and setAsDefault', () => {
       accessToken: 'access-token',
       idToken: 'id-token',
       expiresAt: Date.now() + 60_000,
-      scope: 'management.key.read management.key.write',
-      grantedScopes: ['management.key.read', 'management.key.write'],
+      scope: 'key.read key.write',
+      grantedScopes: ['key.read', 'key.write'],
       claims: {
         sub: 'subject',
         iss: 'https://identity.example.test',

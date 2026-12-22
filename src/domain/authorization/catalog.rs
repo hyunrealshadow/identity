@@ -4,13 +4,13 @@
 //! scopes. It is deliberately compiled into the service and never derived from
 //! database rows, user metadata, translations or console labels.
 //!
-//! Lookups are exact-match only. A name that merely starts with the reserved
-//! `management.` prefix is never treated as a known scope, and ownership of one
-//! scope never grants another scope.
+//! Lookups are exact-match only, and ownership of one scope never grants another
+//! scope. The names belong to the built-in GraphQL resource: the same code at
+//! another resource is an unrelated permission, so a caller that classifies a
+//! name must already know which resource it is for.
 
 use std::{collections::HashSet, fmt};
 
-pub const MANAGEMENT_SCOPE_PREFIX: &str = "management.";
 pub const MANAGEMENT_SCOPE_COUNT: usize = <ManagementScope as strum::EnumCount>::COUNT;
 
 /// Required human authentication. Machine principals never claim either human
@@ -193,8 +193,8 @@ impl ManagementScope {
         self.definition().m2m_allowed()
     }
 
-    /// Exact catalog lookup. `management.users` and
-    /// `management.user.read.extra` are both unknown.
+    /// Exact catalog lookup. `users.read` and `user.read.extra` are both
+    /// unknown.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         MANAGEMENT_SCOPES
@@ -203,17 +203,9 @@ impl ManagementScope {
             .map(|definition| definition.scope)
     }
 
-    /// Exact catalog lookup with a diagnostic error for names that use the
-    /// reserved prefix but are not trusted entries.
+    /// Exact catalog lookup with a diagnostic error for unknown names.
     pub fn parse(name: &str) -> Result<Self, ManagementScopeError> {
-        if let Some(scope) = Self::from_name(name) {
-            return Ok(scope);
-        }
-        if is_reserved_management_name(name) {
-            Err(ManagementScopeError::ReservedPrefix)
-        } else {
-            Err(ManagementScopeError::Unknown)
-        }
+        Self::from_name(name).ok_or(ManagementScopeError::Unknown)
     }
 
     /// Whether this scope can change an owner's security boundary. These
@@ -240,15 +232,6 @@ impl fmt::Display for ManagementScope {
 pub enum ManagementScopeError {
     #[error("unknown management scope")]
     Unknown,
-    #[error("name uses the reserved management prefix but is not in the trusted catalog")]
-    ReservedPrefix,
-}
-
-/// Reserved-prefix check used by validators, seeds and write paths. This is a
-/// name-boundary operation, never an authorization grant.
-#[must_use]
-pub fn is_reserved_management_name(name: &str) -> bool {
-    name.strip_prefix(MANAGEMENT_SCOPE_PREFIX).is_some()
 }
 
 #[must_use]
@@ -279,7 +262,7 @@ const fn entry(
 pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT] = [
     entry(
         ManagementScope::UsersRead,
-        "management.user.read",
+        "user.read",
         "user.read",
         "Read users and user management details",
         HumanAuthenticationRequirement::Aal2,
@@ -287,7 +270,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::UsersWrite,
-        "management.user.write",
+        "user.write",
         "user.write",
         "Create, update, enable, disable, or unlock users",
         HumanAuthenticationRequirement::Aal2,
@@ -295,7 +278,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::SessionsRead,
-        "management.session.read",
+        "session.read",
         "session.read",
         "Read sessions across users",
         HumanAuthenticationRequirement::Aal2,
@@ -303,7 +286,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ClientsRead,
-        "management.client.read",
+        "client.read",
         "client.read",
         "Read OAuth client configuration",
         HumanAuthenticationRequirement::Aal2,
@@ -311,7 +294,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ClientsWrite,
-        "management.client.write",
+        "client.write",
         "client.write",
         "Create, update, enable, disable, or assign scopes to OAuth clients",
         HumanAuthenticationRequirement::Aal2,
@@ -319,7 +302,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ClientsDelete,
-        "management.client.delete",
+        "client.delete",
         "client.delete",
         "Delete OAuth clients",
         HumanAuthenticationRequirement::RecentAal2,
@@ -327,7 +310,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ClientCredentialsRead,
-        "management.client_credential.read",
+        "client_credential.read",
         "client_credential.read",
         "Read client credential metadata",
         HumanAuthenticationRequirement::Aal2,
@@ -335,7 +318,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ClientCredentialsWrite,
-        "management.client_credential.write",
+        "client_credential.write",
         "client_credential.write",
         "Create or rotate client credentials",
         HumanAuthenticationRequirement::RecentAal2,
@@ -343,7 +326,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ClientCredentialsRevoke,
-        "management.client_credential.revoke",
+        "client_credential.revoke",
         "client_credential.revoke",
         "Revoke client credentials",
         HumanAuthenticationRequirement::RecentAal2,
@@ -351,7 +334,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ResourcesRead,
-        "management.resource.read",
+        "resource.read",
         "resource.read",
         "Read API resources",
         HumanAuthenticationRequirement::Aal2,
@@ -359,7 +342,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ResourcesWrite,
-        "management.resource.write",
+        "resource.write",
         "resource.write",
         "Create, update, enable, or disable API resources",
         HumanAuthenticationRequirement::Aal2,
@@ -367,7 +350,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ScopesRead,
-        "management.scope.read",
+        "scope.read",
         "scope.read",
         "Read the scope catalog",
         HumanAuthenticationRequirement::Aal2,
@@ -375,7 +358,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::ScopesWrite,
-        "management.scope.write",
+        "scope.write",
         "scope.write",
         "Create or update non-reserved scopes",
         HumanAuthenticationRequirement::Aal2,
@@ -383,7 +366,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::SettingsRead,
-        "management.setting.read",
+        "setting.read",
         "setting.read",
         "Read instance settings",
         HumanAuthenticationRequirement::Aal2,
@@ -391,7 +374,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::SettingsWrite,
-        "management.setting.write",
+        "setting.write",
         "setting.write",
         "Update instance settings",
         HumanAuthenticationRequirement::RecentAal2,
@@ -399,7 +382,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::KeysRead,
-        "management.key.read",
+        "key.read",
         "key.read",
         "Read signing and data encryption key metadata",
         HumanAuthenticationRequirement::Aal2,
@@ -407,7 +390,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::KeysWrite,
-        "management.key.write",
+        "key.write",
         "key.write",
         "Add or rotate signing and data encryption keys",
         HumanAuthenticationRequirement::RecentAal2,
@@ -415,7 +398,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::KeysRevoke,
-        "management.key.revoke",
+        "key.revoke",
         "key.revoke",
         "Revoke signing and data encryption keys",
         HumanAuthenticationRequirement::RecentAal2,
@@ -423,7 +406,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::AuditRead,
-        "management.audit.read",
+        "audit.read",
         "audit.read",
         "Read security audit events",
         HumanAuthenticationRequirement::Aal2,
@@ -431,7 +414,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::RolesRead,
-        "management.role.read",
+        "role.read",
         "role.read",
         "Read business roles",
         HumanAuthenticationRequirement::Aal2,
@@ -439,7 +422,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::RolesWrite,
-        "management.role.write",
+        "role.write",
         "role.write",
         "Create or update business roles and their permissions",
         HumanAuthenticationRequirement::RecentAal2,
@@ -447,7 +430,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::RoleAssignmentsRead,
-        "management.role_assignment.read",
+        "role_assignment.read",
         "role_assignment.read",
         "Read user and group role assignments",
         HumanAuthenticationRequirement::Aal2,
@@ -455,7 +438,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::RoleAssignmentsWrite,
-        "management.role_assignment.write",
+        "role_assignment.write",
         "role_assignment.write",
         "Assign or revoke user and group roles",
         HumanAuthenticationRequirement::RecentAal2,
@@ -463,7 +446,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::GroupsRead,
-        "management.group.read",
+        "group.read",
         "group.read",
         "Read user groups",
         HumanAuthenticationRequirement::Aal2,
@@ -471,7 +454,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::GroupsWrite,
-        "management.group.write",
+        "group.write",
         "group.write",
         "Create, update, enable, or disable user groups",
         HumanAuthenticationRequirement::RecentAal2,
@@ -479,7 +462,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::GroupsDelete,
-        "management.group.delete",
+        "group.delete",
         "group.delete",
         "Delete user groups",
         HumanAuthenticationRequirement::RecentAal2,
@@ -487,7 +470,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::GroupMembersRead,
-        "management.group_member.read",
+        "group_member.read",
         "group_member.read",
         "Read user group members",
         HumanAuthenticationRequirement::Aal2,
@@ -495,7 +478,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::GroupMembersWrite,
-        "management.group_member.write",
+        "group_member.write",
         "group_member.write",
         "Add or remove user group members",
         HumanAuthenticationRequirement::RecentAal2,
@@ -503,58 +486,11 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
     ),
     entry(
         ManagementScope::PermissionDelegate,
-        "management.permission.delegate",
+        "permission.delegate",
         "permission.delegate",
         "Delegate a registered permission beyond the caller's current access",
         HumanAuthenticationRequirement::RecentAal2,
         ManagementFlowAllowance::USER_ONLY,
-    ),
-];
-
-/// Former built-in management scopes that no longer guard any operation. The
-/// seed removes their definitions and relations from existing databases; a
-/// historical grant that still names one simply authorizes nothing.
-pub const RETIRED_MANAGEMENT_SCOPE_NAMES: [&str; 26] = [
-    "management.administrator.read",
-    "management.administrator.write",
-    "management.client_grant.read",
-    "management.client_grant.write",
-    "management.user.create",
-    "management.user.update",
-    "management.user.state",
-    "management.user.revoke_access",
-    "management.session.revoke",
-    "management.credential.read",
-    "management.credential.revoke",
-    "management.credential.reset",
-    "management.client.create",
-    "management.client.update",
-    "management.client.state",
-    "management.client.scope",
-    "management.client_credential.create",
-    "management.client_credential.rotate",
-    "management.key.create",
-    "management.key.rotate",
-    "management.permission.read",
-    "management.permission.write",
-    "management.group_membership.read",
-    "management.group_membership.write",
-    "management.group_role.read",
-    "management.group_role.write",
-];
-
-/// Exact 1-to-1 built-in management scope renames that keep identical semantics
-/// and can be migrated on custom role/client/consent assignments before the old
-/// built-in scope rows are retired. Narrower retired scopes are never widened
-/// automatically onto consolidated `.write` scopes.
-pub const RENAMED_MANAGEMENT_SCOPES: [(&str, ManagementScope); 2] = [
-    (
-        "management.group_membership.read",
-        ManagementScope::GroupMembersRead,
-    ),
-    (
-        "management.group_membership.write",
-        ManagementScope::GroupMembersWrite,
     ),
 ];
 
@@ -580,20 +516,18 @@ pub enum ManagementCatalogError {
     DuplicateScope(&'static str),
     #[error("management catalog contains duplicate name {0}")]
     DuplicateName(&'static str),
-    #[error("management catalog entry has an invalid reserved name: {0}")]
-    InvalidName(&'static str),
     #[error("management catalog entry is not marked reserved: {0}")]
     NotReserved(&'static str),
     #[error("human-only scope is exposed to machine clients: {0}")]
     HumanOnlyMachineScope(&'static str),
-    #[error("management catalog name is not a three-segment management name: {0}")]
+    #[error("management catalog name is not a `resource.action` name: {0}")]
     InvalidShape(&'static str),
     #[error("management catalog is missing a definition for {0}")]
     MissingDefinition(&'static str),
 }
 
 /// Validate catalog coverage, M2M boundaries and
-/// reserved naming. Seeds/tests call this before writing catalog rows.
+/// naming. Seeds/tests call this before writing catalog rows.
 pub fn validate_catalog() -> Result<(), ManagementCatalogError> {
     let mut names = HashSet::new();
     let mut scopes = HashSet::new();
@@ -607,9 +541,6 @@ pub fn validate_catalog() -> Result<(), ManagementCatalogError> {
         }
         if !definition.reserved {
             return Err(ManagementCatalogError::NotReserved(definition.name));
-        }
-        if !is_reserved_management_name(definition.name) {
-            return Err(ManagementCatalogError::InvalidName(definition.name));
         }
         if !valid_management_name_shape(definition.name) {
             return Err(ManagementCatalogError::InvalidShape(definition.name));
@@ -634,10 +565,7 @@ pub fn validate_catalog() -> Result<(), ManagementCatalogError> {
 }
 
 fn valid_management_name_shape(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix(MANAGEMENT_SCOPE_PREFIX) else {
-        return false;
-    };
-    let mut segments = rest.split('.');
+    let mut segments = name.split('.');
     let (Some(resource), Some(action), None) = (segments.next(), segments.next(), segments.next())
     else {
         return false;
@@ -666,20 +594,19 @@ mod tests {
 
     use super::{
         HUMAN_ONLY_SCOPES, HumanAuthenticationRequirement, ManagementScope, ManagementScopeError,
-        RENAMED_MANAGEMENT_SCOPES, RETIRED_MANAGEMENT_SCOPE_NAMES, is_reserved_management_name,
         m2m_allowed_scopes, validate_catalog,
     };
 
     #[test]
     fn plural_management_resource_names_are_not_aliases() {
         for name in [
-            "management.users.read",
-            "management.sessions.read",
-            "management.roles.write",
-            "management.groups.write",
-            "management.group_members.write",
-            "management.client_credentials.write",
-            "management.client.scopes",
+            "users.read",
+            "sessions.read",
+            "roles.write",
+            "groups.write",
+            "group_members.write",
+            "client_credentials.write",
+            "client.scopes",
         ] {
             assert!(
                 ManagementScope::parse(name).is_err(),
@@ -741,37 +668,23 @@ mod tests {
     #[test]
     fn lookup_is_exact_match_only() {
         assert_eq!(
-            ManagementScope::from_name("management.user.read"),
+            ManagementScope::from_name("user.read"),
             Some(ManagementScope::UsersRead)
         );
         for name in [
-            "management",
-            "management.users",
-            "management.user.read.extra",
-            "management.user.read ",
-            "Management.users.read",
-            "managementx.users.read",
+            "user",
             "users.read",
+            "user.read.extra",
+            "user.read ",
+            "User.read",
+            "management.user.read",
         ] {
             assert_eq!(ManagementScope::from_name(name), None, "{name}");
+            assert_eq!(
+                ManagementScope::parse(name).unwrap_err(),
+                ManagementScopeError::Unknown
+            );
         }
-        assert_eq!(
-            ManagementScope::parse("management.users").unwrap_err(),
-            ManagementScopeError::ReservedPrefix
-        );
-        assert_eq!(
-            ManagementScope::parse("users.read").unwrap_err(),
-            ManagementScopeError::Unknown
-        );
-    }
-
-    #[test]
-    fn reserved_prefix_requires_the_dot() {
-        assert!(is_reserved_management_name("management.user.read"));
-        assert!(is_reserved_management_name("management.unknown"));
-        assert!(!is_reserved_management_name("management"));
-        assert!(!is_reserved_management_name("managementx.users.read"));
-        assert!(!is_reserved_management_name("user.read"));
     }
 
     #[test]
@@ -783,20 +696,6 @@ mod tests {
                 expected.contains(&scope),
                 "{scope}"
             );
-        }
-    }
-
-    #[test]
-    fn retired_and_renamed_catalogs_are_disjoint_from_active_names() {
-        let active: BTreeSet<&str> = ManagementScope::ALL
-            .into_iter()
-            .map(|scope| scope.name())
-            .collect();
-        let retired: BTreeSet<&str> = RETIRED_MANAGEMENT_SCOPE_NAMES.into_iter().collect();
-        assert!(active.is_disjoint(&retired));
-        for (old_name, new_scope) in RENAMED_MANAGEMENT_SCOPES {
-            assert!(retired.contains(old_name), "{old_name}");
-            assert!(active.contains(new_scope.name()), "{}", new_scope.name());
         }
     }
 }

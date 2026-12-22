@@ -112,9 +112,9 @@ mod tests {
 
     #[test]
     fn missing_scope_is_a_forbidden_rejection_with_the_scopes_to_request() {
-        let error = graphql::error::InsufficientScope::new("user.read")
+        let error = graphql::error::InsufficientScope::new("self.read")
             .into_error()
-            .with_required_scopes(["user.read"]);
+            .with_required_scopes(["self.read"]);
 
         let projected = project(&I18n::disabled(), &langid!("zh-CN"), &error);
         let extensions = projected.extensions.as_ref().unwrap();
@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(extensions.get("code"), Some(&Value::from(error.code())));
         assert_eq!(
             challenge_of(&projected),
-            json!({ "error": "insufficient_scope", "scopes": ["user.read"] })
+            json!({ "error": "insufficient_scope", "scopes": ["self.read"] })
         );
         assert!(projected.source.is_none());
     }

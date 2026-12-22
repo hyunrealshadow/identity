@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use identity_domain::authentication::AuthenticationContextClass;
 use identity_domain::client::{OAuthProtocolVersion, OpenIdConnectClient};
 use identity_domain::oauth_grant::{
-    AuthorizationRequest, CodeChallengeMethod, Display, PromptValue, ResponseMode, ResponseType,
+    AccessTokenPrincipal, AuthorizationRequest, CodeChallengeMethod, Display, PromptValue,
+    ResponseMode, ResponseType,
 };
 use identity_domain::protocol::{ScopeSet, TokenEndpointAuthMethod};
 use serde_json::Value;
@@ -163,7 +164,12 @@ impl AuthorizeService {
 
         let scope = self
             .provider_service
-            .resolve_scope_for_resources(&params.resources, &params.scope)
+            .resolve_client_scope(
+                client,
+                AccessTokenPrincipal::User,
+                &params.resources,
+                &params.scope,
+            )
             .await?;
         let management = scope.has_management_scopes();
         if management {
@@ -188,7 +194,7 @@ impl AuthorizeService {
                 client,
                 &resources,
                 &scope,
-                identity_domain::oauth_grant::AccessTokenPrincipal::User,
+                AccessTokenPrincipal::User,
             )
             .await?;
         if management && !management::is_single_graphql_resource(&resources) {

@@ -494,8 +494,8 @@ async fn api_scopes_require_graphql_resource() {
         Arc::new(ScopedClientRepository {
             assigned_scopes: vec![
                 "openid".to_string(),
-                "user.read".to_string(),
-                "user.write".to_string(),
+                "self.read".to_string(),
+                "self.write".to_string(),
             ],
         }),
         Arc::new(empty_cred_repo()),
@@ -503,7 +503,7 @@ async fn api_scopes_require_graphql_resource() {
     );
 
     let error = service
-        .validate_request(params("openid user.*"))
+        .validate_request(params("openid self.*"))
         .await
         .unwrap_err();
 
@@ -512,23 +512,54 @@ async fn api_scopes_require_graphql_resource() {
 
 #[tokio::test]
 async fn api_scopes_accept_graphql_resource() {
-    // Persisted client ceilings are concrete scope rows; `user.*` remains a
+    // Persisted client ceilings are concrete scope rows; `self.*` remains a
     // request selector that expands against the GraphQL resource catalog.
     let service = build_test_service(
         Arc::new(ScopedClientRepository {
             assigned_scopes: vec![
                 "openid".to_string(),
-                "user.read".to_string(),
-                "user.write".to_string(),
+                "self.read".to_string(),
+                "self.write".to_string(),
             ],
         }),
         Arc::new(empty_cred_repo()),
         Arc::new(mock_login_repo()),
     );
-    let mut request = params("openid user.*");
+    let mut request = params("openid self.*");
     request.resources = vec![API_RESOURCE.to_string()];
 
     assert!(service.validate_request(request).await.is_ok());
+}
+
+#[tokio::test]
+async fn any_scope_requests_what_the_client_may_ask_for_and_no_more() {
+    let service = build_test_service(
+        Arc::new(ScopedClientRepository {
+            assigned_scopes: vec![
+                "openid".to_string(),
+                "offline_access".to_string(),
+                "self.read".to_string(),
+            ],
+        }),
+        Arc::new(empty_cred_repo()),
+        Arc::new(mock_login_repo()),
+    );
+    let request = |scope| {
+        let mut request = params(scope);
+        request.resources = vec![API_RESOURCE.to_string()];
+        request
+    };
+
+    let (accepted, _) = service.validate_request(request("openid *")).await.unwrap();
+    assert_eq!(accepted.scope.to_scope_string(), "openid self.read");
+
+    // An exact name outside the ceiling is still an error, not dropped.
+    assert!(
+        service
+            .validate_request(request("openid * self.write"))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

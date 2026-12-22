@@ -540,7 +540,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
                 "openid".to_string(),
                 "profile".to_string(),
                 "offline_access".to_string(),
-                "password.change".to_string(),
+                "self.password.change".to_string(),
             ],
         }),
         credential_repo: Arc::new(cred_repo_with(vec![
@@ -569,7 +569,7 @@ async fn refresh_token_preserves_auth_time_from_original_authentication() {
             ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AuthorizationCode(AuthorizationCodeData {
                 resources: Vec::new(),
-                scope: "openid offline_access profile password.change".to_string(),
+                scope: "openid offline_access profile self.password.change".to_string(),
                 nonce: Some("nonce-auth-time".to_string()),
                 code_challenge: Some(s256_challenge("verifier-auth-time")),
                 code_challenge_method: Some("S256".parse().unwrap()),

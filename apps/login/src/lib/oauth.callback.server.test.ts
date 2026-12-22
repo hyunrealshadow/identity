@@ -339,7 +339,7 @@ describe('popup reauthentication retry', () => {
 
 describe('grant claims', () => {
   const tokens = (id_token?: string) => ({
-    access_token: 'opaque', id_token, scope: 'openid user.read', expires_in: 3600,
+    access_token: 'opaque', id_token, scope: 'openid self.read', expires_in: 3600,
   })
 
   it('keeps what Login needs and leaves the signed token behind', () => {
@@ -347,7 +347,7 @@ describe('grant claims', () => {
       sub: 'user-1', sid: 'session-1', acr: 'aal2', auth_time: 100, email: 'a@example.com',
     })
     expect(grantClaims(tokens(id_token))).toEqual({
-      sub: 'user-1', sid: 'session-1', scope: 'openid user.read', acr: 'aal2', auth_time: 100,
+      sub: 'user-1', sid: 'session-1', scope: 'openid self.read', acr: 'aal2', auth_time: 100,
     })
   })
 

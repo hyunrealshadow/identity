@@ -184,9 +184,9 @@ async fn client_credentials_rejects_user_scope_and_unassigned_scope() {
     for scope in [
         "openid",
         "offline_access",
-        "user.read",
-        "user.write",
-        "session.read",
+        "self.read",
+        "self.write",
+        "self.session.read",
     ] {
         let error = service
             .exchange_client_credentials(request(scope))
@@ -207,7 +207,7 @@ async fn client_credentials_requires_confidential_client_and_grant_permission() 
         Uuid::new_v4(),
         Arc::new(RegisteredPublicClientRepository),
     );
-    let mut public_request = request("user.read");
+    let mut public_request = request("self.read");
     public_request.client_secret = None;
     let error = public_service
         .exchange_client_credentials(public_request)
@@ -237,7 +237,7 @@ async fn client_credentials_enforces_registered_authentication_method() {
         Uuid::new_v4(),
         Arc::new(MachineClientRepository),
     );
-    let mut posted_secret = request("user.read");
+    let mut posted_secret = request("self.read");
     posted_secret.client_secret_basic = false;
     let error = basic_service
         .exchange_client_credentials(posted_secret)

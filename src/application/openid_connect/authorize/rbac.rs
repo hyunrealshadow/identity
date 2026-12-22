@@ -45,8 +45,8 @@ impl AuthorizeService {
         request: &AuthorizationRequestData,
         user_oid: Uuid,
     ) -> Result<AuthorizationRequestData, AppError> {
-        let requested =
-            ScopeSet::parse(&request.scope).map_err(authorize::error::ScopeInvalid::map_source())?;
+        let requested = ScopeSet::parse_for_resources(&request.scope, &request.resources)
+            .map_err(authorize::error::ScopeInvalid::map_source())?;
         if requested.has_management_scopes() {
             // Management has its own clipping path.
             return Ok(request.clone());

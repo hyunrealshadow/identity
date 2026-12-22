@@ -133,7 +133,7 @@ describe('useGraphQL with generated access metadata', () => {
   })
 
   it('requires fresh AAL2 locally when scopes are present but claims are not', async () => {
-    setAuthSession(session(['management.user.read']))
+    setAuthSession(session(['user.read']))
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ data: { effectivePermissions: { __typename: 'EffectivePermissions' } } }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     vi.stubGlobal('fetch', fetchMock)
     renderProbe()
@@ -211,7 +211,7 @@ describe('useGraphQL with generated access metadata', () => {
 })
 
 it('uses ordinary sign-in when live session validation rejects a locally stale credential', async () => {
-  setAuthSession(session(['management.user.read']))
+  setAuthSession(session(['user.read']))
   const open = vi.spyOn(window, 'open')
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
     data: null, errors: [{ message: 'Expired session', extensions: { code: 28109, kind: 'authentication_error' } }],
@@ -229,7 +229,7 @@ it('uses ordinary sign-in when live session validation rejects a locally stale c
 })
 
 it('does not turn a live-session network failure into authentication recovery', async () => {
-  setAuthSession(session(['management.user.read']))
+  setAuthSession(session(['user.read']))
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Network unavailable')))
   renderProbe()
   let result: GraphQLResult<unknown> | undefined

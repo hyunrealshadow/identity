@@ -2,7 +2,7 @@
 //!
 //! Management metadata on the `User` type is never implied by constructing a
 //! user from a write result or from the self-service account service. It always
-//! requires `management.user.read`; the Node lookup additionally preserves the
+//! requires `user.read`; the Node lookup additionally preserves the
 //! existing `user.read` self-only fallback.
 
 use async_graphql::{Context, Error, Guard, Result, Value};
@@ -15,7 +15,7 @@ use crate::graphql::schema::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UserReadAccess {
-    /// The caller proved a live `management.user.read` authority for the target.
+    /// The caller proved a live `user.read` authority for the target.
     Management,
     /// The caller may read only its own account through `user.read`.
     SelfOnly,
@@ -51,7 +51,7 @@ pub(crate) async fn node_user_read_access(
 ) -> Result<UserReadAccess> {
     let request = request_context(ctx)?;
     let is_self = request.claims.user_oid == Some(target);
-    let self_read = is_self && request.claims.scope.allows(ApiScope::UserRead);
+    let self_read = is_self && request.claims.scope.allows(ApiScope::SelfRead);
 
     if !self_read {
         ensure_user_management_read(ctx, target).await?;

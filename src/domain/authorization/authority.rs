@@ -75,8 +75,6 @@ pub enum ManagementAuthorizationError {
     TargetForbidden,
     #[error("the target describing an owner is invalid for this target kind")]
     InvalidTarget,
-    #[error("the token contains an unknown reserved management scope: {scope}")]
-    InvalidTokenScope { scope: String },
     #[error("the management authority record is internally inconsistent")]
     InconsistentAuthority,
     #[error("the token scope could not be authorized")]
@@ -208,17 +206,17 @@ mod tests {
         assert!(is_trusted_management_permission(
             ManagementScope::UsersRead,
             oid,
-            "management.user.read"
+            "user.read"
         ));
         assert!(!is_trusted_management_permission(
             ManagementScope::UsersRead,
             Uuid::new_v4(),
-            "management.user.read"
+            "user.read"
         ));
         assert!(!is_trusted_management_permission(
             ManagementScope::UsersRead,
             oid,
-            "management.user.write"
+            "user.write"
         ));
     }
 

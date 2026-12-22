@@ -127,7 +127,7 @@ impl TokenService {
             ClientAuthorizationData::AuthorizationCode(data) => data,
             _ => return Err(token::error::DeserializeCodeFailed.into_error()),
         };
-        let code_scope = ScopeSet::parse(&data.scope)
+        let code_scope = ScopeSet::parse_for_resources(&data.scope, &data.resources)
             .map_err(token::error::DeserializeCodeFailed::map_source())?;
         let management = code_scope.has_management_scopes();
         let business = !management
@@ -209,8 +209,9 @@ impl TokenService {
                 &usable_scope.to_scope_string(),
             )
             .await?;
-        let selected_scope_set = ScopeSet::parse(&selection.scope)
-            .map_err(token::error::AuthCodeInvalid::map_source())?;
+        let selected_scope_set =
+            ScopeSet::parse_for_resources(&selection.scope, &selection.resources)
+                .map_err(token::error::AuthCodeInvalid::map_source())?;
         self.provider_service
             .validate_client_resource_ceiling(
                 &authenticated_client,

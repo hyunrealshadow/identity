@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn machine_access_tokens_carry_no_user_or_session() {
         let data = super::AccessTokenData {
-            scope: "management.session.read".to_owned(),
+            scope: "session.read".to_owned(),
             resources: Vec::new(),
             user_oid: None,
             principal: AccessTokenPrincipal::Client,

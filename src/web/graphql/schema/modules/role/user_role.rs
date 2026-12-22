@@ -217,7 +217,7 @@ impl Guard for EffectivePermissionVersionGuard {
             return Ok(());
         }
         UserPrincipalGuard
-            .and(ScopeGuard::new(ApiScope::UserRead))
+            .and(ScopeGuard::new(ApiScope::SelfRead))
             .check(ctx)
             .await
     }

@@ -50,7 +50,7 @@ Two authentication settings, both off by default:
 
 ### Administrator credential actions
 
-Each of these re-checks `management.user.write` for the target inside its
+Each of these re-checks `user.write` for the target inside its
 transaction, compares the user `version`, writes its audit record in the same
 transaction, and ends every session of the user with its grants. An
 administrator cannot reset their own password, clear their own second factors,
@@ -79,7 +79,7 @@ self-service sign-in methods belong in the account center.
   has no password, so it cannot leave an account without a way to sign in.
 - **Revoke sessions** (`revokeUserSessions`, audit `USER_SESSION_REVOKE`) ends
   the listed sessions, or all of them, with the codes and tokens issued from
-  them. `User.sessions` lists the active ones for `management.user.read`.
+  them. `User.sessions` lists the active ones for `user.read`.
 - **Delete** (`deleteUser`, audit `USER_DELETE`) applies only to a disabled
   user. Credentials, sessions, consents, group memberships and role
   assignments go with it; roles or memberships it granted to others stay with
@@ -197,7 +197,7 @@ The parts most relevant to a security review:
   self-service stays available to ordinary authenticated users.
 - **Delegation is capped.** Adding permissions, assigning roles, and replacing a
   client's scopes must fit the actor's pre-change effective permissions, or use
-  explicit `management.permission.delegate` with recent AAL2. Enabling a
+  explicit `permission.delegate` with recent AAL2. Enabling a
   previously disabled resource re-checks its exact scopes against the same
   ceiling, so resource write permission alone cannot restore authority the actor
   cannot grant.

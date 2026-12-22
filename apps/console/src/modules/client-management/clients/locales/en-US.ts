@@ -24,9 +24,9 @@ const messages = {
   clientsBuiltIn: 'Built-in',
   clientsNoReadTitle: 'Clients cannot be read',
   clientsNoReadDescription:
-    'This account does not have management.client.read, so no clients were requested.',
+    'This account does not have client.read, so no clients were requested.',
   clientsCreateNoPermissionTitle: 'You cannot create clients',
-  clientsCreateNoPermissionDescription: 'This account does not have management.client.write.',
+  clientsCreateNoPermissionDescription: 'This account does not have client.write.',
   clientsTabs: 'Client sections',
   clientsTabCredentials: 'Credentials',
   clientsTabScopes: 'Scopes',
@@ -177,7 +177,7 @@ const messages = {
   clientsDeletedToast: 'Client deleted',
   clientsCredentialsNoReadTitle: 'Credentials cannot be read',
   clientsCredentialsNoReadDescription:
-    'This account does not have management.client_credential.read.',
+    'This account does not have client_credential.read.',
   clientsCredentialSecret: 'Client secret',
   clientsCredentialPublicKey: 'Public key',
   clientsCredentialJwks: 'JWKS URI',

@@ -71,7 +71,7 @@ reason it exists rather than against an adopted convention.
   [Details](authorization.md#principals)
 - **Delegation is capped by the actor's own permissions.** Granting, assigning,
   and client scope replacement all fit the pre-change ceiling; exceeding it
-  needs explicit `management.permission.delegate` plus recent AAL2.
+  needs explicit `permission.delegate` plus recent AAL2.
   [Details](authorization.md#delegation-ceiling)
 - **Recovery is a capability, not a preset.** At least one enabled user with
   usable credentials must retain the full management set, re-checked in the same

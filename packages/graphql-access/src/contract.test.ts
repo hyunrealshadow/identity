@@ -19,17 +19,17 @@ const user = { user: true, acr: 'aal2', authTime: now, now }
 describe('executable schema access contract', () => {
   it('prechecks a real management write before submission', () => {
     const decision = preflightOperation('mutation { createGroup(input: {name: "Readers", names: [{locale: "en-US", value: "Readers"}]}) { groupId } }', {}, {
-      ...user, scopes: ['management.group.write'], authTime: now - 301,
+      ...user, scopes: ['group.write'], authTime: now - 301,
     })
     expect(decision).toMatchObject({ status: 'reauthentication', acrValues: 'aal2', maxAge: 300 })
   })
 
   it('includes guarded payload fields as well as the mutation itself', () => {
     const decision = preflightOperation('mutation { createUser(input: {username: "reader", email: "reader@example.test", password: "Example test password"}) { user { id version } } }', {}, {
-      ...user, scopes: ['management.user.write'],
+      ...user, scopes: ['user.write'],
     })
     expect(decision.status).toBe('forbidden')
-    expect(decision.requiredScopes).toContain('management.user.read')
+    expect(decision.requiredScopes).toContain('user.read')
   })
 
   it('uses real operation variables for optional overview fields', () => {
@@ -40,37 +40,37 @@ describe('executable schema access contract', () => {
 
   it('publishes and evaluates the account-dependent elevated time window', () => {
     const query = 'mutation { prepareMfaManagement }'
-    expect(preflightOperation(query, {}, { ...user, scopes: ['user.write'], authTime: now - 1000, mfaEnabled: true }).status).toBe('allowed')
-    expect(preflightOperation(query, {}, { ...user, scopes: ['user.write'], authTime: now - 1000, mfaEnabled: false })).toMatchObject({ status: 'reauthentication', maxAge: 300 })
+    expect(preflightOperation(query, {}, { ...user, scopes: ['self.write'], authTime: now - 1000, mfaEnabled: true }).status).toBe('allowed')
+    expect(preflightOperation(query, {}, { ...user, scopes: ['self.write'], authTime: now - 1000, mfaEnabled: false })).toMatchObject({ status: 'reauthentication', maxAge: 300 })
   })
 
   it('does not accept an unrelated ACR merely containing an aal2 substring', () => {
     expect(preflightOperation('query { users { edges { node { id } } } }', {}, {
-      ...user, acr: 'not-aal2', scopes: ['management.user.read'],
+      ...user, acr: 'not-aal2', scopes: ['user.read'],
     }).status).toBe('reauthentication')
   })
 
   it('keeps human assurance requirements separate from allowed machine grants', () => {
     expect(preflightOperation('query { users { edges { node { id } } } }', {}, {
-      user: false, scopes: ['management.user.read'], now,
+      user: false, scopes: ['user.read'], now,
     }).status).toBe('allowed')
     expect(preflightOperation('query { account { id } }', {}, {
-      user: false, scopes: ['user.read'], now,
+      user: false, scopes: ['self.read'], now,
     }).status).toBe('forbidden')
   })
 
   it('does not infer a longer ordinary window from unknown factor state', () => {
     expect(preflightOperation('mutation { prepareMfaManagement }', {}, {
-      ...user, scopes: ['user.write'], authTime: now - 1000,
+      ...user, scopes: ['self.write'], authTime: now - 1000,
     }).status).toBe('unknown')
     expect(preflightOperation('mutation { updateUsername(input: {username: "reader"}) { user { id } } }', {}, {
-      scopes: ['user.write'], user: true, authTime: now, now,
+      scopes: ['self.write'], user: true, authTime: now, now,
     }).status).toBe('reauthentication')
   })
 
   it('keeps the ordinary MFA preference change free of freshness requirements', () => {
     expect(preflightOperation('mutation { updatePreferredMfaMethod(method: PASSKEY) }', {}, {
-      ...user, acr: 'aal1', authTime: now - 10000, scopes: ['user.write'],
+      ...user, acr: 'aal1', authTime: now - 10000, scopes: ['self.write'],
     }).status).toBe('allowed')
   })
 })
@@ -88,11 +88,11 @@ describe('hasManagementAccess', () => {
       hasManagementAccess({
         requestableScopes: [],
         effectiveScopes: [
-          'user.read',
-          'user.write',
-          'session.read',
-          'session.revoke',
-          'password.change',
+          'self.read',
+          'self.write',
+          'self.session.read',
+          'self.session.revoke',
+          'self.password.change',
         ],
       }),
     ).toBe(false)
@@ -100,14 +100,14 @@ describe('hasManagementAccess', () => {
 
   it('returns true when any schema-exposed management scope is in requestableScopes regardless of AAL1 effectiveScopes', () => {
     for (const scope of [
-      'management.user.read',
-      'management.session.read',
-      'management.role.write',
+      'user.read',
+      'session.read',
+      'role.write',
     ]) {
       expect(
         hasManagementAccess({
           requestableScopes: [scope],
-          effectiveScopes: ['user.read', 'user.write'],
+          effectiveScopes: ['self.read', 'self.write'],
         }),
       ).toBe(true)
     }
@@ -117,7 +117,7 @@ describe('hasManagementAccess', () => {
     expect(
       hasManagementAccess({
         requestableScopes: [],
-        effectiveScopes: ['management.group.read'],
+        effectiveScopes: ['group.read'],
       }),
     ).toBe(true)
   })
@@ -125,8 +125,8 @@ describe('hasManagementAccess', () => {
   it('returns false when only unexposed management scopes are granted', () => {
     expect(
       hasManagementAccess({
-        requestableScopes: ['management.permission.delegate'],
-        effectiveScopes: ['management.permission.delegate'],
+        requestableScopes: ['permission.delegate'],
+        effectiveScopes: ['permission.delegate'],
       }),
     ).toBe(false)
   })
@@ -152,13 +152,13 @@ describe('hasManagementAccess', () => {
 
     expect(
       hasManagementAccess(
-        { requestableScopes: ['management.key.write'], effectiveScopes: [] },
+        { requestableScopes: ['key.write'], effectiveScopes: [] },
         keyOnlySchema,
       ),
     ).toBe(false)
     expect(
       hasManagementAccess(
-        { requestableScopes: ['management.key.write', 'management.key.revoke'], effectiveScopes: [] },
+        { requestableScopes: ['key.write', 'key.revoke'], effectiveScopes: [] },
         keyOnlySchema,
       ),
     ).toBe(true)

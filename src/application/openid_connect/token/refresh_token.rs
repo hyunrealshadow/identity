@@ -229,8 +229,9 @@ impl TokenService {
             return Err(token::error::RefreshTokenClientMismatch.into_error());
         }
 
-        let granted_scope = ScopeSet::parse(&refresh_data.scope)
-            .map_err(token::error::DeserializeRefreshFailed::map_source())?;
+        let granted_scope =
+            ScopeSet::parse_for_resources(&refresh_data.scope, &refresh_data.resources)
+                .map_err(token::error::DeserializeRefreshFailed::map_source())?;
         if granted_scope.has_management_scopes() {
             return Err(token::error::RefreshScopeNotAllowed.into_error());
         }
@@ -246,13 +247,12 @@ impl TokenService {
         {
             Some(scope) => Some(
                 self.provider_service
-                    .resolve_scope_for_resources(&refresh_data.resources, scope)
-                    .await?
-                    .to_scope_string(),
+                    .resolve_granted_scope(&granted_scope, &refresh_data.resources, scope)
+                    .await?,
             ),
             None => None,
         };
-        let requested_scope = refresh_scope(&granted_scope, resolved_scope.as_deref())?;
+        let requested_scope = refresh_scope(&granted_scope, resolved_scope)?;
         let grant_scope = requested_scope.to_scope_string();
         // Permissions may have changed since the grant: the new access token
         // carries what is usable now, while the refresh token keeps the grant.
@@ -313,7 +313,7 @@ impl TokenService {
         let (signing_key_id, signing_key_pem, signing_alg) = self
             .load_access_token_signing_key(authenticated_client)
             .await?;
-        let access_token_audience = if ScopeSet::parse(&scope)
+        let access_token_audience = if ScopeSet::parse_for_resources(&scope, &selection.resources)
             .map(|scope| scope.has_api_scopes())
             .unwrap_or(false)
         {
@@ -483,7 +483,9 @@ impl TokenService {
         event: &mut BusinessEvent,
     ) -> Result<(Uuid, String), AppError> {
         // Never persist a refresh token for a management scope.
-        if ScopeSet::parse(&data.scope).is_ok_and(|scope| scope.has_management_scopes()) {
+        if ScopeSet::parse_for_resources(&data.scope, &data.resources)
+            .is_ok_and(|scope| scope.has_management_scopes())
+        {
             return Err(token::error::RefreshScopeNotAllowed.into_error());
         }
         let record = self
@@ -517,12 +519,10 @@ impl TokenService {
 ///
 /// The request may drop scopes, but never add one — not even `openid`, which
 /// would otherwise turn a plain OAuth grant into an OIDC one after the fact.
-fn refresh_scope(granted: &ScopeSet, requested: Option<&str>) -> Result<ScopeSet, AppError> {
-    let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
+fn refresh_scope(granted: &ScopeSet, requested: Option<ScopeSet>) -> Result<ScopeSet, AppError> {
+    let Some(requested) = requested else {
         return Ok(granted.clone());
     };
-    let requested =
-        ScopeSet::parse(requested).map_err(token::error::RefreshScopeNotAllowed::map_source())?;
     if !granted.covers(&requested) {
         return Err(token::error::RefreshScopeNotAllowed.into_error());
     }
@@ -535,14 +535,10 @@ mod tests {
 
     #[test]
     fn refresh_scope_allows_hierarchical_narrowing_but_rejects_expansion() {
-        let granted = ScopeSet::parse("user.* offline_access").unwrap();
-        assert_eq!(
-            refresh_scope(&granted, Some("user.read"))
-                .unwrap()
-                .to_scope_string(),
-            "user.read"
-        );
-        assert!(refresh_scope(&granted, Some("openid user.read")).is_err());
-        assert!(refresh_scope(&granted, Some("session.read")).is_err());
+        let granted = ScopeSet::parse("self.* offline_access").unwrap();
+        let refresh = |scope| refresh_scope(&granted, Some(ScopeSet::parse(scope).unwrap()));
+        assert_eq!(refresh("self.read").unwrap().to_scope_string(), "self.read");
+        assert!(refresh("openid self.read").is_err());
+        assert!(refresh("user.read").is_err());
     }
 }

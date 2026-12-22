@@ -153,7 +153,7 @@ impl TokenService {
             return Err(token::error::DeviceCodeRevoked.into_error());
         }
 
-        let scope = ScopeSet::parse(&approval.approved_scope)
+        let scope = ScopeSet::parse_for_resources(&approval.approved_scope, &data.resources)
             .map_err(token::error::DeviceRequestStateInvalid::map_source())?;
         if scope.has_management_scopes() {
             return Err(token::error::ClientGrantNotAllowed.into_error());

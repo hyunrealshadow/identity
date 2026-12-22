@@ -37,11 +37,11 @@ const API_RESOURCE = 'urn:identity:graphql'
 // and the provider session renews an expired token. A single-use refresh token
 // could not be shared by concurrent requests and Login replicas.
 const SCOPES =
-  'openid profile email user.* session.* password.change'
+  'openid profile email self.*'
 const REAUTHENTICATION_SCOPES = {
-  password: 'openid password.change',
-  account: 'openid user.*',
-  mfa: 'openid user.*',
+  password: 'openid self.password.change',
+  account: 'openid self.read self.write',
+  mfa: 'openid self.read self.write',
 } as const
 
 interface TokenResponse {

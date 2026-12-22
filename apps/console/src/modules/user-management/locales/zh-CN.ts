@@ -45,13 +45,13 @@ const zhCN = {
   usersClearFilters: '清除筛选',
   usersNoReadTitle: '无法读取用户记录',
   usersNoReadWriteOnlyDescription:
-    '此账户可写入用户，但没有 management.user.read，无法读取用户记录，如已授予 management.user.write，仍可创建用户',
+    '此账户可写入用户，但没有 user.read，无法读取用户记录，如已授予 user.write，仍可创建用户',
   usersNoManagementTitle: '你无权访问用户管理',
   usersNoManagementDescription: '当前账户可登录，但没有有效的用户管理权限',
   usersStepUpDescription: '完成两步验证后即可使用用户管理',
   usersStepUpNote: '验证后请返回此页继续',
   usersCreateNoPermissionTitle: '你无法创建用户',
-  usersCreateNoPermissionDescription: '此账户没有 management.user.write 权限',
+  usersCreateNoPermissionDescription: '此账户没有 user.write 权限',
   usersCreateOnlyAccessTitle: '仅写入的用户权限',
   usersCreateReadWarning:
     '此账户可创建用户，但无法读取用户记录，创建后仅显示新用户 ID 和版本',
@@ -201,7 +201,7 @@ const zhCN = {
   usersEditSuccessToast: '用户已更新',
   usersEditCommitted: '更改已保存',
   usersEditNoPermissionTitle: '你无法编辑此用户',
-  usersEditNoPermissionDescription: '此账户没有 management.user.write 权限',
+  usersEditNoPermissionDescription: '此账户没有 user.write 权限',
   usersBackToDetail: '返回用户详情',
 
   rbacStepUpDescription: '完成两步验证后继续此操作',
@@ -305,9 +305,9 @@ const zhCN = {
   rolesApplyFilters: '应用筛选',
   rolesResetFilters: '重置筛选',
   rolesNoReadTitle: '无法读取角色记录',
-  rolesNoReadDescription: '此账户没有 management.role.read，无法读取角色记录',
+  rolesNoReadDescription: '此账户没有 role.read，无法读取角色记录',
   rolesCreateNoPermissionTitle: '你无法创建角色',
-  rolesCreateNoPermissionDescription: '此账户没有 management.role.write',
+  rolesCreateNoPermissionDescription: '此账户没有 role.write',
   rolesCreateWriteOnlyTitle: '角色已创建，但无法查看',
   rolesCreateWriteOnlyDescription:
     '角色已创建，ID 为 {roleId}，此账户无权读取角色记录，不显示详情',
@@ -425,7 +425,7 @@ const zhCN = {
   roleUsersTitle: '角色用户',
   roleUsersNoReadTitle: '无法读取角色分配',
   roleUsersNoReadDescription:
-    '此账户没有 management.role_assignment.read，无法读取用户角色分配',
+    '此账户没有 role_assignment.read，无法读取用户角色分配',
   roleUsersListTitle: '用户分配',
   roleUsersListDescription: '查看当前和已撤销的用户分配',
   roleUsersLoading: '正在加载角色用户…',
@@ -472,11 +472,11 @@ const zhCN = {
   assignmentRoleDisabledHint: '角色已停用；分配仍然有效，不视为已撤销',
 
   userAuthorizationUsersReadDescription:
-    '此账户没有 management.user.read，无法读取用户记录及相关授权页面',
+    '此账户没有 user.read，无法读取用户记录及相关授权页面',
   userRolesTitle: '用户角色',
   userRolesNoReadTitle: '无法读取用户角色',
   userRolesNoReadDescription:
-    '此账户没有 management.role_assignment.read，无法读取角色分配',
+    '此账户没有 role_assignment.read，无法读取角色分配',
   userRolesListTitle: '角色',
   userRolesListDescription: '直接分配或通过用户组获得的角色',
   userRolesLoading: '正在加载用户角色…',
@@ -512,7 +512,7 @@ const zhCN = {
   userPermissionsTitle: '权限',
   userPermissionsNoReadTitle: '无法读取有效权限',
   userPermissionsNoReadDescription:
-    '此账户没有 management.role_assignment.read，无法读取有效权限',
+    '此账户没有 role_assignment.read，无法读取有效权限',
   userPermissionsResourceLoadFailed: '无法加载资源列表，请改为输入资源 ID',
   userPermissionsPagination: '有效权限分页',
   userPermissionsEmptyTitle: '暂无有效权限',
@@ -676,7 +676,7 @@ const zhCN = {
     '此内置用户组的信息和角色关联由系统固定，但拥有成员写入权限时仍可调整成员',
   groupMembersNoUsersReadTitle: '无法查看用户资料',
   groupMembersNoUsersReadDescription:
-    '此账户没有 management.user.read，无法读取用户组成员',
+    '此账户没有 user.read，无法读取用户组成员',
   groupMembersGrantedByLabel: '授予者',
   groupMembersStatusActive: '有效',
   groupMembersStatusRemoved: '已移除',

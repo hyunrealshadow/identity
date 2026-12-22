@@ -79,7 +79,7 @@ pub fn console_scope_names() -> Vec<&'static str> {
         StandardScopes::OPENID,
         StandardScopes::PROFILE,
         StandardScopes::EMAIL,
-        ApiScope::USER_READ,
+        ApiScope::SELF_READ,
     ];
     names.extend(ManagementScope::ALL.into_iter().map(|scope| scope.name()));
     names
@@ -344,7 +344,7 @@ pub(super) async fn ensure_scope_rows(
     graphql_resource_id: i64,
 ) -> Result<Vec<i64>, AppError> {
     // Names may be exact concrete codes or trusted input selectors such as
-    // `user.*` and `management.*`; only concrete rows are assigned.
+    // `self.*`; only concrete rows are assigned.
     resolve_builtin_scope_ids(db, names, graphql_resource_id).await
 }
 

@@ -25,8 +25,8 @@ pub(crate) struct AccountMutation;
 #[Object]
 impl AccountMutation {
     #[graphql(
-        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserWrite)).and(RecentAuthenticationGuard::new())",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserWrite)),
+        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfWrite)).and(RecentAuthenticationGuard::new())",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfWrite)),
         directive = access::apply(RecentAuthenticationGuard::new().policy())
     )]
     async fn update_username(
@@ -48,8 +48,8 @@ impl AccountMutation {
     }
 
     #[graphql(
-        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserWrite)).and(RecentAuthenticationGuard::new())",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserWrite)),
+        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfWrite)).and(RecentAuthenticationGuard::new())",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfWrite)),
         directive = access::apply(RecentAuthenticationGuard::new().policy())
     )]
     /// Change the account's email address. While this instance can send
@@ -89,8 +89,8 @@ impl AccountMutation {
     /// Email a new verification link: to the address of a pending change, or
     /// else to the account's current address.
     #[graphql(
-        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserWrite))",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserWrite))
+        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfWrite))",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfWrite))
     )]
     async fn send_email_verification(
         &self,
@@ -113,8 +113,8 @@ impl AccountMutation {
     /// Withdraw the verification in progress; its link stops working and a
     /// pending address change is discarded.
     #[graphql(
-        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserWrite))",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserWrite))
+        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfWrite))",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfWrite))
     )]
     async fn cancel_email_verification(
         &self,
@@ -134,8 +134,8 @@ impl AccountMutation {
         })
     }
 
-    #[graphql(guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserWrite))",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserWrite)))]
+    #[graphql(guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfWrite))",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfWrite)))]
     async fn update_profile(
         &self,
         ctx: &Context<'_>,

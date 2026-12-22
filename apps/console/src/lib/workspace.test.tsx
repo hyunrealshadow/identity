@@ -38,7 +38,7 @@ const config: RuntimeConfig = {
   postLogoutRedirectUri: `${window.location.origin}/logout`,
   accountUrl: 'https://account.example.test',
   scope:
-    'openid management.user.read management.user.write management.group.read',
+    'openid user.read user.write group.read',
   displayName: 'Identity Console',
   environment: 'test',
 }
@@ -50,7 +50,7 @@ function session(): AuthSession {
     idToken: 'id-token',
     expiresAt: Date.now() + 60_000,
     scope: config.scope,
-    grantedScopes: ['openid', 'management.user.read'],
+    grantedScopes: ['openid', 'user.read'],
     claims: {
       sub: 'user-a',
       iss: config.issuer,
@@ -123,8 +123,8 @@ describe('workspace operation-based reauthentication', () => {
     setAuthSession(session())
     mocks.request.mockResolvedValue(
       bootstrap({
-        requestableScopes: ['management.user.read', 'management.group.read'],
-        effectiveScopes: ['management.user.read', 'management.group.read'],
+        requestableScopes: ['user.read', 'group.read'],
+        effectiveScopes: ['user.read', 'group.read'],
         authentication: { aal2: true, recent: false },
       }),
     )
@@ -154,11 +154,11 @@ describe('workspace operation-based reauthentication', () => {
     mocks.request.mockResolvedValue(
       bootstrap({
         requestableScopes: [
-          'management.user.read',
-          'management.user.write',
-          'management.group.read',
+          'user.read',
+          'user.write',
+          'group.read',
         ],
-        effectiveScopes: ['management.user.read', 'management.group.read'],
+        effectiveScopes: ['user.read', 'group.read'],
         authentication: { aal2: true, recent: false },
       }),
     )

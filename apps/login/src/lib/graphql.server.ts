@@ -198,7 +198,7 @@ async function evaluatePreflight(
 ): Promise<PreflightResult> {
   const context = tokenPreflightContext(token)
   let result = preflightOperation(query, variables, context)
-  if (result.status === 'unknown' && context.scopes.includes('user.read')) {
+  if (result.status === 'unknown' && context.scopes.includes('self.read')) {
     const withoutMfa = preflightOperation(query, variables, { ...context, mfaEnabled: false })
     const withMfa = preflightOperation(query, variables, { ...context, mfaEnabled: true })
     if (JSON.stringify(withoutMfa) !== JSON.stringify(withMfa)) {

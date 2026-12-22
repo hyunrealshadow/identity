@@ -63,9 +63,6 @@ impl From<ManagementAuthorizationError> for AppError {
             }
             Error::TargetForbidden => AuthzError::TargetForbidden::new().into(),
             Error::InvalidTarget => AuthzError::InvalidTarget::new().into(),
-            Error::InvalidTokenScope { scope } => {
-                AuthzError::InvalidManagementScope::new(scope).into()
-            }
             Error::TokenScopeNotAuthorized => {
                 AuthzError::InsufficientScope::new("management").into()
             }
@@ -85,9 +82,6 @@ impl From<OwnerProtectionError> for AppError {
 impl From<ManagementScopeError> for AppError {
     fn from(error: ManagementScopeError) -> Self {
         match error {
-            ManagementScopeError::ReservedPrefix => {
-                AuthzError::ReservedManagementScope::new("management").into()
-            }
             ManagementScopeError::Unknown => {
                 AuthzError::InvalidManagementScope::new("management").into()
             }

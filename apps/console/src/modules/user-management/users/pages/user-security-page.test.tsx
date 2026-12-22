@@ -153,7 +153,7 @@ function renderSecurityPage(detail: UserDetailState) {
 describe('UserSecurityPage', () => {
   beforeEach(() => {
     mocks.subject = 'User:operator'
-    mocks.permissions = permissions(['management.user.read', 'management.user.write'])
+    mocks.permissions = permissions(['user.read', 'user.write'])
     mocks.sessions = [
       {
         id: 'Session:1',

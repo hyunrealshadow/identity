@@ -59,7 +59,9 @@ pub(in crate::controllers::oauth2) async fn device_login_consent_api(
         .describe_login(login)
         .await?;
     let actor = verification_actor(ctx, headers, login).await?;
-    let scope = ScopeSet::parse(&description.scopes.join(" ")).unwrap_or_default();
+    let scope =
+        ScopeSet::parse_for_resources(&description.scopes.join(" "), &description.resources)
+            .unwrap_or_default();
     let previously_granted = ctx
         .services()
         .oidc_authorize()

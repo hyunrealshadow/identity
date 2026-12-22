@@ -893,7 +893,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
     let management = TestManagementAuthorityRepository::shared(&[ManagementScope::UsersRead]);
     let mut token_service = build_token_service_with_key(repo.clone(), key.clone(), user_oid);
     token_service.client_repo = Arc::new(AssignedScopesClientRepository {
-        scopes: vec!["management.user.read".to_owned()],
+        scopes: vec!["user.read".to_owned()],
     });
     let binding = key_jwk_binding(
         &key,
@@ -905,7 +905,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
             user: test_user(user_oid),
         }),
         client_repo: Arc::new(AssignedScopesClientRepository {
-            scopes: vec!["management.user.read".to_owned()],
+            scopes: vec!["user.read".to_owned()],
         }),
         credential_repo: Arc::new(cred_repo_with(vec![])),
         grant_artifact_repo: repo.clone(),
@@ -926,7 +926,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
     });
 
     let client = AssignedScopesClientRepository {
-        scopes: vec!["management.user.read".to_owned()],
+        scopes: vec!["user.read".to_owned()],
     }
     .find_by_oid(ClientOid::from_uuid(Uuid::nil()))
     .await
@@ -945,7 +945,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
             ClientOid::from_uuid(Uuid::nil()),
             ClientAuthorizationData::AccessToken(identity_domain::oauth_grant::AccessTokenData {
                 resources: vec![identity_domain::protocol::API_RESOURCE.to_owned()],
-                scope: "management.user.read".to_owned(),
+                scope: "user.read".to_owned(),
                 user_oid: Some(UserOid::from_uuid(user_oid)),
                 principal: identity_domain::oauth_grant::AccessTokenPrincipal::User,
                 session_oid: Some(identity_domain::authentication::SessionOid::generate()),
@@ -980,7 +980,7 @@ async fn validate_principal_access_token_rejects_revoked_management_role() {
             client: &client,
             user: Some(&user),
             protected_session_id: None,
-            scope: "management.user.read",
+            scope: "user.read",
             auth_time: None,
             acr: None,
             amr: &[],

@@ -53,7 +53,7 @@ pub(crate) use identity_domain::global_id::kind::User as UserGlobalId;
 pub(crate) struct UserNode {
     id: ID,
     user: User,
-    /// One authoritative `management.user.read` decision per node. Selecting
+    /// One authoritative `user.read` decision per node. Selecting
     /// several management metadata fields therefore does not reload the live
     /// authority for every field. A newly returned node (for example after a
     /// mutation) gets a fresh cell and is re-authorized.
@@ -73,7 +73,7 @@ impl From<User> for UserNode {
 
 impl UserNode {
     /// Management reads expose the core user UUID version. Fields still require
-    /// `management.user.read` when selected.
+    /// `user.read` when selected.
     pub(crate) fn managed(user: User) -> Self {
         let id = user_global_id(user.oid);
         Self {

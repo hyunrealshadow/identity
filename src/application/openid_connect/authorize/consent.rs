@@ -58,7 +58,7 @@ impl AuthorizeService {
         requested_scope: &str,
         resources: &[String],
     ) -> Result<bool, AppError> {
-        let requested_scope = ScopeSet::parse(requested_scope)
+        let requested_scope = ScopeSet::parse_for_resources(requested_scope, resources)
             .map_err(authorize::error::DeserializeRequestFailed::map_source())?;
         self.user_consent_repo
             .has_user_consent(user_oid, client_oid, &requested_scope, resources)

@@ -300,7 +300,7 @@ async fn load_node(
             .into_typed::<PasskeyGlobalId>()
             .map_err(|_| app_error(ctx, graphql::error::InvalidGlobalId))?;
         loader.check_user_principal(ctx).await?;
-        loader.check_scope(ctx, ApiScope::UserRead).await?;
+        loader.check_scope(ctx, ApiScope::SelfRead).await?;
         let passkey = loader.find_passkey(ctx, request, oid).await?;
         Ok(passkey.map(PasskeyNode::from).map(Box::new).map(Node::from))
     } else if decoded.is::<AuditEventGlobalId>() {

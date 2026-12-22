@@ -409,7 +409,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.read"
+                "client.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -443,7 +443,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -555,7 +555,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.read"
+                "client.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -934,7 +934,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client_credential.read"
+                "client_credential.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -983,7 +983,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client_credential.read"
+                "client_credential.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -1027,7 +1027,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.read"
+                "client.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -1432,7 +1432,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.read"
+                "client.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -1608,7 +1608,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -1700,7 +1700,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.read"
+                "group.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -1719,7 +1719,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.read"
+                "role.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -1750,7 +1750,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group_member.read"
+                "group_member.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -1758,7 +1758,7 @@ export const schemaMetadata: SchemaMetadata = {
             },
             {
               "scopes": [
-                "management.role_assignment.read"
+                "role_assignment.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -1862,7 +1862,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.read"
+                "role.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2354,7 +2354,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group_member.read"
+                "group_member.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2362,7 +2362,7 @@ export const schemaMetadata: SchemaMetadata = {
             },
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2386,7 +2386,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role_assignment.read"
+                "role_assignment.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2394,7 +2394,7 @@ export const schemaMetadata: SchemaMetadata = {
             },
             {
               "scopes": [
-                "management.role.read"
+                "role.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2506,7 +2506,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2633,7 +2633,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2869,7 +2869,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.read"
+                "client.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2888,7 +2888,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.resource.read"
+                "resource.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2902,7 +2902,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.session.read"
+                "session.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -2916,7 +2916,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3008,7 +3008,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.read"
+                "setting.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3194,7 +3194,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.read"
+                "key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3249,7 +3249,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client_credential.write"
+                "client_credential.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3264,7 +3264,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client_credential.write"
+                "client_credential.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3279,7 +3279,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group_member.write"
+                "group_member.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3301,7 +3301,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role_assignment.write"
+                "role_assignment.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3316,7 +3316,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3338,7 +3338,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3360,7 +3360,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3374,7 +3374,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "password.change"
+                "self.password.change"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3396,7 +3396,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3418,7 +3418,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3440,7 +3440,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.write"
+                "client.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3454,7 +3454,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client_credential.write"
+                "client_credential.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3469,7 +3469,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.write"
+                "group.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3491,7 +3491,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.write"
+                "key.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3506,7 +3506,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.resource.write"
+                "resource.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3520,7 +3520,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.write"
+                "role.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3535,7 +3535,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.scope.write"
+                "scope.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3549,7 +3549,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.write"
+                "key.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3564,7 +3564,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3578,7 +3578,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.delete"
+                "client.delete"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3593,7 +3593,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.delete"
+                "group.delete"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3615,7 +3615,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3637,7 +3637,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3651,7 +3651,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.write"
+                "client.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3665,7 +3665,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.resource.write"
+                "resource.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3679,7 +3679,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.write"
+                "role.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3694,7 +3694,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.scope.write"
+                "scope.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3708,7 +3708,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3729,7 +3729,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3743,7 +3743,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.write"
+                "client.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3757,7 +3757,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.resource.write"
+                "resource.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3771,7 +3771,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.write"
+                "role.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3786,7 +3786,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.scope.write"
+                "scope.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3800,7 +3800,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3814,7 +3814,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3836,7 +3836,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3858,7 +3858,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3880,7 +3880,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3901,7 +3901,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group_member.write"
+                "group_member.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3923,7 +3923,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3937,7 +3937,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -3951,7 +3951,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client_credential.revoke"
+                "client_credential.revoke"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3966,7 +3966,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.revoke"
+                "key.revoke"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -3981,7 +3981,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "session.revoke"
+                "self.session.revoke"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -3995,7 +3995,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "session.revoke"
+                "self.session.revoke"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4009,7 +4009,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role_assignment.write"
+                "role_assignment.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4024,7 +4024,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4038,8 +4038,8 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.write",
-                "management.key.revoke"
+                "key.write",
+                "key.revoke"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4054,7 +4054,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client_credential.write"
+                "client_credential.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4069,7 +4069,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.write"
+                "key.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4084,7 +4084,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4098,7 +4098,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.write"
+                "setting.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4113,7 +4113,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4127,7 +4127,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.write"
+                "client.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4141,7 +4141,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.write"
+                "key.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4156,7 +4156,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.write"
+                "group.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4178,7 +4178,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role_assignment.write"
+                "role_assignment.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4200,7 +4200,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.write"
+                "role.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4215,7 +4215,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4229,7 +4229,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.write"
+                "setting.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4244,7 +4244,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.write"
+                "client.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4258,7 +4258,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4279,7 +4279,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.write"
+                "setting.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4294,7 +4294,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.write"
+                "setting.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4309,7 +4309,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.write"
+                "setting.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4324,7 +4324,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.write"
+                "group.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4346,7 +4346,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4360,7 +4360,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4374,7 +4374,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.write"
+                "setting.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4389,7 +4389,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.resource.write"
+                "resource.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4403,7 +4403,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.write"
+                "role.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4418,7 +4418,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.scope.write"
+                "scope.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4432,7 +4432,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.write"
+                "setting.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4447,7 +4447,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4461,7 +4461,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.write"
+                "self.write"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4696,7 +4696,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.read"
+                "self.read"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4710,7 +4710,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.read"
+                "self.read"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4724,7 +4724,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.read"
+                "self.read"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4738,7 +4738,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.read"
+                "self.read"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4752,7 +4752,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.read"
+                "self.read"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -4766,7 +4766,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.read"
+                "key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4780,7 +4780,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.audit.read"
+                "audit.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4794,7 +4794,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.audit.read"
+                "audit.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4808,7 +4808,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.read"
+                "client.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4822,7 +4822,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.read"
+                "client.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4836,7 +4836,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.client.read"
+                "client.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4850,7 +4850,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.read"
+                "key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4876,7 +4876,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.read"
+                "setting.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4890,7 +4890,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.read"
+                "group.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4904,7 +4904,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.read"
+                "group.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4954,7 +4954,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.setting.read"
+                "setting.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -4968,7 +4968,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.read"
+                "key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5006,7 +5006,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.read"
+                "self.read"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -5020,7 +5020,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.read"
+                "key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5034,7 +5034,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.resource.read"
+                "resource.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5048,7 +5048,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.resource.read"
+                "resource.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5062,7 +5062,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.read"
+                "role.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5076,7 +5076,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.read"
+                "role.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5090,7 +5090,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.scope.read"
+                "scope.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5104,7 +5104,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.scope.read"
+                "scope.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5118,7 +5118,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "user.read"
+                "self.read"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -5132,7 +5132,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "session.read"
+                "self.session.read"
               ],
               "authentication": "SESSION",
               "userOnly": true,
@@ -5146,7 +5146,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.read"
+                "key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5160,7 +5160,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5174,7 +5174,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.write"
+                "user.write"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5188,7 +5188,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5275,7 +5275,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5333,7 +5333,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.scope.read"
+                "scope.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5413,7 +5413,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.resource.read"
+                "resource.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5505,7 +5505,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.read"
+                "group.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5513,7 +5513,7 @@ export const schemaMetadata: SchemaMetadata = {
             },
             {
               "scopes": [
-                "management.role_assignment.read"
+                "role_assignment.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5542,7 +5542,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.scope.read"
+                "scope.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5561,7 +5561,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role_assignment.read"
+                "role_assignment.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5569,7 +5569,7 @@ export const schemaMetadata: SchemaMetadata = {
             },
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5644,7 +5644,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.read"
+                "role.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5712,7 +5712,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5758,7 +5758,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.read"
+                "key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5772,7 +5772,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.read"
+                "key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5840,7 +5840,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.resource.read"
+                "resource.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5859,7 +5859,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role.read"
+                "role.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -5939,7 +5939,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.scope.read"
+                "scope.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6014,7 +6014,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6210,7 +6210,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.key.read"
+                "key.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6314,7 +6314,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6377,7 +6377,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6401,7 +6401,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role_assignment.read"
+                "role_assignment.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6425,7 +6425,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6439,7 +6439,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6468,7 +6468,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.read"
+                "group.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6476,7 +6476,7 @@ export const schemaMetadata: SchemaMetadata = {
             },
             {
               "scopes": [
-                "management.group_member.read"
+                "group_member.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6495,7 +6495,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6514,7 +6514,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6528,7 +6528,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6572,7 +6572,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6586,7 +6586,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.role_assignment.read"
+                "role_assignment.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6594,7 +6594,7 @@ export const schemaMetadata: SchemaMetadata = {
             },
             {
               "scopes": [
-                "management.role.read"
+                "role.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6608,7 +6608,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6616,7 +6616,7 @@ export const schemaMetadata: SchemaMetadata = {
             },
             {
               "scopes": [
-                "management.session.read"
+                "session.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6645,7 +6645,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6811,7 +6811,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6825,7 +6825,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.group.read"
+                "group.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6891,7 +6891,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,
@@ -6927,7 +6927,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "management.user.read"
+                "user.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,

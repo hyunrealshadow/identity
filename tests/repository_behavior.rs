@@ -621,7 +621,7 @@ async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
         let resource = Uuid::new_v4();
         sql(&db, &format!("INSERT INTO resource(oid,uri,name) VALUES('{resource}','urn:orders','Orders');
           INSERT INTO scope(oid,resource_id,code,name,description,enabled) VALUES('{}',(SELECT id FROM resource WHERE oid='{resource}'),'orders.read','Read orders','',true);
-          INSERT INTO client_scope(client_id,scope_id) SELECT {client_id}, id FROM scope WHERE code IN ('orders.read','management.user.read') AND resource_id IS NOT NULL;",
+          INSERT INTO client_scope(client_id,scope_id) SELECT {client_id}, id FROM scope WHERE code IN ('orders.read','user.read') AND resource_id IS NOT NULL;",
           Uuid::new_v4())).await;
 
         let authority = PgAuthorityQueryRepository::new(db.clone());
@@ -640,7 +640,7 @@ async fn postgres_client_scope_grant_separates_client_and_user_ceilings() {
 
         assert_eq!(codes(AccessTokenPrincipal::Client).await, vec!["orders.read".to_owned()]);
         let machine = authority.find_client_scope_authority(ClientOid::from_uuid(client_oid)).await.unwrap().unwrap();
-        assert_eq!(machine.permissions.into_iter().collect::<Vec<_>>(), vec![ManagementScope::from_name("management.user.read").unwrap()]);
+        assert_eq!(machine.permissions.into_iter().collect::<Vec<_>>(), vec![ManagementScope::from_name("user.read").unwrap()]);
     })
     .await;
 }

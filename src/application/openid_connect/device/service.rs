@@ -270,13 +270,18 @@ impl DeviceAuthorizationService {
 
     async fn resolve_scope(
         &self,
-        _client: &OpenIdConnectClient,
+        client: &OpenIdConnectClient,
         requested: Option<&str>,
         resources: &[String],
     ) -> Result<ScopeSet, AppError> {
         let requested = requested.unwrap_or("openid");
         self.provider_service
-            .resolve_scope_for_resources(resources, requested)
+            .resolve_client_scope(
+                client,
+                identity_domain::oauth_grant::AccessTokenPrincipal::User,
+                resources,
+                requested,
+            )
             .await
             .map_err(|error| {
                 if error.code() == CommonErrorCode::InvalidScope.code() {

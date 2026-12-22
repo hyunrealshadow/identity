@@ -50,7 +50,7 @@ describe('role localized display text', () => {
     expect(roleDisplayDescription(role, 'zh-CN')).toBe('Read-only review')
 
     const permission = withPermissionDisplayFields({
-      code: 'management.user.read',
+      code: 'user.read',
       name: 'Read users',
       description: null,
       builtIn: true,
@@ -65,14 +65,14 @@ describe('role localized display text', () => {
     expect(permissionDisplayDescription(permission, 'en-US')).toBeUndefined()
 
     const untranslated = withPermissionDisplayFields({
-      code: 'management.user.read',
+      code: 'user.read',
       name: null,
       description: null,
       names: [],
       descriptions: [],
     })
     expect(permissionDisplayName(untranslated, 'en-US')).toBe(
-      'management.user.read',
+      'user.read',
     )
   })
 })

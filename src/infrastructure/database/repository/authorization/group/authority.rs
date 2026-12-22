@@ -59,7 +59,7 @@ pub(crate) async fn recheck_group_authority(
 ///
 /// The permission is only usable for grants outside the actor's own permission
 /// ids when both the original token scopes and the live effective authority
-/// carry `management.permission.delegate`. Missing either key falls back to the
+/// carry `permission.delegate`. Missing either key falls back to the
 /// pre-change subset rule. A client cannot add the capability to a token that
 /// never had it, and a revoked live capability cannot be restored from the
 /// token.

@@ -6,7 +6,7 @@ it('keeps write-only user capabilities separate from reading users', () => {
   const scope = userManagementScope({
     effectiveScopes: [],
     grantedScopes: [],
-    requestableScopes: ['management.user.write'],
+    requestableScopes: ['user.write'],
     authentication: { acr: 'aal1', authTime: null, aal2: false, recent: false },
   })
   expect(scope.create).toBe(true)

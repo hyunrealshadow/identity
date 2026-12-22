@@ -8,7 +8,7 @@ import {
 
 describe('account reauthentication', () => {
   it('does not turn a permission denial into an authentication challenge', () => {
-    for (const requiredScope of ['user.write', 'password.change']) {
+    for (const requiredScope of ['self.write', 'self.password.change']) {
       expect(requiresAccountReauthentication(new GraphqlRequestError([{
         message: 'insufficient scope', extensions: { kind: 'forbidden', challenge: { error: 'insufficient_scope', scopes: [requiredScope] } },
       }]))).toBe(false)

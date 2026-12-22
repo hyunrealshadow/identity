@@ -20,7 +20,7 @@ export function themeFromAccount(value: string | null | undefined): ThemePrefere
 /**
  * Applies the signed-in operator's account theme preference, like the locale
  * and time zone that arrive with the ID token. A failed read (for example a
- * session issued before the Console requested `user.read`) keeps the local
+ * session issued before the Console requested `self.read`) keeps the local
  * theme and never starts reauthentication.
  */
 export function AccountThemeSync() {
@@ -57,7 +57,7 @@ export function AccountThemeSync() {
   }, [account, applyAccountLocale, applyAccountTimeZone])
 
   useEffect(() => {
-    // A runtime configuration older than the `user.read` request is rejected
+    // A runtime configuration older than the `self.read` request is rejected
     // during preflight. Say so in development instead of silently keeping the
     // system palette.
     if (query.error && import.meta.env.DEV && import.meta.env.MODE !== 'test') {

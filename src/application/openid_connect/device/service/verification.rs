@@ -121,7 +121,9 @@ impl DeviceAuthorizationService {
         if !data.is_pending() {
             return Err(device::error::RequestAlreadyDecided.into_error());
         }
-        if ScopeSet::parse(&data.scope).is_ok_and(|scope| scope.has_management_scopes()) {
+        if ScopeSet::parse_for_resources(&data.scope, &data.resources)
+            .is_ok_and(|scope| scope.has_management_scopes())
+        {
             // Legacy stored requests must not be approved into a device token.
             return Err(device::error::ScopeInvalid.into_error());
         }
@@ -238,7 +240,7 @@ pub(super) fn description(
     data: &DeviceAuthorizationRequestData,
     status: DeviceVerificationStatus,
 ) -> DeviceVerificationDescription {
-    let scopes = ScopeSet::parse(&data.scope)
+    let scopes = ScopeSet::parse_for_resources(&data.scope, &data.resources)
         .map(|scope| {
             scope
                 .names()

@@ -559,33 +559,33 @@ async fn postgres_account_roles_and_permissions_follow_active_self_service_rules
                 .iter()
                 .map(|entry| entry.item.code.as_str())
                 .collect::<Vec<_>>(),
-            [trusted_scope_code, "orders.read", "orders.write"]
+            ["orders.read", "orders.write", trusted_scope_code]
         );
-        let mgmt_perm = &all_perms.items[0].item;
+        let mgmt_perm = &all_perms.items[2].item;
         assert_eq!(mgmt_perm.resource_uri, API_RESOURCE);
         assert_eq!(mgmt_perm.names[0].locale, "zh-CN");
         assert_eq!(mgmt_perm.names[0].value, "读取用户");
         assert_eq!(mgmt_perm.sources.len(), 1);
         assert!(mgmt_perm.group_sources.is_empty());
 
-        let shared_perm = &all_perms.items[1].item;
+        let shared_perm = &all_perms.items[0].item;
         assert_eq!(shared_perm.resource_uri, "urn:orders:api");
         assert_eq!(shared_perm.resource_name, "Orders");
         assert_eq!(shared_perm.sources.len(), 1);
         assert_eq!(shared_perm.group_sources.len(), 1);
 
-        let write_perm = &all_perms.items[2].item;
+        let write_perm = &all_perms.items[1].item;
         assert!(write_perm.sources.is_empty());
         assert_eq!(write_perm.group_sources.len(), 1);
 
         for (order, expected) in [
             (
                 EffectivePermissionOrder::CodeAsc,
-                [trusted_scope_code, "orders.read", "orders.write"],
+                ["orders.read", "orders.write", trusted_scope_code],
             ),
             (
                 EffectivePermissionOrder::CodeDesc,
-                ["orders.write", "orders.read", trusted_scope_code],
+                [trusted_scope_code, "orders.write", "orders.read"],
             ),
         ] {
             let base = AccountPermissionQuery {

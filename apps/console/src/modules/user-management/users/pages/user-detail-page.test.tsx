@@ -78,7 +78,7 @@ function permissions(
   }
 }
 beforeEach(() => {
-  mocks.permissions = permissions(['management.user.read'])
+  mocks.permissions = permissions(['user.read'])
 })
 
 describe('user detail action authority', () => {
@@ -110,8 +110,8 @@ describe('user detail action authority', () => {
   })
   it('offers requestable actions without starting authentication before an operation', () => {
     mocks.permissions = permissions(
-      ['management.user.read'],
-      ['management.user.write'],
+      ['user.read'],
+      ['user.write'],
       false,
     )
     renderWithLocale(
@@ -124,8 +124,8 @@ describe('user detail action authority', () => {
   })
   it('offers the state menu only after the state permission is effective', () => {
     mocks.permissions = permissions([
-      'management.user.read',
-      'management.user.write',
+      'user.read',
+      'user.write',
     ])
     renderWithLocale(
       <UserDetailLayout userId="User:target" current="/users/$userId">

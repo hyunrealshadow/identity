@@ -1,202 +1,202 @@
 [
   {
-    "scope": "management.user.read",
+    "scope": "user.read",
     "action": "user.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.user.write",
+    "scope": "user.write",
     "action": "user.write",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.session.read",
+    "scope": "session.read",
     "action": "session.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.client.read",
+    "scope": "client.read",
     "action": "client.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.client.write",
+    "scope": "client.write",
     "action": "client.write",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.client.delete",
+    "scope": "client.delete",
     "action": "client.delete",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.client_credential.read",
+    "scope": "client_credential.read",
     "action": "client_credential.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.client_credential.write",
+    "scope": "client_credential.write",
     "action": "client_credential.write",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.client_credential.revoke",
+    "scope": "client_credential.revoke",
     "action": "client_credential.revoke",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.resource.read",
+    "scope": "resource.read",
     "action": "resource.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.resource.write",
+    "scope": "resource.write",
     "action": "resource.write",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.scope.read",
+    "scope": "scope.read",
     "action": "scope.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.scope.write",
+    "scope": "scope.write",
     "action": "scope.write",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.setting.read",
+    "scope": "setting.read",
     "action": "setting.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.setting.write",
+    "scope": "setting.write",
     "action": "setting.write",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.key.read",
+    "scope": "key.read",
     "action": "key.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.key.write",
+    "scope": "key.write",
     "action": "key.write",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.key.revoke",
+    "scope": "key.revoke",
     "action": "key.revoke",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.audit.read",
+    "scope": "audit.read",
     "action": "audit.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.role.read",
+    "scope": "role.read",
     "action": "role.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.role.write",
+    "scope": "role.write",
     "action": "role.write",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.role_assignment.read",
+    "scope": "role_assignment.read",
     "action": "role_assignment.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.role_assignment.write",
+    "scope": "role_assignment.write",
     "action": "role_assignment.write",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.group.read",
+    "scope": "group.read",
     "action": "group.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.group.write",
+    "scope": "group.write",
     "action": "group.write",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.group.delete",
+    "scope": "group.delete",
     "action": "group.delete",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.group_member.read",
+    "scope": "group_member.read",
     "action": "group_member.read",
     "authentication": "aal2",
     "machineAllowed": true,
     "reserved": true
   },
   {
-    "scope": "management.group_member.write",
+    "scope": "group_member.write",
     "action": "group_member.write",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true
   },
   {
-    "scope": "management.permission.delegate",
+    "scope": "permission.delegate",
     "action": "permission.delegate",
     "authentication": "recent_aal2",
     "machineAllowed": false,

@@ -27,7 +27,7 @@ function grant(token: string) {
     token,
     claims: {
       sub: 'user',
-      scope: 'user.read user.write password.change',
+      scope: 'self.read self.write self.password.change',
       acr: 'aal2',
       auth_time: Math.floor(Date.now() / 1000),
     },
@@ -87,31 +87,31 @@ describe('identityGraphql', () => {
   }
 
   it('exports only safe claims for the browser using the same token selection', async () => {
-    const standard = token('user.read user.write', 'aal1', 400)
-    const elevated = token('user.read user.write password.change', 'aal2', 20)
+    const standard = token('self.read self.write', 'aal1', 400)
+    const elevated = token('self.read self.write self.password.change', 'aal2', 20)
     mocks.accessToken.mockResolvedValue(standard)
     mocks.elevatedAccessToken.mockResolvedValue(elevated)
     const context = await accountAccessContext(true)
-    expect(context.default).toMatchObject({ scopes: ['user.read', 'user.write'], acr: 'aal1', user: true, mfaEnabled: true })
-    expect(context.elevated).toMatchObject({ scopes: ['user.read', 'user.write', 'password.change'], acr: 'aal2' })
+    expect(context.default).toMatchObject({ scopes: ['self.read', 'self.write'], acr: 'aal1', user: true, mfaEnabled: true })
+    expect(context.elevated).toMatchObject({ scopes: ['self.read', 'self.write', 'self.password.change'], acr: 'aal2' })
     expect(JSON.stringify(context)).not.toContain(standard.token)
     expect(JSON.stringify(context)).not.toContain(elevated.token)
     expect(Object.keys(context.default!)).toEqual(['scopes', 'acr', 'authTime', 'user', 'mfaEnabled'])
   })
 
   it('blocks a missing directive scope locally with a translated denial', async () => {
-    mocks.accessToken.mockResolvedValue(token('user.read'))
+    mocks.accessToken.mockResolvedValue(token('self.read'))
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     await expect(identityGraphql('mutation { updateProfile(input: {}) { user { id } } }')).rejects.toMatchObject({
-      errors: [{ message: '没有执行此操作的权限', extensions: { kind: 'forbidden', challenge: { error: 'insufficient_scope', scopes: ['user.write'] } } }],
+      errors: [{ message: '没有执行此操作的权限', extensions: { kind: 'forbidden', challenge: { error: 'insufficient_scope', scopes: ['self.write'] } } }],
     })
     expect(fetch).not.toHaveBeenCalled()
     expect(mocks.clearAuthorizationCookie).not.toHaveBeenCalled()
   })
 
   it('prechecks a form-opening operation without submitting the mutation', async () => {
-    mocks.accessToken.mockResolvedValue(token('password.change', 'aal2', 100))
+    mocks.accessToken.mockResolvedValue(token('self.password.change', 'aal2', 100))
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     await preflightIdentityGraphql('mutation Change($input: ChangePasswordInput!) { changePassword(input: $input) { changed } }')
@@ -119,10 +119,10 @@ describe('identityGraphql', () => {
   })
 
   it('falls back to the account token when the step-up token was minted for another purpose', async () => {
-    // An MFA step-up stores an aal2 token scoped for user.* only; the
+    // An MFA step-up stores an aal2 token scoped for the profile only; the
     // password operation needs its own scope and a fresh aal2 step-up.
-    mocks.accessToken.mockResolvedValue(token('user.read password.change', 'aal1', 10))
-    mocks.elevatedAccessToken.mockResolvedValue(token('user.read user.*', 'aal2', 10))
+    mocks.accessToken.mockResolvedValue(token('self.read self.password.change', 'aal1', 10))
+    mocks.elevatedAccessToken.mockResolvedValue(token('self.read self.write', 'aal2', 10))
     const fetch = vi.fn().mockResolvedValue(jsonResponse({ data: { security: { mfaEnabled: true } } }))
     vi.stubGlobal('fetch', fetch)
     await expect(preflightIdentityGraphql(
@@ -137,10 +137,10 @@ describe('identityGraphql', () => {
   })
 
   it.each([
-    ['does not cover the operation', token('user.*', 'aal2', 10)],
-    ['is staler than the ordinary sign-in', token('user.read user.write password.change', 'aal2', 4000)],
+    ['does not cover the operation', token('self.read self.write', 'aal2', 10)],
+    ['is staler than the ordinary sign-in', token('self.read self.write self.password.change', 'aal2', 4000)],
   ])('submits with the account token when the step-up token %s', async (_, elevated) => {
-    mocks.accessToken.mockResolvedValue(token('user.read password.change', 'aal2', 5))
+    mocks.accessToken.mockResolvedValue(token('self.read self.password.change', 'aal2', 5))
     mocks.elevatedAccessToken.mockResolvedValue(elevated)
     const fetch = vi.fn(async (_url: URL, _init: RequestInit) =>
       jsonResponse({ data: { security: { mfaEnabled: true }, changePassword: { changed: true } } }))
@@ -158,8 +158,8 @@ describe('identityGraphql', () => {
   })
 
   it('still denies an operation neither token can reach', async () => {
-    mocks.accessToken.mockResolvedValue(token('user.read', 'aal2', 10))
-    mocks.elevatedAccessToken.mockResolvedValue(token('user.read user.*', 'aal2', 10))
+    mocks.accessToken.mockResolvedValue(token('self.read', 'aal2', 10))
+    mocks.elevatedAccessToken.mockResolvedValue(token('self.read self.write', 'aal2', 10))
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     await expect(preflightIdentityGraphql(
@@ -173,7 +173,7 @@ describe('identityGraphql', () => {
   })
 
   it('prechecks schema freshness before submitting an account write', async () => {
-    mocks.accessToken.mockResolvedValue(token('user.write', 'aal1', 301))
+    mocks.accessToken.mockResolvedValue(token('self.write', 'aal1', 301))
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     await expect(identityGraphql('mutation { updateUsername(input: {username: "new-name"}) { user { id } } }')).rejects.toMatchObject({
@@ -184,7 +184,7 @@ describe('identityGraphql', () => {
   })
 
   it('resolves the schema account-factor condition without submitting the write', async () => {
-    mocks.accessToken.mockResolvedValue(token('user.read user.write', 'aal1', 0))
+    mocks.accessToken.mockResolvedValue(token('self.read self.write', 'aal1', 0))
     const fetch = vi.fn().mockResolvedValue(jsonResponse({ data: { security: { mfaEnabled: true } } }))
     vi.stubGlobal('fetch', fetch)
     await expect(identityGraphql('mutation { beginTotpEnrollment { clientMutationId } }')).rejects.toMatchObject({
@@ -195,7 +195,7 @@ describe('identityGraphql', () => {
   })
 
   it('permits a fresh AAL2 security write without another factors query', async () => {
-    mocks.accessToken.mockResolvedValue(token('user.read user.write', 'aal2', 100))
+    mocks.accessToken.mockResolvedValue(token('self.read self.write', 'aal2', 100))
     const fetch = vi.fn().mockResolvedValue(jsonResponse({ data: { prepareMfaManagement: true } }))
     vi.stubGlobal('fetch', fetch)
     await expect(identityGraphql('mutation { prepareMfaManagement }')).resolves.toEqual({ prepareMfaManagement: true })
@@ -203,7 +203,7 @@ describe('identityGraphql', () => {
   })
 
   it('prioritizes a missing permission over stale authentication', async () => {
-    mocks.accessToken.mockResolvedValue(token('user.read', 'aal1', 1000))
+    mocks.accessToken.mockResolvedValue(token('self.read', 'aal1', 1000))
     vi.stubGlobal('fetch', vi.fn())
     try {
       await identityGraphql('mutation { updateUsername(input: {username: "new-name"}) { user { id } } }')

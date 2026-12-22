@@ -26,8 +26,8 @@ pub(crate) struct AccountQuery;
 #[Object]
 impl AccountQuery {
     #[graphql(
-        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserRead))",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserRead))
+        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfRead))",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfRead))
     )]
     async fn account(&self, ctx: &Context<'_>) -> Result<Option<UserNode>> {
         Ok(Some(UserNode::from(request_context(ctx)?.user()?.clone())))
@@ -36,8 +36,8 @@ impl AccountQuery {
     /// Whether the current user can verify an email address, and the
     /// verification link in progress (`user.read` only).
     #[graphql(
-        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserRead))",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserRead))
+        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfRead))",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfRead))
     )]
     async fn account_email_verification(
         &self,
@@ -57,8 +57,8 @@ impl AccountQuery {
 
     /// Active groups the current user belongs to (`user.read` only).
     #[graphql(
-        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserRead))",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserRead)),
+        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfRead))",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfRead)),
         complexity = "crate::graphql::schema::connection::nested_page_complexity(first, last, child_complexity)"
     )]
     async fn account_groups(
@@ -84,8 +84,8 @@ impl AccountQuery {
     /// Active roles currently held by the authenticated user, directly or
     /// inherited through active groups (`user.read` only).
     #[graphql(
-        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserRead))",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserRead)),
+        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfRead))",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfRead)),
         complexity = "crate::graphql::schema::connection::nested_page_complexity(first, last, child_complexity)"
     )]
     #[allow(clippy::too_many_arguments)]
@@ -114,8 +114,8 @@ impl AccountQuery {
     /// Self-only effective permissions across enabled API resources or filtered
     /// to one `resourceId` (`user.read` only).
     #[graphql(
-        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::UserRead))",
-        directive = access::apply(ScopeGuard::policy(ApiScope::UserRead)),
+        guard = "UserPrincipalGuard.and(ScopeGuard::new(ApiScope::SelfRead))",
+        directive = access::apply(ScopeGuard::policy(ApiScope::SelfRead)),
         complexity = "crate::graphql::schema::connection::nested_page_complexity(first, last, child_complexity)"
     )]
     #[allow(clippy::too_many_arguments)]

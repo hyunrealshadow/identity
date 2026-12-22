@@ -263,8 +263,7 @@ mod tests {
                 if type_name == "User" && *name == "sessions" {
                     let sdl = format!("{:?}", field.node.directives);
                     assert!(
-                        sdl.contains("management.user.read")
-                            && sdl.contains("management.session.read"),
+                        sdl.contains("user.read") && sdl.contains("session.read"),
                         "User.sessions must require both UsersRead and SessionsRead: {sdl}"
                     );
                 }

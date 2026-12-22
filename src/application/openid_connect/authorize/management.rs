@@ -49,8 +49,8 @@ impl AuthorizeService {
         user_oid: Uuid,
         authentication: ApprovalAuthentication,
     ) -> Result<AuthorizationRequestData, AppError> {
-        let requested_scope =
-            ScopeSet::parse(&request.scope).map_err(authorize::error::ScopeInvalid::map_source())?;
+        let requested_scope = ScopeSet::parse_for_resources(&request.scope, &request.resources)
+            .map_err(authorize::error::ScopeInvalid::map_source())?;
         if !requested_scope.has_management_scopes() {
             return Ok(request.clone());
         }

@@ -15,8 +15,8 @@ it('does not offer capabilities from withdrawn historical grants', () => {
   const scope = rbacScope({
     ...snapshot,
     grantedScopes: [
-      'management.role.write',
-      'management.group_member.write',
+      'role.write',
+      'group_member.write',
     ],
   })
   expect(scope.rolesWrite).toBe(false)
@@ -27,8 +27,8 @@ it('offers requestable actions without imposing a second authentication policy',
   const scope = rbacScope({
     ...snapshot,
     requestableScopes: [
-      'management.role.write',
-      'management.group_member.write',
+      'role.write',
+      'group_member.write',
     ],
   })
   expect(scope.rolesWrite).toBe(true)
@@ -52,14 +52,14 @@ it('derives every affordance from a field that the schema still declares', () =>
 it('separates group write affordances from group deletion', () => {
   const writeOnly = rbacScope({
     ...snapshot,
-    requestableScopes: ['management.group.write'],
+    requestableScopes: ['group.write'],
   })
   expect(writeOnly.groupsWrite).toBe(true)
   expect(writeOnly.groupsDelete).toBe(false)
 
   const deleteOnly = rbacScope({
     ...snapshot,
-    requestableScopes: ['management.group.delete'],
+    requestableScopes: ['group.delete'],
   })
   expect(deleteOnly.groupsWrite).toBe(false)
   expect(deleteOnly.groupsDelete).toBe(true)

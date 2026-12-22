@@ -125,8 +125,8 @@ impl_lookup_client_repository!(MachineClientRepository, |self, oid| {
             metadata,
             test_platforms(),
             vec![
-                "user.read".to_owned(),
-                "session.read".to_owned(),
+                "self.read".to_owned(),
+                "self.session.read".to_owned(),
                 "orders.read".to_owned(),
             ],
         )
@@ -144,7 +144,7 @@ impl_lookup_client_repository!(MachineAlgorithmClientRepository, |self, oid| {
             test_client(oid),
             metadata,
             test_platforms(),
-            vec!["user.read".to_owned(), "orders.read".to_owned()],
+            vec!["self.read".to_owned(), "orders.read".to_owned()],
         )
         .unwrap(),
     ))

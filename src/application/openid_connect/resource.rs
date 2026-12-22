@@ -1,9 +1,7 @@
 use std::collections::BTreeSet;
 
 use identity_domain::{
-    authorization::{
-        ACCOUNT_SELF_SERVICE_SCOPES, AuthorityQueryError, STANDARD_OIDC_SCOPES, valid_resource_uri,
-    },
+    authorization::{AuthorityQueryError, STANDARD_OIDC_SCOPES, valid_resource_uri},
     client::OpenIdConnectClient,
     oauth_grant::AccessTokenPrincipal,
     protocol::{API_RESOURCE, ResourceScopeCoverage, ScopeSet},
@@ -42,7 +40,13 @@ impl OpenIdProviderService {
         scope: &str,
         coverage: ResourceScopeCoverage,
     ) -> Result<ResourceSelection, AppError> {
-        let raw_scope = ScopeSet::parse(scope).map_err(common::error::InvalidScope::map_source())?;
+        let targets = if requested.is_empty() {
+            granted
+        } else {
+            requested
+        };
+        let raw_scope = ScopeSet::parse_for_resources(scope, targets)
+            .map_err(common::error::InvalidScope::map_source())?;
         if requested.is_empty() && granted.is_empty() && raw_scope.has_custom_scopes() {
             return Err(common::error::InvalidTarget.into_error());
         }
@@ -55,11 +59,7 @@ impl OpenIdProviderService {
             Vec::new()
         };
         let mut resources = Vec::new();
-        for uri in if requested.is_empty() {
-            granted
-        } else {
-            requested
-        } {
+        for uri in targets {
             if !valid_resource_uri(uri)
                 || (!requested.is_empty() && !granted.is_empty() && !granted.contains(uri))
             {
@@ -93,7 +93,7 @@ impl OpenIdProviderService {
                 rbac_resources.push(uri.clone());
             }
             allowed.push(
-                ScopeSet::parse(&definition.scopes.join(" "))
+                ScopeSet::parse_for_resources(&definition.scopes.join(" "), &resources)
                     .map_err(|_| common::error::InvalidTarget.into_error())?,
             );
         }
@@ -122,9 +122,6 @@ impl OpenIdProviderService {
             for name in scopes.names() {
                 if STANDARD_OIDC_SCOPES.contains(&name) {
                     continue;
-                }
-                if ACCOUNT_SELF_SERVICE_SCOPES.contains(&name) {
-                    return Err(common::error::InvalidTarget.into_error());
                 }
                 let Some(permission) = state.enabled_permission_for_scope(name) else {
                     return Err(common::error::InvalidTarget.into_error());

@@ -35,7 +35,7 @@ const SDL = `
 
   type QueryRoot {
     viewer: User! @access(policy: { scopes: [], authentication: SESSION, maxAge: null, elevatedMaxAge: null, userOnly: true, runtime: false })
-    nodes: [Node!]! @access(policy: { scopes: ["management.user.read"], authentication: RECENT, maxAge: 300, userOnly: true, runtime: true })
+    nodes: [Node!]! @access(policy: { scopes: ["user.read"], authentication: RECENT, maxAge: 300, userOnly: true, runtime: true })
     admin: String! @access(policy: { scopes: ["admin.read"], authentication: RECENT, maxAge: 300, userOnly: true, runtime: false }) @access(policy: { scopes: ["admin.write"], authentication: AAL2, userOnly: true, runtime: true })
   }
 
@@ -60,7 +60,7 @@ describe('graphql-access generator', () => {
     expect(nodes.returnType).toBe('Node')
     expect(nodes.policies).toEqual([
       {
-        scopes: ['management.user.read'],
+        scopes: ['user.read'],
         authentication: 'RECENT',
         userOnly: true,
         runtime: true,

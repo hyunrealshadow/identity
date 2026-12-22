@@ -28,13 +28,13 @@ afterEach(() => {
 
 describe('OAuth reauthentication scopes', () => {
   it('uses the broad account scope assigned to the built-in client', () => {
-    expect(reauthenticationScope('account')).toBe('openid user.*')
-    expect(reauthenticationScope('mfa')).toBe('openid user.*')
+    expect(reauthenticationScope('account')).toBe('openid self.read self.write')
+    expect(reauthenticationScope('mfa')).toBe('openid self.read self.write')
   })
 
   it('keeps password reauthentication scoped to password changes', () => {
     expect(reauthenticationScope('password')).toBe(
-      'openid password.change',
+      'openid self.password.change',
     )
   })
 })

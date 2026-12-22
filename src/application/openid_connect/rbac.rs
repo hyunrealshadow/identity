@@ -8,8 +8,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use identity_domain::{
     authorization::{
-        ACCOUNT_SELF_SERVICE_SCOPES, AuthorityQueryError, AuthorityQueryRepository,
-        STANDARD_OIDC_SCOPES, catalog::is_management_scope_name, effective_scope_names,
+        AuthorityQueryError, AuthorityQueryRepository, STANDARD_OIDC_SCOPES, effective_scope_names,
     },
     client::OpenIdConnectClient,
     oauth_grant::AccessTokenPrincipal,
@@ -26,25 +25,12 @@ use crate::{
     },
 };
 
-/// Business scopes name a permission of an API resource: neither protocol
-/// controls, account/session self-service nor management scopes.
-fn is_business_scope_name(name: &str) -> bool {
-    !STANDARD_OIDC_SCOPES.contains(&name)
-        && !ACCOUNT_SELF_SERVICE_SCOPES.contains(&name)
-        && !is_management_scope_name(name)
-}
-
-/// Scope names that are neither protocol controls nor account/session
-/// self-service scopes. Management names are rejected by callers before this
-/// helper is used.
+/// Permissions of an external API resource: neither protocol controls nor
+/// scopes of the built-in GraphQL resource. The set knows its target, so equal
+/// spellings are not confused.
 #[must_use]
 pub(crate) fn business_scope_names(scope: &ScopeSet) -> BTreeSet<String> {
-    scope
-        .names()
-        .into_iter()
-        .filter(|name| is_business_scope_name(name))
-        .map(|name| (*name).to_owned())
-        .collect()
+    scope.custom_scopes().map(str::to_owned).collect()
 }
 
 /// Rebuild a scope string retaining protocol controls and exactly the supplied
@@ -137,7 +123,9 @@ pub(crate) async fn current_scope(
         ceiling.retain(|name| names.contains(&name.as_str()));
         if let ScopeSubject::User(user) = subject
             && resource != API_RESOURCE
-            && ceiling.iter().any(|name| is_business_scope_name(name))
+            && ceiling
+                .iter()
+                .any(|name| !STANDARD_OIDC_SCOPES.contains(&name.as_str()))
         {
             let state = ports
                 .authority
@@ -155,7 +143,9 @@ pub(crate) async fn current_scope(
             } else {
                 BTreeSet::new()
             };
-            ceiling.retain(|name| !is_business_scope_name(name) || held.contains(name));
+            ceiling.retain(|name| {
+                STANDARD_OIDC_SCOPES.contains(&name.as_str()) || held.contains(name)
+            });
         }
         usable.extend(ceiling);
     }
@@ -164,8 +154,8 @@ pub(crate) async fn current_scope(
         .filter(|name| usable.contains(*name))
         .collect::<Vec<_>>()
         .join(" ");
-    let mut scope =
-        ScopeSet::parse(&kept).map_err(openid_connect::error::InvalidToken::map_source())?;
+    let mut scope = ScopeSet::parse_for_resources(&kept, resources)
+        .map_err(openid_connect::error::InvalidToken::map_source())?;
     if let ScopeSubject::User(user) = subject
         && scope.has_management_scopes()
     {
@@ -192,8 +182,7 @@ mod tests {
 
     #[test]
     fn business_scope_and_protocol_controls_are_separated() {
-        let scope =
-            ScopeSet::parse("openid profile orders.read user.read management.user.read").unwrap();
+        let scope = ScopeSet::parse("openid profile orders.read self.read user.read").unwrap();
         assert_eq!(
             business_scope_names(&scope),
             ["orders.read".to_owned()].into_iter().collect()
@@ -201,6 +190,19 @@ mod tests {
         assert_eq!(
             clip_scope(&scope, &["orders.read".to_owned()].into_iter().collect()),
             "openid profile orders.read"
+        );
+    }
+
+    #[test]
+    fn a_built_in_name_at_another_resource_is_a_business_scope() {
+        let resources = ["https://orders.example/api".to_owned()];
+        let scope =
+            ScopeSet::parse_for_resources("openid user.read self.read", &resources).unwrap();
+        assert_eq!(
+            business_scope_names(&scope),
+            ["self.read".to_owned(), "user.read".to_owned()]
+                .into_iter()
+                .collect()
         );
     }
 }

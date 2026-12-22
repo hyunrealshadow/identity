@@ -89,7 +89,12 @@ impl TokenService {
         let requested_scope = params.scope.unwrap_or_default();
         let requested = self
             .provider_service
-            .resolve_scope_for_resources(&params.resources, &requested_scope)
+            .resolve_client_scope(
+                &client,
+                identity_domain::oauth_grant::AccessTokenPrincipal::Client,
+                &params.resources,
+                &requested_scope,
+            )
             .await?;
         // Machines never receive OpenID identity, offline access or the human
         // self-service API scopes.
@@ -108,7 +113,7 @@ impl TokenService {
             .provider_service
             .select_resources(&params.resources, &[], &requested.to_scope_string())
             .await?;
-        let selected = ScopeSet::parse(&selection.scope)
+        let selected = ScopeSet::parse_for_resources(&selection.scope, &selection.resources)
             .map_err(token::error::ClientCredentialsScopeNotAllowed::map_source())?;
         self.provider_service
             .validate_client_resource_ceiling(

@@ -256,7 +256,8 @@ async fn load_consent_context(
 ) -> Result<LoadedConsentContext, AppError> {
     let continue_context = load_active_interaction(ctx, login_id).await?;
 
-    let scope = ScopeSet::parse(&continue_context.stored.request.scope)
+    let request = &continue_context.stored.request;
+    let scope = ScopeSet::parse_for_resources(&request.scope, &request.resources)
         .map_err(authorize::error::ScopeInvalid::map_source())?;
     let selected_session_oid = continue_context.login.session_oid;
     let active_sessions = load_active_session_entries(ctx, headers).await?;

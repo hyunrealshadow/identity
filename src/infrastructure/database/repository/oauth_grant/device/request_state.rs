@@ -199,7 +199,6 @@ pub(in crate::database::repository::oauth_grant) async fn approve_device_request
     approval: DeviceAuthorizationApproval,
     decided_at: Timestamp,
 ) -> Result<Option<ClientAuthorizationOid>, GrantArtifactRepositoryError> {
-    let approved_scope = ScopeSet::parse(&approval.approved_scope).map_err(device_query_failed)?;
     let transaction = db.begin().await.map_err(device_query_failed)?;
     let user_oid = approval.user_oid;
     authorization_lifecycle::lock_authorization_issuance(&transaction)
@@ -233,7 +232,11 @@ pub(in crate::database::repository::oauth_grant) async fn approve_device_request
     if !request.is_pending() {
         return Ok(None);
     }
-    let requested_scope = ScopeSet::parse(&request.scope).map_err(device_query_failed)?;
+    let requested_scope = ScopeSet::parse_for_resources(&request.scope, &request.resources)
+        .map_err(device_query_failed)?;
+    let approved_scope =
+        ScopeSet::parse_for_resources(&approval.approved_scope, &request.resources)
+            .map_err(device_query_failed)?;
     if !requested_scope.covers(&approved_scope) {
         return Err(GrantArtifactRepositoryError::ScopeNotGrantable);
     }

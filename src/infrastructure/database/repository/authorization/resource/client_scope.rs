@@ -11,7 +11,7 @@ use identity_domain::{
     authorization::{
         AuthorizationEntityKind, AuthorizationProtectedKind, AuthorizationRepositoryError,
         ClientScope, ClientScopeAssignment, ClientScopeQuery, ClientScopeSetResult,
-        ManagementScope, ScopeOrder, SetClientScopesTransaction,
+        ManagementScope, ScopeOrder, SetClientScopesTransaction, built_in_permission_oid,
     },
     client::model::ClientOid,
     pagination::{Page, PageItem, SortKey},
@@ -33,7 +33,8 @@ use crate::database::{
             audit::scope_refs,
             authority_guard::{append_guarded_audit, recheck_authority},
             catalog::{
-                ensure_assignable_api_scope, ensure_assignable_protocol_scope, resolve_scopes,
+                ResolvedScope, ensure_assignable_api_scope, ensure_assignable_protocol_scope,
+                resolve_scopes,
             },
             delegation,
             support::{corrupt, not_found, storage},
@@ -158,7 +159,7 @@ impl PgResourceRepository {
                 protocol.insert(scope.id);
             } else {
                 ensure_assignable_api_scope(scope)?;
-                if assignment.client_granted && is_human_only_scope(&scope.code) {
+                if assignment.client_granted && is_human_only_scope(scope) {
                     return Err(AuthorizationRepositoryError::ClientGrantNotAllowed {
                         scope: scope.code.clone(),
                     });
@@ -260,7 +261,9 @@ impl PgResourceRepository {
     }
 }
 
-/// Human-only management scopes are never held by a client itself.
-fn is_human_only_scope(code: &str) -> bool {
-    ManagementScope::from_name(code).is_some_and(|scope| !scope.m2m_allowed())
+/// Human-only management scopes are never held by a client itself. Another
+/// resource's scope of the same code is unrelated.
+fn is_human_only_scope(row: &ResolvedScope) -> bool {
+    ManagementScope::from_name(&row.code)
+        .is_some_and(|scope| built_in_permission_oid(scope) == row.oid && !scope.m2m_allowed())
 }
