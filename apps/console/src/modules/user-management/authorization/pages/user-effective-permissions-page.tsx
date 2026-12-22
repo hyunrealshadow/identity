@@ -2,8 +2,7 @@ import {
   Alert,
   AlertDescription,
 } from '@unrealshadow/ui-kit/components/alert'
-import { Badge } from '@unrealshadow/ui-kit/components/badge'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { TriangleAlert } from 'lucide-react'
 import { useMemo } from 'react'
 
@@ -29,6 +28,7 @@ import { ApiResourceSelect } from '#/modules/user-management/components/api-reso
 import { ConsoleWorkspaceGate } from '#/components/workspace-gate'
 import { resolveLocalizedText } from '#/lib/localized-metadata'
 import { RbacAccessRestricted } from '#/components/role-access'
+import { TextLink } from '#/components/text-link'
 import {
   sameVariable,
   useConsoleQuery,
@@ -45,6 +45,7 @@ import {
   sourceVariable,
   type AuthorizationSourceFilterValue,
 } from '#/modules/user-management/authorization/components/authorization-source-filter'
+import { AuthorizationSource } from '#/modules/user-management/authorization/components/authorization-source'
 
 export function UserEffectivePermissionsPage({
   userId,
@@ -330,16 +331,15 @@ export function UserEffectivePermissionsPage({
                         size="sm"
                       >
                         {scope.permissionRead ? (
-                          <Link
+                          <TextLink
                             to="/resources/$resourceId/permissions/$permissionId"
                             params={{
                               resourceId: row.resourceId,
                               permissionId: row.id,
                             }}
-                            className="link-underline"
                           >
                             {row.code}
-                          </Link>
+                          </TextLink>
                         ) : null}
                       </CopyableValue>
                       {name && name !== row.code ? (
@@ -366,51 +366,34 @@ export function UserEffectivePermissionsPage({
                 id: 'sources',
                 label: t('userPermissionsColumnSources'),
                 render: (row) => (
-                  <div className="flex max-w-xl flex-wrap gap-2">
+                  <div className="flex max-w-xl flex-wrap gap-x-4 gap-y-1">
                     {row.sources.map((source) => (
-                      <Badge key={source.roleId} variant="secondary">
-                        {scope.rolesRead ? (
-                          <Link
-                            to="/roles/$roleId"
-                            params={{ roleId: source.roleId }}
-                            className="link-underline"
-                          >
-                            {roleName(source.roleId)}
-                          </Link>
-                        ) : (
-                          t('rbacRoleSource')
-                        )}
-                      </Badge>
+                      <AuthorizationSource
+                        key={source.roleId}
+                        kind="role"
+                        id={source.roleId}
+                        name={scope.rolesRead ? roleName(source.roleId) : undefined}
+                      />
                     ))}
                     {row.groupSources.map((source) => (
-                      <Badge
+                      <span
                         key={`${source.groupId}/${source.roleId}`}
-                        variant="secondary"
+                        className="inline-flex min-w-0 items-center gap-1.5"
                       >
-                        {scope.groupsRead ? (
-                          <Link
-                            to="/groups/$groupId"
-                            params={{ groupId: source.groupId }}
-                            className="link-underline"
-                          >
-                            {groupName(source.groupId)}
-                          </Link>
-                        ) : (
-                          t('rbacGroupSource')
-                        )}
-                        <span className="mx-1 text-muted-foreground">/</span>
-                        {scope.rolesRead ? (
-                          <Link
-                            to="/roles/$roleId"
-                            params={{ roleId: source.roleId }}
-                            className="link-underline"
-                          >
-                            {roleName(source.roleId)}
-                          </Link>
-                        ) : (
-                          t('rbacRoleSource')
-                        )}
-                      </Badge>
+                        <AuthorizationSource
+                          kind="group"
+                          id={source.groupId}
+                          name={scope.groupsRead ? groupName(source.groupId) : undefined}
+                        />
+                        <span className="text-muted-foreground" aria-hidden="true">
+                          ›
+                        </span>
+                        <AuthorizationSource
+                          kind="role"
+                          id={source.roleId}
+                          name={scope.rolesRead ? roleName(source.roleId) : undefined}
+                        />
+                      </span>
                     ))}
                   </div>
                 ),

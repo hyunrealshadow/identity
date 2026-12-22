@@ -25,7 +25,7 @@ import {
   AlertTitle,
 } from '@unrealshadow/ui-kit/components/alert'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { ChevronDown, Plus, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
@@ -40,6 +40,7 @@ import {
   UserSelectField,
   UserTextField,
 } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 import {
   useUsers,
   type UserSummary,
@@ -114,14 +115,14 @@ function UsersTable({
               return (
                 <>
                   <div className="w-56 max-w-full sm:w-64">
-                    <Link
+                    <TextLink
                       to="/users/$userId"
                       params={{ userId: user.id }}
                       title={user.username}
-                      className="block truncate font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
+                      className="block truncate font-medium"
                     >
                       {user.username}
-                    </Link>
+                    </TextLink>
                     <p
                       className="mt-0.5 truncate text-xs text-muted-foreground"
                       title={user.email}

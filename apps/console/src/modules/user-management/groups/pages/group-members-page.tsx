@@ -11,7 +11,7 @@ import {
   AlertTitle,
 } from '@unrealshadow/ui-kit/components/alert'
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { Info, TriangleAlert } from 'lucide-react'
 
 import { useMemo, useState } from 'react'
@@ -47,6 +47,7 @@ import { FIRST_PAGE } from '#/modules/user-management/lib/relation-search'
 import type { GroupMembersSearch } from '#/modules/user-management/groups/lib/group-relations-search'
 import { RbacAccessRestricted } from '#/components/role-access'
 import { UserSelectField } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 
 
 type GroupNode = NonNullable<ConsoleGroupMembersQuery['group']>
@@ -402,13 +403,13 @@ export function GroupMembersPage({
     const user = edge.node
     return (
       <div className="min-w-52">
-        <Link
+        <TextLink
           to="/users/$userId"
           params={{ userId: user.id }}
-          className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
+          className="font-medium"
         >
           {user.username}
-        </Link>
+        </TextLink>
         {user.email ? (
           <p className="mt-0.5 break-all text-xs text-muted-foreground">
             {user.email}

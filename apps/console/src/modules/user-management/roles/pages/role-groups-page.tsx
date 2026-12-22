@@ -2,7 +2,7 @@ import { TableRowActions } from '#/components/table-row-actions'
 import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
 import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
 import { Button } from '@unrealshadow/ui-kit/components/button'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, RotateCcw, Search, TriangleAlert } from 'lucide-react'
 import { useCallback, useMemo, type ReactNode } from 'react'
 import { useIntl } from 'react-intl'
@@ -57,6 +57,7 @@ import {
   UserSelectField,
   UserTextField,
 } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 
 const PAGE_SIZE = 5
 
@@ -508,13 +509,13 @@ function RoleGroupsTable({
             <DataTable.Row key={node.id}>
               <DataTable.Cell>
                 <div className="min-w-52">
-                  <Link
+                  <TextLink
                     to="/groups/$groupId"
                     params={{ groupId: node.id }}
-                    className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
+                    className="font-medium"
                   >
                     {name}
-                  </Link>
+                  </TextLink>
                   {description ? (
                     <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
                       {description}

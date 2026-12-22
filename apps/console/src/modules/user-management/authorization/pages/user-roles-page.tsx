@@ -4,13 +4,12 @@ import { RelationPagination } from '../../components/relation-picker'
 import { RevokeUserRoleDialog } from '../../roles/components/revoke-user-role-dialog'
 
 import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
-import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import {
   Alert,
   AlertDescription,
   AlertTitle,
 } from '@unrealshadow/ui-kit/components/alert'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { ShieldPlus, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
@@ -63,6 +62,7 @@ import {
   type AuthorizationSourceFilterValue,
 } from '#/modules/user-management/authorization/components/authorization-source-filter'
 import { useAuthorizationLabels } from '#/modules/user-management/authorization/hooks/use-authorization-labels'
+import { AuthorizationSource } from '#/modules/user-management/authorization/components/authorization-source'
 import { UserSelectField } from '#/components/form-fields'
 
 type AssignmentStatus = 'any' | 'active' | 'revoked'
@@ -474,19 +474,11 @@ export function UserRolesPage({
                   </DataTable.Cell>
                   <DataTable.Cell>
                     {edge.source === 'GROUP' && edge.groupId ? (
-                      <Badge variant="secondary">
-                        {scope.groupsRead ? (
-                          <Link
-                            to="/groups/$groupId"
-                            params={{ groupId: edge.groupId }}
-                            className="link-underline"
-                          >
-                            {groupName(edge.groupId)}
-                          </Link>
-                        ) : (
-                          t('authorizationSourceGroup')
-                        )}
-                      </Badge>
+                      <AuthorizationSource
+                        kind="group"
+                        id={edge.groupId}
+                        name={scope.groupsRead ? groupName(edge.groupId) : undefined}
+                      />
                     ) : (
                       <span className="text-sm">
                         {t('authorizationSourceDirect')}

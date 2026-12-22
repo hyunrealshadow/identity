@@ -7,7 +7,7 @@ import { RevokeRoleFromUserDialog } from '../components/revoke-user-role-dialog'
 import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
 import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { TriangleAlert } from 'lucide-react'
 
 import { useMemo, useState } from 'react'
@@ -48,6 +48,7 @@ import { rbacScope } from '#/lib/rbac-scope'
 import { FIRST_PAGE } from '#/modules/user-management/lib/relation-search'
 import type { RoleUsersSearch } from '#/modules/user-management/roles/lib/role-users-search'
 import { UserSelectField } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 
 type UserStatus = 'any' | 'active' | 'revoked'
 
@@ -365,13 +366,13 @@ export function RoleUsersPage({
                 <DataTable.Row key={user.id}>
                   <DataTable.Cell>
                     <div className="min-w-48">
-                      <Link
+                      <TextLink
                         to="/users/$userId"
                         params={{ userId: user.id }}
-                        className="font-medium text-foreground link-underline"
+                        className="font-medium"
                       >
                         {user.username}
-                      </Link>
+                      </TextLink>
                       {user.email ? (
                         <p className="mt-0.5 break-all text-xs text-muted-foreground">
                           {user.email}

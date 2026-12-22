@@ -16,10 +16,8 @@ import {
 
 const mocks = vi.hoisted(() => ({ permissions: null as EffectivePermissions | null }))
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ to, children, ...props }: { to: string; children: React.ReactNode }) => (
-    <a href={to} {...props}>
-      {children}
-    </a>
+  createLink: () => ({ to, children }: { to: string; children: React.ReactNode }) => (
+    <a href={to}>{children}</a>
   ),
 }))
 vi.mock('#/lib/workspace', () => ({

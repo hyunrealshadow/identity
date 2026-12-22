@@ -22,7 +22,7 @@ import {
 } from '@unrealshadow/ui-kit/components/alert'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { Plus, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
@@ -69,6 +69,7 @@ import {
   UserSelectField,
   UserTextField,
 } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 
 type GroupRow = NonNullable<ConsoleGroupsQuery['groups']>['edges'][number]['node']
 
@@ -113,13 +114,13 @@ function GroupsTable({
               return (
                 <>
                   <div className="min-w-56">
-                    <Link
+                    <TextLink
                       to="/groups/$groupId"
                       params={{ groupId: node.id }}
-                      className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
+                      className="font-medium"
                     >
                       {name}
-                    </Link>
+                    </TextLink>
                     {description ? (
                       <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
                         {description}

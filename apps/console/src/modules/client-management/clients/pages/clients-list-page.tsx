@@ -1,7 +1,7 @@
 import { ConsoleDisableClientDocument, ConsoleEnableClientDocument } from '#/generated/graphql'
 import { ConsoleDeleteClientDocument } from '#/generated/graphql'
 import { Button } from '@unrealshadow/ui-kit/components/button'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useMemo, useState } from 'react'
@@ -34,6 +34,7 @@ import {
   UserSelectField,
   UserTextField,
 } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 import {
   ClientDeleteDialog,
   ClientStateDialog,
@@ -245,13 +246,13 @@ export function ClientsListPage({ search }: { search: ClientsSearch }) {
                   sort: 'NAME',
                   render: (client) => (
                     <div className="flex flex-wrap items-center gap-2">
-                      <Link
+                      <TextLink
                         to="/clients/$clientId"
                         params={{ clientId: client.id }}
-                        className="font-medium link-underline"
+                        className="font-medium"
                       >
                         {resolveLocalizedText(client.names, locale) ?? client.name}
-                      </Link>
+                      </TextLink>
                       {client.builtIn ? <ClientBuiltInChip /> : null}
                     </div>
                   ),

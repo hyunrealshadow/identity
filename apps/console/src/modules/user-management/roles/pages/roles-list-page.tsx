@@ -13,7 +13,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { Plus, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
@@ -64,6 +64,7 @@ import {
   UserSelectField,
   UserTextField,
 } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 
 type RoleRow = NonNullable<ConsoleRolesQuery['roles']>['edges'][number]['node']
 
@@ -108,13 +109,13 @@ function RolesTable({
                 <>
                   <div className="min-w-56">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Link
+                      <TextLink
                         to="/roles/$roleId"
                         params={{ roleId: node.id }}
-                        className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
+                        className="font-medium"
                       >
                         {name}
-                      </Link>
+                      </TextLink>
                       <RoleBuiltInChip builtIn={roleIsBuiltIn(display)} />
                     </div>
                     {description ? (

@@ -1,6 +1,5 @@
 import { DataTable } from '@unrealshadow/ui-kit/components/data-table'
 import { Button } from '@unrealshadow/ui-kit/components/button'
-import { Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 
 import { AsyncState } from '#/components/async-state'
@@ -25,6 +24,7 @@ import {
   RoleBuiltInChip,
   RoleStatusChip,
 } from '#/components/built-in-chip'
+import { TextLink } from '#/components/text-link'
 
 export function PermissionRoleReferences({
   permissionId,
@@ -116,15 +116,15 @@ export function PermissionRoleReferences({
                 {connection.edges.map(({ node }) => (
                   <DataTable.Row key={node.id}>
                     <DataTable.Cell>
-                      <Link
+                      <TextLink
                         to="/roles/$roleId"
                         params={{ roleId: node.id }}
-                        className="font-medium link-underline"
+                        className="font-medium"
                       >
                         {(resolveLocalizedText(node.names, locale) ?? node.name) ??
                           node.name ??
                           node.id}
-                      </Link>
+                      </TextLink>
                       <RoleBuiltInChip builtIn={node.builtIn} />
                     </DataTable.Cell>
                     <DataTable.Cell>

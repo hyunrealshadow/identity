@@ -2,7 +2,6 @@ import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { cn } from '@unrealshadow/ui-kit/lib/utils'
-import { Link } from '@tanstack/react-router'
 import {
   AppWindow,
   ArrowRight,
@@ -19,6 +18,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 
 import { AsyncState } from '#/components/async-state'
 import { CopyableValue } from '#/components/copy-button'
+import { TextLink } from '#/components/text-link'
 import type {
   AuditActorKind,
   AuditEventDetailQueryQuery,
@@ -57,8 +57,6 @@ const ACTOR_ICONS: Record<AuditActorKind, LucideIcon> = {
   ANONYMOUS: ShieldQuestion,
 }
 
-const linkClass = 'link-underline'
-
 export function auditChangeCount(
   changes: AuditEventDetail['changes'],
   t: Translate,
@@ -78,33 +76,33 @@ function targetLink(kind: AuditTargetKind, id: string, name: string): ReactNode 
   switch (kind) {
     case 'USER':
       return (
-        <Link to="/users/$userId" params={{ userId: id }} className={linkClass}>
+        <TextLink to="/users/$userId" params={{ userId: id }}>
           {name}
-        </Link>
+        </TextLink>
       )
     case 'CLIENT':
       return (
-        <Link to="/clients/$clientId" params={{ clientId: id }} className={linkClass}>
+        <TextLink to="/clients/$clientId" params={{ clientId: id }}>
           {name}
-        </Link>
+        </TextLink>
       )
     case 'ROLE':
       return (
-        <Link to="/roles/$roleId" params={{ roleId: id }} className={linkClass}>
+        <TextLink to="/roles/$roleId" params={{ roleId: id }}>
           {name}
-        </Link>
+        </TextLink>
       )
     case 'GROUP':
       return (
-        <Link to="/groups/$groupId" params={{ groupId: id }} className={linkClass}>
+        <TextLink to="/groups/$groupId" params={{ groupId: id }}>
           {name}
-        </Link>
+        </TextLink>
       )
     case 'RESOURCE':
       return (
-        <Link to="/resources/$resourceId" params={{ resourceId: id }} className={linkClass}>
+        <TextLink to="/resources/$resourceId" params={{ resourceId: id }}>
           {name}
-        </Link>
+        </TextLink>
       )
     default:
       return null
@@ -155,9 +153,9 @@ function ActorParty({
         name={name}
         detail={actor.user.email}
         link={
-          <Link to="/users/$userId" params={{ userId: actor.user.id }} className={linkClass}>
+          <TextLink to="/users/$userId" params={{ userId: actor.user.id }}>
             {name}
-          </Link>
+          </TextLink>
         }
       />
     )
@@ -169,9 +167,9 @@ function ActorParty({
         name={name}
         detail={kind}
         link={
-          <Link to="/clients/$clientId" params={{ clientId: actor.client.id }} className={linkClass}>
+          <TextLink to="/clients/$clientId" params={{ clientId: actor.client.id }}>
             {name}
-          </Link>
+          </TextLink>
         }
       />
     )
@@ -441,13 +439,12 @@ export function AuditEventDetailContent({
                   name={clientName ?? t('auditDetailClientUnavailable')}
                   link={
                     clientName && event.client ? (
-                      <Link
+                      <TextLink
                         to="/clients/$clientId"
                         params={{ clientId: event.client.id }}
-                        className={linkClass}
                       >
                         {clientName}
-                      </Link>
+                      </TextLink>
                     ) : null
                   }
                 />

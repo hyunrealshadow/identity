@@ -8,7 +8,7 @@ import {
   AlertTitle,
 } from '@unrealshadow/ui-kit/components/alert'
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { TableRowActions } from '#/components/table-row-actions'
 import { Info, TriangleAlert } from 'lucide-react'
 
@@ -46,6 +46,7 @@ import {
   UserSelectField,
   UserTextField,
 } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 
 
 type RelationStatus = 'any' | 'enabled' | 'disabled'
@@ -352,13 +353,13 @@ export function GroupRolesPage({
                       <DataTable.Cell>
                         <div className="min-w-56">
                           <div className="flex flex-wrap items-center gap-2">
-                            <Link
+                            <TextLink
                               to="/roles/$roleId"
                               params={{ roleId: role.id }}
-                              className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
+                              className="font-medium"
                             >
                               {name}
-                            </Link>
+                            </TextLink>
                             <RoleBuiltInChip builtIn={role.builtIn} />
                             {!role.enabled ? (
                               <Badge

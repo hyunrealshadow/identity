@@ -1,6 +1,6 @@
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Button } from '@unrealshadow/ui-kit/components/button'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { AsyncState } from '#/components/async-state'
 import { CopyableValue } from '#/components/copy-button'
@@ -26,6 +26,7 @@ import {
   UserTextField,
   UserSelectField,
 } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 import {
   permissionDisplayDescription,
   permissionDisplayName,
@@ -268,13 +269,12 @@ export function PermissionsListPage({
                         label={t('permissionCodeLabel')}
                         size="sm"
                       >
-                        <Link
+                        <TextLink
                           to="/resources/$resourceId/permissions/$permissionId"
                           params={{ resourceId, permissionId: permission.id }}
-                          className="link-underline"
                         >
                           {permission.code}
-                        </Link>
+                        </TextLink>
                       </CopyableValue>
                       {!readOnly ? (
                         <PermissionBuiltInChip builtIn={permission.builtIn} />

@@ -1,4 +1,3 @@
-import { Link } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 
 import {
@@ -11,6 +10,7 @@ import {
 import { useTranslator, type MessageKey } from '#/lib/i18n'
 import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
+import { TextLink } from '#/components/text-link'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
 import { SettingsFieldError, SettingsFormFooter } from '../components/settings-form-footer'
 import {
@@ -189,9 +189,9 @@ function AuthenticationSettingsForm({ settings }: { settings: AuthenticationSett
                     ? 'settingsEmailSignInDeliveryOff'
                     : 'settingsEmailSignInNeedsDelivery',
                 )}{' '}
-                <Link to="/email" className="link-underline">
+                <TextLink to="/email" variant="inline">
                   {t('settingsEmailSignInConfigureDelivery')}
-                </Link>
+                </TextLink>
               </p>
             ) : null}
             {serverErrors.emailSignInEnabled ? (
@@ -220,9 +220,9 @@ function AuthenticationSettingsForm({ settings }: { settings: AuthenticationSett
                     ? 'settingsPasswordResetDeliveryOff'
                     : 'settingsPasswordResetNeedsDelivery',
                 )}{' '}
-                <Link to="/email" className="link-underline">
+                <TextLink to="/email" variant="inline">
                   {t('settingsEmailSignInConfigureDelivery')}
-                </Link>
+                </TextLink>
               </p>
             ) : null}
             {serverErrors.passwordResetEnabled ? (
@@ -251,9 +251,9 @@ function AuthenticationSettingsForm({ settings }: { settings: AuthenticationSett
                     ? 'settingsRegistrationDeliveryOff'
                     : 'settingsRegistrationNeedsDelivery',
                 )}{' '}
-                <Link to="/email" className="link-underline">
+                <TextLink to="/email" variant="inline">
                   {t('settingsEmailSignInConfigureDelivery')}
-                </Link>
+                </TextLink>
               </p>
             ) : null}
             {serverErrors.registrationEnabled ? (

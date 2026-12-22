@@ -15,8 +15,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@tanstack/react-router', () => ({
+  createLink: () => ({ to, children }: { to: string; children: ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
   useNavigate: () => mocks.navigate,
-  Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
 }))
 vi.mock('#/lib/auth/context', () => ({
   useAuth: () => ({ claims: { sub: 'User:operator' } }),

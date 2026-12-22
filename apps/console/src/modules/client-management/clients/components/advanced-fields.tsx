@@ -17,7 +17,6 @@ import {
 } from '@unrealshadow/ui-kit/components/combobox'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { cn } from '@unrealshadow/ui-kit/lib/utils'
-import { Link } from '@tanstack/react-router'
 import { GripVertical } from 'lucide-react'
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 
@@ -36,6 +35,7 @@ import {
   UserTextAreaField,
   UserTextField,
 } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 import type { ClientKeyCoverage } from '../hooks/use-client-key-coverage'
 import type { ClientMetadataOptions } from '../hooks/use-client-metadata-options'
 import {
@@ -312,20 +312,19 @@ function ChoiceRow({
         : missingKey?.manage === 'client-credentials'
           ? Boolean(clientId) && fieldAffordance(permissions, 'mutation', 'addClientPublicKey')
           : false
-  const linkClass = 'font-medium link-underline'
   const manageLink =
     missingKey?.manage === 'client-credentials' && clientId ? (
-      <Link to="/clients/$clientId/credentials" params={{ clientId }} className={linkClass}>
+      <TextLink to="/clients/$clientId/credentials" params={{ clientId }} variant="inline" className="font-medium">
         {t('clientsAlgorithmManageCredentials')}
-      </Link>
+      </TextLink>
     ) : missingKey?.manage === 'signing-keys' ? (
-      <Link to="/settings/signing-keys" className={linkClass}>
+      <TextLink to="/settings/signing-keys" variant="inline" className="font-medium">
         {t('clientsAlgorithmManageKeys')}
-      </Link>
+      </TextLink>
     ) : missingKey?.manage === 'request-encryption-keys' ? (
-      <Link to="/settings/request-encryption-keys" className={linkClass}>
+      <TextLink to="/settings/request-encryption-keys" variant="inline" className="font-medium">
         {t('clientsAlgorithmManageKeys')}
-      </Link>
+      </TextLink>
     ) : null
 
   const status = unusable ? (

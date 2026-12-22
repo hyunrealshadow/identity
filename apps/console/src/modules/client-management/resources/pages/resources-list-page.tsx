@@ -2,7 +2,7 @@ import { TableRowActions, copyIdAction } from '#/components/table-row-actions'
 import { CopyableValue } from '#/components/copy-button'
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Button } from '@unrealshadow/ui-kit/components/button'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { AsyncState } from '#/components/async-state'
 import { CursorPagination } from '#/components/cursor-pagination'
@@ -30,6 +30,7 @@ import {
   UserSelectField,
   UserTextField,
 } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 import {
   RESOURCES_PAGE_SIZE,
   resourcesAppliedFilters,
@@ -223,13 +224,13 @@ export function ResourcesListPage({ search }: { search: ResourcesSearch }) {
                   primary: true,
                   sort: 'NAME',
                   render: (resource) => (
-                    <Link
+                    <TextLink
                       to="/resources/$resourceId"
                       params={{ resourceId: resource.id }}
-                      className="font-medium link-underline"
+                      className="font-medium"
                     >
                       {resource.name}
-                    </Link>
+                    </TextLink>
                   ),
                 },
                 {

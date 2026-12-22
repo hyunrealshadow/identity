@@ -11,7 +11,7 @@ import {
   AlertTitle,
 } from '@unrealshadow/ui-kit/components/alert'
 import { Button } from '@unrealshadow/ui-kit/components/button'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { Search, TriangleAlert, UserPlus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
@@ -58,6 +58,7 @@ import { rbacScope } from '#/lib/rbac-scope'
 import { RbacAccessRestricted } from '#/components/role-access'
 import { useUserDetailContext } from '#/modules/user-management/users/components/user-detail-context'
 import { UserTextField } from '#/components/form-fields'
+import { TextLink } from '#/components/text-link'
 import {
   USER_GROUPS_PAGE_SIZE,
   userGroupsAppliedFilters,
@@ -515,13 +516,13 @@ export function UserGroupsPage({
       resolveLocalizedText(node.descriptions, locale) ?? node.description
     return (
       <div className="min-w-56">
-        <Link
+        <TextLink
           to="/groups/$groupId"
           params={{ groupId: node.id }}
-          className="font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring link-underline"
+          className="font-medium"
         >
           {name}
-        </Link>
+        </TextLink>
         {description ? (
           <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
             {description}
