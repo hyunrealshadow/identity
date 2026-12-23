@@ -14,7 +14,7 @@ import {
   parseWholeNumber,
   type FieldError,
   type SettingRange,
-} from '../../settings/lib/settings-form'
+} from '../../lib/whole-number'
 
 export type EmailSettings = NonNullable<ConsoleEmailSettingsQuery['emailSettings']>
 export type EmailDelivery = EmailSettings['delivery']

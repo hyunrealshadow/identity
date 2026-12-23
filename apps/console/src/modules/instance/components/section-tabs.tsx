@@ -9,10 +9,10 @@ export type SectionPath =
   | '/settings/protocol'
   | '/settings/authentication'
   | '/settings/session'
-  | '/settings/signing-keys'
-  | '/settings/request-encryption-keys'
-  | '/settings/data-protection-keys'
-  | '/settings/pseudonymization-keys'
+  | '/keys/signing'
+  | '/keys/request-encryption'
+  | '/keys/data-protection'
+  | '/keys/pseudonymization'
   | '/email'
   | '/email/policies'
   | '/email/templates'
@@ -45,12 +45,10 @@ export function SectionTabs<Tab extends SectionTab>({
   label,
   tabs,
   pathname,
-  visible = () => true,
 }: {
   label: string
   tabs: ReadonlyArray<Tab>
   pathname: string
-  visible?: (tab: Tab) => boolean
 }) {
   const t = useTranslator()
   const current = activeSectionTab<SectionPath>(tabs, pathname)
@@ -60,29 +58,27 @@ export function SectionTabs<Tab extends SectionTab>({
       className="mb-6 overflow-x-auto overflow-y-hidden border-b border-border"
     >
       <ul className="flex min-w-max items-center gap-1">
-        {tabs
-          .filter((tab) => tab.to === current || visible(tab))
-          .map((tab) => {
-            const Icon = tab.icon
-            const active = tab.to === current
-            return (
-              <li key={tab.to}>
-                <Link
-                  to={tab.to}
-                  className={
-                    '-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ' +
-                    (active
-                      ? 'border-primary font-semibold text-foreground'
-                      : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground')
-                  }
-                  aria-current={active ? 'page' : undefined}
-                >
-                  {Icon ? <Icon className="size-4" aria-hidden="true" /> : null}
-                  {t(tab.label)}
-                </Link>
-              </li>
-            )
-          })}
+        {tabs.map((tab) => {
+          const Icon = tab.icon
+          const active = tab.to === current
+          return (
+            <li key={tab.to}>
+              <Link
+                to={tab.to}
+                className={
+                  '-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ' +
+                  (active
+                    ? 'border-primary font-semibold text-foreground'
+                    : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground')
+                }
+                aria-current={active ? 'page' : undefined}
+              >
+                {Icon ? <Icon className="size-4" aria-hidden="true" /> : null}
+                {t(tab.label)}
+              </Link>
+            </li>
+          )
+        })}
       </ul>
     </nav>
   )

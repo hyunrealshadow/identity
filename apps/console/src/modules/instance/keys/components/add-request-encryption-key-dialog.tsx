@@ -21,7 +21,7 @@ import {
 import { useConsoleQuery } from '#/lib/graphql/use-console-query'
 import { useTranslator } from '#/lib/i18n'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
-import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
+import { mutationFeedback, networkFeedback } from '../../lib/feedback'
 import { useKeyMutations } from '../hooks/key-mutations'
 import { AlgorithmSelect } from './algorithm-select'
 

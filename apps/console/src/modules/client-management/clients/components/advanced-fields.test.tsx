@@ -146,7 +146,7 @@ describe('issued signature algorithms', () => {
       screen.getByText(/has an active signing key, so ID Tokens cannot be issued\./),
     ).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Manage keys' }).getAttribute('href')).toBe(
-      '/settings/signing-keys',
+      '/keys/signing',
     )
   })
 

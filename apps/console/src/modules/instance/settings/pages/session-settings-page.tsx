@@ -10,20 +10,13 @@ import { useTranslator, type MessageKey } from '#/lib/i18n'
 import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
-import { SettingsFieldError, SettingsFormFooter } from '../components/settings-form-footer'
+import { SettingsFieldError, SettingsFormFooter } from '../../components/settings-form-footer'
 import { useSettingsDraft } from '../../components/settings-drafts'
 import { useInstanceSettings, useSettingsBlocker } from '../components/instance-settings-context'
 import { useSettingMutations } from '../hooks/setting-mutations'
-import { mutationFeedback, networkFeedback } from '../lib/feedback'
-import {
-  sessionDraft,
-  sessionInput,
-  sessionRange,
-  type FieldError,
-  type SessionDraft,
-  type SessionNumberField,
-  type SessionSettings,
-} from '../lib/settings-form'
+import { mutationFeedback, networkFeedback } from '../../lib/feedback'
+import { sessionDraft, sessionInput, sessionRange, type SessionDraft, type SessionNumberField, type SessionSettings } from '../lib/settings-form'
+import { type FieldError } from '../../lib/whole-number'
 
 export function SessionSettingsPage() {
   const { settings } = useInstanceSettings()

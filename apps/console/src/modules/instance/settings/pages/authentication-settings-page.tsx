@@ -12,21 +12,13 @@ import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { TextLink } from '#/components/text-link'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
-import { SettingsFieldError, SettingsFormFooter } from '../components/settings-form-footer'
+import { SettingsFieldError, SettingsFormFooter } from '../../components/settings-form-footer'
 import { useSettingsDraft } from '../../components/settings-drafts'
 import { useInstanceSettings, useSettingsBlocker } from '../components/instance-settings-context'
 import { useSettingMutations } from '../hooks/setting-mutations'
-import { mutationFeedback, networkFeedback } from '../lib/feedback'
-import {
-  authenticationDraft,
-  authenticationInput,
-  hashingChanged,
-  hashingRange,
-  type AuthenticationDraft,
-  type AuthenticationSettings,
-  type FieldError,
-  type HashingField,
-} from '../lib/settings-form'
+import { mutationFeedback, networkFeedback } from '../../lib/feedback'
+import { authenticationDraft, authenticationInput, hashingChanged, hashingRange, type AuthenticationDraft, type AuthenticationSettings, type HashingField } from '../lib/settings-form'
+import { type FieldError } from '../../lib/whole-number'
 
 export function AuthenticationSettingsPage() {
   const { settings } = useInstanceSettings()

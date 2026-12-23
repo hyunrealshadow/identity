@@ -12,9 +12,9 @@ import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
 import { flash } from '#/lib/flash'
 import { useSettingsDraft } from '../../components/settings-drafts'
 import { useEmailSettings, useEmailSettingsBlocker } from '../components/email-settings-context'
-import { SettingsFieldError, SettingsFormFooter } from '../../settings/components/settings-form-footer'
-import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
-import type { FieldError } from '../../settings/lib/settings-form'
+import { SettingsFieldError, SettingsFormFooter } from '../../components/settings-form-footer'
+import { mutationFeedback, networkFeedback } from '../../lib/feedback'
+import type { FieldError } from '../../lib/whole-number'
 import { useEmailMutations } from '../hooks/email-mutations'
 import {
   emailPolicyDraft,

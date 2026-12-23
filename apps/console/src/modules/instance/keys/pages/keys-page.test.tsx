@@ -6,7 +6,7 @@ import type { ConsoleKeysQuery } from '#/generated/graphql'
 import { clearAuthSession, setAuthSession } from '#/lib/auth/session'
 import { ReauthenticationControlContext } from '#/lib/auth/reauthentication-control'
 import { ConsoleStepUpProvider } from '#/lib/graphql/step-up'
-import { KeysSettingsPage } from '#/modules/instance/keys/pages/keys-settings-page'
+import { KeysPage } from '#/modules/instance/keys/pages/keys-page'
 import { renderWithLocale } from '#/test/render'
 
 const mocks = vi.hoisted(() => ({
@@ -197,7 +197,7 @@ describe('keys confirmation dialog', () => {
       traceId: 'trace-key-rotate-1',
     })
 
-    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    renderWithLocale(<KeysPage use="SIGNING" search={{}} />)
     const dialog = await openRotateConfirmation()
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Rotate key' }))
@@ -219,7 +219,7 @@ describe('keys confirmation dialog', () => {
         forbidden: false,
       })
 
-    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    renderWithLocale(<KeysPage use="SIGNING" search={{}} />)
     const dialog = await openRotateConfirmation()
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Rotate key' }))
@@ -250,7 +250,7 @@ describe('revoking the key behind the session', () => {
       errors: [],
       forbidden: false,
     })
-    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    renderWithLocale(<KeysPage use="SIGNING" search={{}} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Actions for kid-signing-1' }))
     const menu = await screen.findByRole('menu')
     await userEvent.click(within(menu).getByRole('menuitem', { name: 'Rotate and revoke' }))
@@ -290,7 +290,7 @@ describe('default signing algorithm and setAsDefault', () => {
       forbidden: false,
     })
 
-    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    renderWithLocale(<KeysPage use="SIGNING" search={{}} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Actions for kid-signing-1' }))
     const menu = await screen.findByRole('menu')
     await userEvent.click(within(menu).getByRole('menuitem', { name: 'Set as default' }))
@@ -336,7 +336,7 @@ describe('default signing algorithm and setAsDefault', () => {
           value={{ requireReauthentication: reauthenticate, waitForReauthentication }}
         >
           <ConsoleStepUpProvider>
-            <KeysSettingsPage use={use} search={{}} />
+            <KeysPage use={use} search={{}} />
           </ConsoleStepUpProvider>
         </ReauthenticationControlContext.Provider>,
       )
@@ -372,7 +372,7 @@ describe('default signing algorithm and setAsDefault', () => {
       forbidden: false,
     })
 
-    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    renderWithLocale(<KeysPage use="SIGNING" search={{}} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Add signing key' }))
     const dialog = await screen.findByRole('dialog')
     const add = within(dialog).getByRole('button', { name: 'Add key' })
@@ -402,7 +402,7 @@ describe('request encryption keys', () => {
       forbidden: false,
     })
 
-    renderWithLocale(<KeysSettingsPage use="REQUEST_ENCRYPTION" search={{}} />)
+    renderWithLocale(<KeysPage use="REQUEST_ENCRYPTION" search={{}} />)
     await userEvent.click(
       await screen.findByRole('button', { name: 'Add request encryption key' }),
     )
@@ -439,7 +439,7 @@ describe('request encryption keys', () => {
       forbidden: false,
     })
 
-    renderWithLocale(<KeysSettingsPage use="REQUEST_ENCRYPTION" search={{}} />)
+    renderWithLocale(<KeysPage use="REQUEST_ENCRYPTION" search={{}} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Actions for kid-signing-1' }))
     const menu = await screen.findByRole('menu')
     expect(within(menu).queryByRole('menuitem', { name: 'Set as default' })).toBeNull()
@@ -454,7 +454,7 @@ describe('request encryption keys', () => {
   })
 
   it('does not offer to revoke the only signing key', async () => {
-    renderWithLocale(<KeysSettingsPage use="SIGNING" search={{}} />)
+    renderWithLocale(<KeysPage use="SIGNING" search={{}} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Actions for kid-signing-1' }))
     const menu = await screen.findByRole('menu')
     expect(within(menu).queryByRole('menuitem', { name: 'Revoke' })).toBeNull()

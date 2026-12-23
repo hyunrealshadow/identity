@@ -18,7 +18,7 @@ import { useTranslator, type MessageKey } from '#/lib/i18n'
 import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
-import { SettingsFieldError, SettingsFormFooter } from '../../settings/components/settings-form-footer'
+import { SettingsFieldError, SettingsFormFooter } from '../../components/settings-form-footer'
 import { useSettingsDraft } from '../../components/settings-drafts'
 import { useEmailSettings, useEmailSettingsBlocker } from '../components/email-settings-context'
 import { SendTestEmailDialog } from '../components/send-test-email-dialog'
@@ -33,8 +33,8 @@ import {
   type EmailDeliveryDraft,
   type EmailDeliveryField,
 } from '../lib/email-form'
-import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
-import type { FieldError } from '../../settings/lib/settings-form'
+import { mutationFeedback, networkFeedback } from '../../lib/feedback'
+import type { FieldError } from '../../lib/whole-number'
 
 export function EmailDeliveryPage() {
   const { settings } = useEmailSettings()

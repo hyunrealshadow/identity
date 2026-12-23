@@ -318,11 +318,11 @@ function ChoiceRow({
         {t('clientsAlgorithmManageCredentials')}
       </TextLink>
     ) : missingKey?.manage === 'signing-keys' ? (
-      <TextLink to="/settings/signing-keys" variant="inline" className="font-medium">
+      <TextLink to="/keys/signing" variant="inline" className="font-medium">
         {t('clientsAlgorithmManageKeys')}
       </TextLink>
     ) : missingKey?.manage === 'request-encryption-keys' ? (
-      <TextLink to="/settings/request-encryption-keys" variant="inline" className="font-medium">
+      <TextLink to="/keys/request-encryption" variant="inline" className="font-medium">
         {t('clientsAlgorithmManageKeys')}
       </TextLink>
     ) : null

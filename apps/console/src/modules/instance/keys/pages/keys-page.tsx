@@ -51,8 +51,9 @@ import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import { RbacAccessRestricted } from '#/components/role-access'
 import { UserSelectField } from '#/components/form-fields'
-import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
+import { mutationFeedback, networkFeedback } from '../../lib/feedback'
 import { AddRequestEncryptionKeyDialog } from '../components/add-request-encryption-key-dialog'
+import type { KeysPath } from '../components/keys-shell'
 import { KeyStatusChip } from '../components/key-status'
 import { useKeyAccess } from '../hooks/key-access'
 import { useKeyMutations } from '../hooks/key-mutations'
@@ -79,11 +80,7 @@ type Action = keyof typeof keyOperations
 const COPY: Record<
   KeyUse,
   {
-    path:
-      | '/settings/signing-keys'
-      | '/settings/request-encryption-keys'
-      | '/settings/data-protection-keys'
-      | '/settings/pseudonymization-keys'
+    path: KeysPath
     title: MessageKey
     description: MessageKey
     listHint: MessageKey
@@ -93,7 +90,7 @@ const COPY: Record<
   }
 > = {
   SIGNING: {
-    path: '/settings/signing-keys',
+    path: '/keys/signing',
     title: 'keysSigningTitle',
     description: 'keysSigningDescription',
     listHint: 'keysSigningListHint',
@@ -102,7 +99,7 @@ const COPY: Record<
     revokeDescription: 'keysRevokeSigningDescription',
   },
   REQUEST_ENCRYPTION: {
-    path: '/settings/request-encryption-keys',
+    path: '/keys/request-encryption',
     title: 'keysRequestEncryptionTitle',
     description: 'keysRequestEncryptionDescription',
     listHint: 'keysRequestEncryptionListHint',
@@ -111,7 +108,7 @@ const COPY: Record<
     revokeDescription: 'keysRevokeRequestEncryptionDescription',
   },
   DATA_PROTECTION: {
-    path: '/settings/data-protection-keys',
+    path: '/keys/data-protection',
     title: 'keysDataProtectionTitle',
     description: 'keysDataProtectionDescription',
     listHint: 'keysDataProtectionListHint',
@@ -120,7 +117,7 @@ const COPY: Record<
     revokeDescription: 'keysRevokeDataProtectionDescription',
   },
   PSEUDONYMIZATION: {
-    path: '/settings/pseudonymization-keys',
+    path: '/keys/pseudonymization',
     title: 'keysPseudonymizationTitle',
     description: 'keysPseudonymizationDescription',
     listHint: 'keysPseudonymizationListHint',
@@ -130,7 +127,7 @@ const COPY: Record<
   },
 }
 
-export function KeysSettingsPage({ use, search }: { use: KeyUse; search: KeysSearch }) {
+export function KeysPage({ use, search }: { use: KeyUse; search: KeysSearch }) {
   const navigate = useNavigate()
   const { scope, permissionsPending } = useKeyAccess()
   if (!scope.read && !permissionsPending) {

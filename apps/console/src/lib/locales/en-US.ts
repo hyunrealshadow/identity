@@ -62,6 +62,7 @@ const shared = {
   navRoles: 'Roles',
   navEmail: 'Email',
   navSettings: 'Settings',
+  navKeys: 'Keys',
   navAudit: 'Audit',
   navAuditLog: 'Audit log',
   navPseudonyms: 'Pseudonyms',

@@ -28,7 +28,7 @@ import { useLocale, useTranslator, type MessageKey } from '#/lib/i18n'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
 import { useWorkspace } from '#/lib/workspace'
 import { KeyStatusChip } from '../../keys/components/key-status'
-import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
+import { mutationFeedback, networkFeedback } from '../../lib/feedback'
 import { usePseudonymMutations } from '../hooks/pseudonym-mutations'
 import { canConvertPseudonyms } from '../lib/pseudonym-scope'
 

@@ -63,6 +63,7 @@ const shared = {
   navRoles: '角色',
   navEmail: '邮件',
   navSettings: '设置',
+  navKeys: '密钥',
   navAudit: '审计',
   navAuditLog: '审计日志',
   navPseudonyms: '假名转换',

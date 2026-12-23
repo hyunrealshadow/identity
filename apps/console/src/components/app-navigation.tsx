@@ -12,6 +12,7 @@ import {
   Boxes,
   ChevronsLeft,
   ChevronsRight,
+  KeyRound,
   LayoutDashboard,
   Mail,
   Menu,
@@ -38,6 +39,7 @@ interface NavEntry {
     | '/audit-events'
     | '/pseudonyms'
     | '/settings'
+    | '/keys'
     | '/email'
   icon: LucideIcon
 }
@@ -80,6 +82,7 @@ const groups: NavGroup[] = [
     label: 'navInstance',
     entries: [
       { label: 'navSettings', to: '/settings', icon: Settings },
+      { label: 'navKeys', to: '/keys', icon: KeyRound },
       { label: 'navEmail', to: '/email', icon: Mail },
     ],
   },

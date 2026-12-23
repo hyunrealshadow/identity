@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  authenticationDraft,
-  authenticationInput,
-  hashingChanged,
-  parseWholeNumber,
-  protocolDraft,
-  protocolInput,
-  sessionDraft,
-  sessionInput,
-} from './settings-form'
+import { authenticationDraft, authenticationInput, hashingChanged, protocolDraft, protocolInput, sessionDraft, sessionInput } from './settings-form'
+import { parseWholeNumber } from '../../lib/whole-number'
 
 const protocol = {
   oauthVersion: 'OAUTH_2_0' as const,

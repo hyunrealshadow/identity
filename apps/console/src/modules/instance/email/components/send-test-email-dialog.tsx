@@ -20,7 +20,7 @@ import { useLocale, useTranslator } from '#/lib/i18n'
 import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
-import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
+import { mutationFeedback, networkFeedback } from '../../lib/feedback'
 import { useEmailMutations } from '../hooks/email-mutations'
 import type { EmailTemplateContentDraft } from '../lib/email-form'
 

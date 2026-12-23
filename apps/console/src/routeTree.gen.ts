@@ -14,6 +14,7 @@ import { Route as CallbackRouteImport } from './routes/callback'
 import { Route as LogoutRouteImport } from './routes/logout'
 import { Route as AppdashboardIndexRouteImport } from './routes/_app/(dashboard)/index'
 import { Route as AppinstanceEmailRouteRouteImport } from './routes/_app/(instance)/email/route'
+import { Route as AppinstanceKeysRouteRouteImport } from './routes/_app/(instance)/keys/route'
 import { Route as AppinstanceSettingsRouteRouteImport } from './routes/_app/(instance)/settings/route'
 import { Route as AppauditAuditEventsIndexRouteImport } from './routes/_app/(audit)/audit-events/index'
 import { Route as AppauditPseudonymsIndexRouteImport } from './routes/_app/(audit)/pseudonyms/index'
@@ -24,14 +25,15 @@ import { Route as AppclientManagementResourcesIndexRouteImport } from './routes/
 import { Route as AppclientManagementResourcesResourceIdRouteRouteImport } from './routes/_app/(client-management)/resources/$resourceId/route'
 import { Route as AppinstanceEmailIndexRouteImport } from './routes/_app/(instance)/email/index'
 import { Route as AppinstanceEmailPoliciesRouteImport } from './routes/_app/(instance)/email/policies'
+import { Route as AppinstanceKeysIndexRouteImport } from './routes/_app/(instance)/keys/index'
+import { Route as AppinstanceKeysDataProtectionRouteImport } from './routes/_app/(instance)/keys/data-protection'
+import { Route as AppinstanceKeysPseudonymizationRouteImport } from './routes/_app/(instance)/keys/pseudonymization'
+import { Route as AppinstanceKeysRequestEncryptionRouteImport } from './routes/_app/(instance)/keys/request-encryption'
+import { Route as AppinstanceKeysSigningRouteImport } from './routes/_app/(instance)/keys/signing'
 import { Route as AppinstanceSettingsIndexRouteImport } from './routes/_app/(instance)/settings/index'
 import { Route as AppinstanceSettingsAuthenticationRouteImport } from './routes/_app/(instance)/settings/authentication'
-import { Route as AppinstanceSettingsDataProtectionKeysRouteImport } from './routes/_app/(instance)/settings/data-protection-keys'
 import { Route as AppinstanceSettingsProtocolRouteImport } from './routes/_app/(instance)/settings/protocol'
-import { Route as AppinstanceSettingsPseudonymizationKeysRouteImport } from './routes/_app/(instance)/settings/pseudonymization-keys'
-import { Route as AppinstanceSettingsRequestEncryptionKeysRouteImport } from './routes/_app/(instance)/settings/request-encryption-keys'
 import { Route as AppinstanceSettingsSessionRouteImport } from './routes/_app/(instance)/settings/session'
-import { Route as AppinstanceSettingsSigningKeysRouteImport } from './routes/_app/(instance)/settings/signing-keys'
 import { Route as AppuserManagementGroupsIndexRouteImport } from './routes/_app/(user-management)/groups/index'
 import { Route as AppuserManagementGroupsGroupIdRouteRouteImport } from './routes/_app/(user-management)/groups/$groupId/route'
 import { Route as AppuserManagementGroupsNewRouteImport } from './routes/_app/(user-management)/groups/new'
@@ -89,6 +91,11 @@ const AppdashboardIndexRoute = AppdashboardIndexRouteImport.update({
 const AppinstanceEmailRouteRoute = AppinstanceEmailRouteRouteImport.update({
   id: '/(instance)/email',
   path: '/email',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppinstanceKeysRouteRoute = AppinstanceKeysRouteRouteImport.update({
+  id: '/(instance)/keys',
+  path: '/keys',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppinstanceSettingsRouteRoute =
@@ -149,6 +156,34 @@ const AppinstanceEmailPoliciesRoute =
     path: '/policies',
     getParentRoute: () => AppinstanceEmailRouteRoute,
   } as any)
+const AppinstanceKeysIndexRoute = AppinstanceKeysIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppinstanceKeysRouteRoute,
+} as any)
+const AppinstanceKeysDataProtectionRoute =
+  AppinstanceKeysDataProtectionRouteImport.update({
+    id: '/data-protection',
+    path: '/data-protection',
+    getParentRoute: () => AppinstanceKeysRouteRoute,
+  } as any)
+const AppinstanceKeysPseudonymizationRoute =
+  AppinstanceKeysPseudonymizationRouteImport.update({
+    id: '/pseudonymization',
+    path: '/pseudonymization',
+    getParentRoute: () => AppinstanceKeysRouteRoute,
+  } as any)
+const AppinstanceKeysRequestEncryptionRoute =
+  AppinstanceKeysRequestEncryptionRouteImport.update({
+    id: '/request-encryption',
+    path: '/request-encryption',
+    getParentRoute: () => AppinstanceKeysRouteRoute,
+  } as any)
+const AppinstanceKeysSigningRoute = AppinstanceKeysSigningRouteImport.update({
+  id: '/signing',
+  path: '/signing',
+  getParentRoute: () => AppinstanceKeysRouteRoute,
+} as any)
 const AppinstanceSettingsIndexRoute =
   AppinstanceSettingsIndexRouteImport.update({
     id: '/',
@@ -161,40 +196,16 @@ const AppinstanceSettingsAuthenticationRoute =
     path: '/authentication',
     getParentRoute: () => AppinstanceSettingsRouteRoute,
   } as any)
-const AppinstanceSettingsDataProtectionKeysRoute =
-  AppinstanceSettingsDataProtectionKeysRouteImport.update({
-    id: '/data-protection-keys',
-    path: '/data-protection-keys',
-    getParentRoute: () => AppinstanceSettingsRouteRoute,
-  } as any)
 const AppinstanceSettingsProtocolRoute =
   AppinstanceSettingsProtocolRouteImport.update({
     id: '/protocol',
     path: '/protocol',
     getParentRoute: () => AppinstanceSettingsRouteRoute,
   } as any)
-const AppinstanceSettingsPseudonymizationKeysRoute =
-  AppinstanceSettingsPseudonymizationKeysRouteImport.update({
-    id: '/pseudonymization-keys',
-    path: '/pseudonymization-keys',
-    getParentRoute: () => AppinstanceSettingsRouteRoute,
-  } as any)
-const AppinstanceSettingsRequestEncryptionKeysRoute =
-  AppinstanceSettingsRequestEncryptionKeysRouteImport.update({
-    id: '/request-encryption-keys',
-    path: '/request-encryption-keys',
-    getParentRoute: () => AppinstanceSettingsRouteRoute,
-  } as any)
 const AppinstanceSettingsSessionRoute =
   AppinstanceSettingsSessionRouteImport.update({
     id: '/session',
     path: '/session',
-    getParentRoute: () => AppinstanceSettingsRouteRoute,
-  } as any)
-const AppinstanceSettingsSigningKeysRoute =
-  AppinstanceSettingsSigningKeysRouteImport.update({
-    id: '/signing-keys',
-    path: '/signing-keys',
     getParentRoute: () => AppinstanceSettingsRouteRoute,
   } as any)
 const AppuserManagementGroupsIndexRoute =
@@ -409,6 +420,7 @@ export interface FileRoutesByFullPath {
   '/callback': typeof CallbackRoute
   '/logout': typeof LogoutRoute
   '/email': typeof AppinstanceEmailRouteRouteWithChildren
+  '/keys': typeof AppinstanceKeysRouteRouteWithChildren
   '/settings': typeof AppinstanceSettingsRouteRouteWithChildren
   '/clients/$clientId': typeof AppclientManagementClientsClientIdRouteRouteWithChildren
   '/resources/$resourceId': typeof AppclientManagementResourcesResourceIdRouteRouteWithChildren
@@ -417,13 +429,13 @@ export interface FileRoutesByFullPath {
   '/users/$userId': typeof AppuserManagementUsersUserIdRouteRouteWithChildren
   '/clients/new': typeof AppclientManagementClientsNewRoute
   '/email/policies': typeof AppinstanceEmailPoliciesRoute
+  '/keys/data-protection': typeof AppinstanceKeysDataProtectionRoute
+  '/keys/pseudonymization': typeof AppinstanceKeysPseudonymizationRoute
+  '/keys/request-encryption': typeof AppinstanceKeysRequestEncryptionRoute
+  '/keys/signing': typeof AppinstanceKeysSigningRoute
   '/settings/authentication': typeof AppinstanceSettingsAuthenticationRoute
-  '/settings/data-protection-keys': typeof AppinstanceSettingsDataProtectionKeysRoute
   '/settings/protocol': typeof AppinstanceSettingsProtocolRoute
-  '/settings/pseudonymization-keys': typeof AppinstanceSettingsPseudonymizationKeysRoute
-  '/settings/request-encryption-keys': typeof AppinstanceSettingsRequestEncryptionKeysRoute
   '/settings/session': typeof AppinstanceSettingsSessionRoute
-  '/settings/signing-keys': typeof AppinstanceSettingsSigningKeysRoute
   '/groups/new': typeof AppuserManagementGroupsNewRoute
   '/roles/new': typeof AppuserManagementRolesNewRoute
   '/users/new': typeof AppuserManagementUsersNewRoute
@@ -432,6 +444,7 @@ export interface FileRoutesByFullPath {
   '/clients/': typeof AppclientManagementClientsIndexRoute
   '/resources/': typeof AppclientManagementResourcesIndexRoute
   '/email/': typeof AppinstanceEmailIndexRoute
+  '/keys/': typeof AppinstanceKeysIndexRoute
   '/settings/': typeof AppinstanceSettingsIndexRoute
   '/groups/': typeof AppuserManagementGroupsIndexRoute
   '/roles/': typeof AppuserManagementRolesIndexRoute
@@ -468,13 +481,13 @@ export interface FileRoutesByTo {
   '/': typeof AppdashboardIndexRoute
   '/clients/new': typeof AppclientManagementClientsNewRoute
   '/email/policies': typeof AppinstanceEmailPoliciesRoute
+  '/keys/data-protection': typeof AppinstanceKeysDataProtectionRoute
+  '/keys/pseudonymization': typeof AppinstanceKeysPseudonymizationRoute
+  '/keys/request-encryption': typeof AppinstanceKeysRequestEncryptionRoute
+  '/keys/signing': typeof AppinstanceKeysSigningRoute
   '/settings/authentication': typeof AppinstanceSettingsAuthenticationRoute
-  '/settings/data-protection-keys': typeof AppinstanceSettingsDataProtectionKeysRoute
   '/settings/protocol': typeof AppinstanceSettingsProtocolRoute
-  '/settings/pseudonymization-keys': typeof AppinstanceSettingsPseudonymizationKeysRoute
-  '/settings/request-encryption-keys': typeof AppinstanceSettingsRequestEncryptionKeysRoute
   '/settings/session': typeof AppinstanceSettingsSessionRoute
-  '/settings/signing-keys': typeof AppinstanceSettingsSigningKeysRoute
   '/groups/new': typeof AppuserManagementGroupsNewRoute
   '/roles/new': typeof AppuserManagementRolesNewRoute
   '/users/new': typeof AppuserManagementUsersNewRoute
@@ -483,6 +496,7 @@ export interface FileRoutesByTo {
   '/clients': typeof AppclientManagementClientsIndexRoute
   '/resources': typeof AppclientManagementResourcesIndexRoute
   '/email': typeof AppinstanceEmailIndexRoute
+  '/keys': typeof AppinstanceKeysIndexRoute
   '/settings': typeof AppinstanceSettingsIndexRoute
   '/groups': typeof AppuserManagementGroupsIndexRoute
   '/roles': typeof AppuserManagementRolesIndexRoute
@@ -519,6 +533,7 @@ export interface FileRoutesById {
   '/callback': typeof CallbackRoute
   '/logout': typeof LogoutRoute
   '/_app/(instance)/email': typeof AppinstanceEmailRouteRouteWithChildren
+  '/_app/(instance)/keys': typeof AppinstanceKeysRouteRouteWithChildren
   '/_app/(instance)/settings': typeof AppinstanceSettingsRouteRouteWithChildren
   '/_app/(dashboard)/': typeof AppdashboardIndexRoute
   '/_app/(client-management)/clients/$clientId': typeof AppclientManagementClientsClientIdRouteRouteWithChildren
@@ -528,13 +543,13 @@ export interface FileRoutesById {
   '/_app/(user-management)/users/$userId': typeof AppuserManagementUsersUserIdRouteRouteWithChildren
   '/_app/(client-management)/clients/new': typeof AppclientManagementClientsNewRoute
   '/_app/(instance)/email/policies': typeof AppinstanceEmailPoliciesRoute
+  '/_app/(instance)/keys/data-protection': typeof AppinstanceKeysDataProtectionRoute
+  '/_app/(instance)/keys/pseudonymization': typeof AppinstanceKeysPseudonymizationRoute
+  '/_app/(instance)/keys/request-encryption': typeof AppinstanceKeysRequestEncryptionRoute
+  '/_app/(instance)/keys/signing': typeof AppinstanceKeysSigningRoute
   '/_app/(instance)/settings/authentication': typeof AppinstanceSettingsAuthenticationRoute
-  '/_app/(instance)/settings/data-protection-keys': typeof AppinstanceSettingsDataProtectionKeysRoute
   '/_app/(instance)/settings/protocol': typeof AppinstanceSettingsProtocolRoute
-  '/_app/(instance)/settings/pseudonymization-keys': typeof AppinstanceSettingsPseudonymizationKeysRoute
-  '/_app/(instance)/settings/request-encryption-keys': typeof AppinstanceSettingsRequestEncryptionKeysRoute
   '/_app/(instance)/settings/session': typeof AppinstanceSettingsSessionRoute
-  '/_app/(instance)/settings/signing-keys': typeof AppinstanceSettingsSigningKeysRoute
   '/_app/(user-management)/groups/new': typeof AppuserManagementGroupsNewRoute
   '/_app/(user-management)/roles/new': typeof AppuserManagementRolesNewRoute
   '/_app/(user-management)/users/new': typeof AppuserManagementUsersNewRoute
@@ -543,6 +558,7 @@ export interface FileRoutesById {
   '/_app/(client-management)/clients/': typeof AppclientManagementClientsIndexRoute
   '/_app/(client-management)/resources/': typeof AppclientManagementResourcesIndexRoute
   '/_app/(instance)/email/': typeof AppinstanceEmailIndexRoute
+  '/_app/(instance)/keys/': typeof AppinstanceKeysIndexRoute
   '/_app/(instance)/settings/': typeof AppinstanceSettingsIndexRoute
   '/_app/(user-management)/groups/': typeof AppuserManagementGroupsIndexRoute
   '/_app/(user-management)/roles/': typeof AppuserManagementRolesIndexRoute
@@ -580,6 +596,7 @@ export interface FileRouteTypes {
     | '/callback'
     | '/logout'
     | '/email'
+    | '/keys'
     | '/settings'
     | '/clients/$clientId'
     | '/resources/$resourceId'
@@ -588,13 +605,13 @@ export interface FileRouteTypes {
     | '/users/$userId'
     | '/clients/new'
     | '/email/policies'
+    | '/keys/data-protection'
+    | '/keys/pseudonymization'
+    | '/keys/request-encryption'
+    | '/keys/signing'
     | '/settings/authentication'
-    | '/settings/data-protection-keys'
     | '/settings/protocol'
-    | '/settings/pseudonymization-keys'
-    | '/settings/request-encryption-keys'
     | '/settings/session'
-    | '/settings/signing-keys'
     | '/groups/new'
     | '/roles/new'
     | '/users/new'
@@ -603,6 +620,7 @@ export interface FileRouteTypes {
     | '/clients/'
     | '/resources/'
     | '/email/'
+    | '/keys/'
     | '/settings/'
     | '/groups/'
     | '/roles/'
@@ -639,13 +657,13 @@ export interface FileRouteTypes {
     | '/'
     | '/clients/new'
     | '/email/policies'
+    | '/keys/data-protection'
+    | '/keys/pseudonymization'
+    | '/keys/request-encryption'
+    | '/keys/signing'
     | '/settings/authentication'
-    | '/settings/data-protection-keys'
     | '/settings/protocol'
-    | '/settings/pseudonymization-keys'
-    | '/settings/request-encryption-keys'
     | '/settings/session'
-    | '/settings/signing-keys'
     | '/groups/new'
     | '/roles/new'
     | '/users/new'
@@ -654,6 +672,7 @@ export interface FileRouteTypes {
     | '/clients'
     | '/resources'
     | '/email'
+    | '/keys'
     | '/settings'
     | '/groups'
     | '/roles'
@@ -689,6 +708,7 @@ export interface FileRouteTypes {
     | '/callback'
     | '/logout'
     | '/_app/(instance)/email'
+    | '/_app/(instance)/keys'
     | '/_app/(instance)/settings'
     | '/_app/(dashboard)/'
     | '/_app/(client-management)/clients/$clientId'
@@ -698,13 +718,13 @@ export interface FileRouteTypes {
     | '/_app/(user-management)/users/$userId'
     | '/_app/(client-management)/clients/new'
     | '/_app/(instance)/email/policies'
+    | '/_app/(instance)/keys/data-protection'
+    | '/_app/(instance)/keys/pseudonymization'
+    | '/_app/(instance)/keys/request-encryption'
+    | '/_app/(instance)/keys/signing'
     | '/_app/(instance)/settings/authentication'
-    | '/_app/(instance)/settings/data-protection-keys'
     | '/_app/(instance)/settings/protocol'
-    | '/_app/(instance)/settings/pseudonymization-keys'
-    | '/_app/(instance)/settings/request-encryption-keys'
     | '/_app/(instance)/settings/session'
-    | '/_app/(instance)/settings/signing-keys'
     | '/_app/(user-management)/groups/new'
     | '/_app/(user-management)/roles/new'
     | '/_app/(user-management)/users/new'
@@ -713,6 +733,7 @@ export interface FileRouteTypes {
     | '/_app/(client-management)/clients/'
     | '/_app/(client-management)/resources/'
     | '/_app/(instance)/email/'
+    | '/_app/(instance)/keys/'
     | '/_app/(instance)/settings/'
     | '/_app/(user-management)/groups/'
     | '/_app/(user-management)/roles/'
@@ -787,6 +808,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppinstanceEmailRouteRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/(instance)/keys': {
+      id: '/_app/(instance)/keys'
+      path: '/keys'
+      fullPath: '/keys'
+      preLoaderRoute: typeof AppinstanceKeysRouteRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/(instance)/settings': {
       id: '/_app/(instance)/settings'
       path: '/settings'
@@ -857,6 +885,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppinstanceEmailPoliciesRouteImport
       parentRoute: typeof AppinstanceEmailRouteRoute
     }
+    '/_app/(instance)/keys/': {
+      id: '/_app/(instance)/keys/'
+      path: '/'
+      fullPath: '/keys/'
+      preLoaderRoute: typeof AppinstanceKeysIndexRouteImport
+      parentRoute: typeof AppinstanceKeysRouteRoute
+    }
+    '/_app/(instance)/keys/data-protection': {
+      id: '/_app/(instance)/keys/data-protection'
+      path: '/data-protection'
+      fullPath: '/keys/data-protection'
+      preLoaderRoute: typeof AppinstanceKeysDataProtectionRouteImport
+      parentRoute: typeof AppinstanceKeysRouteRoute
+    }
+    '/_app/(instance)/keys/pseudonymization': {
+      id: '/_app/(instance)/keys/pseudonymization'
+      path: '/pseudonymization'
+      fullPath: '/keys/pseudonymization'
+      preLoaderRoute: typeof AppinstanceKeysPseudonymizationRouteImport
+      parentRoute: typeof AppinstanceKeysRouteRoute
+    }
+    '/_app/(instance)/keys/request-encryption': {
+      id: '/_app/(instance)/keys/request-encryption'
+      path: '/request-encryption'
+      fullPath: '/keys/request-encryption'
+      preLoaderRoute: typeof AppinstanceKeysRequestEncryptionRouteImport
+      parentRoute: typeof AppinstanceKeysRouteRoute
+    }
+    '/_app/(instance)/keys/signing': {
+      id: '/_app/(instance)/keys/signing'
+      path: '/signing'
+      fullPath: '/keys/signing'
+      preLoaderRoute: typeof AppinstanceKeysSigningRouteImport
+      parentRoute: typeof AppinstanceKeysRouteRoute
+    }
     '/_app/(instance)/settings/': {
       id: '/_app/(instance)/settings/'
       path: '/'
@@ -871,13 +934,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppinstanceSettingsAuthenticationRouteImport
       parentRoute: typeof AppinstanceSettingsRouteRoute
     }
-    '/_app/(instance)/settings/data-protection-keys': {
-      id: '/_app/(instance)/settings/data-protection-keys'
-      path: '/data-protection-keys'
-      fullPath: '/settings/data-protection-keys'
-      preLoaderRoute: typeof AppinstanceSettingsDataProtectionKeysRouteImport
-      parentRoute: typeof AppinstanceSettingsRouteRoute
-    }
     '/_app/(instance)/settings/protocol': {
       id: '/_app/(instance)/settings/protocol'
       path: '/protocol'
@@ -885,32 +941,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppinstanceSettingsProtocolRouteImport
       parentRoute: typeof AppinstanceSettingsRouteRoute
     }
-    '/_app/(instance)/settings/pseudonymization-keys': {
-      id: '/_app/(instance)/settings/pseudonymization-keys'
-      path: '/pseudonymization-keys'
-      fullPath: '/settings/pseudonymization-keys'
-      preLoaderRoute: typeof AppinstanceSettingsPseudonymizationKeysRouteImport
-      parentRoute: typeof AppinstanceSettingsRouteRoute
-    }
-    '/_app/(instance)/settings/request-encryption-keys': {
-      id: '/_app/(instance)/settings/request-encryption-keys'
-      path: '/request-encryption-keys'
-      fullPath: '/settings/request-encryption-keys'
-      preLoaderRoute: typeof AppinstanceSettingsRequestEncryptionKeysRouteImport
-      parentRoute: typeof AppinstanceSettingsRouteRoute
-    }
     '/_app/(instance)/settings/session': {
       id: '/_app/(instance)/settings/session'
       path: '/session'
       fullPath: '/settings/session'
       preLoaderRoute: typeof AppinstanceSettingsSessionRouteImport
-      parentRoute: typeof AppinstanceSettingsRouteRoute
-    }
-    '/_app/(instance)/settings/signing-keys': {
-      id: '/_app/(instance)/settings/signing-keys'
-      path: '/signing-keys'
-      fullPath: '/settings/signing-keys'
-      preLoaderRoute: typeof AppinstanceSettingsSigningKeysRouteImport
       parentRoute: typeof AppinstanceSettingsRouteRoute
     }
     '/_app/(user-management)/groups/': {
@@ -1173,14 +1208,29 @@ const AppinstanceEmailRouteRouteWithChildren =
     AppinstanceEmailRouteRouteChildren,
   )
 
+interface AppinstanceKeysRouteRouteChildren {
+  AppinstanceKeysDataProtectionRoute: typeof AppinstanceKeysDataProtectionRoute
+  AppinstanceKeysPseudonymizationRoute: typeof AppinstanceKeysPseudonymizationRoute
+  AppinstanceKeysRequestEncryptionRoute: typeof AppinstanceKeysRequestEncryptionRoute
+  AppinstanceKeysSigningRoute: typeof AppinstanceKeysSigningRoute
+  AppinstanceKeysIndexRoute: typeof AppinstanceKeysIndexRoute
+}
+
+const AppinstanceKeysRouteRouteChildren: AppinstanceKeysRouteRouteChildren = {
+  AppinstanceKeysDataProtectionRoute: AppinstanceKeysDataProtectionRoute,
+  AppinstanceKeysPseudonymizationRoute: AppinstanceKeysPseudonymizationRoute,
+  AppinstanceKeysRequestEncryptionRoute: AppinstanceKeysRequestEncryptionRoute,
+  AppinstanceKeysSigningRoute: AppinstanceKeysSigningRoute,
+  AppinstanceKeysIndexRoute: AppinstanceKeysIndexRoute,
+}
+
+const AppinstanceKeysRouteRouteWithChildren =
+  AppinstanceKeysRouteRoute._addFileChildren(AppinstanceKeysRouteRouteChildren)
+
 interface AppinstanceSettingsRouteRouteChildren {
   AppinstanceSettingsAuthenticationRoute: typeof AppinstanceSettingsAuthenticationRoute
-  AppinstanceSettingsDataProtectionKeysRoute: typeof AppinstanceSettingsDataProtectionKeysRoute
   AppinstanceSettingsProtocolRoute: typeof AppinstanceSettingsProtocolRoute
-  AppinstanceSettingsPseudonymizationKeysRoute: typeof AppinstanceSettingsPseudonymizationKeysRoute
-  AppinstanceSettingsRequestEncryptionKeysRoute: typeof AppinstanceSettingsRequestEncryptionKeysRoute
   AppinstanceSettingsSessionRoute: typeof AppinstanceSettingsSessionRoute
-  AppinstanceSettingsSigningKeysRoute: typeof AppinstanceSettingsSigningKeysRoute
   AppinstanceSettingsIndexRoute: typeof AppinstanceSettingsIndexRoute
 }
 
@@ -1188,15 +1238,8 @@ const AppinstanceSettingsRouteRouteChildren: AppinstanceSettingsRouteRouteChildr
   {
     AppinstanceSettingsAuthenticationRoute:
       AppinstanceSettingsAuthenticationRoute,
-    AppinstanceSettingsDataProtectionKeysRoute:
-      AppinstanceSettingsDataProtectionKeysRoute,
     AppinstanceSettingsProtocolRoute: AppinstanceSettingsProtocolRoute,
-    AppinstanceSettingsPseudonymizationKeysRoute:
-      AppinstanceSettingsPseudonymizationKeysRoute,
-    AppinstanceSettingsRequestEncryptionKeysRoute:
-      AppinstanceSettingsRequestEncryptionKeysRoute,
     AppinstanceSettingsSessionRoute: AppinstanceSettingsSessionRoute,
-    AppinstanceSettingsSigningKeysRoute: AppinstanceSettingsSigningKeysRoute,
     AppinstanceSettingsIndexRoute: AppinstanceSettingsIndexRoute,
   }
 
@@ -1336,6 +1379,7 @@ const AppuserManagementUsersUserIdRouteRouteWithChildren =
 
 interface AppRouteRouteChildren {
   AppinstanceEmailRouteRoute: typeof AppinstanceEmailRouteRouteWithChildren
+  AppinstanceKeysRouteRoute: typeof AppinstanceKeysRouteRouteWithChildren
   AppinstanceSettingsRouteRoute: typeof AppinstanceSettingsRouteRouteWithChildren
   AppdashboardIndexRoute: typeof AppdashboardIndexRoute
   AppclientManagementClientsClientIdRouteRoute: typeof AppclientManagementClientsClientIdRouteRouteWithChildren
@@ -1358,6 +1402,7 @@ interface AppRouteRouteChildren {
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppinstanceEmailRouteRoute: AppinstanceEmailRouteRouteWithChildren,
+  AppinstanceKeysRouteRoute: AppinstanceKeysRouteRouteWithChildren,
   AppinstanceSettingsRouteRoute: AppinstanceSettingsRouteRouteWithChildren,
   AppdashboardIndexRoute: AppdashboardIndexRoute,
   AppclientManagementClientsClientIdRouteRoute:
