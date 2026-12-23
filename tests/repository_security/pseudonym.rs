@@ -34,7 +34,7 @@ use identity_infrastructure::{
         repository::{key::PgKeyRepository, pseudonym::PgPseudonymRepository},
         seed,
     },
-    settings::CachedRuntimeKeyRingProvider,
+    key::CachedRuntimeKeyRingProvider,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::DatabaseConnection;

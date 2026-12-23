@@ -22,8 +22,8 @@ use identity_application::{
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use super::cache::ReloadableCache;
 use crate::database::repository::setting::{StoredEmailDelivery, load_email_delivery};
+use crate::settings::cache::ReloadableCache;
 
 /// Reads the stored delivery settings with their secrets.
 #[async_trait]

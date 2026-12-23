@@ -56,8 +56,8 @@ use identity_infrastructure::{
         },
         seed,
     },
+    email::CachedEmailDelivery,
     email::TeraEmailTemplateRenderer,
-    settings::CachedEmailDelivery,
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};

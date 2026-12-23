@@ -11,12 +11,13 @@ use identity_application::{
 use sea_orm::DatabaseConnection;
 
 use super::{
-    email_delivery::CachedEmailDelivery,
-    key_ring::CachedRuntimeKeyRingProvider,
-    openid_connect::CachedCorsOrigins,
     refresher::SettingsRefresher,
     registry::{SettingRegistry, application_setting_registry},
     store::SettingsStore,
+};
+use crate::{
+    email::CachedEmailDelivery, key::CachedRuntimeKeyRingProvider,
+    openid_connect::CachedCorsOrigins,
 };
 
 #[derive(Clone)]

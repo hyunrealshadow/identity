@@ -20,10 +20,10 @@ use identity_domain::{
 };
 use sea_orm::DatabaseConnection;
 
-use super::cache::ReloadableCache;
 use crate::{
     crypto::signing_algorithm::SigningAlgorithmDetectorImpl,
     database::repository::key::PgKeyRepository, observability::pii,
+    settings::cache::ReloadableCache,
 };
 
 pub struct CachedRuntimeKeyRingProvider {

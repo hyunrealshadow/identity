@@ -6,7 +6,6 @@ use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, JoinType, QueryFilter, QuerySelect, RelationTrait,
 };
 
-use super::cache::ReloadableCache;
 use crate::database::entity::{
     client::Column as ClientColumn,
     client_openid_connect::Relation as ClientOpenIdConnectRelation,
@@ -16,6 +15,7 @@ use crate::database::entity::{
         Relation as ClientOpenIdConnectCorsOriginRelation,
     },
 };
+use crate::settings::cache::ReloadableCache;
 
 /// A global, read-only setting derived from per-client CORS origin rows.
 pub struct CachedCorsOrigins {

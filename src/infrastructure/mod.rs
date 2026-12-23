@@ -11,6 +11,7 @@ pub mod database;
 pub mod email;
 pub mod i18n;
 pub mod jobs;
+pub mod key;
 pub mod lifecycle;
 pub mod observability;
 pub mod openid_connect;
