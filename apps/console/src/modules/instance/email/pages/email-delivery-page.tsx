@@ -19,14 +19,10 @@ import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import { SettingsFieldError, SettingsFormFooter } from '../../settings/components/settings-form-footer'
-import {
-  useInstanceSettings,
-  useSettingsBlocker,
-  useSettingsDraft,
-} from '../../settings/components/instance-settings-context'
+import { useSettingsDraft } from '../../components/settings-drafts'
+import { useEmailSettings, useEmailSettingsBlocker } from '../components/email-settings-context'
 import { SendTestEmailDialog } from '../components/send-test-email-dialog'
 import { useEmailMutations } from '../hooks/email-mutations'
-import { useEmailScope } from '../lib/email-scope'
 import {
   SMTP_DEFAULT_PORTS,
   emailDeliveryDirty,
@@ -41,8 +37,8 @@ import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
 import type { FieldError } from '../../settings/lib/settings-form'
 
 export function EmailDeliveryPage() {
-  const { settings } = useInstanceSettings()
-  const blocked = useSettingsBlocker()
+  const { settings } = useEmailSettings()
+  const blocked = useEmailSettingsBlocker()
   if (blocked) return blocked
   if (!settings) {
     return (
@@ -53,7 +49,7 @@ export function EmailDeliveryPage() {
       </div>
     )
   }
-  return <EmailDeliveryForm key={settings.email.delivery.version} delivery={settings.email.delivery} />
+  return <EmailDeliveryForm key={settings.delivery.version} delivery={settings.delivery} />
 }
 
 /** A single-line text control at the end of a settings row. */
@@ -100,8 +96,7 @@ function TextControl({
 
 function EmailDeliveryForm({ delivery }: { delivery: EmailDelivery }) {
   const t = useTranslator()
-  const { query } = useInstanceSettings()
-  const scope = useEmailScope()
+  const { query, scope } = useEmailSettings()
   const mutations = useEmailMutations()
   const testDialog = useOverlayState()
   const errorPrefix = useId()

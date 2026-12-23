@@ -54,7 +54,7 @@ pub const VIEWER_PRESET: BuiltInPreset = BuiltInPreset {
 
 pub const BUILT_IN_PRESETS: [BuiltInPreset; 3] = [OWNER_PRESET, ADMIN_PRESET, VIEWER_PRESET];
 
-const ADMIN_PERMISSIONS: [ManagementScope; 25] = [
+const ADMIN_PERMISSIONS: [ManagementScope; 26] = [
     ManagementScope::UsersRead,
     ManagementScope::UsersWrite,
     ManagementScope::SessionsRead,
@@ -69,6 +69,7 @@ const ADMIN_PERMISSIONS: [ManagementScope; 25] = [
     ManagementScope::ScopesRead,
     ManagementScope::ScopesWrite,
     ManagementScope::SettingsRead,
+    ManagementScope::EmailSettingsRead,
     ManagementScope::KeysRead,
     ManagementScope::AuditRead,
     ManagementScope::RolesRead,
@@ -82,7 +83,7 @@ const ADMIN_PERMISSIONS: [ManagementScope; 25] = [
     ManagementScope::GroupMembersWrite,
 ];
 
-const VIEWER_PERMISSIONS: [ManagementScope; 13] = [
+const VIEWER_PERMISSIONS: [ManagementScope; 14] = [
     ManagementScope::UsersRead,
     ManagementScope::SessionsRead,
     ManagementScope::ClientsRead,
@@ -90,6 +91,7 @@ const VIEWER_PERMISSIONS: [ManagementScope; 13] = [
     ManagementScope::ResourcesRead,
     ManagementScope::ScopesRead,
     ManagementScope::SettingsRead,
+    ManagementScope::EmailSettingsRead,
     ManagementScope::KeysRead,
     ManagementScope::AuditRead,
     ManagementScope::RolesRead,
@@ -168,8 +170,8 @@ mod tests {
     #[test]
     fn preset_scopes_keep_expected_sizes() {
         assert_eq!(OWNER_PRESET.permissions.len(), ManagementScope::ALL.len());
-        assert_eq!(ADMIN_PRESET.permissions.len(), 25);
-        assert_eq!(VIEWER_PRESET.permissions.len(), 13);
+        assert_eq!(ADMIN_PRESET.permissions.len(), 26);
+        assert_eq!(VIEWER_PRESET.permissions.len(), 14);
         assert_eq!(BUILT_IN_PRESETS.len(), 3);
     }
 }

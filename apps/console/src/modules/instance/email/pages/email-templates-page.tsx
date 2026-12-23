@@ -3,17 +3,14 @@ import { ChevronRight } from 'lucide-react'
 
 import { SettingsGroup, SettingsGroupSkeleton } from '#/components/settings-section'
 import { useTranslator } from '#/lib/i18n'
-import {
-  useInstanceSettings,
-  useSettingsBlocker,
-} from '../../settings/components/instance-settings-context'
+import { useEmailSettings, useEmailSettingsBlocker } from '../components/email-settings-context'
 import { EmailTemplateStatusChip } from '../components/email-template-status'
 import { emailTemplateLabels, emailTemplateSlug } from '../lib/email-form'
 
 export function EmailTemplatesPage() {
   const t = useTranslator()
-  const { settings } = useInstanceSettings()
-  const blocked = useSettingsBlocker()
+  const { settings } = useEmailSettings()
+  const blocked = useEmailSettingsBlocker()
   if (blocked) return blocked
   if (!settings) {
     return (
@@ -24,7 +21,7 @@ export function EmailTemplatesPage() {
   }
   return (
     <SettingsGroup description={t('settingsEmailTemplatesSectionHint')}>
-      {settings.email.templates.map((template) => {
+      {settings.templates.map((template) => {
         const labels = emailTemplateLabels[template.kind]
         return (
           // The whole row opens the editor, so it is one link rather than a

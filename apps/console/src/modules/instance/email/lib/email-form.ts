@@ -1,4 +1,5 @@
 import type {
+  ConsoleEmailSettingsQuery,
   EmailAuthenticationMethod,
   EmailTemplateKind,
   EmailTemplatePreviewScenario,
@@ -12,11 +13,10 @@ import type { MessageKey } from '#/lib/i18n'
 import {
   parseWholeNumber,
   type FieldError,
-  type InstanceSettings,
   type SettingRange,
 } from '../../settings/lib/settings-form'
 
-export type EmailSettings = InstanceSettings['email']
+export type EmailSettings = NonNullable<ConsoleEmailSettingsQuery['emailSettings']>
 export type EmailDelivery = EmailSettings['delivery']
 export type EmailPolicy = EmailSettings['policy']
 export type EmailTemplate = EmailSettings['templates'][number]

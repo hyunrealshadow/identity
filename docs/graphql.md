@@ -262,7 +262,7 @@ Responses use a single envelope:
 
 ## Management scope catalog
 
-These 30 scopes of `urn:identity:graphql` are defined by the server and regenerated into
+These 35 scopes of `urn:identity:graphql` are defined by the server and regenerated into
 `graphql/management-scopes.json`. `authentication` is the human requirement;
 `machine` indicates whether client-credentials tokens may use the scope, always
 subject to the client's live granted-scope ceiling.
@@ -285,7 +285,12 @@ subject to the client's live granted-scope ceiling.
 | `scope.read` | AAL2 | yes |
 | `scope.write` | AAL2 | yes |
 | `setting.read` | AAL2 | yes |
-| `setting.write` | RECENT_AAL2 | no |
+| `setting.protocol.write` | RECENT_AAL2 | no |
+| `setting.authentication.write` | RECENT_AAL2 | no |
+| `setting.session.write` | RECENT_AAL2 | no |
+| `setting.email.read` | AAL2 | yes |
+| `setting.email.write` | RECENT_AAL2 | no |
+| `setting.email_template.write` | RECENT_AAL2 | no |
 | `key.read` | AAL2 | yes |
 | `key.write` | RECENT_AAL2 | no |
 | `key.revoke` | RECENT_AAL2 | no |
@@ -304,6 +309,13 @@ Read scopes read; write scopes change the definition or relationship. There is
 no implicit read inheritance from a write scope, and no wildcard management
 grant. Built-in roles are combinations of these exact entries; see
 [Built-in definitions](authorization.md#built-in-definitions).
+
+`setting.read` covers the general, protocol, authentication and session settings
+returned by `instanceSettings`. Email delivery, policy and templates are read
+through `emailSettings` with `setting.email.read`. Each write scope changes only
+its own section: `setting.email.write` covers delivery, policy and
+`sendTestEmail`, while `setting.email_template.write` covers templates and
+`sendTestEmailTemplate`.
 
 ## Generated artifacts
 

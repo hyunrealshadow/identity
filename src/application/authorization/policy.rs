@@ -315,15 +315,15 @@ mod tests {
     #[test]
     fn recent_aal2_is_strict_for_sensitive_scope() {
         let user = UserOid::generate();
-        let authority = authority(user, [ManagementScope::SettingsWrite]);
+        let authority = authority(user, [ManagementScope::AuthenticationSettingsWrite]);
         let current = CurrentManagementAuthority::UserPermissions(authority);
-        let token = scopes(&[ManagementScope::SettingsWrite]);
+        let token = scopes(&[ManagementScope::AuthenticationSettingsWrite]);
         let old_aal2 = actor(user, HumanAuthenticationContext::aal2(Some(at(100))));
         assert_eq!(
             evaluate_management_authority(&request(
                 &old_aal2,
                 &token,
-                ManagementScope::SettingsWrite,
+                ManagementScope::AuthenticationSettingsWrite,
                 ManagementTarget::instance(),
                 &current,
                 at(1_000),
@@ -335,7 +335,7 @@ mod tests {
             evaluate_management_authority(&request(
                 &aal1,
                 &token,
-                ManagementScope::SettingsWrite,
+                ManagementScope::AuthenticationSettingsWrite,
                 ManagementTarget::instance(),
                 &current,
                 at(1_000),
@@ -351,7 +351,10 @@ mod tests {
         let client_oid = identity_domain::client::ClientOid::generate();
         let authority = CurrentManagementAuthority::ClientScopes(ClientScopeAuthority::new(
             client_oid,
-            [ManagementScope::UsersRead, ManagementScope::SettingsWrite],
+            [
+                ManagementScope::UsersRead,
+                ManagementScope::AuthenticationSettingsWrite,
+            ],
         ));
         let actor =
             ActorContext::for_client(client_oid, RequestId::new("request-machine").unwrap(), None);
@@ -372,16 +375,16 @@ mod tests {
             HumanAuthenticationRequirement::None
         );
 
-        let human_only = scopes(&[ManagementScope::SettingsWrite]);
+        let human_only = scopes(&[ManagementScope::AuthenticationSettingsWrite]);
         let denied = ManagementAuthorizationRequest {
             token_scopes: &human_only,
-            required: ManagementScope::SettingsWrite,
+            required: ManagementScope::AuthenticationSettingsWrite,
             ..request
         };
         assert_eq!(
             evaluate_management_authority(&denied),
             Err(ManagementAuthorizationError::HumanOnlyCapability {
-                scope: ManagementScope::SettingsWrite
+                scope: ManagementScope::AuthenticationSettingsWrite
             })
         );
     }

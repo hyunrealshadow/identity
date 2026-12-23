@@ -76,19 +76,27 @@ export function SendTestEmailDialog({
     setPending(true)
     setFeedback(null)
     try {
-      const result = await mutations.sendTestEmail({
-        recipient: trimmed,
-        locale,
-        template: template
-          ? {
-              kind: template.kind,
-              locale: template.locale,
-              scenario: template.scenario ?? null,
-              content: template.content,
-            }
-          : null,
-      })
-      if (!result.data?.sendTestEmail?.sent) {
+      let result: Parameters<typeof mutationFeedback>[0]
+      let sent: boolean
+      if (template) {
+        const response = await mutations.sendTestTemplate({
+          recipient: trimmed,
+          locale,
+          template: {
+            kind: template.kind,
+            locale: template.locale,
+            scenario: template.scenario ?? null,
+            content: template.content,
+          },
+        })
+        result = response
+        sent = response.data?.sendTestEmailTemplate?.sent ?? false
+      } else {
+        const response = await mutations.sendTestEmail({ recipient: trimmed, locale })
+        result = response
+        sent = response.data?.sendTestEmail?.sent ?? false
+      }
+      if (!sent) {
         const fields = fieldErrorMap(result.errors)
         if (fields.recipient) setError(fields.recipient)
         else setFeedback(mutationFeedback(result, 'missing_send_test_email_payload'))

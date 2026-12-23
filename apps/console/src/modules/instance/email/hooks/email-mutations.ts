@@ -1,13 +1,17 @@
 import { useMemo } from 'react'
 
 import {
+  ConsoleEmailSettingsDocument,
   ConsoleInstanceSettingsDocument,
   ConsoleSendTestEmailDocument,
+  ConsoleSendTestEmailTemplateDocument,
   ConsoleUpdateEmailDeliverySettingsDocument,
   ConsoleUpdateEmailPolicySettingsDocument,
   ConsoleUpdateEmailTemplateDocument,
   type ConsoleSendTestEmailMutation,
   type ConsoleSendTestEmailMutationVariables,
+  type ConsoleSendTestEmailTemplateMutation,
+  type ConsoleSendTestEmailTemplateMutationVariables,
   type ConsoleUpdateEmailDeliverySettingsMutation,
   type ConsoleUpdateEmailDeliverySettingsMutationVariables,
   type ConsoleUpdateEmailPolicySettingsMutation,
@@ -15,6 +19,7 @@ import {
   type ConsoleUpdateEmailTemplateMutation,
   type ConsoleUpdateEmailTemplateMutationVariables,
   type SendTestEmailInput,
+  type SendTestEmailTemplateInput,
   type UpdateEmailDeliverySettingsInput,
   type UpdateEmailPolicySettingsInput,
   type UpdateEmailTemplateInput,
@@ -33,7 +38,8 @@ export function useEmailMutations() {
         >(
           ConsoleUpdateEmailDeliverySettingsDocument,
           { input: { ...input, clientMutationId: nextClientMutationId() } },
-          [ConsoleInstanceSettingsDocument],
+          // The authentication settings report whether email can be sent.
+          [ConsoleEmailSettingsDocument, ConsoleInstanceSettingsDocument],
         )
       },
       updatePolicy(input: Omit<UpdateEmailPolicySettingsInput, 'clientMutationId'>) {
@@ -43,7 +49,7 @@ export function useEmailMutations() {
         >(
           ConsoleUpdateEmailPolicySettingsDocument,
           { input: { ...input, clientMutationId: nextClientMutationId() } },
-          [ConsoleInstanceSettingsDocument],
+          [ConsoleEmailSettingsDocument],
         )
       },
       updateTemplate(input: Omit<UpdateEmailTemplateInput, 'clientMutationId'>) {
@@ -53,7 +59,7 @@ export function useEmailMutations() {
         >(
           ConsoleUpdateEmailTemplateDocument,
           { input: { ...input, clientMutationId: nextClientMutationId() } },
-          [ConsoleInstanceSettingsDocument],
+          [ConsoleEmailSettingsDocument],
         )
       },
       sendTestEmail(input: Omit<SendTestEmailInput, 'clientMutationId'>) {
@@ -61,6 +67,14 @@ export function useEmailMutations() {
           ConsoleSendTestEmailDocument,
           { input: { ...input, clientMutationId: nextClientMutationId() } },
         )
+      },
+      sendTestTemplate(input: Omit<SendTestEmailTemplateInput, 'clientMutationId'>) {
+        return request<
+          ConsoleSendTestEmailTemplateMutation,
+          ConsoleSendTestEmailTemplateMutationVariables
+        >(ConsoleSendTestEmailTemplateDocument, {
+          input: { ...input, clientMutationId: nextClientMutationId() },
+        })
       },
     }),
     [request],

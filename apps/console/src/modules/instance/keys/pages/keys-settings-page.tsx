@@ -51,10 +51,10 @@ import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import { RbacAccessRestricted } from '#/components/role-access'
 import { UserSelectField } from '#/components/form-fields'
-import { useInstanceSettings } from '../../settings/components/instance-settings-context'
 import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
 import { AddRequestEncryptionKeyDialog } from '../components/add-request-encryption-key-dialog'
 import { KeyStatusChip } from '../components/key-status'
+import { useKeyAccess } from '../hooks/key-access'
 import { useKeyMutations } from '../hooks/key-mutations'
 import {
   AlgorithmSelect,
@@ -132,7 +132,7 @@ const COPY: Record<
 
 export function KeysSettingsPage({ use, search }: { use: KeyUse; search: KeysSearch }) {
   const navigate = useNavigate()
-  const { keys: scope, permissionsPending } = useInstanceSettings()
+  const { scope, permissionsPending } = useKeyAccess()
   if (!scope.read && !permissionsPending) {
     return (
       <RbacAccessRestricted
@@ -151,7 +151,7 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
   const t = useTranslator()
   const { locale, timeZone } = useLocale()
   const navigate = useNavigate()
-  const { keys: scope } = useInstanceSettings()
+  const { scope } = useKeyAccess()
   const { signIn, accessToken } = useAuth()
 
   // Console holds a JWT access token, so only revoking the key that signed it

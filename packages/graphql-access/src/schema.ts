@@ -728,6 +728,11 @@ export const schemaMetadata: SchemaMetadata = {
           "returnType": "Boolean",
           "policies": []
         },
+        "emailDeliveryConfigured": {
+          "name": "emailDeliveryConfigured",
+          "returnType": "Boolean",
+          "policies": []
+        },
         "emailSignInEnabled": {
           "name": "emailSignInEnabled",
           "returnType": "Boolean",
@@ -2159,6 +2164,32 @@ export const schemaMetadata: SchemaMetadata = {
         }
       }
     },
+    "EmailSettingsPayload": {
+      "kind": "OBJECT",
+      "interfaces": [],
+      "possibleTypes": [],
+      "fields": {
+        "clientMutationId": {
+          "name": "clientMutationId",
+          "returnType": "String",
+          "policies": []
+        },
+        "settings": {
+          "name": "settings",
+          "returnType": "EmailSettings",
+          "policies": [
+            {
+              "scopes": [
+                "setting.email.read"
+              ],
+              "authentication": "AAL2",
+              "userOnly": false,
+              "runtime": true
+            }
+          ]
+        }
+      }
+    },
     "EmailTemplate": {
       "kind": "OBJECT",
       "interfaces": [],
@@ -2990,11 +3021,6 @@ export const schemaMetadata: SchemaMetadata = {
         "authentication": {
           "name": "authentication",
           "returnType": "AuthenticationSettings",
-          "policies": []
-        },
-        "email": {
-          "name": "email",
-          "returnType": "EmailSettings",
           "policies": []
         },
         "general": {
@@ -4150,7 +4176,22 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "setting.write"
+                "setting.email.write"
+              ],
+              "authentication": "RECENT_AAL2",
+              "userOnly": true,
+              "runtime": true,
+              "maxAge": 300
+            }
+          ]
+        },
+        "sendTestEmailTemplate": {
+          "name": "sendTestEmailTemplate",
+          "returnType": "SendTestEmailPayload",
+          "policies": [
+            {
+              "scopes": [
+                "setting.email_template.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4281,7 +4322,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "setting.write"
+                "setting.authentication.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4327,11 +4368,11 @@ export const schemaMetadata: SchemaMetadata = {
         },
         "updateEmailDeliverySettings": {
           "name": "updateEmailDeliverySettings",
-          "returnType": "InstanceSettingsPayload",
+          "returnType": "EmailSettingsPayload",
           "policies": [
             {
               "scopes": [
-                "setting.write"
+                "setting.email.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4342,11 +4383,11 @@ export const schemaMetadata: SchemaMetadata = {
         },
         "updateEmailPolicySettings": {
           "name": "updateEmailPolicySettings",
-          "returnType": "InstanceSettingsPayload",
+          "returnType": "EmailSettingsPayload",
           "policies": [
             {
               "scopes": [
-                "setting.write"
+                "setting.email.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4357,11 +4398,11 @@ export const schemaMetadata: SchemaMetadata = {
         },
         "updateEmailTemplate": {
           "name": "updateEmailTemplate",
-          "returnType": "InstanceSettingsPayload",
+          "returnType": "EmailSettingsPayload",
           "policies": [
             {
               "scopes": [
-                "setting.write"
+                "setting.email_template.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4426,7 +4467,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "setting.write"
+                "setting.protocol.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4484,7 +4525,7 @@ export const schemaMetadata: SchemaMetadata = {
           "policies": [
             {
               "scopes": [
-                "setting.write"
+                "setting.session.write"
               ],
               "authentication": "RECENT_AAL2",
               "userOnly": true,
@@ -4954,13 +4995,27 @@ export const schemaMetadata: SchemaMetadata = {
             }
           ]
         },
+        "emailSettings": {
+          "name": "emailSettings",
+          "returnType": "EmailSettings",
+          "policies": [
+            {
+              "scopes": [
+                "setting.email.read"
+              ],
+              "authentication": "AAL2",
+              "userOnly": false,
+              "runtime": true
+            }
+          ]
+        },
         "emailTemplatePreview": {
           "name": "emailTemplatePreview",
           "returnType": "EmailTemplatePreview",
           "policies": [
             {
               "scopes": [
-                "setting.read"
+                "setting.email.read"
               ],
               "authentication": "AAL2",
               "userOnly": false,

@@ -119,6 +119,8 @@ const messages = {
   emailTitle: '邮件',
   emailDescription: '本实例发送邮件的方式和发送的邮件内容',
   emailTabs: '邮件分区',
+  emailNoReadTitle: '无法查看邮件设置',
+  emailNoReadDescription: '你的账户无权读取邮件设置',
   emailTabDelivery: '发送',
   emailTabPolicies: '策略',
   emailTabTemplates: '模板',

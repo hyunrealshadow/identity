@@ -14,11 +14,8 @@ import { flash } from '#/lib/flash'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
 import { SettingsFieldError, SettingsFormFooter } from '../components/settings-form-footer'
-import {
-  useInstanceSettings,
-  useSettingsBlocker,
-  useSettingsDraft,
-} from '../components/instance-settings-context'
+import { useSettingsDraft } from '../../components/settings-drafts'
+import { useInstanceSettings, useSettingsBlocker } from '../components/instance-settings-context'
 import { useSettingMutations } from '../hooks/setting-mutations'
 import { mutationFeedback, networkFeedback } from '../lib/feedback'
 import {

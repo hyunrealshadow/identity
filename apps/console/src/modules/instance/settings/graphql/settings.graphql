@@ -53,6 +53,7 @@ fragment ConsoleInstanceSettingsFields on InstanceSettings {
     emailSignInEnabled
     passwordResetEnabled
     registrationEnabled
+    emailDeliveryConfigured
     passwordMaxAgeDays
     passwordMaxAgeDaysRange {
       min
@@ -119,108 +120,6 @@ fragment ConsoleInstanceSettingsFields on InstanceSettings {
       max
     }
     version
-  }
-  email {
-    delivery {
-      enabled
-      host
-      port
-      portRange {
-        min
-        max
-      }
-      security
-      senderAddress
-      senderName
-      authentication {
-        method
-        username
-        passwordSet
-        tokenEndpoint
-        clientId
-        clientSecretSet
-        grant
-        refreshTokenSet
-        scope
-      }
-      configured
-      version
-    }
-    policy {
-      signInCodeLifetimeMinutes
-      signInCodeLifetimeMinutesRange {
-        min
-        max
-      }
-      passwordResetLifetimeMinutes
-      passwordResetLifetimeMinutesRange {
-        min
-        max
-      }
-      registrationLifetimeMinutes
-      registrationLifetimeMinutesRange {
-        min
-        max
-      }
-      emailVerificationLifetimeHours
-      emailVerificationLifetimeHoursRange {
-        min
-        max
-      }
-      userInvitationLifetimeDays
-      userInvitationLifetimeDaysRange {
-        min
-        max
-      }
-      resendIntervalSeconds
-      resendIntervalSecondsRange {
-        min
-        max
-      }
-      loginMaxSends
-      loginMaxSendsRange {
-        min
-        max
-      }
-      verificationMaxSends
-      verificationMaxSendsRange {
-        min
-        max
-      }
-      verificationSendWindowHours
-      verificationSendWindowHoursRange {
-        min
-        max
-      }
-      version
-    }
-    templates {
-      kind
-      variables
-      previewScenarios
-      customized
-      version
-      content {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-      builtIn {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-    }
-  }
-}
-
-fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
-  default {
-    subject
-    html
-  }
-  translations {
-    locale
-    content {
-      subject
-      html
-    }
   }
 }
 

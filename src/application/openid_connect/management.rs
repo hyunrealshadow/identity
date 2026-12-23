@@ -88,7 +88,8 @@ mod tests {
 
     #[test]
     fn clipping_uses_exact_effective_permissions_and_never_role_names() {
-        let requested = ScopeSet::parse("openid user.read user.write setting.write").unwrap();
+        let requested =
+            ScopeSet::parse("openid user.read user.write setting.protocol.write").unwrap();
         assert_eq!(
             allowed_human_management_scopes(
                 &requested,

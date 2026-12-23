@@ -1,11 +1,117 @@
-# Email delivery and templates are sections of the instance settings, so
-# writes return the shared settings fragment.
+fragment ConsoleEmailSettingsFields on EmailSettings {
+  delivery {
+    enabled
+    host
+    port
+    portRange {
+      min
+      max
+    }
+    security
+    senderAddress
+    senderName
+    authentication {
+      method
+      username
+      passwordSet
+      tokenEndpoint
+      clientId
+      clientSecretSet
+      grant
+      refreshTokenSet
+      scope
+    }
+    configured
+    version
+  }
+  policy {
+    signInCodeLifetimeMinutes
+    signInCodeLifetimeMinutesRange {
+      min
+      max
+    }
+    passwordResetLifetimeMinutes
+    passwordResetLifetimeMinutesRange {
+      min
+      max
+    }
+    registrationLifetimeMinutes
+    registrationLifetimeMinutesRange {
+      min
+      max
+    }
+    emailVerificationLifetimeHours
+    emailVerificationLifetimeHoursRange {
+      min
+      max
+    }
+    userInvitationLifetimeDays
+    userInvitationLifetimeDaysRange {
+      min
+      max
+    }
+    resendIntervalSeconds
+    resendIntervalSecondsRange {
+      min
+      max
+    }
+    loginMaxSends
+    loginMaxSendsRange {
+      min
+      max
+    }
+    verificationMaxSends
+    verificationMaxSendsRange {
+      min
+      max
+    }
+    verificationSendWindowHours
+    verificationSendWindowHoursRange {
+      min
+      max
+    }
+    version
+  }
+  templates {
+    kind
+    variables
+    previewScenarios
+    customized
+    version
+    content {
+      ...ConsoleLocalizedEmailTemplateFields
+    }
+    builtIn {
+      ...ConsoleLocalizedEmailTemplateFields
+    }
+  }
+}
+
+fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
+  default {
+    subject
+    html
+  }
+  translations {
+    locale
+    content {
+      subject
+      html
+    }
+  }
+}
+
+query ConsoleEmailSettings {
+  emailSettings {
+    ...ConsoleEmailSettingsFields
+  }
+}
 
 mutation ConsoleUpdateEmailDeliverySettings($input: UpdateEmailDeliverySettingsInput!) {
   updateEmailDeliverySettings(input: $input) {
     clientMutationId
     settings {
-      ...ConsoleInstanceSettingsFields
+      ...ConsoleEmailSettingsFields
     }
   }
 }
@@ -14,7 +120,7 @@ mutation ConsoleUpdateEmailPolicySettings($input: UpdateEmailPolicySettingsInput
   updateEmailPolicySettings(input: $input) {
     clientMutationId
     settings {
-      ...ConsoleInstanceSettingsFields
+      ...ConsoleEmailSettingsFields
     }
   }
 }
@@ -23,13 +129,20 @@ mutation ConsoleUpdateEmailTemplate($input: UpdateEmailTemplateInput!) {
   updateEmailTemplate(input: $input) {
     clientMutationId
     settings {
-      ...ConsoleInstanceSettingsFields
+      ...ConsoleEmailSettingsFields
     }
   }
 }
 
 mutation ConsoleSendTestEmail($input: SendTestEmailInput!) {
   sendTestEmail(input: $input) {
+    sent
+    clientMutationId
+  }
+}
+
+mutation ConsoleSendTestEmailTemplate($input: SendTestEmailTemplateInput!) {
+  sendTestEmailTemplate(input: $input) {
     sent
     clientMutationId
   }

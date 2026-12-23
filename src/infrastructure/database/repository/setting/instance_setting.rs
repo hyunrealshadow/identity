@@ -15,7 +15,6 @@ use identity_application::setting::{
         UpdateInstanceSettingsTransaction,
     },
 };
-use identity_domain::authorization::ManagementScope;
 use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, TransactionTrait};
 use serde_json::Value;
 
@@ -85,11 +84,11 @@ impl InstanceSettingRepository for PgInstanceSettingRepository {
     ) -> Result<SettingsSnapshot, InstanceSettingRepositoryError> {
         let UpdateInstanceSettingsTransaction {
             authority,
-            group: _,
+            group,
             prepare,
         } = transaction;
         let txn = self.db.begin().await.map_err(storage)?;
-        recheck_authority(&txn, &authority, ManagementScope::SettingsWrite, None).await?;
+        recheck_authority(&txn, &authority, group.write_scope(), None).await?;
         txn.execute(&advisory_transaction_lock(INSTANCE_SETTINGS_LOCK))
             .await
             .map_err(storage)?;

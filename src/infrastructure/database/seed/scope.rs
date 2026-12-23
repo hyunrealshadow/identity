@@ -219,7 +219,7 @@ pub(crate) async fn resolve_builtin_scope_ids<S: AsRef<str>>(
 }
 
 /// Presentation metadata is deliberately local to the seed and keyed by the
-/// trusted enum. The 30 names themselves come only from `ManagementScope`.
+/// trusted enum. The names themselves come only from `ManagementScope`.
 pub(crate) fn management_name(scope: ManagementScope) -> &'static str {
     match scope {
         ManagementScope::UsersRead => "Read users",
@@ -236,7 +236,12 @@ pub(crate) fn management_name(scope: ManagementScope) -> &'static str {
         ManagementScope::ScopesRead => "Read scopes",
         ManagementScope::ScopesWrite => "Write scopes",
         ManagementScope::SettingsRead => "Read settings",
-        ManagementScope::SettingsWrite => "Write settings",
+        ManagementScope::ProtocolSettingsWrite => "Write protocol settings",
+        ManagementScope::AuthenticationSettingsWrite => "Write authentication settings",
+        ManagementScope::SessionSettingsWrite => "Write session settings",
+        ManagementScope::EmailSettingsRead => "Read email settings",
+        ManagementScope::EmailSettingsWrite => "Write email settings",
+        ManagementScope::EmailTemplatesWrite => "Write email templates",
         ManagementScope::KeysRead => "Read keys",
         ManagementScope::KeysWrite => "Manage keys",
         ManagementScope::KeysRevoke => "Revoke keys",
@@ -271,7 +276,12 @@ pub(crate) fn management_name_zh_cn(scope: ManagementScope) -> &'static str {
         ManagementScope::ScopesRead => "读取 scope 目录",
         ManagementScope::ScopesWrite => "维护 scope 目录",
         ManagementScope::SettingsRead => "读取实例设置",
-        ManagementScope::SettingsWrite => "维护实例设置",
+        ManagementScope::ProtocolSettingsWrite => "维护协议设置",
+        ManagementScope::AuthenticationSettingsWrite => "维护身份验证设置",
+        ManagementScope::SessionSettingsWrite => "维护会话设置",
+        ManagementScope::EmailSettingsRead => "读取邮件设置",
+        ManagementScope::EmailSettingsWrite => "维护邮件设置",
+        ManagementScope::EmailTemplatesWrite => "维护邮件模板",
         ManagementScope::KeysRead => "读取密钥",
         ManagementScope::KeysWrite => "管理密钥",
         ManagementScope::KeysRevoke => "撤销密钥",
@@ -305,8 +315,13 @@ pub(crate) fn management_description_zh_cn(scope: ManagementScope) -> &'static s
         ManagementScope::ResourcesWrite => "创建、更新、启用或停用 API 资源",
         ManagementScope::ScopesRead => "读取 scope 目录",
         ManagementScope::ScopesWrite => "创建或更新非保留 scope",
-        ManagementScope::SettingsRead => "读取实例设置",
-        ManagementScope::SettingsWrite => "更新实例设置",
+        ManagementScope::SettingsRead => "读取常规、协议、身份验证和会话设置",
+        ManagementScope::ProtocolSettingsWrite => "更新 OAuth 与 OpenID Connect 协议设置",
+        ManagementScope::AuthenticationSettingsWrite => "更新密码与登录设置",
+        ManagementScope::SessionSettingsWrite => "更新会话设置",
+        ManagementScope::EmailSettingsRead => "读取邮件设置和模板",
+        ManagementScope::EmailSettingsWrite => "更新邮件投递与策略并发送测试邮件",
+        ManagementScope::EmailTemplatesWrite => "更新邮件模板并用草稿发送测试邮件",
         ManagementScope::KeysRead => "读取签名密钥和数据加密密钥的元数据",
         ManagementScope::KeysWrite => "添加或轮换签名密钥与数据加密密钥",
         ManagementScope::KeysRevoke => "撤销签名密钥和数据加密密钥",
@@ -343,6 +358,7 @@ pub async fn ensure_built_in_scopes(db: &DatabaseConnection) -> Result<(), AppEr
 
     let graphql_resource_id = oauth_resource::graphql_resource_id(&transaction).await?;
     rename_built_in_scopes(&transaction, graphql_resource_id).await?;
+    let splits = pending_scope_splits(&transaction, graphql_resource_id).await?;
 
     for definition in BUILT_IN_OPENID_CONNECT_SCOPES {
         upsert_scope(
@@ -376,6 +392,7 @@ pub async fn ensure_built_in_scopes(db: &DatabaseConnection) -> Result<(), AppEr
         .await?;
     }
 
+    apply_scope_splits(&transaction, graphql_resource_id, splits).await?;
     retire_obsolete_built_in_scopes(&transaction, graphql_resource_id).await?;
 
     transaction.commit().await.map_err(AppError::internal)?;
@@ -406,6 +423,139 @@ const RENAMED_MANAGEMENT_SCOPES: [(&str, ManagementScope); 2] = [
         ManagementScope::GroupMembersWrite,
     ),
 ];
+
+/// Codes whose authority later moved to several scopes, with every scope that
+/// now covers a part of it.
+const SPLIT_MANAGEMENT_SCOPES: [(&str, &[ManagementScope]); 3] = [
+    ("setting.read", &[ManagementScope::EmailSettingsRead]),
+    ("setting.write", &SETTING_WRITE_SCOPES),
+    ("management.setting.write", &SETTING_WRITE_SCOPES),
+];
+
+const SETTING_WRITE_SCOPES: [ManagementScope; 5] = [
+    ManagementScope::ProtocolSettingsWrite,
+    ManagementScope::AuthenticationSettingsWrite,
+    ManagementScope::SessionSettingsWrite,
+    ManagementScope::EmailSettingsWrite,
+    ManagementScope::EmailTemplatesWrite,
+];
+
+/// One scope taking over part of the authority of the stored row `from_id`.
+struct ScopeSplit {
+    from_id: i64,
+    successor: ManagementScope,
+}
+
+/// The splits this database has not gone through: the former scope is stored
+/// and the successor is not. Read before the catalog rows are written, so a
+/// successor that an administrator later removes from a role stays removed.
+async fn pending_scope_splits(
+    transaction: &DatabaseTransaction,
+    graphql_resource_id: i64,
+) -> Result<Vec<ScopeSplit>, AppError> {
+    let mut splits = Vec::new();
+    for (code, successors) in SPLIT_MANAGEMENT_SCOPES {
+        let Some(from_id) = find_builtin_scope_id(transaction, code, graphql_resource_id).await?
+        else {
+            continue;
+        };
+        for successor in successors.iter().copied() {
+            if find_builtin_scope_id(transaction, successor.name(), graphql_resource_id)
+                .await?
+                .is_none()
+            {
+                splits.push(ScopeSplit { from_id, successor });
+            }
+        }
+    }
+    Ok(splits)
+}
+
+/// Give every role, client and consent that holds a split scope its successors,
+/// so an upgrade changes nobody's access.
+async fn apply_scope_splits(
+    transaction: &DatabaseTransaction,
+    graphql_resource_id: i64,
+    splits: Vec<ScopeSplit>,
+) -> Result<(), AppError> {
+    if splits.is_empty() {
+        return Ok(());
+    }
+    authorization_lifecycle::lock_owner_lifecycle(transaction)
+        .await
+        .map_err(AppError::internal)?;
+    let mut sources = Vec::new();
+    for ScopeSplit { from_id, successor } in splits {
+        let successor_id =
+            find_builtin_scope_id(transaction, successor.name(), graphql_resource_id)
+                .await?
+                .ok_or_else(|| unresolved_scope_error(successor.name()))?;
+        copy_scope_relations(transaction, from_id, successor_id, successor.m2m_allowed()).await?;
+        if !sources.contains(&from_id) {
+            sources.push(from_id);
+        }
+    }
+    let (roles, clients) = scope_holders(transaction, &sources).await?;
+    for (role_id, role_oid) in roles {
+        record_role_permission_change(transaction, role_id, role_oid).await?;
+    }
+    for (client_id, client_oid) in clients {
+        record_client_change(
+            transaction,
+            client_id,
+            client_oid,
+            AuditAction::ClientScopeUpdate,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Row and stable identities of the roles or clients holding a scope.
+type ScopeHolders = Vec<(i64, Uuid)>;
+
+/// Every role and every client that references one of `scope_ids`.
+async fn scope_holders(
+    transaction: &DatabaseTransaction,
+    scope_ids: &[i64],
+) -> Result<(ScopeHolders, ScopeHolders), AppError> {
+    let scopes = || scope_ids.iter().copied();
+    let clients = client::Entity::find()
+        .select_only()
+        .columns([client::Column::Id, client::Column::Oid])
+        .filter(
+            client::Column::Id.in_subquery(
+                client_scope::Entity::find()
+                    .select_only()
+                    .column(client_scope::Column::ClientId)
+                    .filter(client_scope::Column::ScopeId.is_in(scopes()))
+                    .into_query(),
+            ),
+        )
+        .order_by_asc(client::Column::Id)
+        .into_tuple::<(i64, Uuid)>()
+        .all(transaction)
+        .await
+        .map_err(AppError::internal)?;
+    let roles = role::Entity::find()
+        .select_only()
+        .columns([role::Column::Id, role::Column::Oid])
+        .filter(
+            role::Column::Id.in_subquery(
+                role_permission::Entity::find()
+                    .select_only()
+                    .column(role_permission::Column::RoleId)
+                    .filter(role_permission::Column::ScopeId.is_in(scopes()))
+                    .into_query(),
+            ),
+        )
+        .order_by_asc(role::Column::Id)
+        .into_tuple::<(i64, Uuid)>()
+        .all(transaction)
+        .await
+        .map_err(AppError::internal)?;
+    Ok((roles, clients))
+}
 
 /// Move built-in scopes of an existing database to their current codes, keeping
 /// the rows so that roles, clients and consents stay attached.
@@ -667,40 +817,7 @@ async fn retire_built_in_scopes(
         return Ok(());
     }
     let obsolete = || obsolete_scope_ids.iter().copied();
-    let clients = client::Entity::find()
-        .select_only()
-        .columns([client::Column::Id, client::Column::Oid])
-        .filter(
-            client::Column::Id.in_subquery(
-                client_scope::Entity::find()
-                    .select_only()
-                    .column(client_scope::Column::ClientId)
-                    .filter(client_scope::Column::ScopeId.is_in(obsolete()))
-                    .into_query(),
-            ),
-        )
-        .order_by_asc(client::Column::Id)
-        .into_tuple::<(i64, Uuid)>()
-        .all(transaction)
-        .await
-        .map_err(AppError::internal)?;
-    let roles = role::Entity::find()
-        .select_only()
-        .columns([role::Column::Id, role::Column::Oid])
-        .filter(
-            role::Column::Id.in_subquery(
-                role_permission::Entity::find()
-                    .select_only()
-                    .column(role_permission::Column::RoleId)
-                    .filter(role_permission::Column::ScopeId.is_in(obsolete()))
-                    .into_query(),
-            ),
-        )
-        .order_by_asc(role::Column::Id)
-        .into_tuple::<(i64, Uuid)>()
-        .all(transaction)
-        .await
-        .map_err(AppError::internal)?;
+    let (roles, clients) = scope_holders(transaction, obsolete_scope_ids).await?;
 
     role_permission::Entity::delete_many()
         .filter(role_permission::Column::ScopeId.is_in(obsolete()))

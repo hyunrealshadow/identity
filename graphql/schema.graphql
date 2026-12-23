@@ -561,6 +561,11 @@ type AuthenticationSettings {
 	"""
 	registrationEnabled: Boolean!
 	"""
+	Whether email can be sent, which email sign-in, password reset and
+	registration need before they can be turned on.
+	"""
+	emailDeliveryConfigured: Boolean!
+	"""
 	Days a password stays usable before the next sign-in must replace it.
 	`0` means passwords do not expire.
 	"""
@@ -1496,6 +1501,11 @@ type EmailSettings {
 	templates: [EmailTemplate!]!
 }
 
+type EmailSettingsPayload {
+	settings: EmailSettings @access(policy: {scopes: ["setting.email.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
+	clientMutationId: String
+}
+
 type EmailTemplate {
 	kind: EmailTemplateKind!
 	"""
@@ -1970,10 +1980,6 @@ type InstanceSettings {
 	protocol: ProtocolSettings!
 	authentication: AuthenticationSettings!
 	session: SessionSettings!
-	"""
-	Email delivery and the templates of the email this instance sends.
-	"""
-	email: EmailSettings!
 }
 
 type InstanceSettingsPayload {
@@ -2299,37 +2305,42 @@ type MutationRoot {
 	"""
 	Replace the instance-wide OAuth and OpenID Connect protocol defaults.
 	"""
-	updateProtocolSettings(input: UpdateProtocolSettingsInput!): InstanceSettingsPayload! @access(policy: {scopes: ["setting.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	updateProtocolSettings(input: UpdateProtocolSettingsInput!): InstanceSettingsPayload! @access(policy: {scopes: ["setting.protocol.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
 	Replace the password policy and the password hashing cost. New hashing
 	parameters apply as users next set or sign in with their password.
 	"""
-	updateAuthenticationSettings(input: UpdateAuthenticationSettingsInput!): InstanceSettingsPayload! @access(policy: {scopes: ["setting.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	updateAuthenticationSettings(input: UpdateAuthenticationSettingsInput!): InstanceSettingsPayload! @access(policy: {scopes: ["setting.authentication.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
 	Replace session, recent authentication freshness, and sign-in flow
 	lifetimes. Applies to newly issued sessions and new checks.
 	"""
-	updateSessionSettings(input: UpdateSessionSettingsInput!): InstanceSettingsPayload! @access(policy: {scopes: ["setting.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	updateSessionSettings(input: UpdateSessionSettingsInput!): InstanceSettingsPayload! @access(policy: {scopes: ["setting.session.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
 	Replace how email is sent. Secrets left out keep their stored value
 	while the authentication method stays the same.
 	"""
-	updateEmailDeliverySettings(input: UpdateEmailDeliverySettingsInput!): InstanceSettingsPayload! @access(policy: {scopes: ["setting.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	updateEmailDeliverySettings(input: UpdateEmailDeliverySettingsInput!): EmailSettingsPayload! @access(policy: {scopes: ["setting.email.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
 	Replace system email link/code lifetimes, resend interval, and send
 	limits. Applies to newly sent emails and new checks.
 	"""
-	updateEmailPolicySettings(input: UpdateEmailPolicySettingsInput!): InstanceSettingsPayload! @access(policy: {scopes: ["setting.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	updateEmailPolicySettings(input: UpdateEmailPolicySettingsInput!): EmailSettingsPayload! @access(policy: {scopes: ["setting.email.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
 	Replace one email template in the given locales; every other locale
 	uses its built-in template. Each template is rendered with sample
 	values before it is saved.
 	"""
-	updateEmailTemplate(input: UpdateEmailTemplateInput!): InstanceSettingsPayload! @access(policy: {scopes: ["setting.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	updateEmailTemplate(input: UpdateEmailTemplateInput!): EmailSettingsPayload! @access(policy: {scopes: ["setting.email_template.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
 	Send a short message with the stored delivery settings.
 	"""
-	sendTestEmail(input: SendTestEmailInput!): SendTestEmailPayload! @access(policy: {scopes: ["setting.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	sendTestEmail(input: SendTestEmailInput!): SendTestEmailPayload! @access(policy: {scopes: ["setting.email.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	"""
+	Send a template draft rendered with sample values, using the stored
+	delivery settings.
+	"""
+	sendTestEmailTemplate(input: SendTestEmailTemplateInput!): SendTestEmailPayload! @access(policy: {scopes: ["setting.email_template.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
 	Add a signing key with another algorithm. It becomes the newest active
 	signing key; existing keys keep serving clients that ask for their
@@ -2578,13 +2589,17 @@ type QueryRoot {
 	"""
 	clientMetadataOptions: ClientMetadataOptions! @access(policy: {scopes: ["client.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
 	"""
-	Instance-wide settings as currently stored.
+	Instance-wide settings as currently stored. Email has its own `emailSettings`.
 	"""
 	instanceSettings: InstanceSettings @access(policy: {scopes: ["setting.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
 	"""
+	Email delivery, policy and templates as currently stored.
+	"""
+	emailSettings: EmailSettings @access(policy: {scopes: ["setting.email.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
+	"""
 	Render a draft email template with sample values, without saving it.
 	"""
-	emailTemplatePreview(input: EmailTemplatePreviewInput!): EmailTemplatePreview @access(policy: {scopes: ["setting.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
+	emailTemplatePreview(input: EmailTemplatePreviewInput!): EmailTemplatePreview @access(policy: {scopes: ["setting.email.read"], authentication: AAL2, maxAge: null, elevatedMaxAge: null, userOnly: false, runtime: true})
 	"""
 	JWA algorithms a signing key can be added with, and the key each one
 	generates.
@@ -3055,10 +3070,6 @@ input SendTestEmailInput {
 	Language of the message.
 	"""
 	locale: String!
-	"""
-	Template draft to render instead of the generic delivery test message.
-	"""
-	template: EmailTemplatePreviewInput
 	clientMutationId: String
 }
 
@@ -3067,6 +3078,19 @@ type SendTestEmailPayload {
 	The mail server accepted the message.
 	"""
 	sent: Boolean!
+	clientMutationId: String
+}
+
+input SendTestEmailTemplateInput {
+	recipient: String!
+	"""
+	Language of the message.
+	"""
+	locale: String!
+	"""
+	Template draft to render and send.
+	"""
+	template: EmailTemplatePreviewInput!
 	clientMutationId: String
 }
 

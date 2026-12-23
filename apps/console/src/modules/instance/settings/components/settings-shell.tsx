@@ -5,6 +5,7 @@ import { PageHeader } from '#/components/page-header'
 import { useTranslator } from '#/lib/i18n'
 import { ConsoleWorkspaceGate } from '#/components/workspace-gate'
 import { SectionTabs, type SectionTab } from '../../components/section-tabs'
+import { useKeyAccess } from '../../keys/hooks/key-access'
 import { InstanceSettingsProvider, useInstanceSettings } from './instance-settings-context'
 
 type SettingsPath =
@@ -63,7 +64,8 @@ export function SettingsShell() {
 
 function SettingsLayout() {
   const t = useTranslator()
-  const { scope, keys, permissionsPending } = useInstanceSettings()
+  const { scope, permissionsPending } = useInstanceSettings()
+  const { scope: keys } = useKeyAccess()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   return (
     <>

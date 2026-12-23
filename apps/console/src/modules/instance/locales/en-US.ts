@@ -119,6 +119,8 @@ const messages = {
   emailTitle: 'Email',
   emailDescription: 'How this instance sends email and the messages it sends',
   emailTabs: 'Email sections',
+  emailNoReadTitle: 'Email is not available',
+  emailNoReadDescription: 'Your account cannot read email settings.',
   emailTabDelivery: 'Delivery',
   emailTabPolicies: 'Policies',
   emailTabTemplates: 'Templates',

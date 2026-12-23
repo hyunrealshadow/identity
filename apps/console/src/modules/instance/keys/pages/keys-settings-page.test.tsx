@@ -48,10 +48,10 @@ vi.mock('#/lib/flash', () => ({
   },
 }))
 
-vi.mock('../../settings/components/instance-settings-context', () => ({
-  useInstanceSettings: () => ({
+vi.mock('../hooks/key-access', () => ({
+  useKeyAccess: () => ({
     permissionsPending: false,
-    keys: {
+    scope: {
       read: true,
       create: true,
       createRequestEncryption: true,

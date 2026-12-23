@@ -16,7 +16,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use identity_domain::{
     audit::{AuditAction, AuditChanges, AuditField, AuditRecord},
-    authorization::builtin::deterministic_oid,
+    authorization::{ManagementScope, builtin::deterministic_oid},
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -38,8 +38,8 @@ use super::{
     InstallationSettings, OpenIdConnectSettings, PasswordSettings, SMTP_AUTHENTICATION_KEY,
     SessionSettings, SettingChanges, SettingSection, SettingsSnapshot, SignInSettings,
     email::{
-        EmailManagementDependencies, EmailSettingsView, email_delivery_audit_values,
-        email_delivery_secrets_changed, email_template_audit_values,
+        EmailManagementDependencies, email_delivery_audit_values, email_delivery_secrets_changed,
+        email_template_audit_values,
     },
     runtime::RefreshableSetting,
 };
@@ -103,6 +103,18 @@ impl EditableSettingGroup {
             Self::Email => AuditAction::SettingEmailUpdate,
             Self::EmailPolicy => AuditAction::SettingEmailPolicyUpdate,
             Self::EmailTemplate(_) => AuditAction::SettingEmailTemplateUpdate,
+        }
+    }
+
+    /// The scope that allows changing this group.
+    #[must_use]
+    pub const fn write_scope(self) -> ManagementScope {
+        match self {
+            Self::Protocol => ManagementScope::ProtocolSettingsWrite,
+            Self::Authentication => ManagementScope::AuthenticationSettingsWrite,
+            Self::Session => ManagementScope::SessionSettingsWrite,
+            Self::Email | Self::EmailPolicy => ManagementScope::EmailSettingsWrite,
+            Self::EmailTemplate(_) => ManagementScope::EmailTemplatesWrite,
         }
     }
 
@@ -270,7 +282,8 @@ pub struct InstanceSettingsView {
     pub protocol: EditableSettingsView<OpenIdConnectSettings>,
     pub authentication: EditableSettingsView<AuthenticationSettings>,
     pub session: EditableSettingsView<SessionSettings>,
-    pub email: EmailSettingsView,
+    /// Email can be sent, which sign-in options that send it need.
+    pub email_delivery_configured: bool,
 }
 
 impl From<&InstanceSettingsState> for InstanceSettingsView {
@@ -294,7 +307,7 @@ impl From<&InstanceSettingsState> for InstanceSettingsView {
                 settings: state.session,
                 version: EditableSettingGroup::Session.version(state),
             },
-            email: EmailSettingsView::from(state),
+            email_delivery_configured: state.email_delivery.is_configured(),
         }
     }
 }
@@ -423,13 +436,16 @@ impl InstanceSettingService {
 
     #[tracing::instrument(skip_all, name = "setting.instance.read")]
     pub async fn read(&self) -> Result<InstanceSettingsView, AppError> {
+        Ok(InstanceSettingsView::from(&self.load().await?))
+    }
+
+    pub(super) async fn load(&self) -> Result<InstanceSettingsState, AppError> {
         let snapshot = self
             .repository
             .load_snapshot()
             .await
             .map_err(map_repository_error)?;
-        let state = InstanceSettingsState::from(&snapshot);
-        Ok(InstanceSettingsView::from(&state))
+        Ok(InstanceSettingsState::from(&snapshot))
     }
 
     #[tracing::instrument(skip_all, name = "setting.protocol.update")]
@@ -454,6 +470,7 @@ impl InstanceSettingService {
                 Box::new(build),
             )
             .await
+            .map(|state| InstanceSettingsView::from(&state))
         }
         .await;
         self.emit(EditableSettingGroup::Protocol, &result);
@@ -510,6 +527,7 @@ impl InstanceSettingService {
                 Box::new(build),
             )
             .await
+            .map(|state| InstanceSettingsView::from(&state))
         }
         .await;
         self.emit(EditableSettingGroup::Authentication, &result);
@@ -535,6 +553,7 @@ impl InstanceSettingService {
                 Box::new(build),
             )
             .await
+            .map(|state| InstanceSettingsView::from(&state))
         }
         .await;
         self.emit(EditableSettingGroup::Session, &result);
@@ -547,7 +566,7 @@ impl InstanceSettingService {
         group: EditableSettingGroup,
         expected_version: Uuid,
         build: SettingChangesBuilder,
-    ) -> Result<InstanceSettingsView, AppError> {
+    ) -> Result<InstanceSettingsState, AppError> {
         let snapshot = self
             .repository
             .update(UpdateInstanceSettingsTransaction::for_group(
@@ -563,15 +582,10 @@ impl InstanceSettingService {
         if let Err(error) = self.runtime.refresh_value().await {
             tracing::warn!(error = %error, "failed to refresh settings after update");
         }
-        let state = InstanceSettingsState::from(&snapshot);
-        Ok(InstanceSettingsView::from(&state))
+        Ok(InstanceSettingsState::from(&snapshot))
     }
 
-    pub(super) fn emit(
-        &self,
-        group: EditableSettingGroup,
-        result: &Result<InstanceSettingsView, AppError>,
-    ) {
+    pub(super) fn emit<T>(&self, group: EditableSettingGroup, result: &Result<T, AppError>) {
         let mut event = BusinessEvent::business(group.audit_action().into())
             .attribute("group", EventValue::Text(group.as_str().to_owned()));
         match result {
@@ -752,7 +766,14 @@ mod tests {
                 RequestId::new("req-settings-test").unwrap(),
                 None,
             ),
-            [ManagementScope::SettingsWrite].into_iter().collect(),
+            [
+                ManagementScope::ProtocolSettingsWrite,
+                ManagementScope::AuthenticationSettingsWrite,
+                ManagementScope::SessionSettingsWrite,
+                ManagementScope::EmailSettingsWrite,
+            ]
+            .into_iter()
+            .collect(),
             identity_domain::client::ClientOid::generate(),
         )
     }
@@ -1025,8 +1046,8 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(updated.email.policy.settings, settings);
-        assert_ne!(updated.email.policy.version, expected_version);
+        assert_eq!(updated.policy.settings, settings);
+        assert_ne!(updated.policy.version, expected_version);
         let recorded = repo.recorded.lock().unwrap();
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].0, EditableSettingGroup::EmailPolicy);

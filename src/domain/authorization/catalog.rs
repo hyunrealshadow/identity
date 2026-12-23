@@ -110,7 +110,12 @@ pub enum ManagementScope {
     ScopesRead,
     ScopesWrite,
     SettingsRead,
-    SettingsWrite,
+    ProtocolSettingsWrite,
+    AuthenticationSettingsWrite,
+    SessionSettingsWrite,
+    EmailSettingsRead,
+    EmailSettingsWrite,
+    EmailTemplatesWrite,
     KeysRead,
     KeysWrite,
     KeysRevoke,
@@ -144,7 +149,12 @@ impl ManagementScope {
         Self::ScopesRead,
         Self::ScopesWrite,
         Self::SettingsRead,
-        Self::SettingsWrite,
+        Self::ProtocolSettingsWrite,
+        Self::AuthenticationSettingsWrite,
+        Self::SessionSettingsWrite,
+        Self::EmailSettingsRead,
+        Self::EmailSettingsWrite,
+        Self::EmailTemplatesWrite,
         Self::KeysRead,
         Self::KeysWrite,
         Self::KeysRevoke,
@@ -370,15 +380,55 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
         ManagementScope::SettingsRead,
         "setting.read",
         "setting.read",
-        "Read instance settings",
+        "Read general, protocol, authentication and session settings",
         HumanAuthenticationRequirement::Aal2,
         ManagementFlowAllowance::USER_AND_CLIENT_CREDENTIALS,
     ),
     entry(
-        ManagementScope::SettingsWrite,
-        "setting.write",
-        "setting.write",
-        "Update instance settings",
+        ManagementScope::ProtocolSettingsWrite,
+        "setting.protocol.write",
+        "setting.protocol.write",
+        "Update protocol settings",
+        HumanAuthenticationRequirement::RecentAal2,
+        ManagementFlowAllowance::USER_ONLY,
+    ),
+    entry(
+        ManagementScope::AuthenticationSettingsWrite,
+        "setting.authentication.write",
+        "setting.authentication.write",
+        "Update password and sign-in settings",
+        HumanAuthenticationRequirement::RecentAal2,
+        ManagementFlowAllowance::USER_ONLY,
+    ),
+    entry(
+        ManagementScope::SessionSettingsWrite,
+        "setting.session.write",
+        "setting.session.write",
+        "Update session settings",
+        HumanAuthenticationRequirement::RecentAal2,
+        ManagementFlowAllowance::USER_ONLY,
+    ),
+    entry(
+        ManagementScope::EmailSettingsRead,
+        "setting.email.read",
+        "setting.email.read",
+        "Read email settings and templates",
+        HumanAuthenticationRequirement::Aal2,
+        ManagementFlowAllowance::USER_AND_CLIENT_CREDENTIALS,
+    ),
+    entry(
+        ManagementScope::EmailSettingsWrite,
+        "setting.email.write",
+        "setting.email.write",
+        "Update email delivery and policy and send test email",
+        HumanAuthenticationRequirement::RecentAal2,
+        ManagementFlowAllowance::USER_ONLY,
+    ),
+    entry(
+        ManagementScope::EmailTemplatesWrite,
+        "setting.email_template.write",
+        "setting.email_template.write",
+        "Update email templates and send test email from a draft",
         HumanAuthenticationRequirement::RecentAal2,
         ManagementFlowAllowance::USER_ONLY,
     ),
@@ -505,11 +555,15 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
 ];
 
 /// Scopes that must never be issued to machine clients in the first release.
-pub const HUMAN_ONLY_SCOPES: [ManagementScope; 13] = [
+pub const HUMAN_ONLY_SCOPES: [ManagementScope; 17] = [
     ManagementScope::ClientsDelete,
     ManagementScope::ClientCredentialsWrite,
     ManagementScope::ClientCredentialsRevoke,
-    ManagementScope::SettingsWrite,
+    ManagementScope::ProtocolSettingsWrite,
+    ManagementScope::AuthenticationSettingsWrite,
+    ManagementScope::SessionSettingsWrite,
+    ManagementScope::EmailSettingsWrite,
+    ManagementScope::EmailTemplatesWrite,
     ManagementScope::KeysWrite,
     ManagementScope::KeysRevoke,
     ManagementScope::PseudonymsConvert,
@@ -531,7 +585,9 @@ pub enum ManagementCatalogError {
     NotReserved(&'static str),
     #[error("human-only scope is exposed to machine clients: {0}")]
     HumanOnlyMachineScope(&'static str),
-    #[error("management catalog name is not a `resource.action` name: {0}")]
+    #[error(
+        "management catalog name is not a `resource.action` or `resource.section.action` name: {0}"
+    )]
     InvalidShape(&'static str),
     #[error("management catalog is missing a definition for {0}")]
     MissingDefinition(&'static str),
@@ -575,13 +631,9 @@ pub fn validate_catalog() -> Result<(), ManagementCatalogError> {
     Ok(())
 }
 
+/// `resource.action`, or `resource.section.action` for one part of a resource.
 fn valid_management_name_shape(name: &str) -> bool {
-    let mut segments = name.split('.');
-    let (Some(resource), Some(action), None) = (segments.next(), segments.next(), segments.next())
-    else {
-        return false;
-    };
-    valid_segment(resource) && valid_segment(action)
+    matches!(name.split('.').count(), 2 | 3) && name.split('.').all(valid_segment)
 }
 
 fn valid_segment(segment: &str) -> bool {

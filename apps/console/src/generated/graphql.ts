@@ -829,8 +829,15 @@ export type SendTestEmailInput = {
   /** Language of the message. */
   locale: string;
   recipient: string;
-  /** Template draft to render instead of the generic delivery test message. */
-  template?: EmailTemplatePreviewInput | null | undefined;
+};
+
+export type SendTestEmailTemplateInput = {
+  clientMutationId?: string | null | undefined;
+  /** Language of the message. */
+  locale: string;
+  recipient: string;
+  /** Template draft to render and send. */
+  template: EmailTemplatePreviewInput;
 };
 
 export type SendUserInvitationInput = {
@@ -1409,26 +1416,35 @@ export type AuditEventDetailQueryQueryVariables = Exact<{
 
 export type AuditEventDetailQueryQuery = { auditEvent: { id: string, occurredAt: string, category: AuditCategory, action: AuditAction, outcome: AuditOutcome, failureReason: AuditFailureReason | null, clientId: string | null, authMethods: Array<AuditAuthMethod>, ipAddress: string | null, userAgent: string | null, requestId: string | null, traceId: string | null, client?: { id: string, name: string, names: Array<{ locale: string, value: string }> } | null, device: { browser: string | null, browserVersion: string | null, os: string | null, osVersion: string | null } | null, actor: { kind: AuditActorKind, id: string | null, oid: string | null, label: string | null, user?: { id: string, username: string, email: string, nickname: string | null } | null, client?: { id: string, name: string, names: Array<{ locale: string, value: string }> } | null }, target: { kind: AuditTargetKind, id: string | null, oid: string, label: string | null } | null, changes: Array<{ field: AuditField, kind: AuditChangeKind, oldValue: unknown, newValue: unknown, added: Array<unknown>, removed: Array<unknown> }> } | null };
 
+export type ConsoleEmailSettingsFieldsFragment = { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> };
+
+export type ConsoleLocalizedEmailTemplateFieldsFragment = { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> };
+
+export type ConsoleEmailSettingsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type ConsoleEmailSettingsQuery = { emailSettings: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } | null };
+
 export type ConsoleUpdateEmailDeliverySettingsMutationVariables = Exact<{
   input: UpdateEmailDeliverySettingsInput;
 }>;
 
 
-export type ConsoleUpdateEmailDeliverySettingsMutation = { updateEmailDeliverySettings: { clientMutationId: string | null, settings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } } | null } };
+export type ConsoleUpdateEmailDeliverySettingsMutation = { updateEmailDeliverySettings: { clientMutationId: string | null, settings: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } | null } };
 
 export type ConsoleUpdateEmailPolicySettingsMutationVariables = Exact<{
   input: UpdateEmailPolicySettingsInput;
 }>;
 
 
-export type ConsoleUpdateEmailPolicySettingsMutation = { updateEmailPolicySettings: { clientMutationId: string | null, settings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } } | null } };
+export type ConsoleUpdateEmailPolicySettingsMutation = { updateEmailPolicySettings: { clientMutationId: string | null, settings: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } | null } };
 
 export type ConsoleUpdateEmailTemplateMutationVariables = Exact<{
   input: UpdateEmailTemplateInput;
 }>;
 
 
-export type ConsoleUpdateEmailTemplateMutation = { updateEmailTemplate: { clientMutationId: string | null, settings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } } | null } };
+export type ConsoleUpdateEmailTemplateMutation = { updateEmailTemplate: { clientMutationId: string | null, settings: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } | null } };
 
 export type ConsoleSendTestEmailMutationVariables = Exact<{
   input: SendTestEmailInput;
@@ -1436,6 +1452,13 @@ export type ConsoleSendTestEmailMutationVariables = Exact<{
 
 
 export type ConsoleSendTestEmailMutation = { sendTestEmail: { sent: boolean, clientMutationId: string | null } };
+
+export type ConsoleSendTestEmailTemplateMutationVariables = Exact<{
+  input: SendTestEmailTemplateInput;
+}>;
+
+
+export type ConsoleSendTestEmailTemplateMutation = { sendTestEmailTemplate: { sent: boolean, clientMutationId: string | null } };
 
 export type ConsoleEmailTemplatePreviewQueryVariables = Exact<{
   input: EmailTemplatePreviewInput;
@@ -1533,35 +1556,33 @@ export type ConsoleResolvePseudonymMutationVariables = Exact<{
 
 export type ConsoleResolvePseudonymMutation = { resolvePseudonym: { kind: PseudonymSubjectKind, keyId: string, subjectId: string | null, clientMutationId: string | null } };
 
-export type ConsoleInstanceSettingsFieldsFragment = { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } };
-
-export type ConsoleLocalizedEmailTemplateFieldsFragment = { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> };
+export type ConsoleInstanceSettingsFieldsFragment = { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, emailDeliveryConfigured: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } } };
 
 export type ConsoleInstanceSettingsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ConsoleInstanceSettingsQuery = { instanceSettings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } } | null };
+export type ConsoleInstanceSettingsQuery = { instanceSettings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, emailDeliveryConfigured: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } } } | null };
 
 export type ConsoleUpdateProtocolSettingsMutationVariables = Exact<{
   input: UpdateProtocolSettingsInput;
 }>;
 
 
-export type ConsoleUpdateProtocolSettingsMutation = { updateProtocolSettings: { clientMutationId: string | null, settings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } } | null } };
+export type ConsoleUpdateProtocolSettingsMutation = { updateProtocolSettings: { clientMutationId: string | null, settings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, emailDeliveryConfigured: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } } } | null } };
 
 export type ConsoleUpdateAuthenticationSettingsMutationVariables = Exact<{
   input: UpdateAuthenticationSettingsInput;
 }>;
 
 
-export type ConsoleUpdateAuthenticationSettingsMutation = { updateAuthenticationSettings: { clientMutationId: string | null, settings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } } | null } };
+export type ConsoleUpdateAuthenticationSettingsMutation = { updateAuthenticationSettings: { clientMutationId: string | null, settings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, emailDeliveryConfigured: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } } } | null } };
 
 export type ConsoleUpdateSessionSettingsMutationVariables = Exact<{
   input: UpdateSessionSettingsInput;
 }>;
 
 
-export type ConsoleUpdateSessionSettingsMutation = { updateSessionSettings: { clientMutationId: string | null, settings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } } | null } };
+export type ConsoleUpdateSessionSettingsMutation = { updateSessionSettings: { clientMutationId: string | null, settings: { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, emailDeliveryConfigured: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } } } | null } };
 
 export type ConsoleUserRolesQueryVariables = Exact<{
   userId: string | number;
@@ -2116,6 +2137,123 @@ export const AuditEventFieldsFragmentDoc = new TypedDocumentString(`
   }
 }
     `, {"fragmentName":"AuditEventFields"}) as unknown as TypedDocumentString<AuditEventFieldsFragment, unknown>;
+export const ConsoleLocalizedEmailTemplateFieldsFragmentDoc = new TypedDocumentString(`
+    fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
+  default {
+    subject
+    html
+  }
+  translations {
+    locale
+    content {
+      subject
+      html
+    }
+  }
+}
+    `, {"fragmentName":"ConsoleLocalizedEmailTemplateFields"}) as unknown as TypedDocumentString<ConsoleLocalizedEmailTemplateFieldsFragment, unknown>;
+export const ConsoleEmailSettingsFieldsFragmentDoc = new TypedDocumentString(`
+    fragment ConsoleEmailSettingsFields on EmailSettings {
+  delivery {
+    enabled
+    host
+    port
+    portRange {
+      min
+      max
+    }
+    security
+    senderAddress
+    senderName
+    authentication {
+      method
+      username
+      passwordSet
+      tokenEndpoint
+      clientId
+      clientSecretSet
+      grant
+      refreshTokenSet
+      scope
+    }
+    configured
+    version
+  }
+  policy {
+    signInCodeLifetimeMinutes
+    signInCodeLifetimeMinutesRange {
+      min
+      max
+    }
+    passwordResetLifetimeMinutes
+    passwordResetLifetimeMinutesRange {
+      min
+      max
+    }
+    registrationLifetimeMinutes
+    registrationLifetimeMinutesRange {
+      min
+      max
+    }
+    emailVerificationLifetimeHours
+    emailVerificationLifetimeHoursRange {
+      min
+      max
+    }
+    userInvitationLifetimeDays
+    userInvitationLifetimeDaysRange {
+      min
+      max
+    }
+    resendIntervalSeconds
+    resendIntervalSecondsRange {
+      min
+      max
+    }
+    loginMaxSends
+    loginMaxSendsRange {
+      min
+      max
+    }
+    verificationMaxSends
+    verificationMaxSendsRange {
+      min
+      max
+    }
+    verificationSendWindowHours
+    verificationSendWindowHoursRange {
+      min
+      max
+    }
+    version
+  }
+  templates {
+    kind
+    variables
+    previewScenarios
+    customized
+    version
+    content {
+      ...ConsoleLocalizedEmailTemplateFields
+    }
+    builtIn {
+      ...ConsoleLocalizedEmailTemplateFields
+    }
+  }
+}
+    fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
+  default {
+    subject
+    html
+  }
+  translations {
+    locale
+    content {
+      subject
+      html
+    }
+  }
+}`, {"fragmentName":"ConsoleEmailSettingsFields"}) as unknown as TypedDocumentString<ConsoleEmailSettingsFieldsFragment, unknown>;
 export const ConsoleKeyFieldsFragmentDoc = new TypedDocumentString(`
     fragment ConsoleKeyFields on Key {
   id
@@ -2133,21 +2271,6 @@ export const ConsoleKeyFieldsFragmentDoc = new TypedDocumentString(`
   revokedAt
 }
     `, {"fragmentName":"ConsoleKeyFields"}) as unknown as TypedDocumentString<ConsoleKeyFieldsFragment, unknown>;
-export const ConsoleLocalizedEmailTemplateFieldsFragmentDoc = new TypedDocumentString(`
-    fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
-  default {
-    subject
-    html
-  }
-  translations {
-    locale
-    content {
-      subject
-      html
-    }
-  }
-}
-    `, {"fragmentName":"ConsoleLocalizedEmailTemplateFields"}) as unknown as TypedDocumentString<ConsoleLocalizedEmailTemplateFieldsFragment, unknown>;
 export const ConsoleInstanceSettingsFieldsFragmentDoc = new TypedDocumentString(`
     fragment ConsoleInstanceSettingsFields on InstanceSettings {
   general {
@@ -2204,6 +2327,7 @@ export const ConsoleInstanceSettingsFieldsFragmentDoc = new TypedDocumentString(
     emailSignInEnabled
     passwordResetEnabled
     registrationEnabled
+    emailDeliveryConfigured
     passwordMaxAgeDays
     passwordMaxAgeDaysRange {
       min
@@ -2271,108 +2395,8 @@ export const ConsoleInstanceSettingsFieldsFragmentDoc = new TypedDocumentString(
     }
     version
   }
-  email {
-    delivery {
-      enabled
-      host
-      port
-      portRange {
-        min
-        max
-      }
-      security
-      senderAddress
-      senderName
-      authentication {
-        method
-        username
-        passwordSet
-        tokenEndpoint
-        clientId
-        clientSecretSet
-        grant
-        refreshTokenSet
-        scope
-      }
-      configured
-      version
-    }
-    policy {
-      signInCodeLifetimeMinutes
-      signInCodeLifetimeMinutesRange {
-        min
-        max
-      }
-      passwordResetLifetimeMinutes
-      passwordResetLifetimeMinutesRange {
-        min
-        max
-      }
-      registrationLifetimeMinutes
-      registrationLifetimeMinutesRange {
-        min
-        max
-      }
-      emailVerificationLifetimeHours
-      emailVerificationLifetimeHoursRange {
-        min
-        max
-      }
-      userInvitationLifetimeDays
-      userInvitationLifetimeDaysRange {
-        min
-        max
-      }
-      resendIntervalSeconds
-      resendIntervalSecondsRange {
-        min
-        max
-      }
-      loginMaxSends
-      loginMaxSendsRange {
-        min
-        max
-      }
-      verificationMaxSends
-      verificationMaxSendsRange {
-        min
-        max
-      }
-      verificationSendWindowHours
-      verificationSendWindowHoursRange {
-        min
-        max
-      }
-      version
-    }
-    templates {
-      kind
-      variables
-      previewScenarios
-      customized
-      version
-      content {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-      builtIn {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-    }
-  }
 }
-    fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
-  default {
-    subject
-    html
-  }
-  translations {
-    locale
-    content {
-      subject
-      html
-    }
-  }
-}`, {"fragmentName":"ConsoleInstanceSettingsFields"}) as unknown as TypedDocumentString<ConsoleInstanceSettingsFieldsFragment, unknown>;
+    `, {"fragmentName":"ConsoleInstanceSettingsFields"}) as unknown as TypedDocumentString<ConsoleInstanceSettingsFieldsFragment, unknown>;
 export const ConsoleBootstrapDocument = new TypedDocumentString(`
     query ConsoleBootstrap {
   effectivePermissions {
@@ -3178,223 +3202,207 @@ export const AuditEventDetailQueryDocument = new TypedDocumentString(`
     removed
   }
 }`) as unknown as TypedDocumentString<AuditEventDetailQueryQuery, AuditEventDetailQueryQueryVariables>;
+export const ConsoleEmailSettingsDocument = new TypedDocumentString(`
+    query ConsoleEmailSettings {
+  emailSettings {
+    ...ConsoleEmailSettingsFields
+  }
+}
+    fragment ConsoleEmailSettingsFields on EmailSettings {
+  delivery {
+    enabled
+    host
+    port
+    portRange {
+      min
+      max
+    }
+    security
+    senderAddress
+    senderName
+    authentication {
+      method
+      username
+      passwordSet
+      tokenEndpoint
+      clientId
+      clientSecretSet
+      grant
+      refreshTokenSet
+      scope
+    }
+    configured
+    version
+  }
+  policy {
+    signInCodeLifetimeMinutes
+    signInCodeLifetimeMinutesRange {
+      min
+      max
+    }
+    passwordResetLifetimeMinutes
+    passwordResetLifetimeMinutesRange {
+      min
+      max
+    }
+    registrationLifetimeMinutes
+    registrationLifetimeMinutesRange {
+      min
+      max
+    }
+    emailVerificationLifetimeHours
+    emailVerificationLifetimeHoursRange {
+      min
+      max
+    }
+    userInvitationLifetimeDays
+    userInvitationLifetimeDaysRange {
+      min
+      max
+    }
+    resendIntervalSeconds
+    resendIntervalSecondsRange {
+      min
+      max
+    }
+    loginMaxSends
+    loginMaxSendsRange {
+      min
+      max
+    }
+    verificationMaxSends
+    verificationMaxSendsRange {
+      min
+      max
+    }
+    verificationSendWindowHours
+    verificationSendWindowHoursRange {
+      min
+      max
+    }
+    version
+  }
+  templates {
+    kind
+    variables
+    previewScenarios
+    customized
+    version
+    content {
+      ...ConsoleLocalizedEmailTemplateFields
+    }
+    builtIn {
+      ...ConsoleLocalizedEmailTemplateFields
+    }
+  }
+}
+fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
+  default {
+    subject
+    html
+  }
+  translations {
+    locale
+    content {
+      subject
+      html
+    }
+  }
+}`) as unknown as TypedDocumentString<ConsoleEmailSettingsQuery, ConsoleEmailSettingsQueryVariables>;
 export const ConsoleUpdateEmailDeliverySettingsDocument = new TypedDocumentString(`
     mutation ConsoleUpdateEmailDeliverySettings($input: UpdateEmailDeliverySettingsInput!) {
   updateEmailDeliverySettings(input: $input) {
     clientMutationId
     settings {
-      ...ConsoleInstanceSettingsFields
+      ...ConsoleEmailSettingsFields
     }
   }
 }
-    fragment ConsoleInstanceSettingsFields on InstanceSettings {
-  general {
-    issuer
-    loginUrl
-    consoleUrl
-    initializedAt
+    fragment ConsoleEmailSettingsFields on EmailSettings {
+  delivery {
+    enabled
+    host
+    port
+    portRange {
+      min
+      max
+    }
+    security
+    senderAddress
+    senderName
+    authentication {
+      method
+      username
+      passwordSet
+      tokenEndpoint
+      clientId
+      clientSecretSet
+      grant
+      refreshTokenSet
+      scope
+    }
+    configured
+    version
   }
-  protocol {
-    oauthVersion
-    defaultAccessTokenFormat
-    requirePushedAuthorizationRequests
-    pushedAuthorizationRequestLifetimeSeconds
-    pushedAuthorizationRequestLifetimeRange {
+  policy {
+    signInCodeLifetimeMinutes
+    signInCodeLifetimeMinutesRange {
       min
       max
     }
-    deviceAuthorizationRequestLifetimeSeconds
-    deviceAuthorizationRequestLifetimeRange {
+    passwordResetLifetimeMinutes
+    passwordResetLifetimeMinutesRange {
       min
       max
     }
-    deviceAuthorizationPollingIntervalSeconds
-    deviceAuthorizationPollingIntervalRange {
+    registrationLifetimeMinutes
+    registrationLifetimeMinutesRange {
       min
       max
     }
-    dynamicRegistrationEnabled
-    accessTokenLifetimeSeconds
-    accessTokenLifetimeRange {
+    emailVerificationLifetimeHours
+    emailVerificationLifetimeHoursRange {
       min
       max
     }
-    idTokenLifetimeSeconds
-    idTokenLifetimeRange {
+    userInvitationLifetimeDays
+    userInvitationLifetimeDaysRange {
       min
       max
     }
-    refreshTokenLifetimeDays
-    refreshTokenLifetimeDaysRange {
+    resendIntervalSeconds
+    resendIntervalSecondsRange {
       min
       max
     }
-    authorizationCodeLifetimeSeconds
-    authorizationCodeLifetimeRange {
+    loginMaxSends
+    loginMaxSendsRange {
+      min
+      max
+    }
+    verificationMaxSends
+    verificationMaxSendsRange {
+      min
+      max
+    }
+    verificationSendWindowHours
+    verificationSendWindowHoursRange {
       min
       max
     }
     version
   }
-  authentication {
-    breachedPasswordCheckEnabled
-    identifierEnumerationAllowed
-    emailSignInEnabled
-    passwordResetEnabled
-    registrationEnabled
-    passwordMaxAgeDays
-    passwordMaxAgeDaysRange {
-      min
-      max
-    }
-    passwordHistoryCount
-    passwordHistoryCountRange {
-      min
-      max
-    }
-    passwordMinLength
-    passwordMinLengthRange {
-      min
-      max
-    }
-    maxFailedAttempts
-    maxFailedAttemptsRange {
-      min
-      max
-    }
-    lockoutDurationMinutes
-    lockoutDurationMinutesRange {
-      min
-      max
-    }
-    passwordHashing {
-      timeCost
-      timeCostRange {
-        min
-        max
-      }
-      memoryCostKib
-      memoryCostKibRange {
-        min
-        max
-      }
-      parallelism
-      parallelismRange {
-        min
-        max
-      }
-    }
+  templates {
+    kind
+    variables
+    previewScenarios
+    customized
     version
-  }
-  session {
-    sessionLifetimeHours
-    sessionLifetimeHoursRange {
-      min
-      max
+    content {
+      ...ConsoleLocalizedEmailTemplateFields
     }
-    elevatedAuthenticationLifetimeMinutes
-    elevatedAuthenticationLifetimeMinutesRange {
-      min
-      max
-    }
-    recentAuthenticationLifetimeMinutes
-    recentAuthenticationLifetimeMinutesRange {
-      min
-      max
-    }
-    loginLifetimeMinutes
-    loginLifetimeMinutesRange {
-      min
-      max
-    }
-    version
-  }
-  email {
-    delivery {
-      enabled
-      host
-      port
-      portRange {
-        min
-        max
-      }
-      security
-      senderAddress
-      senderName
-      authentication {
-        method
-        username
-        passwordSet
-        tokenEndpoint
-        clientId
-        clientSecretSet
-        grant
-        refreshTokenSet
-        scope
-      }
-      configured
-      version
-    }
-    policy {
-      signInCodeLifetimeMinutes
-      signInCodeLifetimeMinutesRange {
-        min
-        max
-      }
-      passwordResetLifetimeMinutes
-      passwordResetLifetimeMinutesRange {
-        min
-        max
-      }
-      registrationLifetimeMinutes
-      registrationLifetimeMinutesRange {
-        min
-        max
-      }
-      emailVerificationLifetimeHours
-      emailVerificationLifetimeHoursRange {
-        min
-        max
-      }
-      userInvitationLifetimeDays
-      userInvitationLifetimeDaysRange {
-        min
-        max
-      }
-      resendIntervalSeconds
-      resendIntervalSecondsRange {
-        min
-        max
-      }
-      loginMaxSends
-      loginMaxSendsRange {
-        min
-        max
-      }
-      verificationMaxSends
-      verificationMaxSendsRange {
-        min
-        max
-      }
-      verificationSendWindowHours
-      verificationSendWindowHoursRange {
-        min
-        max
-      }
-      version
-    }
-    templates {
-      kind
-      variables
-      previewScenarios
-      customized
-      version
-      content {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-      builtIn {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
+    builtIn {
+      ...ConsoleLocalizedEmailTemplateFields
     }
   }
 }
@@ -3416,218 +3424,95 @@ export const ConsoleUpdateEmailPolicySettingsDocument = new TypedDocumentString(
   updateEmailPolicySettings(input: $input) {
     clientMutationId
     settings {
-      ...ConsoleInstanceSettingsFields
+      ...ConsoleEmailSettingsFields
     }
   }
 }
-    fragment ConsoleInstanceSettingsFields on InstanceSettings {
-  general {
-    issuer
-    loginUrl
-    consoleUrl
-    initializedAt
+    fragment ConsoleEmailSettingsFields on EmailSettings {
+  delivery {
+    enabled
+    host
+    port
+    portRange {
+      min
+      max
+    }
+    security
+    senderAddress
+    senderName
+    authentication {
+      method
+      username
+      passwordSet
+      tokenEndpoint
+      clientId
+      clientSecretSet
+      grant
+      refreshTokenSet
+      scope
+    }
+    configured
+    version
   }
-  protocol {
-    oauthVersion
-    defaultAccessTokenFormat
-    requirePushedAuthorizationRequests
-    pushedAuthorizationRequestLifetimeSeconds
-    pushedAuthorizationRequestLifetimeRange {
+  policy {
+    signInCodeLifetimeMinutes
+    signInCodeLifetimeMinutesRange {
       min
       max
     }
-    deviceAuthorizationRequestLifetimeSeconds
-    deviceAuthorizationRequestLifetimeRange {
+    passwordResetLifetimeMinutes
+    passwordResetLifetimeMinutesRange {
       min
       max
     }
-    deviceAuthorizationPollingIntervalSeconds
-    deviceAuthorizationPollingIntervalRange {
+    registrationLifetimeMinutes
+    registrationLifetimeMinutesRange {
       min
       max
     }
-    dynamicRegistrationEnabled
-    accessTokenLifetimeSeconds
-    accessTokenLifetimeRange {
+    emailVerificationLifetimeHours
+    emailVerificationLifetimeHoursRange {
       min
       max
     }
-    idTokenLifetimeSeconds
-    idTokenLifetimeRange {
+    userInvitationLifetimeDays
+    userInvitationLifetimeDaysRange {
       min
       max
     }
-    refreshTokenLifetimeDays
-    refreshTokenLifetimeDaysRange {
+    resendIntervalSeconds
+    resendIntervalSecondsRange {
       min
       max
     }
-    authorizationCodeLifetimeSeconds
-    authorizationCodeLifetimeRange {
+    loginMaxSends
+    loginMaxSendsRange {
+      min
+      max
+    }
+    verificationMaxSends
+    verificationMaxSendsRange {
+      min
+      max
+    }
+    verificationSendWindowHours
+    verificationSendWindowHoursRange {
       min
       max
     }
     version
   }
-  authentication {
-    breachedPasswordCheckEnabled
-    identifierEnumerationAllowed
-    emailSignInEnabled
-    passwordResetEnabled
-    registrationEnabled
-    passwordMaxAgeDays
-    passwordMaxAgeDaysRange {
-      min
-      max
-    }
-    passwordHistoryCount
-    passwordHistoryCountRange {
-      min
-      max
-    }
-    passwordMinLength
-    passwordMinLengthRange {
-      min
-      max
-    }
-    maxFailedAttempts
-    maxFailedAttemptsRange {
-      min
-      max
-    }
-    lockoutDurationMinutes
-    lockoutDurationMinutesRange {
-      min
-      max
-    }
-    passwordHashing {
-      timeCost
-      timeCostRange {
-        min
-        max
-      }
-      memoryCostKib
-      memoryCostKibRange {
-        min
-        max
-      }
-      parallelism
-      parallelismRange {
-        min
-        max
-      }
-    }
+  templates {
+    kind
+    variables
+    previewScenarios
+    customized
     version
-  }
-  session {
-    sessionLifetimeHours
-    sessionLifetimeHoursRange {
-      min
-      max
+    content {
+      ...ConsoleLocalizedEmailTemplateFields
     }
-    elevatedAuthenticationLifetimeMinutes
-    elevatedAuthenticationLifetimeMinutesRange {
-      min
-      max
-    }
-    recentAuthenticationLifetimeMinutes
-    recentAuthenticationLifetimeMinutesRange {
-      min
-      max
-    }
-    loginLifetimeMinutes
-    loginLifetimeMinutesRange {
-      min
-      max
-    }
-    version
-  }
-  email {
-    delivery {
-      enabled
-      host
-      port
-      portRange {
-        min
-        max
-      }
-      security
-      senderAddress
-      senderName
-      authentication {
-        method
-        username
-        passwordSet
-        tokenEndpoint
-        clientId
-        clientSecretSet
-        grant
-        refreshTokenSet
-        scope
-      }
-      configured
-      version
-    }
-    policy {
-      signInCodeLifetimeMinutes
-      signInCodeLifetimeMinutesRange {
-        min
-        max
-      }
-      passwordResetLifetimeMinutes
-      passwordResetLifetimeMinutesRange {
-        min
-        max
-      }
-      registrationLifetimeMinutes
-      registrationLifetimeMinutesRange {
-        min
-        max
-      }
-      emailVerificationLifetimeHours
-      emailVerificationLifetimeHoursRange {
-        min
-        max
-      }
-      userInvitationLifetimeDays
-      userInvitationLifetimeDaysRange {
-        min
-        max
-      }
-      resendIntervalSeconds
-      resendIntervalSecondsRange {
-        min
-        max
-      }
-      loginMaxSends
-      loginMaxSendsRange {
-        min
-        max
-      }
-      verificationMaxSends
-      verificationMaxSendsRange {
-        min
-        max
-      }
-      verificationSendWindowHours
-      verificationSendWindowHoursRange {
-        min
-        max
-      }
-      version
-    }
-    templates {
-      kind
-      variables
-      previewScenarios
-      customized
-      version
-      content {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-      builtIn {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
+    builtIn {
+      ...ConsoleLocalizedEmailTemplateFields
     }
   }
 }
@@ -3649,218 +3534,95 @@ export const ConsoleUpdateEmailTemplateDocument = new TypedDocumentString(`
   updateEmailTemplate(input: $input) {
     clientMutationId
     settings {
-      ...ConsoleInstanceSettingsFields
+      ...ConsoleEmailSettingsFields
     }
   }
 }
-    fragment ConsoleInstanceSettingsFields on InstanceSettings {
-  general {
-    issuer
-    loginUrl
-    consoleUrl
-    initializedAt
+    fragment ConsoleEmailSettingsFields on EmailSettings {
+  delivery {
+    enabled
+    host
+    port
+    portRange {
+      min
+      max
+    }
+    security
+    senderAddress
+    senderName
+    authentication {
+      method
+      username
+      passwordSet
+      tokenEndpoint
+      clientId
+      clientSecretSet
+      grant
+      refreshTokenSet
+      scope
+    }
+    configured
+    version
   }
-  protocol {
-    oauthVersion
-    defaultAccessTokenFormat
-    requirePushedAuthorizationRequests
-    pushedAuthorizationRequestLifetimeSeconds
-    pushedAuthorizationRequestLifetimeRange {
+  policy {
+    signInCodeLifetimeMinutes
+    signInCodeLifetimeMinutesRange {
       min
       max
     }
-    deviceAuthorizationRequestLifetimeSeconds
-    deviceAuthorizationRequestLifetimeRange {
+    passwordResetLifetimeMinutes
+    passwordResetLifetimeMinutesRange {
       min
       max
     }
-    deviceAuthorizationPollingIntervalSeconds
-    deviceAuthorizationPollingIntervalRange {
+    registrationLifetimeMinutes
+    registrationLifetimeMinutesRange {
       min
       max
     }
-    dynamicRegistrationEnabled
-    accessTokenLifetimeSeconds
-    accessTokenLifetimeRange {
+    emailVerificationLifetimeHours
+    emailVerificationLifetimeHoursRange {
       min
       max
     }
-    idTokenLifetimeSeconds
-    idTokenLifetimeRange {
+    userInvitationLifetimeDays
+    userInvitationLifetimeDaysRange {
       min
       max
     }
-    refreshTokenLifetimeDays
-    refreshTokenLifetimeDaysRange {
+    resendIntervalSeconds
+    resendIntervalSecondsRange {
       min
       max
     }
-    authorizationCodeLifetimeSeconds
-    authorizationCodeLifetimeRange {
+    loginMaxSends
+    loginMaxSendsRange {
+      min
+      max
+    }
+    verificationMaxSends
+    verificationMaxSendsRange {
+      min
+      max
+    }
+    verificationSendWindowHours
+    verificationSendWindowHoursRange {
       min
       max
     }
     version
   }
-  authentication {
-    breachedPasswordCheckEnabled
-    identifierEnumerationAllowed
-    emailSignInEnabled
-    passwordResetEnabled
-    registrationEnabled
-    passwordMaxAgeDays
-    passwordMaxAgeDaysRange {
-      min
-      max
-    }
-    passwordHistoryCount
-    passwordHistoryCountRange {
-      min
-      max
-    }
-    passwordMinLength
-    passwordMinLengthRange {
-      min
-      max
-    }
-    maxFailedAttempts
-    maxFailedAttemptsRange {
-      min
-      max
-    }
-    lockoutDurationMinutes
-    lockoutDurationMinutesRange {
-      min
-      max
-    }
-    passwordHashing {
-      timeCost
-      timeCostRange {
-        min
-        max
-      }
-      memoryCostKib
-      memoryCostKibRange {
-        min
-        max
-      }
-      parallelism
-      parallelismRange {
-        min
-        max
-      }
-    }
+  templates {
+    kind
+    variables
+    previewScenarios
+    customized
     version
-  }
-  session {
-    sessionLifetimeHours
-    sessionLifetimeHoursRange {
-      min
-      max
+    content {
+      ...ConsoleLocalizedEmailTemplateFields
     }
-    elevatedAuthenticationLifetimeMinutes
-    elevatedAuthenticationLifetimeMinutesRange {
-      min
-      max
-    }
-    recentAuthenticationLifetimeMinutes
-    recentAuthenticationLifetimeMinutesRange {
-      min
-      max
-    }
-    loginLifetimeMinutes
-    loginLifetimeMinutesRange {
-      min
-      max
-    }
-    version
-  }
-  email {
-    delivery {
-      enabled
-      host
-      port
-      portRange {
-        min
-        max
-      }
-      security
-      senderAddress
-      senderName
-      authentication {
-        method
-        username
-        passwordSet
-        tokenEndpoint
-        clientId
-        clientSecretSet
-        grant
-        refreshTokenSet
-        scope
-      }
-      configured
-      version
-    }
-    policy {
-      signInCodeLifetimeMinutes
-      signInCodeLifetimeMinutesRange {
-        min
-        max
-      }
-      passwordResetLifetimeMinutes
-      passwordResetLifetimeMinutesRange {
-        min
-        max
-      }
-      registrationLifetimeMinutes
-      registrationLifetimeMinutesRange {
-        min
-        max
-      }
-      emailVerificationLifetimeHours
-      emailVerificationLifetimeHoursRange {
-        min
-        max
-      }
-      userInvitationLifetimeDays
-      userInvitationLifetimeDaysRange {
-        min
-        max
-      }
-      resendIntervalSeconds
-      resendIntervalSecondsRange {
-        min
-        max
-      }
-      loginMaxSends
-      loginMaxSendsRange {
-        min
-        max
-      }
-      verificationMaxSends
-      verificationMaxSendsRange {
-        min
-        max
-      }
-      verificationSendWindowHours
-      verificationSendWindowHoursRange {
-        min
-        max
-      }
-      version
-    }
-    templates {
-      kind
-      variables
-      previewScenarios
-      customized
-      version
-      content {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-      builtIn {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
+    builtIn {
+      ...ConsoleLocalizedEmailTemplateFields
     }
   }
 }
@@ -3885,6 +3647,14 @@ export const ConsoleSendTestEmailDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<ConsoleSendTestEmailMutation, ConsoleSendTestEmailMutationVariables>;
+export const ConsoleSendTestEmailTemplateDocument = new TypedDocumentString(`
+    mutation ConsoleSendTestEmailTemplate($input: SendTestEmailTemplateInput!) {
+  sendTestEmailTemplate(input: $input) {
+    sent
+    clientMutationId
+  }
+}
+    `) as unknown as TypedDocumentString<ConsoleSendTestEmailTemplateMutation, ConsoleSendTestEmailTemplateMutationVariables>;
 export const ConsoleEmailTemplatePreviewDocument = new TypedDocumentString(`
     query ConsoleEmailTemplatePreview($input: EmailTemplatePreviewInput!) {
   emailTemplatePreview(input: $input) {
@@ -4183,6 +3953,7 @@ export const ConsoleInstanceSettingsDocument = new TypedDocumentString(`
     emailSignInEnabled
     passwordResetEnabled
     registrationEnabled
+    emailDeliveryConfigured
     passwordMaxAgeDays
     passwordMaxAgeDaysRange {
       min
@@ -4249,107 +4020,6 @@ export const ConsoleInstanceSettingsDocument = new TypedDocumentString(`
       max
     }
     version
-  }
-  email {
-    delivery {
-      enabled
-      host
-      port
-      portRange {
-        min
-        max
-      }
-      security
-      senderAddress
-      senderName
-      authentication {
-        method
-        username
-        passwordSet
-        tokenEndpoint
-        clientId
-        clientSecretSet
-        grant
-        refreshTokenSet
-        scope
-      }
-      configured
-      version
-    }
-    policy {
-      signInCodeLifetimeMinutes
-      signInCodeLifetimeMinutesRange {
-        min
-        max
-      }
-      passwordResetLifetimeMinutes
-      passwordResetLifetimeMinutesRange {
-        min
-        max
-      }
-      registrationLifetimeMinutes
-      registrationLifetimeMinutesRange {
-        min
-        max
-      }
-      emailVerificationLifetimeHours
-      emailVerificationLifetimeHoursRange {
-        min
-        max
-      }
-      userInvitationLifetimeDays
-      userInvitationLifetimeDaysRange {
-        min
-        max
-      }
-      resendIntervalSeconds
-      resendIntervalSecondsRange {
-        min
-        max
-      }
-      loginMaxSends
-      loginMaxSendsRange {
-        min
-        max
-      }
-      verificationMaxSends
-      verificationMaxSendsRange {
-        min
-        max
-      }
-      verificationSendWindowHours
-      verificationSendWindowHoursRange {
-        min
-        max
-      }
-      version
-    }
-    templates {
-      kind
-      variables
-      previewScenarios
-      customized
-      version
-      content {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-      builtIn {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-    }
-  }
-}
-fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
-  default {
-    subject
-    html
-  }
-  translations {
-    locale
-    content {
-      subject
-      html
-    }
   }
 }`) as unknown as TypedDocumentString<ConsoleInstanceSettingsQuery, ConsoleInstanceSettingsQueryVariables>;
 export const ConsoleUpdateProtocolSettingsDocument = new TypedDocumentString(`
@@ -4416,6 +4086,7 @@ export const ConsoleUpdateProtocolSettingsDocument = new TypedDocumentString(`
     emailSignInEnabled
     passwordResetEnabled
     registrationEnabled
+    emailDeliveryConfigured
     passwordMaxAgeDays
     passwordMaxAgeDaysRange {
       min
@@ -4482,107 +4153,6 @@ export const ConsoleUpdateProtocolSettingsDocument = new TypedDocumentString(`
       max
     }
     version
-  }
-  email {
-    delivery {
-      enabled
-      host
-      port
-      portRange {
-        min
-        max
-      }
-      security
-      senderAddress
-      senderName
-      authentication {
-        method
-        username
-        passwordSet
-        tokenEndpoint
-        clientId
-        clientSecretSet
-        grant
-        refreshTokenSet
-        scope
-      }
-      configured
-      version
-    }
-    policy {
-      signInCodeLifetimeMinutes
-      signInCodeLifetimeMinutesRange {
-        min
-        max
-      }
-      passwordResetLifetimeMinutes
-      passwordResetLifetimeMinutesRange {
-        min
-        max
-      }
-      registrationLifetimeMinutes
-      registrationLifetimeMinutesRange {
-        min
-        max
-      }
-      emailVerificationLifetimeHours
-      emailVerificationLifetimeHoursRange {
-        min
-        max
-      }
-      userInvitationLifetimeDays
-      userInvitationLifetimeDaysRange {
-        min
-        max
-      }
-      resendIntervalSeconds
-      resendIntervalSecondsRange {
-        min
-        max
-      }
-      loginMaxSends
-      loginMaxSendsRange {
-        min
-        max
-      }
-      verificationMaxSends
-      verificationMaxSendsRange {
-        min
-        max
-      }
-      verificationSendWindowHours
-      verificationSendWindowHoursRange {
-        min
-        max
-      }
-      version
-    }
-    templates {
-      kind
-      variables
-      previewScenarios
-      customized
-      version
-      content {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-      builtIn {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-    }
-  }
-}
-fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
-  default {
-    subject
-    html
-  }
-  translations {
-    locale
-    content {
-      subject
-      html
-    }
   }
 }`) as unknown as TypedDocumentString<ConsoleUpdateProtocolSettingsMutation, ConsoleUpdateProtocolSettingsMutationVariables>;
 export const ConsoleUpdateAuthenticationSettingsDocument = new TypedDocumentString(`
@@ -4649,6 +4219,7 @@ export const ConsoleUpdateAuthenticationSettingsDocument = new TypedDocumentStri
     emailSignInEnabled
     passwordResetEnabled
     registrationEnabled
+    emailDeliveryConfigured
     passwordMaxAgeDays
     passwordMaxAgeDaysRange {
       min
@@ -4715,107 +4286,6 @@ export const ConsoleUpdateAuthenticationSettingsDocument = new TypedDocumentStri
       max
     }
     version
-  }
-  email {
-    delivery {
-      enabled
-      host
-      port
-      portRange {
-        min
-        max
-      }
-      security
-      senderAddress
-      senderName
-      authentication {
-        method
-        username
-        passwordSet
-        tokenEndpoint
-        clientId
-        clientSecretSet
-        grant
-        refreshTokenSet
-        scope
-      }
-      configured
-      version
-    }
-    policy {
-      signInCodeLifetimeMinutes
-      signInCodeLifetimeMinutesRange {
-        min
-        max
-      }
-      passwordResetLifetimeMinutes
-      passwordResetLifetimeMinutesRange {
-        min
-        max
-      }
-      registrationLifetimeMinutes
-      registrationLifetimeMinutesRange {
-        min
-        max
-      }
-      emailVerificationLifetimeHours
-      emailVerificationLifetimeHoursRange {
-        min
-        max
-      }
-      userInvitationLifetimeDays
-      userInvitationLifetimeDaysRange {
-        min
-        max
-      }
-      resendIntervalSeconds
-      resendIntervalSecondsRange {
-        min
-        max
-      }
-      loginMaxSends
-      loginMaxSendsRange {
-        min
-        max
-      }
-      verificationMaxSends
-      verificationMaxSendsRange {
-        min
-        max
-      }
-      verificationSendWindowHours
-      verificationSendWindowHoursRange {
-        min
-        max
-      }
-      version
-    }
-    templates {
-      kind
-      variables
-      previewScenarios
-      customized
-      version
-      content {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-      builtIn {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-    }
-  }
-}
-fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
-  default {
-    subject
-    html
-  }
-  translations {
-    locale
-    content {
-      subject
-      html
-    }
   }
 }`) as unknown as TypedDocumentString<ConsoleUpdateAuthenticationSettingsMutation, ConsoleUpdateAuthenticationSettingsMutationVariables>;
 export const ConsoleUpdateSessionSettingsDocument = new TypedDocumentString(`
@@ -4882,6 +4352,7 @@ export const ConsoleUpdateSessionSettingsDocument = new TypedDocumentString(`
     emailSignInEnabled
     passwordResetEnabled
     registrationEnabled
+    emailDeliveryConfigured
     passwordMaxAgeDays
     passwordMaxAgeDaysRange {
       min
@@ -4948,107 +4419,6 @@ export const ConsoleUpdateSessionSettingsDocument = new TypedDocumentString(`
       max
     }
     version
-  }
-  email {
-    delivery {
-      enabled
-      host
-      port
-      portRange {
-        min
-        max
-      }
-      security
-      senderAddress
-      senderName
-      authentication {
-        method
-        username
-        passwordSet
-        tokenEndpoint
-        clientId
-        clientSecretSet
-        grant
-        refreshTokenSet
-        scope
-      }
-      configured
-      version
-    }
-    policy {
-      signInCodeLifetimeMinutes
-      signInCodeLifetimeMinutesRange {
-        min
-        max
-      }
-      passwordResetLifetimeMinutes
-      passwordResetLifetimeMinutesRange {
-        min
-        max
-      }
-      registrationLifetimeMinutes
-      registrationLifetimeMinutesRange {
-        min
-        max
-      }
-      emailVerificationLifetimeHours
-      emailVerificationLifetimeHoursRange {
-        min
-        max
-      }
-      userInvitationLifetimeDays
-      userInvitationLifetimeDaysRange {
-        min
-        max
-      }
-      resendIntervalSeconds
-      resendIntervalSecondsRange {
-        min
-        max
-      }
-      loginMaxSends
-      loginMaxSendsRange {
-        min
-        max
-      }
-      verificationMaxSends
-      verificationMaxSendsRange {
-        min
-        max
-      }
-      verificationSendWindowHours
-      verificationSendWindowHoursRange {
-        min
-        max
-      }
-      version
-    }
-    templates {
-      kind
-      variables
-      previewScenarios
-      customized
-      version
-      content {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-      builtIn {
-        ...ConsoleLocalizedEmailTemplateFields
-      }
-    }
-  }
-}
-fragment ConsoleLocalizedEmailTemplateFields on LocalizedEmailTemplate {
-  default {
-    subject
-    html
-  }
-  translations {
-    locale
-    content {
-      subject
-      html
-    }
   }
 }`) as unknown as TypedDocumentString<ConsoleUpdateSessionSettingsMutation, ConsoleUpdateSessionSettingsMutationVariables>;
 export const ConsoleUserRolesDocument = new TypedDocumentString(`

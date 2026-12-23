@@ -3,6 +3,7 @@
 
 use async_graphql::{Enum, InputObject, Object, SimpleObject};
 use identity_application::{
+    authorization::ManagementTarget,
     email::{
         EmailTemplate as AppEmailTemplate, EmailTemplateContent as AppEmailTemplateContent,
         EmailTemplateKind as AppEmailTemplateKind,
@@ -25,9 +26,12 @@ use identity_application::{
         management::{EditableSettingsView, UpdateSettingsCommand},
     },
 };
+use identity_domain::authorization::ManagementScope;
 use uuid::Uuid;
 
-use super::types::IntRange;
+use crate::graphql::schema::{
+    access::access, management_guard::ManagementGuard, modules::setting::types::IntRange,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 #[graphql(remote = "AppSmtpSecurity")]
@@ -112,9 +116,9 @@ pub(crate) struct EmailSettings {
     view: EmailSettingsView,
 }
 
-impl From<&EmailSettingsView> for EmailSettings {
-    fn from(view: &EmailSettingsView) -> Self {
-        Self { view: view.clone() }
+impl From<EmailSettingsView> for EmailSettings {
+    fn from(view: EmailSettingsView) -> Self {
+        Self { view }
     }
 }
 
@@ -563,8 +567,19 @@ pub(crate) struct SendTestEmailInput {
     /// Language of the message.
     #[graphql(validator(chars_max_length = 35))]
     pub locale: String,
-    /// Template draft to render instead of the generic delivery test message.
-    pub template: Option<EmailTemplatePreviewInput>,
+    #[graphql(validator(chars_max_length = 255))]
+    pub client_mutation_id: Option<String>,
+}
+
+#[derive(Clone, InputObject)]
+pub(crate) struct SendTestEmailTemplateInput {
+    #[graphql(validator(chars_max_length = 320))]
+    pub recipient: String,
+    /// Language of the message.
+    #[graphql(validator(chars_max_length = 35))]
+    pub locale: String,
+    /// Template draft to render and send.
+    pub template: EmailTemplatePreviewInput,
     #[graphql(validator(chars_max_length = 255))]
     pub client_mutation_id: Option<String>,
 }
@@ -600,5 +615,34 @@ impl From<RenderedEmail> for EmailTemplatePreview {
             subject: rendered.subject,
             html: rendered.html,
         }
+    }
+}
+
+pub(crate) struct EmailSettingsPayload {
+    settings: EmailSettingsView,
+    client_mutation_id: Option<String>,
+}
+
+impl EmailSettingsPayload {
+    pub(crate) fn new(settings: EmailSettingsView, client_mutation_id: Option<String>) -> Self {
+        Self {
+            settings,
+            client_mutation_id,
+        }
+    }
+}
+
+#[Object]
+impl EmailSettingsPayload {
+    #[graphql(
+        guard = "ManagementGuard::new(ManagementScope::EmailSettingsRead, ManagementTarget::instance())",
+        directive = access::apply(ManagementGuard::policy(ManagementScope::EmailSettingsRead))
+    )]
+    async fn settings(&self) -> Option<EmailSettings> {
+        Some(EmailSettings::from(self.settings.clone()))
+    }
+
+    async fn client_mutation_id(&self) -> Option<&str> {
+        self.client_mutation_id.as_deref()
     }
 }

@@ -5,6 +5,7 @@ use self::{
     audit::AuditQuery,
     authorization::AuthorizationQuery,
     client::{ClientMutation, ClientQuery},
+    email::{EmailMutation, EmailQuery},
     group::{GroupMutation, GroupQuery},
     instance::InstanceQuery,
     key::{KeyMutation, KeyQuery},
@@ -23,6 +24,7 @@ pub(super) mod account;
 mod audit;
 mod authorization;
 mod client;
+mod email;
 mod group;
 mod instance;
 mod key;
@@ -56,6 +58,7 @@ pub(crate) struct QueryRoot(
     RoleQuery,
     ClientQuery,
     SettingQuery,
+    EmailQuery,
     KeyQuery,
     AuditQuery,
 );
@@ -73,6 +76,7 @@ pub(crate) struct MutationRoot(
     ClientMutation,
     ClientScopeMutation,
     SettingMutation,
+    EmailMutation,
     KeyMutation,
     PseudonymMutation,
 );

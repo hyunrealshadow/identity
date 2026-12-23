@@ -98,8 +98,43 @@
     "reserved": true
   },
   {
-    "scope": "setting.write",
-    "action": "setting.write",
+    "scope": "setting.protocol.write",
+    "action": "setting.protocol.write",
+    "authentication": "recent_aal2",
+    "machineAllowed": false,
+    "reserved": true
+  },
+  {
+    "scope": "setting.authentication.write",
+    "action": "setting.authentication.write",
+    "authentication": "recent_aal2",
+    "machineAllowed": false,
+    "reserved": true
+  },
+  {
+    "scope": "setting.session.write",
+    "action": "setting.session.write",
+    "authentication": "recent_aal2",
+    "machineAllowed": false,
+    "reserved": true
+  },
+  {
+    "scope": "setting.email.read",
+    "action": "setting.email.read",
+    "authentication": "aal2",
+    "machineAllowed": true,
+    "reserved": true
+  },
+  {
+    "scope": "setting.email.write",
+    "action": "setting.email.write",
+    "authentication": "recent_aal2",
+    "machineAllowed": false,
+    "reserved": true
+  },
+  {
+    "scope": "setting.email_template.write",
+    "action": "setting.email_template.write",
     "authentication": "recent_aal2",
     "machineAllowed": false,
     "reserved": true

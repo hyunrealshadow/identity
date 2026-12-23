@@ -51,6 +51,7 @@ const authentication = {
   emailSignInEnabled: false,
   passwordResetEnabled: true,
   registrationEnabled: false,
+  emailDeliveryConfigured: false,
   passwordMaxAgeDays: 0,
   passwordMaxAgeDaysRange: { min: 0, max: 3650 },
   passwordHistoryCount: 0,

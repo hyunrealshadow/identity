@@ -230,7 +230,7 @@ mod tests {
                 .has_full_management_permissions()
         );
         let mut subset = all;
-        subset.remove(&ManagementScope::SettingsWrite);
+        subset.remove(&ManagementScope::AuthenticationSettingsWrite);
         assert!(!UserPermissionAuthority::new(user, subset).has_full_management_permissions());
     }
 }

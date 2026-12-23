@@ -111,8 +111,10 @@ XOAUTH2 the instance obtains access tokens from the configured token endpoint
 with a refresh token or client credentials and caches them until shortly before
 they expire. The SMTP password, OAuth client secret and refresh token are
 never returned by the API and are redacted in the audit log; leaving one empty
-when saving keeps the stored value. An operator can send a test message with the saved settings; it is
-sent at once and its result shown. Every other message goes through the
+when saving keeps the stored value. Someone with `setting.email.write` can send
+a test message with the saved settings, and someone with
+`setting.email_template.write` a template draft; it is sent at once and its
+result shown. Every other message goes through the
 outgoing queue described under
 [emailed codes and links](authentication-flows.md#emailed-codes-and-links),
 which uses the delivery settings in force when it is sent.

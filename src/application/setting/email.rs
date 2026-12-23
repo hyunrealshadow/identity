@@ -30,7 +30,7 @@ use super::{
     binding::SettingSecretChange,
     management::{
         EditableSettingGroup, EditableSettingsView, InstanceSettingService, InstanceSettingsState,
-        InstanceSettingsView, UpdateSettingsCommand, validate_client_mutation_id,
+        UpdateSettingsCommand, validate_client_mutation_id,
     },
 };
 use crate::{
@@ -588,12 +588,17 @@ impl InstanceSettingService {
             .ok_or_else(|| instance::error::EmailDeliveryNotConfigured.into())
     }
 
+    #[tracing::instrument(skip_all, name = "setting.email.read")]
+    pub async fn read_email(&self) -> Result<EmailSettingsView, AppError> {
+        Ok(EmailSettingsView::from(&self.load().await?))
+    }
+
     #[tracing::instrument(skip_all, name = "setting.email.update")]
     pub async fn update_email_delivery(
         &self,
         authority: &ManagementAuthority,
         command: UpdateEmailDeliveryCommand,
-    ) -> Result<InstanceSettingsView, AppError> {
+    ) -> Result<EmailSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
             self.email_dependencies()?;
@@ -648,6 +653,7 @@ impl InstanceSettingService {
                 Box::new(build),
             )
             .await
+            .map(|state| EmailSettingsView::from(&state))
         }
         .await;
         self.emit(EditableSettingGroup::Email, &result);
@@ -659,7 +665,7 @@ impl InstanceSettingService {
         &self,
         authority: &ManagementAuthority,
         command: UpdateSettingsCommand<EmailPolicySettings>,
-    ) -> Result<InstanceSettingsView, AppError> {
+    ) -> Result<EmailSettingsView, AppError> {
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
             let next = command.settings;
@@ -673,6 +679,7 @@ impl InstanceSettingService {
                 Box::new(build),
             )
             .await
+            .map(|state| EmailSettingsView::from(&state))
         }
         .await;
         self.emit(EditableSettingGroup::EmailPolicy, &result);
@@ -684,7 +691,7 @@ impl InstanceSettingService {
         &self,
         authority: &ManagementAuthority,
         command: UpdateEmailTemplateCommand,
-    ) -> Result<InstanceSettingsView, AppError> {
+    ) -> Result<EmailSettingsView, AppError> {
         let group = EditableSettingGroup::EmailTemplate(command.kind);
         let result = async {
             validate_client_mutation_id(command.client_mutation_id.as_deref())?;
@@ -704,6 +711,7 @@ impl InstanceSettingService {
             };
             self.write(authority, group, command.expected_version, Box::new(build))
                 .await
+                .map(|state| EmailSettingsView::from(&state))
         }
         .await;
         self.emit(group, &result);

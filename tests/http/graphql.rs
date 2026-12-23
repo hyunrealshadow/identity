@@ -578,6 +578,12 @@ async fn graphql_http_denies_email_settings_without_management_authority() {
             r#"mutation { sendTestEmail(input: { recipient: "a@example.com", locale: "en-US" }) { sent } }"#
                 .to_owned(),
         ),
+        (
+            "sendTestEmailTemplate",
+            r#"mutation { sendTestEmailTemplate(input: { recipient: "a@example.com", locale: "en-US", template: { kind: SIGN_IN_CODE, content: { subject: "a", html: "b" } } }) { sent } }"#
+                .to_owned(),
+        ),
+        ("emailSettings", "query { emailSettings { delivery { host } } }".to_owned()),
     ])
     .await;
 }

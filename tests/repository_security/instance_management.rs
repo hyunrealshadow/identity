@@ -24,13 +24,12 @@ use identity_application::{
         AppSettings, EmailDeliverySettings, OpenIdConnectSettings, SMTP_AUTHENTICATION_KEY,
         Setting, SettingChanges, SignInSettings, SmtpAuthentication, SmtpSecurity, Xoauth2Grant,
         email::{
-            EmailAuthenticationInput, EmailManagementDependencies, SendTestEmailCommand,
-            UpdateEmailDeliveryCommand,
+            EmailAuthenticationInput, EmailManagementDependencies, EmailSettingsView,
+            SendTestEmailCommand, UpdateEmailDeliveryCommand,
         },
         management::{
             EditableSettingGroup, InstanceSettingRepository, InstanceSettingRepositoryError,
-            InstanceSettingService, InstanceSettingsState, InstanceSettingsView,
-            UpdateInstanceSettingsTransaction,
+            InstanceSettingService, InstanceSettingsState, UpdateInstanceSettingsTransaction,
         },
     },
 };
@@ -118,12 +117,28 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
 
         // Settings writes are human-only: a machine principal holding the
         // scope row is rejected and nothing changes.
-        let robot = machine(&db, &[ManagementScope::SettingsWrite]).await;
+        let robot = machine(&db, &[ManagementScope::ProtocolSettingsWrite]).await;
         let denied = repo.update(enable_registration(&robot, version)).await.unwrap_err();
         assert!(matches!(denied, InstanceSettingRepositoryError::Authorization(_)), "{denied:?}");
         assert_eq!(group.version(&load_state(&repo).await), version);
 
-        let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
+        // Each group has its own write scope; holding another one is not enough.
+        let other = administrator(
+            &db,
+            &[
+                ManagementScope::SettingsRead,
+                ManagementScope::AuthenticationSettingsWrite,
+                ManagementScope::SessionSettingsWrite,
+                ManagementScope::EmailSettingsWrite,
+                ManagementScope::EmailTemplatesWrite,
+            ],
+        )
+        .await;
+        let denied = repo.update(enable_registration(&other, version)).await.unwrap_err();
+        assert!(matches!(denied, InstanceSettingRepositoryError::Authorization(_)), "{denied:?}");
+        assert_eq!(group.version(&load_state(&repo).await), version);
+
+        let owner = administrator(&db, &[ManagementScope::ProtocolSettingsWrite]).await;
         let after = InstanceSettingsState::from(
             &repo.update(enable_registration(&owner, version)).await.unwrap(),
         );
@@ -165,7 +180,7 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
         let before = load_state(&repo).await;
         assert!(before.authentication.sign_in.identifier_enumeration_allowed);
 
-        let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
+        let owner = administrator(&db, &[ManagementScope::AuthenticationSettingsWrite]).await;
         let after = InstanceSettingsState::from(
             &repo
                 .update(UpdateInstanceSettingsTransaction::for_group(
@@ -229,7 +244,7 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
         let before = load_state(&repo).await;
         assert!(!before.email_delivery.is_configured());
 
-        let owner = administrator(&db, &[ManagementScope::SettingsWrite]).await;
+        let owner = administrator(&db, &[ManagementScope::EmailSettingsWrite]).await;
         let reference = SecretRef::generate();
         let after = InstanceSettingsState::from(
             &repo
@@ -401,7 +416,7 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
         let sealer = sealer();
         seed::run_all(&db, &sealer).await.unwrap();
         owner(&db).await;
-        let authority = administrator(&db, &[ManagementScope::SettingsWrite]).await;
+        let authority = administrator(&db, &[ManagementScope::EmailSettingsWrite]).await;
         let delivery = Arc::new(
             CachedEmailDelivery::new(db.clone(), Arc::clone(&sealer))
                 .await
@@ -420,7 +435,7 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
             delivery: delivery.clone(),
             sealer: Arc::clone(&sealer),
         });
-        let version = |view: &InstanceSettingsView| view.email.delivery.version;
+        let version = |view: &EmailSettingsView| view.delivery.version;
         let send_test = || {
             service.send_test_email(SendTestEmailCommand {
                 recipient: "operator@example.test".to_owned(),
@@ -433,7 +448,7 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
             other => panic!("expected a password, got {other:?}"),
         };
 
-        let view = service.read().await.unwrap();
+        let view = service.read_email().await.unwrap();
         let view = service
             .update_email_delivery(
                 &authority,
@@ -452,7 +467,7 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
             serde_json::json!({ "secret_ref": first })
         );
         assert!(!stored.to_string().contains("first-smtp-password"));
-        assert!(view.email.delivery.authentication.password_set);
+        assert!(view.delivery.authentication.password_set);
         send_test().await.unwrap();
         assert_eq!(sent_password(0), "first-smtp-password");
 

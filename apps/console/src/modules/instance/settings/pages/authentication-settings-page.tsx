@@ -13,11 +13,8 @@ import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { TextLink } from '#/components/text-link'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
 import { SettingsFieldError, SettingsFormFooter } from '../components/settings-form-footer'
-import {
-  useInstanceSettings,
-  useSettingsBlocker,
-  useSettingsDraft,
-} from '../components/instance-settings-context'
+import { useSettingsDraft } from '../../components/settings-drafts'
+import { useInstanceSettings, useSettingsBlocker } from '../components/instance-settings-context'
 import { useSettingMutations } from '../hooks/setting-mutations'
 import { mutationFeedback, networkFeedback } from '../lib/feedback'
 import {
@@ -55,8 +52,8 @@ export function AuthenticationSettingsPage() {
 
 function AuthenticationSettingsForm({ settings }: { settings: AuthenticationSettings }) {
   const t = useTranslator()
-  const { scope, query, settings: instance } = useInstanceSettings()
-  const deliveryConfigured = instance?.email.delivery.configured ?? false
+  const { scope, query } = useInstanceSettings()
+  const deliveryConfigured = settings.emailDeliveryConfigured
   const mutations = useSettingMutations()
   const errorPrefix = useId()
   const [draft, setDraft, resetDraft] = useSettingsDraft<AuthenticationDraft>(

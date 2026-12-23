@@ -53,16 +53,11 @@ impl InstanceSettings {
     }
 
     async fn authentication(&self) -> AuthenticationSettings {
-        AuthenticationSettings::from(&self.view.authentication)
+        AuthenticationSettings::from(&self.view)
     }
 
     async fn session(&self) -> SessionSettings {
         SessionSettings::from(&self.view.session)
-    }
-
-    /// Email delivery and the templates of the email this instance sends.
-    async fn email(&self) -> super::email::EmailSettings {
-        super::email::EmailSettings::from(&self.view.email)
     }
 }
 
@@ -211,11 +206,15 @@ impl ProtocolSettings {
 
 pub(crate) struct AuthenticationSettings {
     view: EditableSettingsView<AppAuthenticationSettings>,
+    email_delivery_configured: bool,
 }
 
-impl From<&EditableSettingsView<AppAuthenticationSettings>> for AuthenticationSettings {
-    fn from(view: &EditableSettingsView<AppAuthenticationSettings>) -> Self {
-        Self { view: view.clone() }
+impl From<&InstanceSettingsView> for AuthenticationSettings {
+    fn from(view: &InstanceSettingsView) -> Self {
+        Self {
+            view: view.authentication.clone(),
+            email_delivery_configured: view.email_delivery_configured,
+        }
     }
 }
 
@@ -253,6 +252,12 @@ impl AuthenticationSettings {
     /// delivery is configured.
     async fn registration_enabled(&self) -> bool {
         self.view.settings.sign_in.registration_enabled
+    }
+
+    /// Whether email can be sent, which email sign-in, password reset and
+    /// registration need before they can be turned on.
+    async fn email_delivery_configured(&self) -> bool {
+        self.email_delivery_configured
     }
 
     /// Days a password stays usable before the next sign-in must replace it.

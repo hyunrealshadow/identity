@@ -869,7 +869,7 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
             DELETE FROM role_permission rp
                 USING "role" r, scope s
                 WHERE rp.role_id=r.id AND rp.scope_id=s.id
-                  AND r.oid='{owner_role_oid}' AND s.code='setting.write';
+                  AND r.oid='{owner_role_oid}' AND s.code='setting.protocol.write';
             UPDATE scope SET enabled=false WHERE built_in=true AND code='user.read';
         "#)).await;
 
@@ -940,9 +940,9 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
                 >= 1
         );
 
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{owner_role_oid}'")).await, 30);
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{admin_role_oid}'")).await, 25);
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{viewer_role_oid}'")).await, 13);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{owner_role_oid}'")).await, 35);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{admin_role_oid}'")).await, 26);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{viewer_role_oid}'")).await, 14);
 
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM group_membership gm JOIN user_group g ON g.id=gm.group_id JOIN \"user\" u ON u.id=gm.user_id WHERE g.oid='{owner_group_oid}' AND u.name='owner' AND gm.enabled=true AND gm.revoked_at IS NULL")).await, 1);
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM group_membership gm JOIN user_group g ON g.id=gm.group_id JOIN \"user\" u ON u.id=gm.user_id WHERE g.oid='{admin_group_oid}' AND u.name='bob' AND gm.enabled=true AND gm.revoked_at IS NULL")).await, 0);
@@ -950,8 +950,8 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
 
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.oid='{login_oid}'")).await, 9);
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{login_oid}' AND s.code IN ('self.read','self.write')")).await, 2);
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.oid='{console_oid}'")).await, 34);
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{console_oid}' AND s.resource_id IS NOT NULL")).await, 31);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.oid='{console_oid}'")).await, 39);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{console_oid}' AND s.resource_id IS NOT NULL")).await, 36);
 
         let role_ver = scalar::<Uuid>(&db, "SELECT version AS value FROM \"role\" WHERE name='LegacyEditors'").await;
         let app_ver = scalar::<Uuid>(&db, &format!("SELECT version AS value FROM client WHERE oid='{legacy_app_oid}'")).await;
@@ -1243,6 +1243,93 @@ async fn postgres_client_auth_methods_follow_credentials_within_their_limits() {
         assert_eq!(
             updated.protocol_settings().token_endpoint_auth_methods,
             [ClientSecretBasic, ClientSecretPost, NoAuth]
+        );
+    })
+    .await;
+}
+
+/// The settings scopes held through `holder`, a role or a client by name.
+async fn setting_codes(db: &DatabaseConnection, holder: &str, relation: &str) -> Vec<String> {
+    let mut codes = db
+        .query_all_raw(Statement::from_string(
+        DbBackend::Postgres,
+        format!("SELECT s.code AS code FROM {relation} x JOIN \"{holder}\" h ON h.id=x.{holder}_id JOIN scope s ON s.id=x.scope_id WHERE h.name='legacy-settings'"),
+    ))
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|row| row.try_get::<String>("", "code").unwrap())
+    .collect::<Vec<_>>();
+    codes.sort();
+    codes
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured PostgreSQL test database"]
+async fn postgres_seed_splits_the_former_settings_scopes_once() {
+    isolated(|db| async move {
+        let sealer = identity_infrastructure::secret::ephemeral_secret_sealer().unwrap();
+        seed::run_all(&db, &sealer).await.unwrap();
+
+        // The catalog as it was before the settings scopes were split.
+        sql(&db, r#"
+            INSERT INTO scope(oid,resource_id,code,name,names,description,descriptions,built_in,enabled,version)
+                SELECT gen_random_uuid(),resource_id,'setting.write','setting.write','{}'::jsonb,'','{}'::jsonb,true,true,gen_random_uuid()
+                FROM scope WHERE built_in AND code='setting.read';
+            DELETE FROM role_permission WHERE scope_id IN
+                (SELECT id FROM scope WHERE built_in AND code LIKE 'setting.%.%');
+            DELETE FROM scope WHERE built_in AND code LIKE 'setting.%.%';
+            INSERT INTO "role"(oid,name,names,description,descriptions,built_in,enabled,version)
+                VALUES(gen_random_uuid(),'legacy-settings','{}'::jsonb,'','{}'::jsonb,false,true,gen_random_uuid());
+            INSERT INTO role_permission(oid,role_id,scope_id)
+                SELECT gen_random_uuid(),r.id,s.id FROM "role" r, scope s
+                WHERE r.name='legacy-settings' AND s.code IN ('setting.read','setting.write');
+            INSERT INTO client(oid,name,protocol,built_in)
+                VALUES(gen_random_uuid(),'legacy-settings','openid_connect',false);
+            INSERT INTO client_scope(client_id,scope_id,client_granted)
+                SELECT c.id,s.id,true FROM client c, scope s
+                WHERE c.name='legacy-settings' AND s.code='setting.read';
+        "#).await;
+        seed::run_all(&db, &sealer).await.unwrap();
+
+        assert_eq!(
+            setting_codes(&db, "role", "role_permission").await,
+            [
+                "setting.authentication.write",
+                "setting.email.read",
+                "setting.email.write",
+                "setting.email_template.write",
+                "setting.protocol.write",
+                "setting.read",
+                "setting.session.write",
+            ]
+        );
+        assert_eq!(
+            setting_codes(&db, "client", "client_scope").await,
+            ["setting.email.read", "setting.read"]
+        );
+        assert_eq!(
+            scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.name='legacy-settings' AND cs.client_granted").await,
+            2
+        );
+        assert_eq!(
+            scalar::<i64>(&db, "SELECT count(*)::bigint AS value FROM scope WHERE code='setting.write'").await,
+            0
+        );
+        let role = scalar::<Uuid>(&db, "SELECT oid AS value FROM \"role\" WHERE name='legacy-settings'").await;
+        assert!(audit_count(&db, AuditAction::RolePermissionUpdate, role).await >= 1);
+
+        // Removing a successor afterwards is an administrator's choice.
+        sql(&db, r#"
+            DELETE FROM role_permission rp USING "role" r, scope s
+                WHERE rp.role_id=r.id AND rp.scope_id=s.id
+                  AND r.name='legacy-settings' AND s.code='setting.email.read';
+        "#).await;
+        seed::run_all(&db, &sealer).await.unwrap();
+        assert!(
+            !setting_codes(&db, "role", "role_permission")
+                .await
+                .contains(&"setting.email.read".to_owned())
         );
     })
     .await;

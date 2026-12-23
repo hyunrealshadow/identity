@@ -10,11 +10,8 @@ import {
 import { useTranslator, type MessageKey } from '#/lib/i18n'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
 import { flash } from '#/lib/flash'
-import {
-  useInstanceSettings,
-  useSettingsBlocker,
-  useSettingsDraft,
-} from '../../settings/components/instance-settings-context'
+import { useSettingsDraft } from '../../components/settings-drafts'
+import { useEmailSettings, useEmailSettingsBlocker } from '../components/email-settings-context'
 import { SettingsFieldError, SettingsFormFooter } from '../../settings/components/settings-form-footer'
 import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
 import type { FieldError } from '../../settings/lib/settings-form'
@@ -27,11 +24,10 @@ import {
   type EmailPolicyDraft,
   type EmailPolicyNumberField,
 } from '../lib/email-form'
-import { useEmailScope } from '../lib/email-scope'
 
 export function EmailPolicyPage() {
-  const { settings } = useInstanceSettings()
-  const blocked = useSettingsBlocker()
+  const { settings } = useEmailSettings()
+  const blocked = useEmailSettingsBlocker()
   if (blocked) return blocked
   if (!settings) {
     return (
@@ -41,13 +37,12 @@ export function EmailPolicyPage() {
       </div>
     )
   }
-  return <EmailPolicyForm key={settings.email.policy.version} policy={settings.email.policy} />
+  return <EmailPolicyForm key={settings.policy.version} policy={settings.policy} />
 }
 
 function EmailPolicyForm({ policy }: { policy: EmailPolicy }) {
   const t = useTranslator()
-  const { query } = useInstanceSettings()
-  const scope = useEmailScope()
+  const { query, scope } = useEmailSettings()
   const mutations = useEmailMutations()
   const errorPrefix = useId()
   const [draft, setDraft, resetDraft] = useSettingsDraft<EmailPolicyDraft>(

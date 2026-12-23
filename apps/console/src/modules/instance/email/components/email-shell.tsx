@@ -5,7 +5,7 @@ import { PageHeader } from '#/components/page-header'
 import { useTranslator } from '#/lib/i18n'
 import { ConsoleWorkspaceGate } from '#/components/workspace-gate'
 import { SectionTabs, type SectionTab } from '../../components/section-tabs'
-import { InstanceSettingsProvider } from '../../settings/components/instance-settings-context'
+import { EmailSettingsProvider } from './email-settings-context'
 
 const tabs: ReadonlyArray<SectionTab<'/email' | '/email/policies' | '/email/templates'>> = [
   { to: '/email', label: 'emailTabDelivery', icon: Send },
@@ -21,7 +21,7 @@ export function EmailShell() {
     useMatch({ from: '/_app/(instance)/email/templates/$kind', shouldThrow: false }),
   )
   return (
-    <InstanceSettingsProvider>
+    <EmailSettingsProvider>
       {isTemplateDetail ? null : (
         <>
           <PageHeader title={t('emailTitle')} description={t('emailDescription')} />
@@ -32,6 +32,6 @@ export function EmailShell() {
       <ConsoleWorkspaceGate loading={<Outlet />}>
         <Outlet />
       </ConsoleWorkspaceGate>
-    </InstanceSettingsProvider>
+    </EmailSettingsProvider>
   )
 }

@@ -1,4 +1,4 @@
-import { ConsoleSendTestEmailDocument } from '#/generated/graphql'
+import { ConsoleSendTestEmailTemplateDocument } from '#/generated/graphql'
 import { OperationDialogButton } from '#/components/operation-dialog-button'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@unrealshadow/ui-kit/components/field'
@@ -29,11 +29,8 @@ import { translationLocaleLabel } from '#/lib/translation-locales'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import type { RbacFeedbackState } from '#/lib/rbac-errors'
 import { SettingsFormFooter } from '../../settings/components/settings-form-footer'
-import {
-  useInstanceSettings,
-  useSettingsBlocker,
-  useSettingsDraft,
-} from '../../settings/components/instance-settings-context'
+import { useSettingsDraft } from '../../components/settings-drafts'
+import { useEmailSettings, useEmailSettingsBlocker } from '../components/email-settings-context'
 import { mutationFeedback, networkFeedback } from '../../settings/lib/feedback'
 import { EmailPreview } from '../components/email-preview'
 import { EmailTemplateStatusChip } from '../components/email-template-status'
@@ -59,7 +56,6 @@ import {
   type EmailTemplateLanguage,
   type EmailTemplateTranslationDraft,
 } from '../lib/email-form'
-import { useEmailScope } from '../lib/email-scope'
 
 /** Select value of the default content; language tags never start with `@`. */
 const DEFAULT_LANGUAGE = '@default'
@@ -67,12 +63,12 @@ const DEFAULT_LANGUAGE = '@default'
 export function EmailTemplatePage({ slug }: { slug: string }) {
   const t = useTranslator()
   const navigate = useNavigate()
-  const { settings } = useInstanceSettings()
-  const blocked = useSettingsBlocker()
+  const { settings } = useEmailSettings()
+  const blocked = useEmailSettingsBlocker()
   const kind = emailTemplateKind(slug)
   const labels = kind ? emailTemplateLabels[kind] : undefined
   useBreadcrumbLabel(`/email/templates/${slug}`, labels ? t(labels.title) : undefined)
-  const template = settings?.email.templates.find((entry) => entry.kind === kind)
+  const template = settings?.templates.find((entry) => entry.kind === kind)
 
   return (
     <>
@@ -138,11 +134,10 @@ type PartErrors = Partial<Record<keyof EmailTemplateContentDraft | 'locale', str
 function EmailTemplateForm({ template }: { template: EmailTemplate }) {
   const t = useTranslator()
   const { locale: uiLocale } = useLocale()
-  const { query, settings } = useInstanceSettings()
-  const scope = useEmailScope()
+  const { query, scope, settings } = useEmailSettings()
   const mutations = useEmailMutations()
   const testDialog = useOverlayState()
-  const deliveryConfigured = settings?.email.delivery.configured ?? false
+  const deliveryConfigured = settings?.delivery.configured ?? false
   const fieldId = useId()
   const addPanelId = useId()
   const addButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -494,9 +489,9 @@ function EmailTemplateForm({ template }: { template: EmailTemplate }) {
             content={content}
             enabled={scope.preview}
             action={
-              scope.testEmail ? (
+              scope.testTemplate ? (
                 <OperationDialogButton
-                  operation={ConsoleSendTestEmailDocument}
+                  operation={ConsoleSendTestEmailTemplateDocument}
                   size="sm"
                   variant="outline"
                   disabled={!deliveryConfigured || pending}
@@ -526,7 +521,7 @@ function EmailTemplateForm({ template }: { template: EmailTemplate }) {
           />
         ) : null}
       </form>
-      {scope.testEmail ? (
+      {scope.testTemplate ? (
         <SendTestEmailDialog
           state={testDialog}
           template={{
