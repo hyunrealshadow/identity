@@ -220,7 +220,7 @@ audit_actions! {
     UserDelete => Management, User;
     // The pseudonyms telemetry carries for the user were computed.
     UserPseudonymGenerate => Management, User;
-    // A pseudonym from telemetry was traced back to the user.
+    // Historical event emitted when user pseudonym lookup was available.
     UserPseudonymResolve => Management, User;
     UserRoleGrant => Management, User;
     UserRoleRevoke => Management, User;
@@ -263,6 +263,7 @@ audit_actions! {
     KeyRotate => Management, Key;
     KeyRevoke => Management, Key;
     SessionPseudonymGenerate => Management, Session;
+    // Historical event emitted when session pseudonym lookup was available.
     SessionPseudonymResolve => Management, Session;
     SettingProtocolUpdate => Management, Setting;
     SettingAuthenticationUpdate => Management, Setting;

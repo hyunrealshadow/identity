@@ -7,14 +7,13 @@ use identity_domain::{
         RequestId,
     },
     client::ClientOid,
-    global_id::{GlobalId, kind},
     key::{
         DataProtectionKeyRing, KeyDescriptor, KeyOid, KeyType, KeyUse, KeyWithMaterial,
         SymmetricKeyAlgorithm,
     },
     pseudonym::{
-        PseudonymConversion, PseudonymConversionKind, PseudonymKeyRing, PseudonymRepository,
-        PseudonymRepositoryError, PseudonymSubject, PseudonymSubjectKind,
+        PseudonymGeneration, PseudonymKeyRing, PseudonymRepository, PseudonymRepositoryError,
+        PseudonymSubject, PseudonymSubjectKind,
     },
     user::UserOid,
 };
@@ -31,48 +30,24 @@ use crate::{
     },
 };
 
-/// Serves `users` and `sessions` in small pages, whatever the caller asks for.
 #[derive(Default)]
-struct Subjects {
-    users: Vec<Uuid>,
-    sessions: Vec<Uuid>,
+struct Audit {
     refuses: bool,
-    recorded: Mutex<Vec<(PseudonymConversionKind, PseudonymSubject)>>,
+    recorded: Mutex<Vec<PseudonymSubject>>,
 }
 
 #[async_trait]
-impl PseudonymRepository for Subjects {
-    async fn list_subject_oids(
+impl PseudonymRepository for Audit {
+    async fn record_generation(
         &self,
-        kind: PseudonymSubjectKind,
-        after: Option<Uuid>,
-        limit: u64,
-    ) -> Result<Vec<Uuid>, PseudonymRepositoryError> {
-        let mut oids = match kind {
-            PseudonymSubjectKind::User => self.users.clone(),
-            PseudonymSubjectKind::Session => self.sessions.clone(),
-        };
-        oids.sort();
-        Ok(oids
-            .into_iter()
-            .filter(|oid| after.is_none_or(|after| *oid > after))
-            .take(usize::try_from(limit).unwrap().min(2))
-            .collect())
-    }
-
-    async fn record_conversion(
-        &self,
-        conversion: PseudonymConversion,
+        generation: PseudonymGeneration,
     ) -> Result<(), PseudonymRepositoryError> {
         if self.refuses {
             return Err(PseudonymRepositoryError::Authorization(
                 ManagementAuthorizationError::NoCurrentGrant,
             ));
         }
-        self.recorded
-            .lock()
-            .unwrap()
-            .push((conversion.kind, conversion.subject));
+        self.recorded.lock().unwrap().push(generation.subject);
         Ok(())
     }
 }
@@ -111,9 +86,9 @@ fn key(age: SignedDuration, revoked: bool) -> KeyWithMaterial {
     }
 }
 
-fn service(subjects: &Arc<Subjects>, keys: Vec<KeyWithMaterial>) -> PseudonymService {
+fn service(audit: &Arc<Audit>, keys: Vec<KeyWithMaterial>) -> PseudonymService {
     PseudonymService::new(PseudonymServiceDependencies {
-        repository: Arc::clone(subjects) as Arc<dyn PseudonymRepository>,
+        repository: Arc::clone(audit) as Arc<dyn PseudonymRepository>,
         runtime_key_ring: Arc::new(Ring(Arc::new(
             RuntimeKeyRing::new(DataProtectionKeyRing::new(vec![]), None)
                 .with_pseudonymization(PseudonymKeyRing::new(keys)),
@@ -134,153 +109,63 @@ fn authority() -> ManagementAuthority {
     )
 }
 
-fn oids(count: usize) -> Vec<Uuid> {
-    (0..count).map(|_| Uuid::new_v4()).collect()
-}
-
 #[tokio::test]
-async fn every_pseudonym_of_a_session_resolves_back_to_it() {
-    let sessions = oids(5);
-    let target = *sessions.iter().max().unwrap();
-    let subjects = Arc::new(Subjects {
-        // The same UUID as a user must not be mistaken for the session.
-        users: vec![target],
-        sessions,
-        ..Default::default()
-    });
+async fn generates_session_pseudonyms_under_each_retained_key() {
+    let audit = Arc::new(Audit::default());
     let retired = key(SignedDuration::from_hours(48), false);
     let current = key(SignedDuration::from_hours(1), false);
-    let service = service(&subjects, vec![retired.clone(), current.clone()]);
+    let revoked = key(SignedDuration::from_hours(72), true);
+    let service = service(&audit, vec![retired.clone(), current.clone(), revoked]);
     let subject = PseudonymSubject {
         kind: PseudonymSubjectKind::Session,
-        oid: target,
+        oid: Uuid::new_v4(),
     };
 
     let generated = service.generate(&authority(), subject, None).await.unwrap();
     assert_eq!(
         generated
             .iter()
-            .map(|entry| (entry.pseudonym.key_oid, entry.current))
+            .map(|entry| (
+                entry.pseudonym.key_oid,
+                entry.current,
+                entry.pseudonym.purpose
+            ))
             .collect::<Vec<_>>(),
         [
-            (current.descriptor.oid, true),
-            (retired.descriptor.oid, false)
-        ]
+            (current.descriptor.oid, true, PseudonymSubjectKind::Session),
+            (retired.descriptor.oid, false, PseudonymSubjectKind::Session),
+        ],
     );
-    for entry in generated {
-        let resolved = service
-            .resolve(&authority(), &format!(" {} ", entry.pseudonym), None)
-            .await
-            .unwrap();
-        assert_eq!(resolved.key_oid, entry.pseudonym.key_oid);
-        assert_eq!(resolved.subject, Some(subject));
-    }
-    assert_eq!(
-        *subjects.recorded.lock().unwrap(),
-        [
-            (PseudonymConversionKind::Generate, subject),
-            (PseudonymConversionKind::Resolve, subject),
-            (PseudonymConversionKind::Resolve, subject),
-        ]
-    );
+    assert_eq!(*audit.recorded.lock().unwrap(), [subject]);
 }
 
 #[tokio::test]
-async fn a_pseudonym_without_an_existing_subject_discloses_and_records_nothing() {
-    let subjects = Arc::new(Subjects {
-        users: oids(3),
-        ..Default::default()
-    });
-    let service = service(&subjects, vec![key(SignedDuration::ZERO, false)]);
-    let deleted = PseudonymSubject {
+async fn generation_requires_a_retained_key() {
+    let audit = Arc::new(Audit::default());
+    let service = service(&audit, vec![key(SignedDuration::ZERO, true)]);
+    let subject = PseudonymSubject {
         kind: PseudonymSubjectKind::User,
         oid: Uuid::new_v4(),
     };
-    let generated = service.generate(&authority(), deleted, None).await.unwrap();
-    subjects.recorded.lock().unwrap().clear();
-
-    let resolved = service
-        .resolve(&authority(), &generated[0].pseudonym.to_string(), None)
-        .await
-        .unwrap();
-
-    assert_eq!(resolved.kind, PseudonymSubjectKind::User);
-    assert_eq!(resolved.subject, None);
-    assert!(subjects.recorded.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_revoked_key_no_longer_converts() {
-    let users = oids(1);
-    let subject = PseudonymSubject {
-        kind: PseudonymSubjectKind::User,
-        oid: users[0],
-    };
-    let subjects = Arc::new(Subjects {
-        users,
-        ..Default::default()
-    });
-    let mut key = key(SignedDuration::ZERO, false);
-    let before = service(&subjects, vec![key.clone()])
-        .generate(&authority(), subject, None)
-        .await
-        .unwrap();
-    key.descriptor.revoked_at = Some(Timestamp::now());
-    let service = service(&subjects, vec![key]);
-
-    let error = service
-        .resolve(&authority(), &before[0].pseudonym.to_string(), None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code(), 29021);
     let error = service
         .generate(&authority(), subject, None)
         .await
         .unwrap_err();
     assert_eq!(error.code(), 29021);
+    assert!(audit.recorded.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn nothing_is_disclosed_when_the_conversion_cannot_be_recorded() {
-    let users = oids(1);
-    let subject = PseudonymSubject {
-        kind: PseudonymSubjectKind::User,
-        oid: users[0],
-    };
-    let keys = vec![key(SignedDuration::ZERO, false)];
-    let allowed = Arc::new(Subjects::default());
-    let pseudonym = service(&allowed, keys.clone())
-        .generate(&authority(), subject, None)
-        .await
-        .unwrap()[0]
-        .pseudonym
-        .to_string();
-    let refusing = Arc::new(Subjects {
-        users,
+async fn no_pseudonyms_are_disclosed_when_the_audit_cannot_be_recorded() {
+    let audit = Arc::new(Audit {
         refuses: true,
         ..Default::default()
     });
-    let service = service(&refusing, keys);
-
+    let service = service(&audit, vec![key(SignedDuration::ZERO, false)]);
+    let subject = PseudonymSubject {
+        kind: PseudonymSubjectKind::User,
+        oid: Uuid::new_v4(),
+    };
     assert!(service.generate(&authority(), subject, None).await.is_err());
-    assert!(
-        service
-            .resolve(&authority(), &pseudonym, None)
-            .await
-            .is_err()
-    );
-}
-
-#[tokio::test]
-async fn text_that_is_no_pseudonym_is_an_invalid_field() {
-    let subjects = Arc::new(Subjects::default());
-    let service = service(&subjects, vec![key(SignedDuration::ZERO, false)]);
-    let user = GlobalId::<kind::User>::generate().encode();
-    for value in ["", "[REDACTED]", user.as_str()] {
-        let error = service
-            .resolve(&authority(), value, None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), 29020, "{value}");
-    }
+    assert!(audit.recorded.lock().unwrap().is_empty());
 }

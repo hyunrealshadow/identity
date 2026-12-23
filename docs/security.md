@@ -265,10 +265,9 @@ an accepted registered post-logout redirect URI identifies it. Work Identity
 does on its own, such as installation, creating the first pseudonymization key,
 and scheduled key rotation, is recorded with the `system` actor.
 
-Converting a pseudonym is recorded although it changes nothing: computing the
-pseudonyms of a user or session, or finding the one behind a pseudonym, is a
-`management` record whose target is that user or session. A lookup without a
-match discloses nothing and is not recorded.
+Generating the pseudonyms of a user or session discloses security-sensitive
+information. Before returning pseudonyms, Identity writes a `management`
+audit record targeting the user or session.
 
 Repositories write each record in the same transaction as the change it
 describes, in a single statement, so a failed audit insert rolls the change back
@@ -296,17 +295,16 @@ telemetry: it stores the IDs themselves and is protected by `audit.read`.
 Identity creates the key at first start and replaces it every 60 days, or when an
 administrator rotates it; it cannot be supplied through configuration. A new
 key changes every pseudonym from then on. Replaced keys, expired ones included,
-stay available for conversion until they are revoked. Revoking one permanently
-ends the conversion of the pseudonyms it made. Until the key is loaded at
-startup, the fields render as `[REDACTED]`.
+can still generate their historical pseudonyms until they are revoked. Until
+the key is loaded at startup, the fields render as `[REDACTED]`.
 
-**Pseudonyms** in Console converts in both directions. An ID gives one pseudonym
-per key, to search logs with. A pseudonym gives the user or session; nothing
-stores that relation, so Identity recomputes the pseudonym of each existing
-object until one matches, and a deleted user or session cannot be found any
-more. Conversion requires `pseudonym.convert` and recent multi-factor
-authentication. The permission is separate from `audit.read` and `key.read`,
-is not available to machine clients, and only the Owner role has it by default.
+In **Pseudonyms** in Console, operators can select a user or, after selecting
+its user, a session. Browsing uses the existing user and session read
+permissions. Operators can also enter a known Global ID directly, including
+for deleted objects. Generation uses every non-revoked key and requires
+`pseudonym.convert` and recent multi-factor authentication. Only the Owner role
+has this user-only permission by default. Use the result for the key that was in
+use at the time to search logs and traces.
 
 ## Secrets at rest
 
@@ -417,7 +415,7 @@ new key and retire the exposed one. Then replace what it protected:
 - rotate signing, encryption, and data protection keys;
 - rotate the pseudonymization key: whoever holds it can test which user or
   session a pseudonym stands for. Revoking the old key does not undo that, and
-  ends your own conversion of its pseudonyms;
+  ends generation of its pseudonyms in Identity;
 - issue new client secrets;
 - replace the SMTP credentials;
 - ask users to enrol their authenticator apps again.

@@ -27,7 +27,6 @@ define_error_codes! {
         DuplicateEmailLocale = 29017 { kind: Validation, required: [locale] },
         NoActiveSigningKeyForAlgorithm = 29018 { kind: Conflict, required: [algorithm] },
         DefaultSigningAlgorithmLastKey = 29019 { kind: Conflict, required: [algorithm] },
-        InvalidPseudonym = 29020 { kind: Validation },
         PseudonymKeyUnavailable = 29021 { kind: NotFound },
         InvalidPseudonymSubject = 29022 { kind: Validation },
     }

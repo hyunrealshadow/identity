@@ -166,7 +166,7 @@ async fn identity_makes_and_rotates_its_own_pseudonymization_key() {
         let ring = ring.pseudonymization();
         let second = &ring.current().unwrap().descriptor;
         assert_eq!(second.rotated_from, Some(first));
-        // The replaced key keeps converting the pseudonyms it made.
+        // The replaced key still generates its historical pseudonyms.
         assert!(ring.key(first).is_some());
         assert_eq!(ring.keys().len(), 2);
         assert_eq!(
@@ -263,17 +263,12 @@ async fn a_conversion_needs_its_own_permission_and_is_audited() {
 
         let authority = administrator(&db, &[ManagementScope::PseudonymsConvert]).await;
         let generated = service.generate(&authority, subject, None).await.unwrap();
-        let pseudonym = generated[0].pseudonym.to_string();
-        assert!(service.resolve(&auditor, &pseudonym, None).await.is_err());
-        let resolved = service.resolve(&authority, &pseudonym, None).await.unwrap();
-        assert_eq!(resolved.subject, Some(subject));
-        for action in [
-            AuditAction::UserPseudonymGenerate,
-            AuditAction::UserPseudonymResolve,
-        ] {
-            assert_eq!(audit_actor(&db, action, user).await, "user");
-        }
-        assert_eq!(conversions(&db).await, 2);
+        assert!(!generated.is_empty());
+        assert_eq!(
+            audit_actor(&db, AuditAction::UserPseudonymGenerate, user).await,
+            "user"
+        );
+        assert_eq!(conversions(&db).await, 1);
 
         // Only the Owner role carries the permission by default.
         let roles: String = scalar(

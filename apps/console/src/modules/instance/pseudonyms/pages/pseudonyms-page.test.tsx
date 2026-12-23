@@ -9,17 +9,12 @@ import { renderWithLocale } from '#/test/render'
 const mocks = vi.hoisted(() => ({
   allowed: true,
   generate: vi.fn(),
-  resolve: vi.fn(),
+  browse: false,
+  query: vi.fn(),
 }))
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
-}))
-
-vi.mock('#/components/text-link', () => ({
-  TextLink: ({ params, children }: { params: { userId: string }; children: ReactNode }) => (
-    <a href={`/users/${params.userId}`}>{children}</a>
-  ),
 }))
 
 vi.mock('#/components/workspace-gate', () => ({
@@ -30,48 +25,73 @@ vi.mock('#/lib/workspace', () => ({
   useWorkspace: () => ({ data: { effectivePermissions: {} } }),
 }))
 
+vi.mock('#/lib/graphql/affordances', () => ({
+  fieldAffordance: () => mocks.browse,
+}))
+
+vi.mock('#/lib/graphql/use-console-query', () => ({
+  sameVariable: () => () => false,
+  useConsoleQuery: (_document: unknown, variables: object | null) => mocks.query(variables),
+}))
+
 vi.mock('../lib/pseudonym-scope', () => ({
-  canConvertPseudonyms: () => mocks.allowed,
+  canGeneratePseudonyms: () => mocks.allowed,
 }))
 
 vi.mock('../hooks/pseudonym-mutations', () => ({
-  usePseudonymMutations: () => ({ generate: mocks.generate, resolve: mocks.resolve }),
+  usePseudonymMutations: () => ({ generate: mocks.generate }),
 }))
 
-async function convert(value: string) {
-  await userEvent.type(screen.getByRole('textbox', { name: 'ID or pseudonym' }), value)
-  await userEvent.click(screen.getByRole('button', { name: 'Convert' }))
+async function generateFromId(value: string) {
+  await userEvent.type(screen.getByRole('textbox', { name: 'User or session ID' }), value)
+  await userEvent.click(screen.getByRole('button', { name: 'Generate pseudonyms' }))
 }
 
-describe('pseudonym conversion', () => {
+describe('pseudonym generation', () => {
   beforeEach(() => {
     mocks.allowed = true
     mocks.generate.mockReset()
-    mocks.resolve.mockReset()
+    mocks.browse = false
+    mocks.query.mockReset()
   })
 
-  it('finds the user behind a pseudonym', async () => {
-    mocks.resolve.mockResolvedValue({
-      data: { resolvePseudonym: { kind: 'USER', keyId: 'key-1', subjectId: 'user-1' } },
+  it('can select a user and then one of their sessions', async () => {
+    mocks.browse = true
+    mocks.query.mockImplementation((variables: { userId?: string } | null) => ({
+      status: variables ? 'ready' : 'idle',
+      data: variables?.userId
+        ? {
+            user: {
+              sessions: {
+                edges: [{
+                  node: {
+                    id: 'session-1',
+                    deviceName: 'Work laptop',
+                    createdAt: '2026-11-01T00:00:00Z',
+                  },
+                }],
+              },
+            },
+          }
+        : { users: { edges: [{ node: { id: 'user-1', username: 'Ada' } }] } },
+    }))
+    mocks.generate.mockResolvedValue({
+      data: { generatePseudonyms: { kind: 'SESSION', pseudonyms: [] } },
       errors: [],
     })
     renderWithLocale(<PseudonymsPage />)
-    await convert('  hmac:key-1:user_oid:00  ')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Object type' }))
+    await user.click(await screen.findByRole('option', { name: 'Session' }))
+    await user.click(screen.getByRole('combobox', { name: 'User' }))
+    await user.click(await screen.findByRole('option', { name: 'Ada' }))
+    expect(screen.getByRole('button', { name: 'Generate pseudonyms' })).toHaveProperty('disabled', true)
+    await user.click(screen.getByRole('combobox', { name: 'Session' }))
+    await user.click(await screen.findByRole('option', { name: /Work laptop/ }))
+    await user.click(screen.getByRole('button', { name: 'Generate pseudonyms' }))
 
-    expect(mocks.resolve).toHaveBeenCalledWith('hmac:key-1:user_oid:00')
-    expect(mocks.generate).not.toHaveBeenCalled()
-    const link = await screen.findByRole('link', { name: 'View user' })
-    expect(link.getAttribute('href')).toBe('/users/user-1')
-  })
-
-  it('says so when nothing existing matches', async () => {
-    mocks.resolve.mockResolvedValue({
-      data: { resolvePseudonym: { kind: 'SESSION', keyId: 'key-1', subjectId: null } },
-      errors: [],
-    })
-    renderWithLocale(<PseudonymsPage />)
-    await convert('hmac:key-1:session_oid:00')
-    expect(await screen.findByText('No match')).toBeTruthy()
+    expect(mocks.query).toHaveBeenCalledWith({ userId: 'user-1', first: 20 })
+    expect(mocks.generate).toHaveBeenCalledWith('session-1')
   })
 
   it('lists one pseudonym per key and drops them once the input changes', async () => {
@@ -89,7 +109,7 @@ describe('pseudonym conversion', () => {
       errors: [],
     })
     renderWithLocale(<PseudonymsPage />)
-    await convert('user-1')
+    await generateFromId('user-1')
 
     expect(await screen.findByText('hmac:new')).toBeTruthy()
     expect(screen.getByText('hmac:old')).toBeTruthy()
@@ -110,14 +130,14 @@ describe('pseudonym conversion', () => {
       ],
     })
     renderWithLocale(<PseudonymsPage />)
-    await convert('nonsense')
+    await generateFromId('nonsense')
     expect(await screen.findByText('Enter the ID of a user or session.')).toBeTruthy()
     await waitFor(() =>
       expect(screen.getByRole('textbox').getAttribute('aria-invalid')).toBe('true'),
     )
   })
 
-  it('offers no conversion without the permission', () => {
+  it('offers no generation without the permission', () => {
     mocks.allowed = false
     renderWithLocale(<PseudonymsPage />)
     expect(screen.getByText('Pseudonyms are not available')).toBeTruthy()

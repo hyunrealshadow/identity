@@ -4008,21 +4008,6 @@ export const schemaMetadata: SchemaMetadata = {
             }
           ]
         },
-        "resolvePseudonym": {
-          "name": "resolvePseudonym",
-          "returnType": "ResolvePseudonymPayload",
-          "policies": [
-            {
-              "scopes": [
-                "pseudonym.convert"
-              ],
-              "authentication": "RECENT_AAL2",
-              "userOnly": true,
-              "runtime": true,
-              "maxAge": 300
-            }
-          ]
-        },
         "revokeClientCredential": {
           "name": "revokeClientCredential",
           "returnType": "ClientCredentialPayload",
@@ -5430,33 +5415,6 @@ export const schemaMetadata: SchemaMetadata = {
         "version": {
           "name": "version",
           "returnType": "UUID",
-          "policies": []
-        }
-      }
-    },
-    "ResolvePseudonymPayload": {
-      "kind": "OBJECT",
-      "interfaces": [],
-      "possibleTypes": [],
-      "fields": {
-        "clientMutationId": {
-          "name": "clientMutationId",
-          "returnType": "String",
-          "policies": []
-        },
-        "keyId": {
-          "name": "keyId",
-          "returnType": "ID",
-          "policies": []
-        },
-        "kind": {
-          "name": "kind",
-          "returnType": "PseudonymSubjectKind",
-          "policies": []
-        },
-        "subjectId": {
-          "name": "subjectId",
-          "returnType": "ID",
           "policies": []
         }
       }

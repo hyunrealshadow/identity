@@ -2,10 +2,7 @@ use async_graphql::{Context, Object, Result};
 use identity_application::authorization::ManagementTarget;
 use identity_domain::authorization::ManagementScope;
 
-use super::types::{
-    GeneratePseudonymsInput, GeneratePseudonymsPayload, ResolvePseudonymInput,
-    ResolvePseudonymPayload, decode_subject,
-};
+use super::types::{GeneratePseudonymsInput, GeneratePseudonymsPayload, decode_subject};
 use crate::graphql::schema::{
     access::access,
     authorization::{request_authority, request_context},
@@ -44,33 +41,6 @@ impl PseudonymMutation {
         Ok(GeneratePseudonymsPayload::new(
             subject,
             pseudonyms,
-            input.client_mutation_id,
-        ))
-    }
-
-    /// Find the user or session a pseudonym from logs or traces stands for. A
-    /// match is recorded in the security audit.
-    #[graphql(
-        guard = "ManagementGuard::new(ManagementScope::PseudonymsConvert, ManagementTarget::instance())",
-        directive = access::apply(ManagementGuard::policy(ManagementScope::PseudonymsConvert))
-    )]
-    async fn resolve_pseudonym(
-        &self,
-        ctx: &Context<'_>,
-        input: ResolvePseudonymInput,
-    ) -> Result<ResolvePseudonymPayload> {
-        let resolved = request_context(ctx)?
-            .services()
-            .pseudonym()
-            .resolve(
-                &request_authority(ctx)?,
-                &input.pseudonym,
-                input.client_mutation_id.as_deref(),
-            )
-            .await
-            .map_err(|error| app_error(ctx, error))?;
-        Ok(ResolvePseudonymPayload::new(
-            resolved,
             input.client_mutation_id,
         ))
     }

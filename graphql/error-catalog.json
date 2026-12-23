@@ -5123,16 +5123,6 @@
     "module": "instance"
   },
   {
-    "code": 29020,
-    "group": "InstanceErrorCode",
-    "name": "InvalidPseudonym",
-    "kind": "validation",
-    "fluentKey": "E29020",
-    "requiredParams": [],
-    "optionalParams": [],
-    "module": "instance"
-  },
-  {
     "code": 29021,
     "group": "InstanceErrorCode",
     "name": "PseudonymKeyUnavailable",

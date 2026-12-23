@@ -606,7 +606,7 @@ mod tests {
         let ring = provider.load(Unopenable::Fail).await.unwrap();
 
         assert_eq!(ring.data_protection().keys(), [protection]);
-        // An expired key still converts the pseudonyms made with it.
+        // An expired key can still generate its historical pseudonyms.
         assert_eq!(ring.pseudonymization().keys(), [current.clone(), expired]);
         assert_eq!(ring.pseudonymization().current(), Some(&current));
     }

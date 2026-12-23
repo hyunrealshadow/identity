@@ -725,12 +725,6 @@ export type RemoveGroupMemberInput = {
   userId: string | number;
 };
 
-export type ResolvePseudonymInput = {
-  clientMutationId?: string | null | undefined;
-  /** A pseudonym as logs and traces carry it, starting with `hmac:`. */
-  pseudonym: string;
-};
-
 export type ResourceFilter = {
   enabled?: boolean | null | undefined;
   query?: string | null | undefined;
@@ -1549,12 +1543,27 @@ export type ConsoleGeneratePseudonymsMutationVariables = Exact<{
 
 export type ConsoleGeneratePseudonymsMutation = { generatePseudonyms: { kind: PseudonymSubjectKind, clientMutationId: string | null, pseudonyms: Array<{ value: string, keyId: string, keyStatus: KeyStatus, keyCreatedAt: string, current: boolean }> } };
 
-export type ConsoleResolvePseudonymMutationVariables = Exact<{
-  input: ResolvePseudonymInput;
+export type ConsolePseudonymUsersQueryVariables = Exact<{
+  filter?: UserFilter | null | undefined;
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
 }>;
 
 
-export type ConsoleResolvePseudonymMutation = { resolvePseudonym: { kind: PseudonymSubjectKind, keyId: string, subjectId: string | null, clientMutationId: string | null } };
+export type ConsolePseudonymUsersQuery = { users: { pageInfo: { hasPreviousPage: boolean, hasNextPage: boolean, startCursor: string | null, endCursor: string | null }, edges: Array<{ node: { id: string, username: string } }> } };
+
+export type ConsolePseudonymUserSessionsQueryVariables = Exact<{
+  userId: string | number;
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+  last?: number | null | undefined;
+  before?: string | null | undefined;
+}>;
+
+
+export type ConsolePseudonymUserSessionsQuery = { user: { sessions: { pageInfo: { hasPreviousPage: boolean, hasNextPage: boolean, startCursor: string | null, endCursor: string | null }, edges: Array<{ node: { id: string, deviceName: string | null, browserName: string | null, createdAt: string } }> } } | null };
 
 export type ConsoleInstanceSettingsFieldsFragment = { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, emailDeliveryConfigured: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } } };
 
@@ -3882,16 +3891,52 @@ export const ConsoleGeneratePseudonymsDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<ConsoleGeneratePseudonymsMutation, ConsoleGeneratePseudonymsMutationVariables>;
-export const ConsoleResolvePseudonymDocument = new TypedDocumentString(`
-    mutation ConsoleResolvePseudonym($input: ResolvePseudonymInput!) {
-  resolvePseudonym(input: $input) {
-    kind
-    keyId
-    subjectId
-    clientMutationId
+export const ConsolePseudonymUsersDocument = new TypedDocumentString(`
+    query ConsolePseudonymUsers($filter: UserFilter, $first: Int, $after: String, $last: Int, $before: String) {
+  users(
+    filter: $filter
+    first: $first
+    after: $after
+    last: $last
+    before: $before
+  ) {
+    pageInfo {
+      hasPreviousPage
+      hasNextPage
+      startCursor
+      endCursor
+    }
+    edges {
+      node {
+        id
+        username
+      }
+    }
   }
 }
-    `) as unknown as TypedDocumentString<ConsoleResolvePseudonymMutation, ConsoleResolvePseudonymMutationVariables>;
+    `) as unknown as TypedDocumentString<ConsolePseudonymUsersQuery, ConsolePseudonymUsersQueryVariables>;
+export const ConsolePseudonymUserSessionsDocument = new TypedDocumentString(`
+    query ConsolePseudonymUserSessions($userId: ID!, $first: Int, $after: String, $last: Int, $before: String) {
+  user(id: $userId) {
+    sessions(first: $first, after: $after, last: $last, before: $before) {
+      pageInfo {
+        hasPreviousPage
+        hasNextPage
+        startCursor
+        endCursor
+      }
+      edges {
+        node {
+          id
+          deviceName
+          browserName
+          createdAt
+        }
+      }
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<ConsolePseudonymUserSessionsQuery, ConsolePseudonymUserSessionsQueryVariables>;
 export const ConsoleInstanceSettingsDocument = new TypedDocumentString(`
     query ConsoleInstanceSettings {
   instanceSettings {

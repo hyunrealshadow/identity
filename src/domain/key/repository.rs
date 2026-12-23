@@ -146,8 +146,7 @@ pub trait KeyRepository: Send + Sync {
     ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;
 
     /// Lists unrevoked symmetric keys of every use, including expired keys
-    /// retained to decrypt payloads and convert pseudonyms made before their
-    /// lifetime ended.
+    /// retained to decrypt earlier payloads and generate historical pseudonyms.
     async fn list_unrevoked_symmetric(
         &self,
     ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;

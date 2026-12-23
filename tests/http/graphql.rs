@@ -601,11 +601,6 @@ async fn graphql_http_denies_pseudonym_conversion_without_management_authority()
                 r#"mutation {{ generatePseudonyms(input: {{ id: "{user}" }}) {{ pseudonyms {{ value }} }} }}"#
             ),
         ),
-        (
-            "resolvePseudonym",
-            r#"mutation { resolvePseudonym(input: { pseudonym: "hmac:key:user_oid:00" }) { subjectId } }"#
-                .to_owned(),
-        ),
     ])
     .await;
 }

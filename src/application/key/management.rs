@@ -18,7 +18,7 @@
 //!   active key of the same use remains. The last request encryption key can
 //!   go, which withdraws the feature. Revoking removes the key
 //!   from the JWKS, makes payloads protected by it unreadable, or ends the
-//!   conversion of its pseudonyms, immediately.
+//!   generation of its pseudonyms, immediately.
 
 use std::{collections::HashSet, sync::Arc};
 

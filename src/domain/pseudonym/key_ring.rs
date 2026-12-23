@@ -5,7 +5,7 @@ use crate::key::{KeyOid, KeyWithMaterial};
 /// The pseudonymization keys that are not revoked, newest first.
 ///
 /// Expiry does not matter here: telemetry outlives the keys it was written
-/// with, so a replaced key stays convertible until it is revoked.
+/// with, so a replaced key stays usable until it is revoked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PseudonymKeyRing {
     keys: Vec<KeyWithMaterial>,

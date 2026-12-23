@@ -468,7 +468,7 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
         ManagementScope::PseudonymsConvert,
         "pseudonym.convert",
         "pseudonym.convert",
-        "Convert between user or session IDs and their pseudonyms in logs",
+        "Generate log pseudonyms for a user or session",
         HumanAuthenticationRequirement::RecentAal2,
         ManagementFlowAllowance::USER_ONLY,
     ),

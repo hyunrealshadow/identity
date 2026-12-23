@@ -1,18 +1,12 @@
 use async_graphql::{Context, Enum, ID, InputObject, Result, SimpleObject};
-use identity_application::{
-    error::codes::instance,
-    pseudonym::{GeneratedPseudonym, ResolvedPseudonym},
-};
+use identity_application::{error::codes::instance, pseudonym::GeneratedPseudonym};
 use identity_domain::{
     global_id::{GlobalId, kind},
     pseudonym::{PseudonymSubject, PseudonymSubjectKind},
 };
 
 use crate::graphql::schema::{
-    error::app_error,
-    global_id::{encode_global_id, key_global_id},
-    modules::key::KeyStatusValue,
-    scalar::DateTime,
+    error::app_error, global_id::key_global_id, modules::key::KeyStatusValue, scalar::DateTime,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
@@ -26,14 +20,6 @@ pub(crate) enum PseudonymSubjectKindValue {
 pub(crate) struct GeneratePseudonymsInput {
     /// Global ID of a user or session. It may have been deleted.
     pub id: ID,
-    pub client_mutation_id: Option<String>,
-}
-
-#[derive(InputObject)]
-pub(crate) struct ResolvePseudonymInput {
-    /// A pseudonym as logs and traces carry it, starting with `hmac:`.
-    #[graphql(validator(max_length = 256))]
-    pub pseudonym: String,
     pub client_mutation_id: Option<String>,
 }
 
@@ -78,38 +64,6 @@ impl GeneratePseudonymsPayload {
             kind: subject.kind.into(),
             pseudonyms: pseudonyms.into_iter().map(Into::into).collect(),
             client_mutation_id,
-        }
-    }
-}
-
-#[derive(SimpleObject)]
-pub(crate) struct ResolvePseudonymPayload {
-    kind: PseudonymSubjectKindValue,
-    key_id: ID,
-    /// Global ID of the matching user or session, or null when none exists any
-    /// more.
-    subject_id: Option<ID>,
-    client_mutation_id: Option<String>,
-}
-
-impl ResolvePseudonymPayload {
-    pub(crate) fn new(resolved: ResolvedPseudonym, client_mutation_id: Option<String>) -> Self {
-        Self {
-            kind: resolved.kind.into(),
-            key_id: key_global_id(resolved.key_oid),
-            subject_id: resolved.subject.map(subject_id),
-            client_mutation_id,
-        }
-    }
-}
-
-fn subject_id(subject: PseudonymSubject) -> ID {
-    match subject.kind {
-        PseudonymSubjectKind::User => {
-            encode_global_id(GlobalId::<kind::User>::from_uuid(subject.oid))
-        }
-        PseudonymSubjectKind::Session => {
-            encode_global_id(GlobalId::<kind::Session>::from_uuid(subject.oid))
         }
     }
 }

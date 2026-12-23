@@ -5,9 +5,7 @@ mod pseudonymizer;
 mod service;
 
 pub use pseudonymizer::Pseudonymizer;
-pub use service::{
-    GeneratedPseudonym, PseudonymService, PseudonymServiceDependencies, ResolvedPseudonym,
-};
+pub use service::{GeneratedPseudonym, PseudonymService, PseudonymServiceDependencies};
 
 #[cfg(test)]
 mod tests;

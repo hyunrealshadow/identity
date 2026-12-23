@@ -11,31 +11,27 @@ import { Input } from '@unrealshadow/ui-kit/components/input'
 import { useNavigate } from '@tanstack/react-router'
 import { useId, useState, type ReactNode } from 'react'
 
-import { AsyncState } from '#/components/async-state'
 import { CopyableValue } from '#/components/copy-button'
 import { PageHeader } from '#/components/page-header'
 import { RbacMutationFeedback } from '#/components/rbac-feedback'
 import { RbacAccessRestricted } from '#/components/role-access'
-import { TextLink } from '#/components/text-link'
 import { ConsoleWorkspaceGate } from '#/components/workspace-gate'
 import type {
   ConsoleGeneratePseudonymsMutation,
-  ConsoleResolvePseudonymMutation,
   PseudonymSubjectKind,
 } from '#/generated/graphql'
+import { fieldAffordance } from '#/lib/graphql/affordances'
 import { formatDateTime } from '#/lib/format'
 import { useLocale, useTranslator, type MessageKey } from '#/lib/i18n'
 import { rbacFieldErrors, type RbacFeedbackState } from '#/lib/rbac-errors'
 import { useWorkspace } from '#/lib/workspace'
 import { KeyStatusChip } from '../../keys/components/key-status'
 import { mutationFeedback, networkFeedback } from '../../lib/feedback'
+import { PseudonymSubjectPicker } from '../components/pseudonym-subject-picker'
 import { usePseudonymMutations } from '../hooks/pseudonym-mutations'
-import { canConvertPseudonyms } from '../lib/pseudonym-scope'
+import { canGeneratePseudonyms } from '../lib/pseudonym-scope'
 
 type Generated = ConsoleGeneratePseudonymsMutation['generatePseudonyms']
-type Resolved = ConsoleResolvePseudonymMutation['resolvePseudonym']
-type Conversion = { generated: Generated } | { resolved: Resolved }
-
 const KIND_LABELS: Record<PseudonymSubjectKind, MessageKey> = {
   USER: 'pseudonymsKindUser',
   SESSION: 'pseudonymsKindSession',
@@ -56,7 +52,7 @@ export function PseudonymsPage() {
 function PseudonymsContent() {
   const navigate = useNavigate()
   const permissions = useWorkspace().data?.effectivePermissions
-  if (!canConvertPseudonyms(permissions)) {
+  if (!canGeneratePseudonyms(permissions)) {
     return (
       <RbacAccessRestricted
         title="pseudonymsNoAccessTitle"
@@ -66,29 +62,49 @@ function PseudonymsContent() {
       />
     )
   }
-  return <PseudonymConverter />
+  const canBrowse = fieldAffordance(permissions, 'query', 'users')
+  const canBrowseSessions = canBrowse && fieldAffordance(permissions, 'User', 'sessions')
+  return (
+    <PseudonymGenerator
+      key={`${canBrowse}-${canBrowseSessions}`}
+      canBrowse={canBrowse}
+      canBrowseSessions={canBrowseSessions}
+    />
+  )
 }
 
-/** One field converts both ways: what is entered decides the direction. */
-function PseudonymConverter() {
+function PseudonymGenerator({
+  canBrowse,
+  canBrowseSessions,
+}: {
+  canBrowse: boolean
+  canBrowseSessions: boolean
+}) {
   const t = useTranslator()
   const mutations = usePseudonymMutations()
   const inputId = useId()
   const hintId = useId()
   const errorId = useId()
+  const [manual, setManual] = useState(false)
   const [value, setValue] = useState('')
+  const usePicker = canBrowse && !manual
   const [error, setError] = useState<string>()
   const [feedback, setFeedback] = useState<RbacFeedbackState | null>(null)
-  const [conversion, setConversion] = useState<Conversion | null>(null)
+  const [generated, setGenerated] = useState<Generated | null>(null)
   const [pending, setPending] = useState(false)
 
   function clearOutcome() {
     setError(undefined)
     setFeedback(null)
-    setConversion(null)
+    setGenerated(null)
   }
 
-  async function convert() {
+  function selectSubject(id: string) {
+    setValue(id)
+    clearOutcome()
+  }
+
+  async function generate() {
     if (pending) return
     clearOutcome()
     const entered = value.trim()
@@ -98,32 +114,19 @@ function PseudonymConverter() {
     }
     setPending(true)
     try {
-      if (entered.startsWith('hmac:')) {
-        const result = await mutations.resolve(entered)
-        if (result.data?.resolvePseudonym) {
-          setConversion({ resolved: result.data.resolvePseudonym })
-        } else {
-          reject(result, 'pseudonym', 'missing_resolve_pseudonym_payload')
-        }
+      const result = await mutations.generate(entered)
+      if (result.data?.generatePseudonyms) {
+        setGenerated(result.data.generatePseudonyms)
       } else {
-        const result = await mutations.generate(entered)
-        if (result.data?.generatePseudonyms) {
-          setConversion({ generated: result.data.generatePseudonyms })
-        } else {
-          reject(result, 'id', 'missing_generate_pseudonyms_payload')
-        }
+        const message = rbacFieldErrors(result.errors).id
+        if (message) setError(message)
+        else setFeedback(mutationFeedback(result, 'missing_generate_pseudonyms_payload'))
       }
     } catch {
-      setFeedback(networkFeedback('pseudonym_conversion_request_failed'))
+      setFeedback(networkFeedback('pseudonym_generation_request_failed'))
     } finally {
       setPending(false)
     }
-  }
-
-  function reject(result: Parameters<typeof mutationFeedback>[0], field: string, code: string) {
-    const message = rbacFieldErrors(result.errors)[field]
-    if (message) setError(message)
-    else setFeedback(mutationFeedback(result, code))
   }
 
   return (
@@ -136,83 +139,65 @@ function PseudonymConverter() {
             aria-busy={pending}
             onSubmit={(event) => {
               event.preventDefault()
-              void convert()
+              void generate()
             }}
           >
-            <Field data-invalid={error ? true : undefined}>
-              <FieldLabel htmlFor={inputId}>{t('pseudonymsInputLabel')}</FieldLabel>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Input
-                  id={inputId}
-                  name="value"
-                  value={value}
-                  onChange={(event) => {
-                    setValue(event.currentTarget.value)
-                    clearOutcome()
-                  }}
-                  className="font-mono"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
+            <div className="space-y-4">
+              {usePicker ? (
+                <PseudonymSubjectPicker
+                  canBrowseSessions={canBrowseSessions}
+                  onSelect={selectSubject}
                   disabled={pending}
-                  aria-invalid={error ? true : undefined}
-                  aria-describedby={error ? `${hintId} ${errorId}` : hintId}
                 />
-                <Button type="submit" className="shrink-0" loading={pending}>
-                  {t('pseudonymsConvert')}
+              ) : (
+                <Field data-invalid={error ? true : undefined}>
+                  <FieldLabel htmlFor={inputId}>{t('pseudonymsInputLabel')}</FieldLabel>
+                  <Input
+                    id={inputId}
+                    name="id"
+                    value={value}
+                    onChange={(event) => selectSubject(event.currentTarget.value)}
+                    className="font-mono"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    disabled={pending}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+                  />
+                  <FieldDescription id={hintId}>{t('pseudonymsInputHint')}</FieldDescription>
+                  {error ? <FieldError id={errorId}>{error}</FieldError> : null}
+                </Field>
+              )}
+              {usePicker && error ? (
+                <p role="alert" className="text-sm text-destructive">{error}</p>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit" loading={pending} disabled={usePicker && !value}>
+                  {t('pseudonymsGenerate')}
                 </Button>
+                {canBrowse ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={() => {
+                      setManual(!manual)
+                      selectSubject('')
+                    }}
+                  >
+                    {t(usePicker ? 'pseudonymsEnterId' : 'pseudonymsBrowse')}
+                  </Button>
+                ) : null}
               </div>
-              <FieldDescription id={hintId}>{t('pseudonymsInputHint')}</FieldDescription>
-              {error ? <FieldError id={errorId}>{error}</FieldError> : null}
-            </Field>
+            </div>
           </form>
         </CardContent>
       </Card>
       <div aria-live="polite">
-        {conversion ? (
-          'resolved' in conversion ? (
-            <ResolvedSubject resolved={conversion.resolved} />
-          ) : (
-            <GeneratedPseudonyms generated={conversion.generated} />
-          )
-        ) : null}
+        {generated ? <GeneratedPseudonyms generated={generated} /> : null}
       </div>
     </div>
-  )
-}
-
-function ResolvedSubject({ resolved }: { resolved: Resolved }) {
-  const t = useTranslator()
-  const { kind, keyId, subjectId } = resolved
-  if (!subjectId) {
-    return (
-      <AsyncState
-        kind="empty"
-        title={t('pseudonymsNoMatchTitle')}
-        description={t('pseudonymsNoMatchDescription')}
-      />
-    )
-  }
-  return (
-    <ResultCard title={t('pseudonymsResolvedTitle')}>
-      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[max-content_minmax(0,1fr)] sm:items-center">
-        <dt className="text-muted-foreground">{t('pseudonymsKind')}</dt>
-        <dd>{t(KIND_LABELS[kind])}</dd>
-        <dt className="text-muted-foreground">{t('pseudonymsSubjectId')}</dt>
-        <dd className="flex min-w-0 flex-wrap items-center gap-3">
-          <CopyableValue value={subjectId} label={t('pseudonymsSubjectId')} />
-          {kind === 'USER' ? (
-            <TextLink to="/users/$userId" params={{ userId: subjectId }}>
-              {t('pseudonymsViewUser')}
-            </TextLink>
-          ) : null}
-        </dd>
-        <dt className="text-muted-foreground">{t('keysColumnKeyId')}</dt>
-        <dd>
-          <CopyableValue value={keyId} label={t('keysColumnKeyId')} />
-        </dd>
-      </dl>
-    </ResultCard>
   )
 }
 

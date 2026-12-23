@@ -172,11 +172,10 @@ sessions exclude revoked, expired, and unavailable-account sessions, and do not
 mean that a device is online. Aggregate reads produce query spans, not
 security-change audit facts.
 
-**Pseudonym conversion.** `generatePseudonyms(input: {id})` returns the
-pseudonyms of a user or session under every pseudonymization key that is not
-revoked; `resolvePseudonym(input: {pseudonym})` returns the matching user or
-session, or a null `subjectId` when none exists any more. Both require
-`pseudonym.convert`, and are mutations because each disclosed conversion is
+**Pseudonym generation.** The `generatePseudonyms(input: {id})` mutation
+accepts a user or session Global ID and returns one pseudonym per non-revoked
+key, including for deleted objects. It requires `pseudonym.convert` and recent
+multi-factor authentication. Successful generation is
 audited. See [Pseudonyms in telemetry](security.md#pseudonyms-in-telemetry).
 
 **Audit log queries.** `auditEvents(category:query:timeZone:orderBy:first:after:last:before:)`

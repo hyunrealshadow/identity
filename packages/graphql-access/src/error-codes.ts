@@ -361,7 +361,6 @@ export const InstanceErrorCode = {
   DuplicateEmailLocale: 29017,
   NoActiveSigningKeyForAlgorithm: 29018,
   DefaultSigningAlgorithmLastKey: 29019,
-  InvalidPseudonym: 29020,
   PseudonymKeyUnavailable: 29021,
   InvalidPseudonymSubject: 29022,
 } as const

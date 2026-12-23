@@ -308,33 +308,34 @@ const messages = {
   keysPseudonymizationDescription:
     'Compute the pseudonyms that replace user and session IDs in logs and traces. Created by the instance; a new key replaces the one in use every 60 days.',
   keysPseudonymizationListHint:
-    'Retired and expired keys can still convert the pseudonyms they made until they are revoked. They are never published.',
+    'Retired and expired keys can still generate their historical pseudonyms until they are revoked. These keys are never published.',
   keysRotatePseudonymizationHint:
-    'A new key makes new pseudonyms, so the same user appears under a different pseudonym from now on. Existing pseudonyms can still be converted.',
+    'New logs will use a different pseudonym for the same user or session. You can still generate the earlier pseudonyms.',
   keysRotateAndRevokePseudonymizationHint:
-    'Also revokes the current key. Pseudonyms it made can never be converted again.',
+    'Also revokes the current key and permanently ends generation of its pseudonyms.',
   keysRevokePseudonymizationDescription:
-    'Pseudonyms made by this key in existing logs and traces can never be converted again. This cannot be undone.',
+    'Revoking this key permanently ends generation of the pseudonyms it made for earlier logs and traces.',
   pseudonymsTitle: 'Pseudonyms',
-  pseudonymsDescription:
-    'Logs and traces carry pseudonyms instead of user and session IDs. Convert between the two here; every successful conversion is recorded in the audit log.',
+  pseudonymsDescription: 'Generate pseudonyms for a user or session to search logs and traces.',
   pseudonymsNoAccessTitle: 'Pseudonyms are not available',
-  pseudonymsNoAccessDescription: 'Your account cannot convert pseudonyms.',
-  pseudonymsInputLabel: 'ID or pseudonym',
-  pseudonymsInputHint:
-    'Enter a pseudonym starting with hmac: to find its user or session, or a user or session ID to get its pseudonyms.',
-  pseudonymsInputRequired: 'Enter an ID or a pseudonym.',
-  pseudonymsConvert: 'Convert',
-  pseudonymsKind: 'Type',
+  pseudonymsNoAccessDescription: 'Your account cannot generate pseudonyms.',
+  pseudonymsInputLabel: 'User or session ID',
+  pseudonymsInputHint: 'You can also use an ID from a deleted user or session.',
+  pseudonymsInputRequired: 'Enter a user or session ID.',
+  pseudonymsGenerate: 'Generate pseudonyms',
+  pseudonymsEnterId: 'Enter an ID',
+  pseudonymsBrowse: 'Choose a user or session',
+  pseudonymsKind: 'Object type',
   pseudonymsKindUser: 'User',
   pseudonymsKindSession: 'Session',
-  pseudonymsSubjectId: 'ID',
+  pseudonymsSearchUsers: 'Search users',
+  pseudonymsChooseUser: 'Choose a user',
+  pseudonymsChooseSession: 'Choose a session',
+  pseudonymsUnknownDevice: 'Unknown device',
+  pseudonymsSessionOption: '{device} · {time} · {id}',
+  pseudonymsOptionsFailed: 'Could not load options.',
+  pseudonymsNoOptions: 'No options found.',
   pseudonymsPseudonym: 'Pseudonym',
-  pseudonymsViewUser: 'View user',
-  pseudonymsResolvedTitle: 'Match',
-  pseudonymsNoMatchTitle: 'No match',
-  pseudonymsNoMatchDescription:
-    'No existing user or session has this pseudonym. It may have been deleted.',
   pseudonymsGeneratedTitle: 'Pseudonyms',
   pseudonymsGeneratedHint:
     'Each key makes its own pseudonym. Search logs with the one whose key was in use at the time.',

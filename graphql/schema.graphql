@@ -2361,8 +2361,8 @@ type MutationRoot {
 	"""
 	Rotate a key in use and revoke it at once. Tokens it signed stop
 	validating, data it protected can no longer be read, so sessions and
-	tokens it protected end, and pseudonyms it made can no longer be
-	converted. Requires both key write and revoke permissions.
+	tokens it protected end, and its historical pseudonyms can no longer be
+	generated. Requires both key write and revoke permissions.
 	"""
 	rotateAndRevokeKey(input: KeyLifecycleInput!): RotateKeyPayload! @access(policy: {scopes: ["key.write", "key.revoke"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
@@ -2371,7 +2371,7 @@ type MutationRoot {
 	which ends request encryption. An asymmetric key leaves the published
 	key set; data protected by a data protection key can no longer be
 	read, which ends the sessions and tokens it protected; pseudonyms made
-	by a pseudonymization key can no longer be converted.
+	by a pseudonymization key can no longer be generated.
 	"""
 	revokeKey(input: KeyLifecycleInput!): KeyPayload! @access(policy: {scopes: ["key.revoke"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
@@ -2385,11 +2385,6 @@ type MutationRoot {
 	with. Recorded in the security audit.
 	"""
 	generatePseudonyms(input: GeneratePseudonymsInput!): GeneratePseudonymsPayload! @access(policy: {scopes: ["pseudonym.convert"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
-	"""
-	Find the user or session a pseudonym from logs or traces stands for. A
-	match is recorded in the security audit.
-	"""
-	resolvePseudonym(input: ResolvePseudonymInput!): ResolvePseudonymPayload! @access(policy: {scopes: ["pseudonym.convert"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 }
 
 """
@@ -2669,25 +2664,6 @@ type ResetUserPasswordPayload {
 	read again. The user must replace it at the next sign-in.
 	"""
 	temporaryPassword: String!
-	clientMutationId: String
-}
-
-input ResolvePseudonymInput {
-	"""
-	A pseudonym as logs and traces carry it, starting with `hmac:`.
-	"""
-	pseudonym: String!
-	clientMutationId: String
-}
-
-type ResolvePseudonymPayload {
-	kind: PseudonymSubjectKind!
-	keyId: ID!
-	"""
-	Global ID of the matching user or session, or null when none exists any
-	more.
-	"""
-	subjectId: ID
 	clientMutationId: String
 }
 

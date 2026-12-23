@@ -222,7 +222,7 @@ pub(super) async fn insert_successor<C: ConnectionTrait>(
 
     // Asymmetric predecessors remain available for signature verification.
     // Symmetric predecessors remain loaded even after expiry, to decrypt or to
-    // convert the pseudonyms they made.
+    // generate historical pseudonyms.
     let retiring_expiry = previous
         .expires_at
         .min((now + SignedDuration::from_hours(24 * 30)).into());
