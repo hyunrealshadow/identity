@@ -1,24 +1,30 @@
 use crate::graphql::schema::scalar::DateTime;
 use async_graphql::{InputObject, Object, SimpleObject};
 use identity_application::{
-    authentication::password::HashOptions,
-    authorization::ManagementTarget,
-    setting::{
-        DeviceAuthorizationSettings, DynamicRegistrationSettings, OpenIdConnectSettings,
-        PasswordSettings, PushedAuthorizationSettings, SessionSettings as AppSessionSettings,
-        SignInSettings, TokenLifetimeSettings,
-        management::{
-            ACCESS_TOKEN_LIFETIME_RANGE, ARGON2_MEMORY_COST_RANGE, ARGON2_PARALLELISM_RANGE,
-            ARGON2_TIME_COST_RANGE, AUTHORIZATION_CODE_LIFETIME_RANGE,
+    authentication::{
+        password::HashOptions,
+        settings::{
+            ARGON2_MEMORY_COST_RANGE, ARGON2_PARALLELISM_RANGE, ARGON2_TIME_COST_RANGE,
             AuthenticationSettings as AppAuthenticationSettings,
-            DEVICE_AUTHORIZATION_LIFETIME_RANGE, DEVICE_POLLING_INTERVAL_RANGE,
-            ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE, EditableSettingsView,
-            GeneralSettingsView, ID_TOKEN_LIFETIME_RANGE, InstanceSettingsView,
-            LOCKOUT_DURATION_MINUTES_RANGE, LOGIN_LIFETIME_MINUTES_RANGE,
-            MAX_FAILED_ATTEMPTS_RANGE, PASSWORD_HISTORY_COUNT_RANGE, PASSWORD_MAX_AGE_DAYS_RANGE,
-            PASSWORD_MIN_LENGTH_RANGE, PUSHED_AUTHORIZATION_LIFETIME_RANGE,
-            RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE, REFRESH_TOKEN_LIFETIME_DAYS_RANGE,
-            SESSION_LIFETIME_HOURS_RANGE, SettingRange, UpdateSettingsCommand,
+            ELEVATED_AUTHENTICATION_LIFETIME_MINUTES_RANGE, LOCKOUT_DURATION_MINUTES_RANGE,
+            LOGIN_LIFETIME_MINUTES_RANGE, MAX_FAILED_ATTEMPTS_RANGE, PASSWORD_HISTORY_COUNT_RANGE,
+            PASSWORD_MAX_AGE_DAYS_RANGE, PASSWORD_MIN_LENGTH_RANGE, PasswordSettings,
+            RECENT_AUTHENTICATION_LIFETIME_MINUTES_RANGE, SESSION_LIFETIME_HOURS_RANGE,
+            SessionSettings as AppSessionSettings, SignInSettings,
+        },
+    },
+    authorization::ManagementTarget,
+    openid_connect::settings::{
+        ACCESS_TOKEN_LIFETIME_RANGE, AUTHORIZATION_CODE_LIFETIME_RANGE,
+        DEVICE_AUTHORIZATION_LIFETIME_RANGE, DEVICE_POLLING_INTERVAL_RANGE,
+        DeviceAuthorizationSettings, DynamicRegistrationSettings, ID_TOKEN_LIFETIME_RANGE,
+        OpenIdConnectSettings, PUSHED_AUTHORIZATION_LIFETIME_RANGE, PushedAuthorizationSettings,
+        REFRESH_TOKEN_LIFETIME_DAYS_RANGE, TokenLifetimeSettings,
+    },
+    setting::{
+        SettingRange,
+        management::{
+            EditableSettingsView, GeneralSettingsView, InstanceSettingsView, UpdateSettingsCommand,
         },
     },
 };

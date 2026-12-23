@@ -1,6 +1,6 @@
 use std::io::Error as IoError;
 
-use identity_application::setting::InstallationSettings;
+use identity_application::install::settings::InstallationSettings;
 use identity_infrastructure::{
     config::DatabaseConfig,
     database::session_lock::{SessionLockGuard, try_acquire_install_lock},

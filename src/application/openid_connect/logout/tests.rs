@@ -41,12 +41,13 @@ use crate::{
         },
         pagination::Page,
     },
+    install::settings::InstallationSettings,
     observability::{BusinessEvent, EventSink},
     openid_connect::{
         provider::OpenIdProviderSettings,
         tests::fixtures::mocks::{MockKeyRepository, session::MockSessionRepository},
     },
-    setting::{AppSettings, InstallationSettings, Setting},
+    setting::{AppSettings, Setting},
 };
 
 struct NoopBackChannelLogoutSender;

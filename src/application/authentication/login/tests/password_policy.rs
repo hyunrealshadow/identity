@@ -1,7 +1,7 @@
 //! A sign-in held at a required password change, password expiry, and the
 //! recent-password check.
 use super::*;
-use crate::setting::PasswordSettings;
+use crate::authentication::settings::PasswordSettings;
 use identity_domain::user::RequiredAction;
 
 /// `correct-password` matches the stored password; a password recorded by

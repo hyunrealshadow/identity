@@ -9,9 +9,9 @@ use crate::{
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink},
     openid_connect::{
         client_authentication::ClientAuthenticator, provider::OpenIdProviderService,
-        token::resolve_client_id,
+        settings::OpenIdConnectSettings, token::resolve_client_id,
     },
-    setting::{AppSettings, OpenIdConnectSettings, Setting},
+    setting::{AppSettings, Setting},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{

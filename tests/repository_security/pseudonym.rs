@@ -14,9 +14,10 @@ use identity_application::{
         runtime::RuntimeKeyRingProvider,
         symmetric::generate_symmetric_key,
     },
+    openid_connect::settings::OpenIdConnectSettings,
     pseudonym::{PseudonymService, PseudonymServiceDependencies},
     secret::SecretSealer,
-    setting::{OpenIdConnectSettings, Setting},
+    setting::Setting,
 };
 use identity_domain::{
     audit::AuditAction,

@@ -9,11 +9,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
 use identity_application::setting::{
-    SettingsSnapshot,
-    management::{
-        InstanceSettingRepository, InstanceSettingRepositoryError,
-        UpdateInstanceSettingsTransaction,
-    },
+    InstanceSettingRepository, InstanceSettingRepositoryError, SettingsSnapshot,
+    UpdateInstanceSettingsTransaction,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, TransactionTrait};
 use serde_json::Value;
@@ -77,18 +74,19 @@ impl InstanceSettingRepository for PgInstanceSettingRepository {
         Ok(load_raw_and_snapshot(&self.db, &self.registry).await?.1)
     }
 
-    #[tracing::instrument(skip_all, name = "db.transaction", fields(db.system = "postgresql", db.operation = "update_instance_settings", setting.group = transaction.group.as_str()))]
+    #[tracing::instrument(skip_all, name = "db.transaction", fields(db.system = "postgresql", db.operation = "update_instance_settings", setting.group = transaction.group.as_ref()))]
     async fn update(
         &self,
         transaction: UpdateInstanceSettingsTransaction,
     ) -> Result<SettingsSnapshot, InstanceSettingRepositoryError> {
         let UpdateInstanceSettingsTransaction {
             authority,
-            group,
+            group: _,
+            write_scope,
             prepare,
         } = transaction;
         let txn = self.db.begin().await.map_err(storage)?;
-        recheck_authority(&txn, &authority, group.write_scope(), None).await?;
+        recheck_authority(&txn, &authority, write_scope, None).await?;
         txn.execute(&advisory_transaction_lock(INSTANCE_SETTINGS_LOCK))
             .await
             .map_err(storage)?;

@@ -4,6 +4,8 @@
 pub mod compose;
 pub mod delivery;
 pub mod link;
+pub mod management;
+pub mod settings;
 pub mod template;
 
 pub use compose::{EmailRecipient, render_templated_email};

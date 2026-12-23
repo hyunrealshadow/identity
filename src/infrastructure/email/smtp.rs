@@ -10,9 +10,9 @@ use std::{
 };
 
 use async_trait::async_trait;
-use identity_application::{
-    email::{EmailDeliveryError, EmailMessage, EmailSender},
-    setting::{
+use identity_application::email::{
+    EmailDeliveryError, EmailMessage, EmailSender,
+    settings::{
         EmailDeliverySettings, SmtpAuthentication, SmtpSecurity, Xoauth2Grant, Xoauth2Settings,
     },
 };

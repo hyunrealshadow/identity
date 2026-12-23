@@ -3,8 +3,11 @@ use identity_domain::protocol::{API_RESOURCE, TokenEndpointAuthMethod};
 use serde_json::json;
 
 use crate::{
-    openid_connect::tests::fixtures::client::ConfiguredClientRepository,
-    setting::{AppSettings, InstallationSettings, OpenIdConnectSettings, Setting},
+    install::settings::InstallationSettings,
+    openid_connect::{
+        settings::OpenIdConnectSettings, tests::fixtures::client::ConfiguredClientRepository,
+    },
+    setting::{AppSettings, Setting},
 };
 
 use super::fixtures::*;

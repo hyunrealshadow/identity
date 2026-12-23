@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 
 use identity_application::{
+    email::settings::{EmailDeliverySettings, SMTP_AUTHENTICATION_KEY},
     error::AppError,
-    setting::{EmailDeliverySettings, SMTP_AUTHENTICATION_KEY, SettingSection},
+    setting::SettingSection,
 };
 use identity_domain::secret::{SealedSecret, SecretOwnerKind};
 use sea_orm::{

@@ -18,13 +18,15 @@ use serde_json::Value;
 
 use super::*;
 use crate::{
-    authentication::login::{LoginEmailDependencies, challenge_credential_types},
+    authentication::{
+        login::{LoginEmailDependencies, challenge_credential_types},
+        settings::SignInSettings,
+    },
     data_protection::DataProtector,
     email::{
         EmailMessage, EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer,
-        OutboundEmail, RenderedEmail,
+        OutboundEmail, RenderedEmail, settings::EmailDeliverySettings,
     },
-    setting::{EmailDeliverySettings, SignInSettings},
 };
 
 pub(super) struct StoredMemoryChallenge {
@@ -625,7 +627,8 @@ async fn a_resend_replaces_the_code_and_respects_the_interval_and_limit() {
     }
 
     let max_sends =
-        i32::try_from(crate::setting::EmailPolicySettings::default().login_max_sends).unwrap();
+        i32::try_from(crate::email::settings::EmailPolicySettings::default().login_max_sends)
+            .unwrap();
     for _ in 2..max_sends {
         flow.forget_last_send();
         flow.send().await.unwrap();

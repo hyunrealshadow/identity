@@ -25,17 +25,19 @@ use crate::{
         password_policy::{
             BreachedPasswordChecker, validate_breached_password, validate_password_for_settings,
         },
+        settings::PasswordSettings,
     },
     email::{
         EmailRecipient, EmailTemplateKind, EmailTemplateRenderer, LinkToken, link_digest,
         login_link_prefix, plausible_link_token, render_templated_email,
+        settings::EmailRuntimeSettings,
     },
     error::{
         AppError,
         codes::{auth, user_management},
     },
     observability::{BusinessEvent, EventSink, NoopEventSink},
-    setting::{AppSettings, EmailRuntimeSettings, PasswordSettings, Setting},
+    setting::{AppSettings, Setting},
 };
 
 /// How often one account may be sent an invitation: a minute apart, with no

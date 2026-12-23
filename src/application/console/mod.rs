@@ -4,8 +4,9 @@ use url::Url;
 
 use crate::{
     error::AppError,
+    install::settings::InstallationSettings,
     openid_connect::provider,
-    setting::{AppSettings, InstallationSettings, Setting},
+    setting::{AppSettings, Setting},
 };
 
 /// Browser-visible configuration only. Workload credentials never enter this value.

@@ -24,13 +24,14 @@ use crate::{
     email::{
         EmailRecipient, EmailTemplateKind, EmailTemplateRenderer, LinkToken, link_digest,
         login_link_prefix, plausible_link_token, render_templated_email,
+        settings::EmailRuntimeSettings,
     },
     error::{
         AppError,
         codes::{account, common},
     },
     observability::{BusinessEvent, EventValue},
-    setting::{AppSettings, EmailRuntimeSettings, Setting},
+    setting::{AppSettings, Setting},
 };
 
 /// Login route that confirms a verification link.

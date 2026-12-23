@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     email::template::EmailTemplates,
-    setting::{SettingRange, SettingSection, SettingValidationError},
+    setting::{Setting, SettingRange, SettingSection, SettingValidationError},
 };
 
 pub const SMTP_PORT_RANGE: SettingRange = SettingRange::new(1, 65_535);
@@ -402,6 +402,14 @@ impl SettingSection for EmailPolicySettings {
         )?;
         Ok(())
     }
+}
+
+/// Live email settings shared by flows that enqueue or send outbound email.
+#[derive(Clone, Default)]
+pub struct EmailRuntimeSettings {
+    pub delivery: Setting<EmailDeliverySettings>,
+    pub policy: Setting<EmailPolicySettings>,
+    pub templates: Setting<EmailTemplatesSettings>,
 }
 
 #[cfg(test)]

@@ -24,10 +24,9 @@ use crate::{
     },
     domain::{
         authentication::{LoginStatus, SessionOid, model::Login},
-        client::{ClientAssertionType, GrantType},
         client::{
-            ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
-            ClientCredentialSummary, ClientCredentialType, ClientOid, ClientRepository,
+            ClientAssertionType, ClientCredentialData, ClientCredentialOid, ClientCredentialRecord,
+            ClientCredentialSummary, ClientCredentialType, ClientOid, ClientRepository, GrantType,
             OpenIdConnectClient,
         },
         oauth_grant::{
@@ -37,7 +36,7 @@ use crate::{
         },
         protocol::TokenEndpointAuthMethod,
     },
-    openid_connect::provider::OpenIdProviderSettings,
+    install::settings::InstallationSettings,
     openid_connect::{
         client_authentication::{ClientAuthenticator, ClientAuthenticatorDependencies},
         device::{
@@ -45,7 +44,8 @@ use crate::{
             DeviceAuthorizationServiceDependencies, DeviceVerificationDecision,
             DeviceVerificationStatus, DeviceVerificationUser,
         },
-        provider::OpenIdProviderService,
+        provider::{OpenIdProviderService, OpenIdProviderSettings},
+        settings::{DeviceAuthorizationSettings, OpenIdConnectSettings},
         tests::fixtures::{
             client::{
                 impl_lookup_client_repository, test_client, test_metadata, test_platforms,
@@ -54,10 +54,7 @@ use crate::{
             mocks::{MockClientCredentialRepository, MockGrantArtifactRepository},
         },
     },
-    setting::{
-        AppSettings, DeviceAuthorizationSettings, InstallationSettings, OpenIdConnectSettings,
-        Setting,
-    },
+    setting::{AppSettings, Setting},
 };
 
 const CLIENT_ID: Uuid = Uuid::nil();

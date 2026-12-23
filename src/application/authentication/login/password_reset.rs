@@ -29,10 +29,10 @@ use super::{
     },
 };
 use crate::{
-    email::{EmailTemplateKind, LinkToken, link_matches},
+    authentication::settings::SignInSettings,
+    email::{EmailTemplateKind, LinkToken, link_matches, settings::EmailDeliverySettings},
     error::{AppError, codes::auth},
     observability::{BusinessEvent, EventValue},
-    setting::{EmailDeliverySettings, SignInSettings},
     user::{CredentialType, UserOid},
 };
 use identity_domain::user::repository::PasswordReplacementKind;

@@ -4,12 +4,13 @@
 use std::time::Duration;
 
 use identity_application::{
+    authentication::settings::SessionSettings,
     authorization::{
         CurrentManagementAuthority, DEFAULT_RECENT_AAL2_TTL, ManagementAuthority,
         ManagementAuthorizationError, ManagementAuthorizationRequest, ManagementTarget,
         evaluate_management_authority,
     },
-    setting::{SessionSettings, management::InstanceSettingRepositoryError},
+    setting::InstanceSettingRepositoryError,
 };
 use identity_domain::{
     audit::AuditRecord,

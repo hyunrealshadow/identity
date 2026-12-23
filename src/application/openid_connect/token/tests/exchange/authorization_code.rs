@@ -13,15 +13,17 @@ use serde_json::{Value, from_slice, json};
 use super::RecordingSink;
 use crate::{
     error::kind::ErrorKind,
+    install::settings::InstallationSettings,
     key::asymmetric::AsymmetricKeyService,
     observability::EventValue,
     openid_connect::{
+        settings::OpenIdConnectSettings,
         signing::{AccessTokenJwtInput, IdTokenJwtInput},
         tests::fixtures::client::ConfiguredClientRepository,
         token::TokenType,
         user_info::{UserInfoService, UserInfoServiceDependencies},
     },
-    setting::{AppSettings, InstallationSettings, OpenIdConnectSettings, Setting},
+    setting::{AppSettings, Setting},
 };
 
 use crate::openid_connect::token::tests::{fixtures::*, *};

@@ -8,23 +8,22 @@ use identity_application::{
         EmailTemplate as AppEmailTemplate, EmailTemplateContent as AppEmailTemplateContent,
         EmailTemplateKind as AppEmailTemplateKind,
         EmailTemplatePreviewScenario as AppEmailTemplatePreviewScenario, RenderedEmail,
-    },
-    setting::{
-        EmailPolicySettings as AppEmailPolicySettings, SmtpSecurity as AppSmtpSecurity,
-        Xoauth2Grant as AppXoauth2Grant,
-        email::{
+        management::{
+            EmailAuthenticationInput as AppEmailAuthenticationInput,
+            EmailAuthenticationMethod as AppEmailAuthenticationMethod, EmailAuthenticationView,
+            EmailDeliveryView, EmailSettingsView, EmailTemplateDraft, EmailTemplateView,
+        },
+        settings::{
             EMAIL_LOGIN_MAX_SENDS_RANGE, EMAIL_PASSWORD_RESET_LIFETIME_MINUTES_RANGE,
             EMAIL_REGISTRATION_LIFETIME_MINUTES_RANGE, EMAIL_RESEND_INTERVAL_SECONDS_RANGE,
             EMAIL_SIGN_IN_CODE_LIFETIME_MINUTES_RANGE, EMAIL_USER_INVITATION_LIFETIME_DAYS_RANGE,
             EMAIL_VERIFICATION_LIFETIME_HOURS_RANGE, EMAIL_VERIFICATION_MAX_SENDS_RANGE,
             EMAIL_VERIFICATION_SEND_WINDOW_HOURS_RANGE,
-            EmailAuthenticationInput as AppEmailAuthenticationInput,
-            EmailAuthenticationMethod as AppEmailAuthenticationMethod, EmailAuthenticationView,
-            EmailDeliveryView, EmailSettingsView, EmailTemplateDraft, EmailTemplateView,
-            SMTP_PORT_RANGE,
+            EmailPolicySettings as AppEmailPolicySettings, SMTP_PORT_RANGE,
+            SmtpSecurity as AppSmtpSecurity, Xoauth2Grant as AppXoauth2Grant,
         },
-        management::{EditableSettingsView, UpdateSettingsCommand},
     },
+    setting::management::{EditableSettingsView, UpdateSettingsCommand},
 };
 use identity_domain::authorization::ManagementScope;
 use uuid::Uuid;

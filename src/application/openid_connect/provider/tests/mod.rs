@@ -6,16 +6,18 @@ use uuid::Uuid;
 
 use super::{OpenIdProviderService, OpenIdProviderSettings, SigningAlgorithmDetector};
 use crate::{
+    authentication::settings::SessionSettings,
     domain::key::{
         JwaSigningAlgorithm, JwkAlgorithm, KeyData, KeyDescriptor, KeyJwk, KeyJwkOid, KeyOid,
         KeyType, KeyUse, KeyWithMaterial, PublicJwk, material::AsymmetricKeyData,
         repository::KeyRepositoryError,
     },
-    openid_connect::tests::fixtures::mocks::MockKeyRepository,
-    setting::{
-        AppSettings, DynamicRegistrationSettings, InstallationSettings, OpenIdConnectSettings,
-        SessionSettings, Setting, SettingsSnapshot,
+    install::settings::InstallationSettings,
+    openid_connect::{
+        settings::{DynamicRegistrationSettings, OpenIdConnectSettings},
+        tests::fixtures::mocks::MockKeyRepository,
     },
+    setting::{AppSettings, Setting, SettingsSnapshot},
 };
 
 #[cfg(feature = "allow-none-alg")]

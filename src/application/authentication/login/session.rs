@@ -3,8 +3,8 @@ use super::{
     requires_second_factor,
 };
 use crate::{
+    authentication::settings::SessionSettings,
     error::{AppError, codes::auth},
-    setting::SessionSettings,
     user::{User, UserOid},
 };
 use identity_domain::authentication::{

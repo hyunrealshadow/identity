@@ -29,16 +29,18 @@ use crate::{
         password_policy::{
             BreachedPasswordChecker, validate_breached_password, validate_password_for_settings,
         },
+        settings::PasswordSettings,
     },
     authorization::ManagementAuthority,
     data_protection::DataProtector,
+    email::settings::EmailPolicySettings,
     error::{
         AppError,
         codes::{account, authorization, user_management},
     },
     observability::{BusinessEvent, EventSink, EventValue, NoopEventSink, error_outcome},
     pagination::{cursor_kind, paginate},
-    setting::{EmailPolicySettings, PasswordSettings, Setting},
+    setting::Setting,
     user::{
         invitation::{InvitationDelivery, Invitee, UserInvitationStatus},
         management::{

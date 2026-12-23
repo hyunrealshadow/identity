@@ -3,13 +3,18 @@ use std::sync::Arc;
 use identity_application::{
     audit::AuditQueryService,
     authentication::{
-        account::AccountService, login::LoginService, mfa::MfaService, passkey::PasskeyService,
+        account::AccountService,
+        login::LoginService,
+        mfa::MfaService,
+        passkey::PasskeyService,
         session::SessionService,
+        settings::{AuthenticationSettingsService, SessionSettings},
     },
     authorization::ManagementAccessService,
     client::ClientManagementService,
     console::ConsoleRuntimeService,
     data_protection::DataProtector,
+    email::management::EmailSettingsService,
     install::InstallService,
     instance_overview::InstanceOverviewService,
     key::{
@@ -21,12 +26,12 @@ use identity_application::{
         authorize::AuthorizeService, device::DeviceAuthorizationService,
         key_coverage::ClientKeyCoverageService, login_runtime::LoginRuntimeService,
         logout::LogoutService, par::PushedAuthorizationService, provider::OpenIdProviderService,
-        registration::DynamicClientRegistrationService, token::TokenService,
-        user_info::UserInfoService,
+        registration::DynamicClientRegistrationService, settings::ProtocolSettingsService,
+        token::TokenService, user_info::UserInfoService,
     },
     pseudonym::PseudonymService,
     rbac::{GroupManagementService, RbacManagementService},
-    setting::{AppSettings, SessionSettings, Setting, management::InstanceSettingService},
+    setting::{AppSettings, Setting, management::InstanceSettingService},
     user::{invitation::InvitationService, management::UserManagementService},
 };
 use identity_domain::protocol::WorkloadAuthenticator;
@@ -44,6 +49,9 @@ pub struct AppServices {
     pub key_management: KeyManagementService,
     pub pseudonym: PseudonymService,
     pub instance_setting: InstanceSettingService,
+    pub protocol_settings: ProtocolSettingsService,
+    pub authentication_settings: AuthenticationSettingsService,
+    pub email_settings: EmailSettingsService,
     pub install: InstallService,
     pub audit_query: AuditQueryService,
     pub instance_overview: InstanceOverviewService,
@@ -131,6 +139,21 @@ impl AppServices {
     #[must_use]
     pub fn instance_setting(&self) -> &InstanceSettingService {
         &self.instance_setting
+    }
+
+    #[must_use]
+    pub fn protocol_settings(&self) -> &ProtocolSettingsService {
+        &self.protocol_settings
+    }
+
+    #[must_use]
+    pub fn authentication_settings(&self) -> &AuthenticationSettingsService {
+        &self.authentication_settings
+    }
+
+    #[must_use]
+    pub fn email_settings(&self) -> &EmailSettingsService {
+        &self.email_settings
     }
 
     #[must_use]

@@ -28,9 +28,9 @@ use super::{
     requires_second_factor,
 };
 use crate::{
-    email::{EmailTemplateKind, LinkToken, link_matches},
+    authentication::settings::SignInSettings,
+    email::{EmailTemplateKind, LinkToken, link_matches, settings::EmailDeliverySettings},
     error::{AppError, codes::auth},
-    setting::{EmailDeliverySettings, SignInSettings},
 };
 
 /// Data-protection purpose of the stored sign-in code.

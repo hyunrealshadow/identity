@@ -21,11 +21,13 @@ use crate::{
     authentication::{
         password::{HashOptions, PasswordHashError, PasswordHasher, VerifyResult},
         password_policy::BreachedPasswordChecker,
+        settings::PasswordSettings,
     },
     data_protection::DataProtector,
     domain::key::DataProtectionError,
+    email::settings::EmailPolicySettings,
     error::{AppError, kind::ErrorKind},
-    setting::{EmailPolicySettings, PasswordSettings, Setting},
+    setting::Setting,
     user::{
         Password,
         management::{

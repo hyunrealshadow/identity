@@ -701,7 +701,7 @@ async fn write_default_signing_algorithm<C: ConnectionTrait>(
 ) -> Result<(), KeyRepositoryError> {
     let changes = identity_application::setting::SettingChanges::default()
         .set_section_field(
-            &identity_application::setting::OpenIdConnectSettings {
+            &identity_application::openid_connect::settings::OpenIdConnectSettings {
                 default_signing_algorithm: Some(algorithm),
                 ..Default::default()
             },

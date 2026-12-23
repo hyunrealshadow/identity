@@ -24,7 +24,8 @@ use super::{
 use crate::{
     application::{
         error::{AppError, codes::registration},
-        setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
+        openid_connect::settings::OpenIdConnectSettings,
+        setting::{Setting, runtime::RefreshableSetting},
     },
     client::credential::{open_client_secrets, seal_credential},
     domain::{
@@ -32,11 +33,10 @@ use crate::{
         client::{
             Client, ClientCredentialData, ClientCredentialOid, ClientCredentialRepository,
             ClientCredentialSummary, ClientCredentialType, ClientOid, ClientProtocol,
-            ClientRepository, ClientRepositoryError, OpenIdConnectClientMetadata,
-            OpenIdConnectClientPlatform, OpenIdConnectClientRegistration,
-            OpenIdConnectClientSettings, RegistrationCredential,
+            ClientRepository, ClientRepositoryError, DEFAULT_GRANT_TYPES, GrantType,
+            OpenIdConnectClientMetadata, OpenIdConnectClientPlatform,
+            OpenIdConnectClientRegistration, OpenIdConnectClientSettings, RegistrationCredential,
         },
-        client::{DEFAULT_GRANT_TYPES, GrantType},
         oauth_grant::ResponseType,
         protocol::{ScopeSet, SubjectType, TokenEndpointAuthMethod},
     },

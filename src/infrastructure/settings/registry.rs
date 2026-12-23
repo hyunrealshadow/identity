@@ -188,8 +188,10 @@ pub fn application_setting_registry() -> SettingRegistry {
 mod tests {
     use std::{any::TypeId, collections::HashMap};
 
-    use identity_application::setting::{
-        AppSettings, InstallationSettings, PasswordSettings, SettingSection, SettingValidationError,
+    use identity_application::{
+        authentication::settings::PasswordSettings,
+        install::settings::InstallationSettings,
+        setting::{AppSettings, SettingSection, SettingValidationError},
     };
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};

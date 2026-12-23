@@ -30,9 +30,10 @@ use crate::{
     email::{
         EmailMessage, EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer,
         RenderedEmail,
+        settings::{EmailDeliverySettings, EmailRuntimeSettings},
     },
     error::{code::AppErrorCode, codes::account::AccountErrorCode},
-    setting::{AppSettings, EmailDeliverySettings, EmailRuntimeSettings, Setting},
+    setting::{AppSettings, Setting},
 };
 
 const LOGIN_DOMAIN: &str = "https://login.example.com";

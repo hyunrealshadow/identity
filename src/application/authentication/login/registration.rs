@@ -34,14 +34,14 @@ use crate::{
         account::{validate_email, validate_username},
         password::run_password_hashing,
         password_policy::{validate_breached_password, validate_password_for_settings},
+        settings::SignInSettings,
     },
-    email::{EmailTemplateKind, LinkToken, link_matches},
+    email::{EmailTemplateKind, LinkToken, link_matches, settings::EmailDeliverySettings},
     error::{
         AppError,
         codes::{account, auth},
     },
     observability::{BusinessEvent, EventValue},
-    setting::{EmailDeliverySettings, SignInSettings},
 };
 
 /// Emails sent for this flow. A composition failure is always concealed.

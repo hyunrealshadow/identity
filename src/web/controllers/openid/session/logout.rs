@@ -439,7 +439,7 @@ mod tests {
         let cookie = session_cookie_without(
             &entries,
             SessionOid::from_uuid(first),
-            crate::application::setting::SessionSettings::default()
+            crate::application::authentication::settings::SessionSettings::default()
                 .session_lifetime()
                 .as_secs(),
         );

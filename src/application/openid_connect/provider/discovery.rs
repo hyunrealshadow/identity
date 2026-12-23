@@ -1,7 +1,7 @@
 use super::OpenIdProviderService;
 use crate::{
     error::{AppError, codes::provider},
-    setting::InstallationSettings,
+    install::settings::InstallationSettings,
 };
 use identity_domain::{client::ClientOid, protocol::OpenIdProviderMetadata};
 use url::Url;

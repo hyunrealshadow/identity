@@ -175,7 +175,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use identity_application::setting::{InstallationSettings, SettingChanges};
+    use identity_application::{install::settings::InstallationSettings, setting::SettingChanges};
     use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase};
     use serde_json::json;

@@ -8,10 +8,10 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::{
+    email::settings::EmailDeliverySettings,
     error::AppError,
     observability::{BusinessEvent, event_sink},
     secret::SecretSealer,
-    setting::EmailDeliverySettings,
 };
 
 pub use identity_domain::email::EmailMessage;

@@ -17,6 +17,7 @@ pub mod registration;
 pub mod remote;
 mod resource;
 pub mod session;
+pub mod settings;
 mod signing;
 #[cfg(test)]
 pub(crate) mod tests;

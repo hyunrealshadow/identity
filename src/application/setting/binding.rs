@@ -282,8 +282,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{SettingChanges, SettingsSnapshot};
-    use crate::setting::{
-        DeviceAuthorizationSettings, PasswordSettings, SettingSection, SettingValidationError,
+    use crate::{
+        authentication::settings::PasswordSettings,
+        openid_connect::settings::DeviceAuthorizationSettings,
+        setting::{SettingSection, SettingValidationError},
     };
 
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

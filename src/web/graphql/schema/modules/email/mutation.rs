@@ -1,7 +1,7 @@
 use async_graphql::{Context, Object, Result};
 use identity_application::{
     authorization::ManagementTarget,
-    setting::email::{
+    email::management::{
         SendTestEmailCommand, SendTestEmailTemplate, UpdateEmailDeliveryCommand,
         UpdateEmailTemplateCommand,
     },
@@ -39,8 +39,8 @@ impl EmailMutation {
         let client_mutation_id = input.client_mutation_id.clone();
         let result = request
             .services()
-            .instance_setting()
-            .update_email_delivery(
+            .email_settings()
+            .update_delivery(
                 &request_authority(ctx)?,
                 UpdateEmailDeliveryCommand {
                     enabled: input.enabled,
@@ -74,8 +74,8 @@ impl EmailMutation {
         let client_mutation_id = input.client_mutation_id.clone();
         let result = request
             .services()
-            .instance_setting()
-            .update_email_policy(&request_authority(ctx)?, input.into_command())
+            .email_settings()
+            .update_policy(&request_authority(ctx)?, input.into_command())
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(EmailSettingsPayload::new(result, client_mutation_id))
@@ -97,8 +97,8 @@ impl EmailMutation {
         let client_mutation_id = input.client_mutation_id.clone();
         let result = request
             .services()
-            .instance_setting()
-            .update_email_template(
+            .email_settings()
+            .update_template(
                 &request_authority(ctx)?,
                 UpdateEmailTemplateCommand {
                     kind: input.kind.into(),
@@ -125,8 +125,8 @@ impl EmailMutation {
         let request = request_context(ctx)?;
         request
             .services()
-            .instance_setting()
-            .send_test_email(SendTestEmailCommand {
+            .email_settings()
+            .send_test(SendTestEmailCommand {
                 recipient: input.recipient,
                 locale: input.locale,
                 template: None,
@@ -153,8 +153,8 @@ impl EmailMutation {
         let template = input.template;
         request_context(ctx)?
             .services()
-            .instance_setting()
-            .send_test_email(SendTestEmailCommand {
+            .email_settings()
+            .send_test(SendTestEmailCommand {
                 recipient: input.recipient,
                 locale: input.locale,
                 template: Some(SendTestEmailTemplate {

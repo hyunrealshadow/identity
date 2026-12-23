@@ -3,7 +3,6 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
 
-use super::{EmailDeliverySettings, EmailPolicySettings, EmailTemplatesSettings};
 use crate::application::error::AppError;
 
 #[async_trait]
@@ -57,12 +56,4 @@ impl<T: Clone> Setting<T> {
     pub fn value(&self) -> T {
         (**self.0.load()).clone()
     }
-}
-
-/// Live email settings shared by flows that enqueue or send outbound email.
-#[derive(Clone, Default)]
-pub struct EmailRuntimeSettings {
-    pub delivery: Setting<EmailDeliverySettings>,
-    pub policy: Setting<EmailPolicySettings>,
-    pub templates: Setting<EmailTemplatesSettings>,
 }

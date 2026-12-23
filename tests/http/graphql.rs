@@ -5,7 +5,10 @@ use std::{
 };
 
 use http::{StatusCode, header::WWW_AUTHENTICATE};
-use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
+use identity_application::{
+    authentication::settings::PasswordSettings,
+    openid_connect::settings::DeviceAuthorizationSettings,
+};
 use identity_domain::{
     key::{
         KeyType,

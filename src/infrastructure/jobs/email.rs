@@ -13,10 +13,12 @@ use apalis::prelude::{
 };
 use apalis_postgres::{Config, PostgresStorage, Pubsub};
 use identity_application::{
-    email::{EmailDelivery, EmailDeliveryError, EmailDeliverySource as _},
+    email::{
+        EmailDelivery, EmailDeliveryError, EmailDeliverySource as _,
+        settings::EmailDeliverySettings,
+    },
     key::runtime::RuntimeKeyRingProvider as _,
     observability::{BusinessEvent, EventValue, event_sink},
-    setting::EmailDeliverySettings,
 };
 use jiff::Timestamp;
 use sea_orm::sqlx::PgPool;

@@ -21,8 +21,8 @@ impl EmailQuery {
     async fn email_settings(&self, ctx: &Context<'_>) -> Result<Option<EmailSettings>> {
         let view = request_context(ctx)?
             .services()
-            .instance_setting()
-            .read_email()
+            .email_settings()
+            .read()
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(Some(EmailSettings::from(view)))
@@ -40,8 +40,8 @@ impl EmailQuery {
     ) -> Result<Option<EmailTemplatePreview>> {
         let rendered = request_context(ctx)?
             .services()
-            .instance_setting()
-            .preview_email_template(
+            .email_settings()
+            .preview_template(
                 input.kind.into(),
                 input.locale.as_deref(),
                 input.scenario.map(Into::into),

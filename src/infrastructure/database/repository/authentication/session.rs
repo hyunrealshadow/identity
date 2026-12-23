@@ -613,7 +613,7 @@ impl SessionRepository for PgSessionRepository {
 
 #[cfg(test)]
 mod tests {
-    use identity_application::setting::SessionSettings;
+    use identity_application::authentication::settings::SessionSettings;
     use identity_domain::{
         authentication::{
             AMR_PASSWORD, AuthenticationContextClass, SessionOid, SessionRepository as _,

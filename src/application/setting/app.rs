@@ -60,7 +60,10 @@ mod tests {
     use uuid::Uuid;
 
     use super::AppSettings;
-    use crate::setting::{InstallationSettings, SettingChanges, SettingSection, SettingsSnapshot};
+    use crate::{
+        install::settings::InstallationSettings,
+        setting::{SettingChanges, SettingSection, SettingsSnapshot},
+    };
 
     #[test]
     fn app_and_installation_sections_are_read_independently() {

@@ -23,9 +23,8 @@ use crate::{
             AppError,
             codes::{common, install},
         },
-        install::{InstallRepository, InstallationData},
+        install::{InstallRepository, InstallationData, settings::InstallationSettings},
         key::rotation::KEY_LIFETIME,
-        setting::InstallationSettings,
         user::CredentialType,
     },
     database::{
@@ -37,8 +36,7 @@ use crate::{
         seed::{console, console::ConsoleClientSeedConfig, login, rbac},
     },
     domain::{
-        client::ClientCredentialData,
-        client::GrantType,
+        client::{ClientCredentialData, GrantType},
         oauth_grant::ResponseType,
         protocol::{API_RESOURCE, SubjectType, TokenEndpointAuthMethod},
     },

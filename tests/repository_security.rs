@@ -1200,7 +1200,7 @@ async fn concealed_identifier_binding_persists_without_an_account_and_resets() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn email_code_admission_is_atomic_and_independent_of_the_account() {
-    use identity_application::setting::EmailPolicySettings;
+    use identity_application::email::settings::EmailPolicySettings;
     use identity_domain::authentication::{
         AMR_EMAIL, ChallengeBinding, ChallengeContext, ChallengeMethod, ChallengePurpose,
         ChallengeRepository, DeliveryChallengeAdmission, DeliveryChallengeContext,

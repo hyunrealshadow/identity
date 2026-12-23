@@ -746,15 +746,17 @@ async fn validate_principal_access_token_honors_configured_elevated_lifetime() {
                     ..Default::default()
                 }),
                 installation: crate::setting::Setting::fixed(
-                    crate::setting::InstallationSettings {
+                    crate::install::settings::InstallationSettings {
                         initialized: true,
                         initialized_at: Some(Timestamp::now()),
                     },
                 ),
-                session: crate::setting::Setting::fixed(crate::setting::SessionSettings {
-                    elevated_authentication_lifetime_minutes: 5,
-                    ..Default::default()
-                }),
+                session: crate::setting::Setting::fixed(
+                    crate::authentication::settings::SessionSettings {
+                        elevated_authentication_lifetime_minutes: 5,
+                        ..Default::default()
+                    },
+                ),
                 ..Default::default()
             },
         ),

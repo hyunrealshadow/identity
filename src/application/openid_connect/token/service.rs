@@ -131,7 +131,7 @@ impl TokenService {
         .await
     }
 
-    pub(super) fn token_lifetimes(&self) -> crate::setting::TokenLifetimeSettings {
+    pub(super) fn token_lifetimes(&self) -> crate::openid_connect::settings::TokenLifetimeSettings {
         self.provider_service.openid_connect_settings().tokens
     }
 }

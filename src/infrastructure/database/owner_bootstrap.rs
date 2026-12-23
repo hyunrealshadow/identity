@@ -7,7 +7,7 @@
 
 use identity_application::{
     error::{AppError, codes::authorization},
-    setting::InstallationSettings,
+    install::settings::InstallationSettings,
 };
 use identity_domain::{
     authorization::{GrantReason, GroupMembershipOid, OWNER_PRESET, RequestId},

@@ -5,11 +5,16 @@ use super::{
     password_policy::{BreachedPasswordChecker, UnavailableBreachChecker},
 };
 use crate::{
-    authentication::{password::PasswordHasher, totp::TotpVerifier},
+    authentication::{
+        password::PasswordHasher,
+        settings::{PasswordSettings, SessionSettings, SignInSettings},
+        totp::TotpVerifier,
+    },
+    email::settings::EmailRuntimeSettings,
     error::{AppError, codes::auth},
     observability::{EventSink, NoopEventSink},
     secret::SecretSealer,
-    setting::{EmailRuntimeSettings, PasswordSettings, SessionSettings, Setting, SignInSettings},
+    setting::Setting,
     user::{CredentialType, User, UserOid, security_notification::SecurityNotifier},
 };
 use identity_domain::{

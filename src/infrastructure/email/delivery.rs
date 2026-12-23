@@ -12,12 +12,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use identity_application::{
-    email::{EmailDelivery, EmailDeliverySource, hold_email_delivery_secrets, open_email_delivery},
+    email::{
+        EmailDelivery, EmailDeliverySource, hold_email_delivery_secrets, open_email_delivery,
+        settings::EmailDeliverySettings,
+    },
     error::AppError,
     secret::SecretSealer,
-    setting::{
-        EmailDeliverySettings, binding::decode_section_from_values, runtime::RefreshableSetting,
-    },
+    setting::{binding::decode_section_from_values, runtime::RefreshableSetting},
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -138,8 +139,8 @@ mod tests {
     use std::sync::Mutex;
 
     use identity_application::{
+        email::settings::{SMTP_AUTHENTICATION_KEY, SmtpAuthentication},
         error::AppError,
-        setting::{SMTP_AUTHENTICATION_KEY, SmtpAuthentication},
     };
     use identity_domain::secret::{SealedSecret, SecretPurpose};
     use serde_json::json;

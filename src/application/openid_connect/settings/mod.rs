@@ -1,8 +1,14 @@
+//! The instance-wide protocol defaults and how they are edited.
+
+mod management;
+
 use identity_domain::{
     client::{AccessTokenFormat, OAuthProtocolVersion},
     key::JwaSigningAlgorithm,
 };
 use serde::{Deserialize, Serialize};
+
+pub use management::{ProtocolSettingsGroup, ProtocolSettingsService};
 
 use crate::setting::{SettingRange, SettingSection, SettingValidationError};
 

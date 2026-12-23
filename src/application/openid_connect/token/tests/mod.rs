@@ -64,6 +64,7 @@ use crate::{
             repository::{UserRepository, UserRepositoryError},
         },
     },
+    install::settings::InstallationSettings,
     key::runtime::{RuntimeKeyRing, RuntimeKeyRingProvider, RuntimeSigningKey},
     openid_connect::{
         signing::OidcTokenCrypto,
@@ -74,7 +75,7 @@ use crate::{
         },
         user_info::{UserInfoService, UserInfoServiceDependencies},
     },
-    setting::{AppSettings, InstallationSettings},
+    setting::AppSettings,
 };
 
 use signing::*;

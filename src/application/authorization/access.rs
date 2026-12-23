@@ -19,8 +19,9 @@ use super::policy::{
     ManagementTargetKind, evaluate_management_authority,
 };
 use crate::{
+    authentication::settings::SessionSettings,
     error::{AppError, codes::common},
-    setting::{SessionSettings, Setting},
+    setting::Setting,
 };
 
 /// Who holds the access token: a signed-in user, or a client acting for itself.

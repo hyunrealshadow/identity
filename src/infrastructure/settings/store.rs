@@ -284,8 +284,9 @@ impl RefreshableSetting for SettingsStore {
 
 #[cfg(test)]
 mod tests {
-    use identity_application::setting::{
-        AppSettings, DeviceAuthorizationSettings, OpenIdConnectSettings,
+    use identity_application::{
+        openid_connect::settings::{DeviceAuthorizationSettings, OpenIdConnectSettings},
+        setting::AppSettings,
     };
     use jiff::Timestamp;
     use sea_orm::{DatabaseBackend, MockDatabase};

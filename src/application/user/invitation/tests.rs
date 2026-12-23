@@ -25,15 +25,15 @@ use crate::{
     authentication::{
         password::{HashOptions, PasswordHashError, PasswordHasher, VerifyResult},
         password_policy::BreachedPasswordChecker,
+        settings::PasswordSettings,
     },
     email::{
         EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer, LinkToken,
         RenderedEmail, link_digest,
+        settings::{EmailDeliverySettings, EmailRuntimeSettings},
     },
     error::{AppError, code::AppErrorCode, codes::auth::AuthErrorCode},
-    setting::{
-        AppSettings, EmailDeliverySettings, EmailRuntimeSettings, PasswordSettings, Setting,
-    },
+    setting::{AppSettings, Setting},
     user::{Argon2Password, User},
 };
 

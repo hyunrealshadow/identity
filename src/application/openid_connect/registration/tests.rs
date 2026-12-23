@@ -31,13 +31,14 @@ use crate::{
             DynamicClientRegistrationRequest, DynamicClientRegistrationService,
             DynamicClientUpdateRequest,
         },
+        settings::{DynamicRegistrationSettings, OpenIdConnectSettings},
         tests::fixtures::{
             mocks::{MockClientCredentialRepository, MockClientRepository},
             rbac::TestAuthorityQueryRepository,
             scope_catalog::TestScopeCatalog,
         },
     },
-    setting::{DynamicRegistrationSettings, OpenIdConnectSettings, Setting},
+    setting::Setting,
 };
 
 #[cfg(not(feature = "oidc-conformance"))]
@@ -52,7 +53,7 @@ fn registration_settings(enabled: bool) -> Setting<OpenIdConnectSettings> {
 
 /// A service with the registerable scopes and no stored credentials.
 fn registration_service_with(
-    oidc: crate::setting::Setting<crate::setting::OpenIdConnectSettings>,
+    oidc: crate::setting::Setting<crate::openid_connect::settings::OpenIdConnectSettings>,
     repo: Arc<dyn ClientRepository>,
 ) -> DynamicClientRegistrationService {
     let mut credentials = MockClientCredentialRepository::new();

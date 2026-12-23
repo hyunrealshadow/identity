@@ -8,9 +8,14 @@ use super::{
     *,
 };
 use crate::{
-    authentication::login::{LoginEmailDependencies, PasswordResetRequest},
-    email::{EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer, RenderedEmail},
-    setting::{EmailDeliverySettings, PasswordSettings, SignInSettings},
+    authentication::{
+        login::{LoginEmailDependencies, PasswordResetRequest},
+        settings::{PasswordSettings, SignInSettings},
+    },
+    email::{
+        EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer, RenderedEmail,
+        settings::EmailDeliverySettings,
+    },
 };
 
 const LINK_PREFIX: &str = "https://login.example.com/login/reset-password?login_id=x&token=";

@@ -1,6 +1,6 @@
 //! Account security transition: all mutations commit or roll back together.
 
-use identity_application::setting::SessionSettings;
+use identity_application::authentication::settings::SessionSettings;
 use identity_domain::{
     audit::{AuditAction, AuditActor, AuditField, AuditRecord},
     user::{

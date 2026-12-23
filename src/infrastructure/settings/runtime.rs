@@ -1,12 +1,13 @@
 use std::{sync::Arc, time::Duration};
 
 use identity_application::{
-    error::AppError,
-    secret::SecretSealer,
-    setting::{
+    email::settings::{
         EmailDeliverySettings, EmailPolicySettings, EmailRuntimeSettings, EmailTemplatesSettings,
-        OpenIdConnectSettings, Setting, SettingSection,
     },
+    error::AppError,
+    openid_connect::settings::OpenIdConnectSettings,
+    secret::SecretSealer,
+    setting::{Setting, SettingSection},
 };
 use sea_orm::DatabaseConnection;
 

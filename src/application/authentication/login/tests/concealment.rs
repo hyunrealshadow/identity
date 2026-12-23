@@ -1,6 +1,6 @@
 //! Sign-in that does not reveal whether an entered identifier has an account.
 use super::*;
-use crate::setting::SignInSettings;
+use crate::authentication::settings::SignInSettings;
 
 struct Concealed {
     service: LoginService,
@@ -109,7 +109,8 @@ async fn an_existing_account_shows_nothing_before_the_password_succeeds() {
 
 #[tokio::test]
 async fn reaching_the_lock_threshold_is_not_disclosed() {
-    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
+    let max_attempts =
+        crate::authentication::settings::SignInSettings::default().max_failed_attempts_limit();
     let flow = concealed(User {
         failed_attempts: max_attempts - 1,
         ..test_user()
@@ -123,7 +124,8 @@ async fn reaching_the_lock_threshold_is_not_disclosed() {
 
 #[tokio::test]
 async fn a_locked_account_is_disclosed_only_after_its_correct_password() {
-    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
+    let max_attempts =
+        crate::authentication::settings::SignInSettings::default().max_failed_attempts_limit();
     let flow = concealed(User {
         locked: true,
         locked_until: Some(Timestamp::now() + SignedDuration::from_mins(10)),

@@ -3,11 +3,11 @@
 pub(crate) use discovery::normalize_issuer;
 
 use crate::{
+    authentication::settings::SessionSettings,
     error::{AppError, codes::common},
-    setting::{
-        AppSettings, InstallationSettings, OpenIdConnectSettings, PushedAuthorizationSettings,
-        SessionSettings, Setting,
-    },
+    install::settings::InstallationSettings,
+    openid_connect::settings::{OpenIdConnectSettings, PushedAuthorizationSettings},
+    setting::{AppSettings, Setting},
 };
 use identity_domain::{
     authorization::{AuthorityQueryRepository, catalog::ManagementScope},

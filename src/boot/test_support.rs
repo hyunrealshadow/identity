@@ -3,7 +3,10 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::composition::services_from_db;
-use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
+use identity_application::{
+    authentication::settings::PasswordSettings,
+    openid_connect::settings::DeviceAuthorizationSettings,
+};
 use jiff::Timestamp;
 use sea_orm::{DatabaseBackend, MockDatabase, Value};
 use serde_json::to_value;

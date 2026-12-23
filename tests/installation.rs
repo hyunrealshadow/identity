@@ -6,7 +6,10 @@ mod login_installer;
 use std::{env, sync::Arc};
 
 use http::StatusCode;
-use identity_application::setting::{AppSettings, PasswordSettings, SettingChanges};
+use identity_application::{
+    authentication::settings::PasswordSettings,
+    setting::{AppSettings, SettingChanges},
+};
 use identity_infrastructure::{
     AppContext, AppLifecycle, AppResources, AppState,
     auth::workload::build_workload_authenticator,

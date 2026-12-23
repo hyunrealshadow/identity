@@ -17,10 +17,10 @@ use crate::{
     data_protection::DataProtector,
     domain::key::DataProtectionError,
     openid_connect::{
-        tests::fixtures::client::ConfiguredClientRepository, token::TokenRevocationParams,
-        user_info::PrincipalClaims,
+        settings::OpenIdConnectSettings, tests::fixtures::client::ConfiguredClientRepository,
+        token::TokenRevocationParams, user_info::PrincipalClaims,
     },
-    setting::{OpenIdConnectSettings, Setting},
+    setting::Setting,
 };
 
 /// Keeps values of one purpose unreadable under another, as the real one does.

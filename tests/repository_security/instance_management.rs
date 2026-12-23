@@ -5,8 +5,20 @@
 use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
 
 use identity_application::{
+    authentication::settings::{AuthenticationSettingsGroup, SignInSettings},
     authorization::ManagementAuthority,
-    email::{EmailDeliveryError, EmailMessage, EmailSender},
+    email::{
+        EmailDeliveryError, EmailMessage, EmailSender,
+        management::{
+            EmailAuthenticationInput, EmailDeliveryGroup, EmailManagementDependencies,
+            EmailSettingsService, EmailSettingsView, SendTestEmailCommand,
+            UpdateEmailDeliveryCommand,
+        },
+        settings::{
+            EmailDeliverySettings, SMTP_AUTHENTICATION_KEY, SmtpAuthentication, SmtpSecurity,
+            Xoauth2Grant,
+        },
+    },
     error::AppError,
     key::{
         asymmetric::{AsymmetricKeyService, GeneratedKeyJwk, KeyJwkGenerator},
@@ -19,18 +31,12 @@ use identity_application::{
         rotation::successor_material,
         runtime::{RuntimeKeyRing, RuntimeKeyRingProvider},
     },
+    openid_connect::settings::{OpenIdConnectSettings, ProtocolSettingsGroup},
     secret::SecretSealer,
     setting::{
-        AppSettings, EmailDeliverySettings, OpenIdConnectSettings, SMTP_AUTHENTICATION_KEY,
-        Setting, SettingChanges, SignInSettings, SmtpAuthentication, SmtpSecurity, Xoauth2Grant,
-        email::{
-            EmailAuthenticationInput, EmailManagementDependencies, EmailSettingsView,
-            SendTestEmailCommand, UpdateEmailDeliveryCommand,
-        },
-        management::{
-            EditableSettingGroup, InstanceSettingRepository, InstanceSettingRepositoryError,
-            InstanceSettingService, InstanceSettingsState, UpdateInstanceSettingsTransaction,
-        },
+        AppSettings, InstanceSettingRepository, InstanceSettingRepositoryError, Setting,
+        SettingChanges, SettingGroup, SettingsEditor, SettingsSnapshot,
+        UpdateInstanceSettingsTransaction, management::InstanceSettingsView,
     },
 };
 use identity_domain::{
@@ -56,8 +62,7 @@ use identity_infrastructure::{
         },
         seed,
     },
-    email::CachedEmailDelivery,
-    email::TeraEmailTemplateRenderer,
+    email::{CachedEmailDelivery, TeraEmailTemplateRenderer},
 };
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
@@ -87,18 +92,23 @@ fn enable_registration(
 ) -> UpdateInstanceSettingsTransaction {
     UpdateInstanceSettingsTransaction::for_group(
         authority.clone(),
-        EditableSettingGroup::Protocol,
+        ProtocolSettingsGroup,
         expected_version,
-        Box::new(|state| {
-            let mut next = state.openid_connect.clone();
+        |current: &SettingsSnapshot| {
+            let mut next = current.section::<OpenIdConnectSettings>();
             next.dynamic_registration.enabled = true;
             Ok(SettingChanges::default().set_section(&next)?)
-        }),
+        },
     )
 }
 
-async fn load_state(repo: &PgInstanceSettingRepository) -> InstanceSettingsState {
-    InstanceSettingsState::from(&repo.load_snapshot().await.unwrap())
+async fn load_state(repo: &PgInstanceSettingRepository) -> SettingsSnapshot {
+    repo.load_snapshot().await.unwrap()
+}
+
+/// Every setting management reads.
+fn views(snapshot: &SettingsSnapshot) -> (InstanceSettingsView, EmailSettingsView) {
+    (snapshot.into(), snapshot.into())
 }
 
 #[tokio::test]
@@ -110,9 +120,9 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
             .unwrap();
         owner(&db).await;
         let repo = PgInstanceSettingRepository::with_application_registry(db.clone());
-        let group = EditableSettingGroup::Protocol;
+        let group = ProtocolSettingsGroup;
         let before = load_state(&repo).await;
-        assert!(!before.openid_connect.dynamic_registration.enabled);
+        assert!(!before.section::<OpenIdConnectSettings>().dynamic_registration.enabled);
         let version = group.version(&before);
 
         // Settings writes are human-only: a machine principal holding the
@@ -139,18 +149,16 @@ async fn postgres_instance_settings_are_versioned_audited_and_human_only() {
         assert_eq!(group.version(&load_state(&repo).await), version);
 
         let owner = administrator(&db, &[ManagementScope::ProtocolSettingsWrite]).await;
-        let after = InstanceSettingsState::from(
-            &repo.update(enable_registration(&owner, version)).await.unwrap(),
-        );
-        assert!(after.openid_connect.dynamic_registration.enabled);
+        let after = repo.update(enable_registration(&owner, version)).await.unwrap();
+        assert!(after.section::<OpenIdConnectSettings>().dynamic_registration.enabled);
         let next = group.version(&after);
         assert_ne!(next, version);
         // Untouched groups keep their version.
         assert_eq!(
-            EditableSettingGroup::Authentication.version(&after),
-            EditableSettingGroup::Authentication.version(&before)
+            AuthenticationSettingsGroup.version(&after),
+            AuthenticationSettingsGroup.version(&before)
         );
-        assert_eq!(load_state(&repo).await, after);
+        assert_eq!(views(&load_state(&repo).await), views(&after));
         assert_eq!(audit_count(&db, AuditAction::SettingProtocolUpdate, group.audit_target_oid()).await, 1);
 
         // A stale editor loses: no write and no audit record.
@@ -176,36 +184,42 @@ async fn postgres_identifier_enumeration_setting_is_versioned_and_audited() {
         .unwrap();
         owner(&db).await;
         let repo = PgInstanceSettingRepository::with_application_registry(db.clone());
-        let group = EditableSettingGroup::Authentication;
+        let group = AuthenticationSettingsGroup;
         let before = load_state(&repo).await;
-        assert!(before.authentication.sign_in.identifier_enumeration_allowed);
+        assert!(
+            before
+                .section::<SignInSettings>()
+                .identifier_enumeration_allowed
+        );
 
         let owner = administrator(&db, &[ManagementScope::AuthenticationSettingsWrite]).await;
-        let after = InstanceSettingsState::from(
-            &repo
-                .update(UpdateInstanceSettingsTransaction::for_group(
-                    owner,
-                    group,
-                    group.version(&before),
-                    Box::new(|_| {
-                        Ok(SettingChanges::default().set_section_field(
-                            &SignInSettings {
-                                identifier_enumeration_allowed: false,
-                                ..SignInSettings::default()
-                            },
-                            "identifier_enumeration_allowed",
-                        )?)
-                    }),
-                ))
-                .await
-                .unwrap(),
+        let after = repo
+            .update(UpdateInstanceSettingsTransaction::for_group(
+                owner,
+                group,
+                group.version(&before),
+                |_: &SettingsSnapshot| {
+                    Ok(SettingChanges::default().set_section_field(
+                        &SignInSettings {
+                            identifier_enumeration_allowed: false,
+                            ..SignInSettings::default()
+                        },
+                        "identifier_enumeration_allowed",
+                    )?)
+                },
+            ))
+            .await
+            .unwrap();
+        assert!(
+            !after
+                .section::<SignInSettings>()
+                .identifier_enumeration_allowed
         );
-        assert!(!after.authentication.sign_in.identifier_enumeration_allowed);
-        assert_eq!(load_state(&repo).await, after);
+        assert_eq!(views(&load_state(&repo).await), views(&after));
         assert_ne!(group.version(&after), group.version(&before));
         assert_eq!(
-            EditableSettingGroup::Protocol.version(&after),
-            EditableSettingGroup::Protocol.version(&before)
+            ProtocolSettingsGroup.version(&after),
+            ProtocolSettingsGroup.version(&before)
         );
 
         let changes: serde_json::Value = db
@@ -240,45 +254,45 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
         .unwrap();
         owner(&db).await;
         let repo = PgInstanceSettingRepository::with_application_registry(db.clone());
-        let group = EditableSettingGroup::Email;
+        let group = EmailDeliveryGroup;
         let before = load_state(&repo).await;
-        assert!(!before.email_delivery.is_configured());
+        assert!(!before.section::<EmailDeliverySettings>().is_configured());
 
         let owner = administrator(&db, &[ManagementScope::EmailSettingsWrite]).await;
         let reference = SecretRef::generate();
-        let after = InstanceSettingsState::from(
-            &repo
-                .update(UpdateInstanceSettingsTransaction::for_group(
-                    owner.clone(),
-                    group,
-                    group.version(&before),
-                    Box::new(move |_| {
-                        Ok(
-                            SettingChanges::default().set_section(&EmailDeliverySettings {
-                                enabled: true,
-                                host: "smtp.example.test".to_owned(),
-                                sender_address: "identity@example.test".to_owned(),
-                                authentication: SmtpAuthentication::Password {
-                                    username: "mailer".to_owned(),
-                                    password: reference.into(),
-                                },
-                                ..EmailDeliverySettings::default()
-                            })?,
-                        )
-                    }),
-                ))
-                .await
-                .unwrap(),
-        );
-        assert!(after.email_delivery.is_configured());
-        assert_eq!(load_state(&repo).await, after);
+        let after = repo
+            .update(UpdateInstanceSettingsTransaction::for_group(
+                owner.clone(),
+                group,
+                group.version(&before),
+                move |_: &SettingsSnapshot| {
+                    Ok(
+                        SettingChanges::default().set_section(&EmailDeliverySettings {
+                            enabled: true,
+                            host: "smtp.example.test".to_owned(),
+                            sender_address: "identity@example.test".to_owned(),
+                            authentication: SmtpAuthentication::Password {
+                                username: "mailer".to_owned(),
+                                password: reference.into(),
+                            },
+                            ..EmailDeliverySettings::default()
+                        })?,
+                    )
+                },
+            ))
+            .await
+            .unwrap();
+        assert!(after.section::<EmailDeliverySettings>().is_configured());
+        assert_eq!(views(&load_state(&repo).await), views(&after));
         assert_ne!(group.version(&after), group.version(&before));
-        for other in [
-            EditableSettingGroup::Authentication,
-            EditableSettingGroup::Protocol,
-        ] {
-            assert_eq!(other.version(&after), other.version(&before));
-        }
+        assert_eq!(
+            AuthenticationSettingsGroup.version(&after),
+            AuthenticationSettingsGroup.version(&before)
+        );
+        assert_eq!(
+            ProtocolSettingsGroup.version(&after),
+            ProtocolSettingsGroup.version(&before)
+        );
 
         let changes: serde_json::Value = db
             .query_one_raw(Statement::from_sql_and_values(
@@ -304,11 +318,11 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
                 owner,
                 group,
                 group.version(&before),
-                Box::new(|state| {
-                    let mut next = state.email_delivery.clone();
+                |current: &SettingsSnapshot| {
+                    let mut next = current.section::<EmailDeliverySettings>();
                     next.enabled = false;
                     Ok(SettingChanges::default().set_section(&next)?)
-                }),
+                },
             ))
             .await
             .unwrap_err();
@@ -316,7 +330,12 @@ async fn postgres_email_delivery_is_versioned_and_audited_without_secrets() {
             stale,
             InstanceSettingRepositoryError::VersionConflict { .. }
         ));
-        assert!(load_state(&repo).await.email_delivery.enabled);
+        assert!(
+            load_state(&repo)
+                .await
+                .section::<EmailDeliverySettings>()
+                .enabled
+        );
         assert_eq!(
             audit_count(
                 &db,
@@ -423,21 +442,23 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
                 .unwrap(),
         );
         let sender = Arc::new(RecordingSender::default());
-        let service = InstanceSettingService::new(
-            Arc::new(PgInstanceSettingRepository::with_application_registry(
-                db.clone(),
-            )),
-            delivery.clone(),
-        )
-        .with_email(EmailManagementDependencies {
-            renderer: Arc::new(TeraEmailTemplateRenderer),
-            sender: sender.clone(),
-            delivery: delivery.clone(),
-            sealer: Arc::clone(&sealer),
-        });
+        let service = EmailSettingsService::new(
+            SettingsEditor::new(
+                Arc::new(PgInstanceSettingRepository::with_application_registry(
+                    db.clone(),
+                )),
+                delivery.clone(),
+            ),
+            EmailManagementDependencies {
+                renderer: Arc::new(TeraEmailTemplateRenderer),
+                sender: sender.clone(),
+                delivery: delivery.clone(),
+                sealer: Arc::clone(&sealer),
+            },
+        );
         let version = |view: &EmailSettingsView| view.delivery.version;
         let send_test = || {
-            service.send_test_email(SendTestEmailCommand {
+            service.send_test(SendTestEmailCommand {
                 recipient: "operator@example.test".to_owned(),
                 locale: "en".to_owned(),
                 template: None,
@@ -448,9 +469,9 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
             other => panic!("expected a password, got {other:?}"),
         };
 
-        let view = service.read_email().await.unwrap();
+        let view = service.read().await.unwrap();
         let view = service
-            .update_email_delivery(
+            .update_delivery(
                 &authority,
                 delivery_command(version(&view), password(Some("first-smtp-password"))),
             )
@@ -473,7 +494,7 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
 
         // Left out, the stored password is kept as it is.
         let view = service
-            .update_email_delivery(&authority, delivery_command(version(&view), password(None)))
+            .update_delivery(&authority, delivery_command(version(&view), password(None)))
             .await
             .unwrap();
         assert_eq!(smtp_secrets(&db).await, vec![(purpose.clone(), first)]);
@@ -481,7 +502,7 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
         // Entered again, even unchanged, it is stored anew and the old one
         // deleted with the change.
         let view = service
-            .update_email_delivery(
+            .update_delivery(
                 &authority,
                 delivery_command(version(&view), password(Some("second-smtp-password"))),
             )
@@ -496,7 +517,7 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
 
         // Another method drops every secret of the one it replaces.
         let view = service
-            .update_email_delivery(
+            .update_delivery(
                 &authority,
                 delivery_command(
                     version(&view),
@@ -536,7 +557,7 @@ async fn postgres_smtp_secrets_are_sealed_for_their_row_and_replaced_with_it() {
             0
         );
         service
-            .update_email_delivery(
+            .update_delivery(
                 &authority,
                 delivery_command(version(&view), EmailAuthenticationInput::None),
             )

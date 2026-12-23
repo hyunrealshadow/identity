@@ -16,9 +16,9 @@ use std::env;
 use async_trait::async_trait;
 use identity_application::{
     auth::password::{HashOptions, PasswordHasher},
-    setting::{
-        DynamicRegistrationSettings, OpenIdConnectSettings, PasswordSettings, SettingChanges,
-    },
+    authentication::settings::PasswordSettings,
+    openid_connect::settings::{DynamicRegistrationSettings, OpenIdConnectSettings},
+    setting::SettingChanges,
     user::{Argon2Options, Argon2Variant, Argon2Version},
 };
 use identity_application::{client::credential::seal_credential, secret::SecretSealer};
@@ -817,8 +817,9 @@ async fn assign_all_built_in_oidc_scopes(
 
 #[cfg(test)]
 mod tests {
-    use identity_application::setting::{
-        OpenIdConnectSettings, PasswordSettings, SettingsSnapshot,
+    use identity_application::{
+        authentication::settings::PasswordSettings,
+        openid_connect::settings::OpenIdConnectSettings, setting::SettingsSnapshot,
     };
 
     use super::{

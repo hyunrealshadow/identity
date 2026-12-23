@@ -1,7 +1,10 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
+use identity_application::{
+    authentication::settings::PasswordSettings,
+    openid_connect::settings::DeviceAuthorizationSettings,
+};
 use identity_domain::{
     authentication::{LoginStatus, SessionStatus},
     oauth_grant::ClientAuthorizationType,

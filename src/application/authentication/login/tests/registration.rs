@@ -8,9 +8,14 @@ use super::{
     *,
 };
 use crate::{
-    authentication::login::{LoginEmailDependencies, RegistrationRequest},
-    email::{EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer, RenderedEmail},
-    setting::{EmailDeliverySettings, PasswordSettings, SignInSettings},
+    authentication::{
+        login::{LoginEmailDependencies, RegistrationRequest},
+        settings::{PasswordSettings, SignInSettings},
+    },
+    email::{
+        EmailTemplateContent, EmailTemplateRenderError, EmailTemplateRenderer, RenderedEmail,
+        settings::EmailDeliverySettings,
+    },
 };
 
 const LINK_PREFIX: &str = "https://login.example.com/login/register?login_id=x&token=";

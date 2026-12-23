@@ -9,4 +9,5 @@ pub mod passkey;
 pub mod password;
 pub mod password_policy;
 pub mod session;
+pub mod settings;
 pub mod totp;

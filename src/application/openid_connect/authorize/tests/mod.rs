@@ -36,8 +36,9 @@ use crate::{
     data_protection::{
         DATA_PROTECTION_KEY_SIZE, DataProtectionCipher, DataProtector, DataProtectorImpl,
     },
+    install::settings::InstallationSettings,
     openid_connect::provider::OpenIdProviderService,
-    setting::{AppSettings, InstallationSettings},
+    setting::AppSettings,
 };
 
 mod fixtures;

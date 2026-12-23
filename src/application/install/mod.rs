@@ -1,3 +1,5 @@
+pub mod settings;
+
 use std::{fmt, sync::Arc};
 
 use async_trait::async_trait;
@@ -28,23 +30,23 @@ use crate::{
         password::{PasswordHasher, run_password_hashing},
         password_policy,
         password_policy::BreachedPasswordChecker,
+        settings::PasswordSettings,
     },
     client::credential::seal_credential,
     domain::key::{
         AsymmetricKeyAlgorithm, JwaSigningAlgorithm, KEY_LIFETIME,
         generator::AsymmetricKeyGenerator,
     },
+    install::settings::InstallationSettings,
     key::{
         asymmetric::{CertificateGenerator, KeyJwkGenerator},
         runtime::RuntimeKeyRingProvider,
         symmetric::generate_symmetric_key,
     },
     observability::{BusinessEvent, EventValue, error_outcome, event_sink},
+    openid_connect::settings::OpenIdConnectSettings,
     secret::SecretSealer,
-    setting::{
-        AppSettings, InstallationSettings, OpenIdConnectSettings, PasswordSettings, Setting,
-        SettingChanges,
-    },
+    setting::{AppSettings, Setting, SettingChanges},
     user::Password,
 };
 

@@ -9,8 +9,9 @@ mod secret;
 use common::isolated;
 use identity_infrastructure::database::timestamp::DbTimestamp;
 
-use identity_application::setting::{
-    AppSettings, DynamicRegistrationSettings, OpenIdConnectSettings, SettingChanges,
+use identity_application::{
+    openid_connect::settings::{DynamicRegistrationSettings, OpenIdConnectSettings},
+    setting::{AppSettings, SettingChanges},
 };
 use identity_domain::{
     authentication::{
@@ -700,7 +701,9 @@ async fn postgres_relation_node_batches_return_only_existing_records() {
 #[tokio::test]
 #[ignore = "requires explicitly configured PostgreSQL test database"]
 async fn postgres_settings_store_syncs_incrementally_by_updated_at_and_reconciles_deletes() {
-    use identity_application::setting::{AppSettings, DeviceAuthorizationSettings};
+    use identity_application::{
+        openid_connect::settings::DeviceAuthorizationSettings, setting::AppSettings,
+    };
     use identity_infrastructure::{
         database::seed::setting::ensure_setting_defaults,
         settings::{SettingRegistry, SettingsStore},

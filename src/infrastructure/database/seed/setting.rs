@@ -38,7 +38,9 @@ pub async fn ensure_setting_defaults(
 
 #[cfg(test)]
 mod tests {
-    use identity_application::setting::{AppSettings, OpenIdConnectSettings};
+    use identity_application::{
+        openid_connect::settings::OpenIdConnectSettings, setting::AppSettings,
+    };
     use sea_orm::{DatabaseBackend, MockDatabase, MockExecResult};
 
     use super::{SettingRegistry, ensure_setting_defaults};

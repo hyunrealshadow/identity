@@ -2,7 +2,8 @@ use super::*;
 
 #[tokio::test]
 async fn otp_rejects_when_attempt_limit_already_reached() {
-    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
+    let max_attempts =
+        crate::authentication::settings::SignInSettings::default().max_failed_attempts_limit();
     let user = test_user();
     let login = test_login(user.oid, max_attempts);
     let login_oid = login.oid;
@@ -42,7 +43,8 @@ async fn otp_rejects_when_attempt_limit_already_reached() {
 
 #[tokio::test]
 async fn otp_invalid_code_returns_invalid_otp_before_limit() {
-    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
+    let max_attempts =
+        crate::authentication::settings::SignInSettings::default().max_failed_attempts_limit();
     let user = test_user();
     let login = test_login(user.oid, max_attempts - 2);
     let login_oid = login.oid;
@@ -97,7 +99,7 @@ async fn otp_last_allowed_failure_returns_too_many_attempts() {
         })),
     });
     let (mut service, _) = otp_service(login_repo.clone(), user);
-    service.settings.sign_in = Setting::fixed(crate::setting::SignInSettings {
+    service.settings.sign_in = Setting::fixed(crate::authentication::settings::SignInSettings {
         max_failed_attempts: 3,
         ..Default::default()
     });
@@ -130,7 +132,8 @@ async fn otp_last_allowed_failure_returns_too_many_attempts() {
 
 #[tokio::test]
 async fn otp_failures_across_fresh_logins_lock_the_user() {
-    let max_attempts = crate::setting::SignInSettings::default().max_failed_attempts_limit();
+    let max_attempts =
+        crate::authentication::settings::SignInSettings::default().max_failed_attempts_limit();
     let user = test_user();
     let user_oid = user.oid;
     let logins: Vec<_> = (0..=max_attempts)

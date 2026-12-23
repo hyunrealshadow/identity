@@ -13,12 +13,17 @@ use identity_application::{
         mfa::MfaService,
         passkey::PasskeyService,
         session::SessionService,
+        settings::{AuthenticationSettingsService, PasswordSettings},
     },
     authorization::ManagementAccessService,
     client::ClientManagementService,
     console::ConsoleRuntimeService,
     data_protection::DataProtectorImpl,
-    install::InstallService,
+    email::{
+        management::{EmailManagementDependencies, EmailSettingsService},
+        settings::EmailPolicySettings,
+    },
+    install::{InstallService, settings::InstallationSettings},
     instance_overview::InstanceOverviewService,
     key::{
         asymmetric::AsymmetricKeyService,
@@ -35,15 +40,13 @@ use identity_application::{
         par::PushedAuthorizationService,
         provider::{OpenIdProviderPorts, OpenIdProviderService, OpenIdProviderSettings},
         registration::DynamicClientRegistrationService,
+        settings::{OpenIdConnectSettings, ProtocolSettingsService},
         token::{TokenService, TokenServiceDependencies},
         user_info::{UserInfoService, UserInfoServiceDependencies},
     },
     pseudonym::{PseudonymService, PseudonymServiceDependencies},
     rbac::{GroupManagementService, RbacManagementService},
-    setting::{
-        AppSettings, EmailPolicySettings, InstallationSettings, OpenIdConnectSettings,
-        PasswordSettings, email::EmailManagementDependencies, management::InstanceSettingService,
-    },
+    setting::{AppSettings, SettingsEditor, management::InstanceSettingService},
     user::{
         invitation::{InvitationDelivery, InvitationService},
         management::{UserInvitations, UserManagementService},
@@ -242,6 +245,14 @@ pub fn build_services(
         )
         .with_runtime_key_ring(settings.key_ring()),
     );
+    let settings_editor = SettingsEditor::new(
+        Arc::new(PgInstanceSettingRepository::new(
+            db.clone(),
+            settings.registry(),
+        )),
+        settings.store(),
+    )
+    .with_events(Arc::clone(&events));
     Ok(AppServices {
         management_access: ManagementAccessService::new(authority_query.clone())
             .with_session_settings(settings.setting()),
@@ -311,20 +322,18 @@ pub fn build_services(
         })
         .with_settings_refresher(settings.store())
         .with_events(Arc::clone(&events)),
-        instance_setting: InstanceSettingService::new(
-            Arc::new(PgInstanceSettingRepository::new(
-                db.clone(),
-                settings.registry(),
-            )),
-            settings.store(),
-        )
-        .with_email(EmailManagementDependencies {
-            renderer: Arc::clone(&email_renderer),
-            sender: Arc::clone(&email_sender),
-            delivery: settings.email_delivery(),
-            sealer: settings.secret_sealer(),
-        })
-        .with_events(Arc::clone(&events)),
+        instance_setting: InstanceSettingService::new(settings_editor.clone()),
+        protocol_settings: ProtocolSettingsService::new(settings_editor.clone()),
+        authentication_settings: AuthenticationSettingsService::new(settings_editor.clone()),
+        email_settings: EmailSettingsService::new(
+            settings_editor,
+            EmailManagementDependencies {
+                renderer: Arc::clone(&email_renderer),
+                sender: Arc::clone(&email_sender),
+                delivery: settings.email_delivery(),
+                sealer: settings.secret_sealer(),
+            },
+        ),
         install: InstallService {
             breach_checker: breach_checker.clone(),
             password_hasher: password_hasher.clone(),

@@ -411,7 +411,7 @@ async fn registration_creates_a_verified_account_and_binds_its_login_once() {
                 },
                 DeliveryChallengeRequest {
                     now,
-                    policy: identity_application::setting::EmailPolicySettings::default()
+                    policy: identity_application::email::settings::EmailPolicySettings::default()
                         .login_delivery_policy(),
                     code_expires_at: now + SignedDuration::from_mins(15),
                     required_login_status: Some(LoginStatus::CREATED),

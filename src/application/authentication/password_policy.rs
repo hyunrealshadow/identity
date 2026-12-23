@@ -1,10 +1,10 @@
 //! Rules for newly chosen passwords. Existing passwords remain usable.
 use crate::{
+    authentication::settings::PasswordSettings,
     error::{
         AppError,
         codes::{auth, common},
     },
-    setting::PasswordSettings,
 };
 use async_trait::async_trait;
 use tracing::Span;
@@ -147,7 +147,7 @@ fn edit_distance(left: &str, right: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::setting::PasswordSettings;
+    use crate::authentication::settings::PasswordSettings;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct UnavailableCountingChecker(AtomicUsize);

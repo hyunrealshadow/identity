@@ -19,10 +19,10 @@ use super::{CredentialType, UserOid};
 use crate::{
     email::{
         EmailRecipient, EmailTemplateKind, EmailTemplateRenderer, OutboundEmail, login_page_url,
-        render_templated_email,
+        render_templated_email, settings::EmailRuntimeSettings,
     },
     error::AppError,
-    setting::{AppSettings, EmailRuntimeSettings, Setting},
+    setting::{AppSettings, Setting},
 };
 
 /// The Login page where the account reviews its sign-in methods.
@@ -173,9 +173,9 @@ pub(crate) mod test_support {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{
-        email::{EmailTemplateContent, EmailTemplateRenderError, RenderedEmail},
-        setting::EmailDeliverySettings,
+    use crate::email::{
+        EmailTemplateContent, EmailTemplateRenderError, RenderedEmail,
+        settings::EmailDeliverySettings,
     };
 
     pub(crate) fn user(verified: bool) -> User {

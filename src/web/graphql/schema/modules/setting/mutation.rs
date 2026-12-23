@@ -32,8 +32,8 @@ impl SettingMutation {
         let client_mutation_id = input.client_mutation_id.clone();
         let result = request
             .services()
-            .instance_setting()
-            .update_protocol(&request_authority(ctx)?, input.into_command())
+            .protocol_settings()
+            .update(&request_authority(ctx)?, input.into_command())
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
@@ -54,8 +54,8 @@ impl SettingMutation {
         let client_mutation_id = input.client_mutation_id.clone();
         let result = request
             .services()
-            .instance_setting()
-            .update_authentication(&request_authority(ctx)?, input.into_command())
+            .authentication_settings()
+            .update(&request_authority(ctx)?, input.into_command())
             .await
             .map_err(|error| app_error(ctx, error))?;
         Ok(InstanceSettingsPayload::new(result, client_mutation_id))
@@ -76,7 +76,7 @@ impl SettingMutation {
         let client_mutation_id = input.client_mutation_id.clone();
         let result = request
             .services()
-            .instance_setting()
+            .authentication_settings()
             .update_session(&request_authority(ctx)?, input.into_command())
             .await
             .map_err(|error| app_error(ctx, error))?;

@@ -20,7 +20,10 @@ async fn metadata_state() -> identity_infrastructure::AppState {
 pub(super) async fn runtime_state(console: Option<&str>) -> identity_infrastructure::AppState {
     use std::{collections::BTreeMap, sync::Arc};
 
-    use identity_application::setting::{DeviceAuthorizationSettings, PasswordSettings};
+    use identity_application::{
+        authentication::settings::PasswordSettings,
+        openid_connect::settings::DeviceAuthorizationSettings,
+    };
     use identity_infrastructure::{
         AppContext, AppLifecycle, AppResources, AppState,
         config::{AppEnvironment, HealthChecksConfig},

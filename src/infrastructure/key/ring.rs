@@ -5,10 +5,13 @@ use identity_application::{
     error::AppError,
     key::runtime::{RuntimeKeyRing, RuntimeKeyRingProvider, RuntimeSigningKey},
     observability::{BusinessEvent, EventValue, event_sink},
-    openid_connect::provider::{SigningAlgorithmDetector, key_signing_algorithms},
+    openid_connect::{
+        provider::{SigningAlgorithmDetector, key_signing_algorithms},
+        settings::OpenIdConnectSettings,
+    },
     pseudonym::Pseudonymizer,
     secret::SecretSealer,
-    setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
+    setting::{Setting, runtime::RefreshableSetting},
 };
 use identity_domain::{
     key::{
@@ -361,10 +364,11 @@ mod tests {
 
     fn settings(
         algorithm: Option<JwaSigningAlgorithm>,
-    ) -> identity_application::setting::Setting<identity_application::setting::OpenIdConnectSettings>
-    {
+    ) -> identity_application::setting::Setting<
+        identity_application::openid_connect::settings::OpenIdConnectSettings,
+    > {
         identity_application::setting::Setting::fixed(
-            identity_application::setting::OpenIdConnectSettings {
+            identity_application::openid_connect::settings::OpenIdConnectSettings {
                 default_signing_algorithm: algorithm,
                 ..Default::default()
             },
@@ -704,7 +708,7 @@ mod tests {
             vec![es256_binding.clone(), mldsa_binding.clone()],
         ));
         let slot = Arc::new(ArcSwap::from_pointee(
-            identity_application::setting::OpenIdConnectSettings {
+            identity_application::openid_connect::settings::OpenIdConnectSettings {
                 default_signing_algorithm: Some(JwaSigningAlgorithm::MlDsa65),
                 ..Default::default()
             },
@@ -725,7 +729,7 @@ mod tests {
 
         // Switching default_signing_algorithm and refreshing selects ES256.
         slot.store(Arc::new(
-            identity_application::setting::OpenIdConnectSettings {
+            identity_application::openid_connect::settings::OpenIdConnectSettings {
                 default_signing_algorithm: Some(JwaSigningAlgorithm::Es256),
                 ..Default::default()
             },
@@ -738,7 +742,7 @@ mod tests {
 
         // When unset (None), fallback picks recommended ML-DSA-65 over newer ES256.
         slot.store(Arc::new(
-            identity_application::setting::OpenIdConnectSettings {
+            identity_application::openid_connect::settings::OpenIdConnectSettings {
                 default_signing_algorithm: None,
                 ..Default::default()
             },

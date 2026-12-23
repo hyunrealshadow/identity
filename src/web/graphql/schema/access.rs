@@ -1,7 +1,9 @@
 //! Published field requirements. Client preflight is advisory; live authority,
 //! target ownership and transactional authorization remain server decisions.
 use async_graphql::{Enum, InputObject, TypeDirective};
-use identity_application::{authorization::DEFAULT_RECENT_AAL2_TTL, setting::SessionSettings};
+use identity_application::{
+    authentication::settings::SessionSettings, authorization::DEFAULT_RECENT_AAL2_TTL,
+};
 use identity_domain::{
     authorization::{HumanAuthenticationRequirement, ManagementScope},
     protocol::ApiScope,

@@ -25,11 +25,13 @@ use crate::{
     application::error::{AppError, code::AppErrorCode, codes::auth::AuthErrorCode},
     authentication::{
         password::{HashOptions, PasswordHashError, PasswordHasher, VerifyResult},
+        settings::PasswordSettings,
         totp::{TotpError, TotpVerifier},
     },
+    email::settings::EmailRuntimeSettings,
     openid_connect::tests::fixtures::mocks::session::MockSessionRepository,
     secret::testing::{stored, test_sealer},
-    setting::{EmailRuntimeSettings, PasswordSettings, Setting},
+    setting::Setting,
     user::{
         Argon2Options, Argon2Password, Argon2Variant, Argon2Version, CredentialData,
         CredentialType, OtpAlgorithm, OtpCredentialData, Password, RecoveryCodeCredentialData,
