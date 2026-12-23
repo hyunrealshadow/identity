@@ -64,6 +64,7 @@ const shared = {
   navSettings: 'Settings',
   navAudit: 'Audit',
   navAuditLog: 'Audit log',
+  navPseudonyms: 'Pseudonyms',
   navClientManagement: 'Client management',
   navUserManagement: 'User management',
   plannedLater: 'Planned for a later phase',

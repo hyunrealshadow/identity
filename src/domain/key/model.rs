@@ -50,6 +50,8 @@ pub enum KeyUse {
     RequestEncryption,
     /// Protects data at rest and in transit between requests.
     DataProtection,
+    /// Computes the pseudonyms that stand in for identifiers in telemetry.
+    Pseudonymization,
 }
 
 impl KeyUse {
@@ -57,33 +59,31 @@ impl KeyUse {
     pub const fn key_type(self) -> KeyType {
         match self {
             Self::Signing | Self::RequestEncryption => KeyType::Asymmetric,
-            Self::DataProtection => KeyType::Symmetric,
+            Self::DataProtection | Self::Pseudonymization => KeyType::Symmetric,
         }
     }
 
-    /// The use of a stored key. An asymmetric key does what it publishes: one
-    /// that publishes encryption bindings and no signing binding decrypts
-    /// requests.
+    /// The use of an asymmetric key, told by what it publishes: one that
+    /// publishes encryption bindings and no signing binding decrypts requests.
+    /// A symmetric key's use follows from its algorithm instead, see
+    /// [`SymmetricKeyAlgorithm::key_use`](super::SymmetricKeyAlgorithm::key_use).
     #[must_use]
-    pub fn of(key_type: KeyType, published: &[JwkAlgorithm]) -> Self {
-        match key_type {
-            KeyType::Symmetric => Self::DataProtection,
-            KeyType::Asymmetric
-                if !published.is_empty()
-                    && published
-                        .iter()
-                        .all(|algorithm| matches!(algorithm, JwkAlgorithm::Encryption(_))) =>
-            {
-                Self::RequestEncryption
-            }
-            KeyType::Asymmetric => Self::Signing,
+    pub fn of_published(published: &[JwkAlgorithm]) -> Self {
+        if !published.is_empty()
+            && published
+                .iter()
+                .all(|algorithm| matches!(algorithm, JwkAlgorithm::Encryption(_)))
+        {
+            Self::RequestEncryption
+        } else {
+            Self::Signing
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyStatus {
-    /// Used for new signatures or new encryption.
+    /// Used for new signatures, new encryption or new pseudonyms.
     Active,
     /// Replaced by a successor; still verifies or decrypts until it expires.
     Retired,
@@ -117,7 +117,7 @@ pub struct KeyDescriptor {
     pub oid: KeyOid,
     pub key_type: KeyType,
     pub key_use: KeyUse,
-    /// JWA names for asymmetric keys, the cipher for data protection keys.
+    /// JWA names for asymmetric keys, the cipher or MAC of symmetric keys.
     pub algorithms: Vec<String>,
     /// `kid` values of an asymmetric key's published bindings.
     pub key_ids: Vec<String>,

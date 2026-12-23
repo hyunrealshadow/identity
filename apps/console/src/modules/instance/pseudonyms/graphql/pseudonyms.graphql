@@ -1,0 +1,22 @@
+mutation ConsoleGeneratePseudonyms($input: GeneratePseudonymsInput!) {
+  generatePseudonyms(input: $input) {
+    kind
+    clientMutationId
+    pseudonyms {
+      value
+      keyId
+      keyStatus
+      keyCreatedAt
+      current
+    }
+  }
+}
+
+mutation ConsoleResolvePseudonym($input: ResolvePseudonymInput!) {
+  resolvePseudonym(input: $input) {
+    kind
+    keyId
+    subjectId
+    clientMutationId
+  }
+}

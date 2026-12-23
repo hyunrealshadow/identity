@@ -113,6 +113,8 @@ export type AuditAction =
   | 'SCOPE_DISABLE'
   | 'SCOPE_ENABLE'
   | 'SCOPE_UPDATE'
+  | 'SESSION_PSEUDONYM_GENERATE'
+  | 'SESSION_PSEUDONYM_RESOLVE'
   | 'SESSION_REAUTHENTICATE'
   | 'SESSION_REUSE'
   | 'SESSION_REVOKE'
@@ -132,6 +134,8 @@ export type AuditAction =
   | 'USER_INVITE'
   | 'USER_MFA_RESET'
   | 'USER_PASSWORD_RESET'
+  | 'USER_PSEUDONYM_GENERATE'
+  | 'USER_PSEUDONYM_RESOLVE'
   | 'USER_ROLE_GRANT'
   | 'USER_ROLE_REVOKE'
   | 'USER_SESSION_REVOKE'
@@ -594,6 +598,12 @@ export type EmailTemplateTranslationInput = {
   locale: string;
 };
 
+export type GeneratePseudonymsInput = {
+  clientMutationId?: string | null | undefined;
+  /** Global ID of a user or session. It may have been deleted. */
+  id: string | number;
+};
+
 export type GroupFilter = {
   builtIn?: boolean | null | undefined;
   enabled?: boolean | null | undefined;
@@ -664,7 +674,7 @@ export type KeyLifecycleInput = {
 };
 
 export type KeyStatus =
-  /** Used for new signatures or new encryption. */
+  /** Used for new signatures, new encryption or new pseudonyms. */
   | 'ACTIVE'
   | 'EXPIRED'
   /** Replaced by a successor; still verifies or decrypts until it expires. */
@@ -674,6 +684,11 @@ export type KeyStatus =
 export type KeyUse =
   /** Protects sessions, tokens and cursors. */
   | 'DATA_PROTECTION'
+  /**
+   * Computes the pseudonyms that stand in for user and session IDs in logs
+   * and traces.
+   */
+  | 'PSEUDONYMIZATION'
   /**
    * Decrypts Request Objects that clients encrypt to this instance; its
    * public part is published in the JWKS.
@@ -698,12 +713,22 @@ export type PasswordHashingInput = {
   timeCost: number;
 };
 
+export type PseudonymSubjectKind =
+  | 'SESSION'
+  | 'USER';
+
 export type RemoveGroupMemberInput = {
   clientMutationId?: string | null | undefined;
   expectedVersion: string;
   groupId: string | number;
   reason?: string;
   userId: string | number;
+};
+
+export type ResolvePseudonymInput = {
+  clientMutationId?: string | null | undefined;
+  /** A pseudonym as logs and traces carry it, starting with `hmac:`. */
+  pseudonym: string;
 };
 
 export type ResourceFilter = {
@@ -1493,6 +1518,20 @@ export type ConsoleRequestEncryptionKeyAlgorithmsQueryVariables = Exact<{ [key: 
 
 
 export type ConsoleRequestEncryptionKeyAlgorithmsQuery = { requestEncryptionKeyAlgorithms: Array<{ keyAlgorithm: KeyAlgorithm, keyName: string, algorithms: Array<string> }> };
+
+export type ConsoleGeneratePseudonymsMutationVariables = Exact<{
+  input: GeneratePseudonymsInput;
+}>;
+
+
+export type ConsoleGeneratePseudonymsMutation = { generatePseudonyms: { kind: PseudonymSubjectKind, clientMutationId: string | null, pseudonyms: Array<{ value: string, keyId: string, keyStatus: KeyStatus, keyCreatedAt: string, current: boolean }> } };
+
+export type ConsoleResolvePseudonymMutationVariables = Exact<{
+  input: ResolvePseudonymInput;
+}>;
+
+
+export type ConsoleResolvePseudonymMutation = { resolvePseudonym: { kind: PseudonymSubjectKind, keyId: string, subjectId: string | null, clientMutationId: string | null } };
 
 export type ConsoleInstanceSettingsFieldsFragment = { general: { issuer: string | null, loginUrl: string | null, consoleUrl: string | null, initializedAt: string | null }, protocol: { oauthVersion: ClientOAuthVersion, defaultAccessTokenFormat: AccessTokenFormat, requirePushedAuthorizationRequests: boolean, pushedAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationRequestLifetimeSeconds: number, deviceAuthorizationPollingIntervalSeconds: number, dynamicRegistrationEnabled: boolean, accessTokenLifetimeSeconds: number, idTokenLifetimeSeconds: number, refreshTokenLifetimeDays: number, authorizationCodeLifetimeSeconds: number, version: string, pushedAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationRequestLifetimeRange: { min: number, max: number }, deviceAuthorizationPollingIntervalRange: { min: number, max: number }, accessTokenLifetimeRange: { min: number, max: number }, idTokenLifetimeRange: { min: number, max: number }, refreshTokenLifetimeDaysRange: { min: number, max: number }, authorizationCodeLifetimeRange: { min: number, max: number } }, authentication: { breachedPasswordCheckEnabled: boolean, identifierEnumerationAllowed: boolean, emailSignInEnabled: boolean, passwordResetEnabled: boolean, registrationEnabled: boolean, passwordMaxAgeDays: number, passwordHistoryCount: number, passwordMinLength: number, maxFailedAttempts: number, lockoutDurationMinutes: number, version: string, passwordMaxAgeDaysRange: { min: number, max: number }, passwordHistoryCountRange: { min: number, max: number }, passwordMinLengthRange: { min: number, max: number }, maxFailedAttemptsRange: { min: number, max: number }, lockoutDurationMinutesRange: { min: number, max: number }, passwordHashing: { timeCost: number, memoryCostKib: number, parallelism: number, timeCostRange: { min: number, max: number }, memoryCostKibRange: { min: number, max: number }, parallelismRange: { min: number, max: number } } }, session: { sessionLifetimeHours: number, elevatedAuthenticationLifetimeMinutes: number, recentAuthenticationLifetimeMinutes: number, loginLifetimeMinutes: number, version: string, sessionLifetimeHoursRange: { min: number, max: number }, elevatedAuthenticationLifetimeMinutesRange: { min: number, max: number }, recentAuthenticationLifetimeMinutesRange: { min: number, max: number }, loginLifetimeMinutesRange: { min: number, max: number } }, email: { delivery: { enabled: boolean, host: string, port: number, security: SmtpSecurity, senderAddress: string, senderName: string | null, configured: boolean, version: string, portRange: { min: number, max: number }, authentication: { method: EmailAuthenticationMethod, username: string | null, passwordSet: boolean, tokenEndpoint: string | null, clientId: string | null, clientSecretSet: boolean, grant: Xoauth2Grant | null, refreshTokenSet: boolean, scope: string | null } }, policy: { signInCodeLifetimeMinutes: number, passwordResetLifetimeMinutes: number, registrationLifetimeMinutes: number, emailVerificationLifetimeHours: number, userInvitationLifetimeDays: number, resendIntervalSeconds: number, loginMaxSends: number, verificationMaxSends: number, verificationSendWindowHours: number, version: string, signInCodeLifetimeMinutesRange: { min: number, max: number }, passwordResetLifetimeMinutesRange: { min: number, max: number }, registrationLifetimeMinutesRange: { min: number, max: number }, emailVerificationLifetimeHoursRange: { min: number, max: number }, userInvitationLifetimeDaysRange: { min: number, max: number }, resendIntervalSecondsRange: { min: number, max: number }, loginMaxSendsRange: { min: number, max: number }, verificationMaxSendsRange: { min: number, max: number }, verificationSendWindowHoursRange: { min: number, max: number } }, templates: Array<{ kind: EmailTemplateKind, variables: Array<string>, previewScenarios: Array<EmailTemplatePreviewScenario>, customized: boolean, version: string, content: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> }, builtIn: { default: { subject: string, html: string }, translations: Array<{ locale: string, content: { subject: string, html: string } }> } }> } };
 
@@ -4058,6 +4097,31 @@ export const ConsoleRequestEncryptionKeyAlgorithmsDocument = new TypedDocumentSt
   }
 }
     `) as unknown as TypedDocumentString<ConsoleRequestEncryptionKeyAlgorithmsQuery, ConsoleRequestEncryptionKeyAlgorithmsQueryVariables>;
+export const ConsoleGeneratePseudonymsDocument = new TypedDocumentString(`
+    mutation ConsoleGeneratePseudonyms($input: GeneratePseudonymsInput!) {
+  generatePseudonyms(input: $input) {
+    kind
+    clientMutationId
+    pseudonyms {
+      value
+      keyId
+      keyStatus
+      keyCreatedAt
+      current
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<ConsoleGeneratePseudonymsMutation, ConsoleGeneratePseudonymsMutationVariables>;
+export const ConsoleResolvePseudonymDocument = new TypedDocumentString(`
+    mutation ConsoleResolvePseudonym($input: ResolvePseudonymInput!) {
+  resolvePseudonym(input: $input) {
+    kind
+    keyId
+    subjectId
+    clientMutationId
+  }
+}
+    `) as unknown as TypedDocumentString<ConsoleResolvePseudonymMutation, ConsoleResolvePseudonymMutationVariables>;
 export const ConsoleInstanceSettingsDocument = new TypedDocumentString(`
     query ConsoleInstanceSettings {
   instanceSettings {

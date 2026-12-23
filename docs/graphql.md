@@ -172,6 +172,13 @@ sessions exclude revoked, expired, and unavailable-account sessions, and do not
 mean that a device is online. Aggregate reads produce query spans, not
 security-change audit facts.
 
+**Pseudonym conversion.** `generatePseudonyms(input: {id})` returns the
+pseudonyms of a user or session under every pseudonymization key that is not
+revoked; `resolvePseudonym(input: {pseudonym})` returns the matching user or
+session, or a null `subjectId` when none exists any more. Both require
+`pseudonym.convert`, and are mutations because each disclosed conversion is
+audited. See [Pseudonyms in telemetry](security.md#pseudonyms-in-telemetry).
+
 **Audit log queries.** `auditEvents(category:query:timeZone:orderBy:first:after:last:before:)`
 and `auditEvent(id:)` require `audit.read` (`AAL2`). Every
 enumerable attribute of `AuditEvent` — `category`, `action`, `outcome`,
@@ -255,7 +262,7 @@ Responses use a single envelope:
 
 ## Management scope catalog
 
-These 29 scopes of `urn:identity:graphql` are defined by the server and regenerated into
+These 30 scopes of `urn:identity:graphql` are defined by the server and regenerated into
 `graphql/management-scopes.json`. `authentication` is the human requirement;
 `machine` indicates whether client-credentials tokens may use the scope, always
 subject to the client's live granted-scope ceiling.
@@ -263,6 +270,7 @@ subject to the client's live granted-scope ceiling.
 | Scope | Authentication | Machine |
 | --- | --- | --- |
 | `audit.read` | AAL2 | yes |
+| `pseudonym.convert` | RECENT_AAL2 | no |
 | `user.read` | AAL2 | yes |
 | `user.write` | AAL2 | yes |
 | `session.read` | AAL2 | yes |

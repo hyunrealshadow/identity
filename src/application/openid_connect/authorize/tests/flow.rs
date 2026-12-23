@@ -224,7 +224,7 @@ fn hybrid_key_repo(
         .expect_list_active_asymmetric()
         .returning(move || Ok(vec![stored_without_secret(k.clone())]));
     key_repo
-        .expect_list_decryptable_symmetric()
+        .expect_list_unrevoked_symmetric()
         .returning(|| Ok(vec![]));
 
     let b = vec![binding];

@@ -2,73 +2,32 @@
 //!
 //! Values are only protected when the developer explicitly wraps them in
 //! [`Pii`] (redact or HMAC-pseudonymize) or [`Secret`] (never recorded).
-//! Formatting goes through the single policy installed at startup so console,
-//! OTLP logs, audit events and span attributes observe the same rules before
-//! any output layer sees a string.
+//! Formatting goes through one process-wide pseudonymization key, replaced as
+//! the key rotates, so console, OTLP logs, audit events and span attributes
+//! observe the same rules before any output layer sees a string.
 
-use std::{fmt, sync::OnceLock};
+use std::{fmt, sync::Arc};
 
-use hex::encode;
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
+use arc_swap::ArcSwapOption;
+use identity_application::pseudonym::Pseudonymizer;
 
-/// Public marker that a field may be emitted as a keyed pseudonym.
+/// Stands in for a value that must not be emitted.
 pub const REDACTED: &str = "[REDACTED]";
 
-const HMAC_PREFIX: &str = "hmac";
+static PSEUDONYMIZER: ArcSwapOption<Pseudonymizer> = ArcSwapOption::const_empty();
 
-/// HMAC-SHA256 key and version used for pseudonymization.
-#[derive(Debug)]
-pub struct PiiPolicy {
-    key: Vec<u8>,
-    key_version: String,
-}
-
-impl PiiPolicy {
-    #[must_use]
-    pub fn new(key: Vec<u8>, key_version: impl Into<String>) -> Self {
-        Self {
-            key,
-            key_version: key_version.into(),
-        }
-    }
-
-    /// Stable pseudonym for one field purpose. The purpose is part of the MAC
-    /// input and of the output so values from different fields cannot be
-    /// conflated.
-    #[must_use]
-    pub fn pseudonymize(&self, purpose: &str, value: &str) -> String {
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC accepts keys of any length");
-        mac.update(purpose.as_bytes());
-        mac.update(b"\0");
-        mac.update(value.as_bytes());
-        let digest = mac.finalize().into_bytes();
-        format!(
-            "{HMAC_PREFIX}:{}:{purpose}:{}",
-            self.key_version,
-            encode(digest)
-        )
-    }
-}
-
-static POLICY: OnceLock<Option<PiiPolicy>> = OnceLock::new();
-
-/// Install the process-wide PII policy. Later calls are ignored, matching the
-/// once-per-process tracing initialization.
-pub(crate) fn install(policy: Option<PiiPolicy>) {
-    let _ = POLICY.set(policy);
-}
-
-fn active_policy() -> Option<&'static PiiPolicy> {
-    POLICY.get().and_then(Option::as_ref)
+/// Use the pseudonymization key of the runtime key ring from now on. Without
+/// one, which is the case until the ring is loaded, fields are redacted.
+pub(crate) fn install(pseudonymizer: Option<Pseudonymizer>) {
+    PSEUDONYMIZER.store(pseudonymizer.map(Arc::new));
 }
 
 /// A field that must not be emitted verbatim.
 ///
 /// [`Pii::redacted`] always renders [`REDACTED`].
-/// [`Pii::pseudonymized`] renders a keyed HMAC when the process has an HMAC
-/// key, otherwise it falls back to [`REDACTED`] - never to the raw value.
+/// [`Pii::pseudonymized`] renders a keyed HMAC when the process has a
+/// pseudonymization key, otherwise it falls back to [`REDACTED`] - never to the
+/// raw value.
 #[derive(Clone, Copy)]
 pub struct Pii<T> {
     value: T,
@@ -102,15 +61,17 @@ impl<T> Pii<T> {
 }
 
 impl<T: fmt::Display> Pii<T> {
-    fn render_with(&self, policy: Option<&PiiPolicy>) -> String {
-        match (self.purpose, policy) {
-            (Some(purpose), Some(policy)) => policy.pseudonymize(purpose, &self.value.to_string()),
+    fn render_with(&self, pseudonymizer: Option<&Pseudonymizer>) -> String {
+        match (self.purpose, pseudonymizer) {
+            (Some(purpose), Some(pseudonymizer)) => pseudonymizer
+                .pseudonymize(purpose, &self.value.to_string())
+                .to_string(),
             _ => REDACTED.to_owned(),
         }
     }
 
     fn render(&self) -> String {
-        self.render_with(active_policy())
+        self.render_with(PSEUDONYMIZER.load().as_deref())
     }
 }
 
@@ -127,7 +88,7 @@ impl<T: fmt::Display> fmt::Debug for Pii<T> {
 }
 
 /// Credentials and other values that must never appear in telemetry, at any
-/// level, with or without a PII policy. Rendering is always [`REDACTED`].
+/// level, with or without a pseudonymization key. Rendering is always [`REDACTED`].
 #[derive(Clone, Copy)]
 pub struct Secret<T>(T);
 
@@ -158,7 +119,13 @@ impl<T> fmt::Debug for Secret<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pii, PiiPolicy, REDACTED, Secret};
+    use identity_application::key::symmetric::generate_symmetric_key;
+    use identity_domain::key::{
+        KeyDescriptor, KeyOid, KeyType, KeyUse, KeyWithMaterial, SymmetricKeyAlgorithm,
+    };
+    use jiff::Timestamp;
+
+    use super::{Pii, Pseudonymizer, REDACTED, Secret};
 
     #[test]
     fn secret_is_always_redacted() {
@@ -169,34 +136,41 @@ mod tests {
     }
 
     #[test]
-    fn redacted_pii_stays_redacted_with_policy_installed() {
+    fn redacted_pii_stays_redacted() {
         let pii = Pii::redacted("alice@example.com");
         assert_eq!(pii.to_string(), REDACTED);
         assert_eq!(format!("{pii:?}"), REDACTED);
     }
 
     #[test]
-    fn pseudonymized_pii_is_stable_and_purpose_scoped() {
-        let policy = PiiPolicy::new(b"unit-test-key".to_vec(), "v1");
-        let first = policy.pseudonymize("user_oid", "11111111-1111-1111-1111-111111111111");
-        let second = policy.pseudonymize("user_oid", "11111111-1111-1111-1111-111111111111");
-        let other_purpose =
-            policy.pseudonymize("session_oid", "11111111-1111-1111-1111-111111111111");
-
-        assert_eq!(first, second);
-        assert_ne!(first, other_purpose);
-        assert!(first.starts_with("hmac:v1:user_oid:"));
-        assert!(!first.contains("11111111"));
-    }
-
-    #[test]
-    fn missing_policy_never_leaks_raw_value() {
+    fn missing_key_never_leaks_raw_value() {
         let value = "11111111-1111-1111-1111-111111111111";
         let pii = Pii::pseudonymized("user_oid", value);
-
         assert_eq!(pii.render_with(None), REDACTED);
-        let pseudonym = pii.render_with(Some(&PiiPolicy::new(b"key".to_vec(), "v1")));
-        assert!(pseudonym.starts_with("hmac:v1:user_oid:"));
+
+        let key = pseudonymization_key();
+        let pseudonym = pii.render_with(Pseudonymizer::from_key(&key).as_ref());
+        assert!(pseudonym.starts_with(&format!("hmac:{}:user_oid:", key.descriptor.oid)));
         assert!(!pseudonym.contains(value));
+    }
+
+    fn pseudonymization_key() -> KeyWithMaterial {
+        KeyWithMaterial {
+            descriptor: KeyDescriptor {
+                oid: KeyOid::generate(),
+                key_type: KeyType::Symmetric,
+                key_use: KeyUse::Pseudonymization,
+                algorithms: vec![],
+                key_ids: vec![],
+                has_certificate: false,
+                rotated_from: None,
+                created_at: Timestamp::now(),
+                expires_at: None,
+                rotated_at: None,
+                revoked_at: None,
+                updated_at: None,
+            },
+            data: generate_symmetric_key(SymmetricKeyAlgorithm::HmacSha256),
+        }
     }
 }

@@ -5123,6 +5123,36 @@
     "module": "instance"
   },
   {
+    "code": 29020,
+    "group": "InstanceErrorCode",
+    "name": "InvalidPseudonym",
+    "kind": "validation",
+    "fluentKey": "E29020",
+    "requiredParams": [],
+    "optionalParams": [],
+    "module": "instance"
+  },
+  {
+    "code": 29021,
+    "group": "InstanceErrorCode",
+    "name": "PseudonymKeyUnavailable",
+    "kind": "not_found",
+    "fluentKey": "E29021",
+    "requiredParams": [],
+    "optionalParams": [],
+    "module": "instance"
+  },
+  {
+    "code": 29022,
+    "group": "InstanceErrorCode",
+    "name": "InvalidPseudonymSubject",
+    "kind": "validation",
+    "fluentKey": "E29022",
+    "requiredParams": [],
+    "optionalParams": [],
+    "module": "instance"
+  },
+  {
     "code": 30000,
     "group": "AuditErrorCode",
     "name": "InvalidCursor",

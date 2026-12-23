@@ -12,6 +12,7 @@ export type SectionPath =
   | '/settings/signing-keys'
   | '/settings/request-encryption-keys'
   | '/settings/data-protection-keys'
+  | '/settings/pseudonymization-keys'
   | '/email'
   | '/email/policies'
   | '/email/templates'

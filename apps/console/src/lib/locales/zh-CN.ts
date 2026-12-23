@@ -65,6 +65,7 @@ const shared = {
   navSettings: '设置',
   navAudit: '审计',
   navAuditLog: '审计日志',
+  navPseudonyms: '假名转换',
   navClientManagement: '客户端管理',
   navUserManagement: '用户管理',
   plannedLater: '后续版本提供',

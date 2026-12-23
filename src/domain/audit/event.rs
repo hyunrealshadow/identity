@@ -218,6 +218,10 @@ audit_actions! {
     UserMfaReset => Management, User;
     UserSessionRevoke => Management, User;
     UserDelete => Management, User;
+    // The pseudonyms telemetry carries for the user were computed.
+    UserPseudonymGenerate => Management, User;
+    // A pseudonym from telemetry was traced back to the user.
+    UserPseudonymResolve => Management, User;
     UserRoleGrant => Management, User;
     UserRoleRevoke => Management, User;
     GroupCreate => Management, Group;
@@ -258,6 +262,8 @@ audit_actions! {
     KeyCreate => Management, Key;
     KeyRotate => Management, Key;
     KeyRevoke => Management, Key;
+    SessionPseudonymGenerate => Management, Session;
+    SessionPseudonymResolve => Management, Session;
     SettingProtocolUpdate => Management, Setting;
     SettingAuthenticationUpdate => Management, Setting;
     SettingSessionUpdate => Management, Setting;

@@ -9,6 +9,7 @@ use self::{
     instance::InstanceQuery,
     key::{KeyMutation, KeyQuery},
     node::NodeQuery,
+    pseudonym::PseudonymMutation,
     resource::{ResourceMutation, ResourceQuery},
     role::{RoleMutation, RoleQuery},
     scope::{ClientScopeMutation, ScopeMutation, ScopeQuery},
@@ -27,6 +28,7 @@ mod instance;
 mod key;
 mod localized;
 mod node;
+mod pseudonym;
 mod relation;
 mod resource;
 mod role;
@@ -72,4 +74,5 @@ pub(crate) struct MutationRoot(
     ClientScopeMutation,
     SettingMutation,
     KeyMutation,
+    PseudonymMutation,
 );

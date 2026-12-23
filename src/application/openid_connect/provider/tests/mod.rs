@@ -72,7 +72,7 @@ fn key_repo_with_keys_and_bindings(
     let k = keys;
     mock.expect_list_active_asymmetric()
         .returning(move || Ok(k.iter().cloned().map(stored_without_secret).collect()));
-    mock.expect_list_decryptable_symmetric()
+    mock.expect_list_unrevoked_symmetric()
         .returning(|| Ok(vec![]));
     mock.expect_list_active_jwks()
         .returning(move || Ok(bindings.clone()));
@@ -87,7 +87,7 @@ fn key_repo_failing() -> MockKeyRepository {
             "boom",
         ))))
     });
-    mock.expect_list_decryptable_symmetric()
+    mock.expect_list_unrevoked_symmetric()
         .returning(|| Ok(vec![]));
     mock.expect_list_active_jwks().returning(|| Ok(vec![]));
     mock

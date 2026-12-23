@@ -19,3 +19,6 @@ E29017 = { $locale } already has a translation.
 E29016 = The template must be at most { $max } characters.
 E29018 = No active signing key exists for { $algorithm }. Add a signing key for this algorithm first.
 E29019 = This is the last active signing key for the default algorithm ({ $algorithm }). Change the default signing algorithm or use rotate and revoke instead.
+E29020 = Enter a pseudonym of a user or session, starting with hmac:
+E29021 = The key this pseudonym was made with does not exist or has been revoked.
+E29022 = Enter the ID of a user or session.

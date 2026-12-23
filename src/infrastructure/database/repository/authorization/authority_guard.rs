@@ -20,6 +20,7 @@ use identity_domain::{
     client::ClientRepositoryError,
     key::KeyRepositoryError,
     protocol::API_RESOURCE,
+    pseudonym::PseudonymRepositoryError,
     user::{UserOid, repository::UserRepositoryError},
 };
 use jiff::Timestamp;
@@ -71,6 +72,7 @@ impl_from_management_authority_error!(
     InstanceSettingRepositoryError,
     KeyRepositoryError,
     AuthorizationRepositoryError,
+    PseudonymRepositoryError,
 );
 
 impl From<ManagementAuthorityError> for UserRepositoryError {

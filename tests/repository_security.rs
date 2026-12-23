@@ -10,6 +10,8 @@ mod email_verification;
 mod instance_management;
 #[path = "repository_security/onboarding.rs"]
 mod onboarding;
+#[path = "repository_security/pseudonym.rs"]
+mod pseudonym;
 #[path = "repository_security/token_replay.rs"]
 mod token_replay;
 use identity_application::authorization::ManagementAuthority;

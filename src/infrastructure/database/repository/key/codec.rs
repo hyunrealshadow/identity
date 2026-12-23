@@ -9,12 +9,14 @@ use identity_domain::{
     },
     secret::{HeldSecret, SealedSecret, SecretRef, Stored},
 };
+use sea_orm::{ColumnTrait, Condition, sea_query::ExprTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_value, to_value};
 use uuid::Uuid;
 
 use crate::database::{
     entity::{key, key_jwk},
+    query::json_text,
     repository::{secret::reference::SecretRefJson, shared::decode_nonnullable_expiry},
 };
 
@@ -27,6 +29,7 @@ fn default_symmetric_algorithm() -> SymmetricKeyAlgorithmRowDto {
 pub(super) enum SymmetricKeyAlgorithmRowDto {
     Aes256Gcm,
     XChaCha20Poly1305,
+    HmacSha256,
 }
 
 impl From<SymmetricKeyAlgorithm> for SymmetricKeyAlgorithmRowDto {
@@ -34,6 +37,7 @@ impl From<SymmetricKeyAlgorithm> for SymmetricKeyAlgorithmRowDto {
         match value {
             SymmetricKeyAlgorithm::Aes256Gcm => Self::Aes256Gcm,
             SymmetricKeyAlgorithm::XChaCha20Poly1305 => Self::XChaCha20Poly1305,
+            SymmetricKeyAlgorithm::HmacSha256 => Self::HmacSha256,
         }
     }
 }
@@ -43,6 +47,7 @@ impl From<SymmetricKeyAlgorithmRowDto> for SymmetricKeyAlgorithm {
         match value {
             SymmetricKeyAlgorithmRowDto::Aes256Gcm => Self::Aes256Gcm,
             SymmetricKeyAlgorithmRowDto::XChaCha20Poly1305 => Self::XChaCha20Poly1305,
+            SymmetricKeyAlgorithmRowDto::HmacSha256 => Self::HmacSha256,
         }
     }
 }
@@ -152,10 +157,28 @@ pub(super) fn validate_jwk_algorithm(
     Ok(())
 }
 
+/// Selects the symmetric key rows of `key_use`, which only their algorithm
+/// tells.
+pub(super) fn symmetric_use_condition(key_use: KeyUse) -> Condition {
+    let algorithm = || json_text((key::Entity, key::Column::Data), "algorithm");
+    let hmac = "hmac_sha256";
+    let of_use = if key_use == KeyUse::Pseudonymization {
+        Condition::all().add(algorithm().eq(hmac))
+    } else {
+        Condition::any()
+            .add(algorithm().is_null())
+            .add(algorithm().ne(hmac))
+    };
+    Condition::all()
+        .add(key::Column::Type.eq(KeyType::Symmetric.to_string()))
+        .add(of_use)
+}
+
 pub(super) fn symmetric_algorithm_name(algorithm: SymmetricKeyAlgorithm) -> &'static str {
     match algorithm {
         SymmetricKeyAlgorithm::Aes256Gcm => "AES-256-GCM",
         SymmetricKeyAlgorithm::XChaCha20Poly1305 => "XChaCha20-Poly1305",
+        SymmetricKeyAlgorithm::HmacSha256 => "HMAC-SHA256",
     }
 }
 
@@ -175,8 +198,11 @@ pub(super) fn to_stored_key(
         )));
     }
     // Bindings are not loaded here: token verification reads keys on every
-    // request and never asks for their use.
-    let key_use = KeyUse::of(key_type, &[]);
+    // request and never asks for the use of an asymmetric key.
+    let key_use = match &data {
+        KeyData::Asymmetric(_) => KeyUse::of_published(&[]),
+        KeyData::Symmetric(symmetric) => symmetric.algorithm.key_use(),
+    };
     let (algorithms, has_certificate) = match &data {
         KeyData::Asymmetric(asymmetric) => (Vec::new(), asymmetric.certificate.is_some()),
         KeyData::Symmetric(symmetric) => (

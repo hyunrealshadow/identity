@@ -52,6 +52,8 @@ async fn start(builder: AppBuilder) -> AppResult<(AppState, AppConfig)> {
         .load_runtime_settings()
         .await?
         .build_services()?
+        .ensure_pseudonymization_key()
+        .await?
         .guard_installation()
         .await?
         .maybe_auto_install()

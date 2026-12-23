@@ -42,10 +42,10 @@ impl KeyRepository for PgKeyRepository {
         self.list_active_asymmetric_impl().await
     }
 
-    async fn list_decryptable_symmetric(
+    async fn list_unrevoked_symmetric(
         &self,
     ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError> {
-        self.list_decryptable_symmetric_impl().await
+        self.list_unrevoked_symmetric_impl().await
     }
 
     async fn create(
@@ -55,6 +55,15 @@ impl KeyRepository for PgKeyRepository {
         expires_at: Option<Timestamp>,
     ) -> Result<Stored<KeyWithMaterial>, KeyRepositoryError> {
         self.create_impl(oid, data, expires_at).await
+    }
+
+    async fn create_symmetric_if_absent(
+        &self,
+        oid: KeyOid,
+        data: &Sealed<KeyData>,
+        now: Timestamp,
+    ) -> Result<bool, KeyRepositoryError> {
+        self.create_symmetric_if_absent_impl(oid, data, now).await
     }
 
     async fn update_certificate_by_oid(

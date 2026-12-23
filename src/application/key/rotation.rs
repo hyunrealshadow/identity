@@ -1,12 +1,18 @@
 use std::sync::Arc;
 
-use identity_domain::key::{GeneratedKeyJwk, KeyData, KeyOid, KeyRepository, KeyWithMaterial};
+use identity_domain::key::{
+    GeneratedKeyJwk, KeyData, KeyOid, KeyRepository, KeyWithMaterial, SymmetricKeyAlgorithm,
+};
 pub use identity_domain::key::{KEY_LIFETIME, KEY_ROTATION_AGE, RotationMaterial};
 use identity_domain::secret::Stored;
 use jiff::Timestamp;
 use tracing::{error, info};
 
-use crate::{error::AppError, key::runtime::RuntimeKeyRingProvider, secret::SecretSealer};
+use crate::{
+    error::AppError,
+    key::{runtime::RuntimeKeyRingProvider, symmetric::generate_symmetric_key},
+    secret::SecretSealer,
+};
 
 /// A successor's material before it is sealed.
 pub struct GeneratedKeyMaterial {
@@ -66,10 +72,37 @@ impl KeyRotationService {
         }
     }
 
+    /// Makes the first pseudonymization key when there is none. Identity
+    /// creates and replaces these keys by itself; none is ever configured.
+    pub async fn ensure_pseudonymization_key(&self) -> Result<bool, AppError> {
+        let current = self.runtime_key_ring.current_value();
+        if current.pseudonymization().current().is_some() {
+            return Ok(false);
+        }
+        let oid = KeyOid::generate();
+        let data = self
+            .sealer
+            .seal_record(
+                oid.as_uuid(),
+                generate_symmetric_key(SymmetricKeyAlgorithm::HmacSha256),
+            )
+            .map_err(AppError::internal)?;
+        let created = self
+            .repository
+            .create_symmetric_if_absent(oid, &data, Timestamp::now())
+            .await?;
+        if created {
+            info!(key_oid = %oid.as_uuid(), "pseudonymization key created");
+        }
+        // Another instance may have created it meanwhile.
+        self.runtime_key_ring.refresh_value().await?;
+        Ok(created)
+    }
+
     pub async fn maintain(&self) -> Result<u64, AppError> {
         let now = Timestamp::now();
         let mut rotated = 0;
-        let mut first_error = None;
+        let mut first_error = self.ensure_pseudonymization_key().await.err();
         for previous in self.repository.list_due_for_rotation(now).await? {
             let previous_oid = previous.descriptor.oid;
             let result =

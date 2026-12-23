@@ -65,8 +65,7 @@ impl AppBuilder {
         })
     }
 
-    /// Initialize observability (console output, OTLP pipelines, PII policy,
-    /// W3C trace context and the non-blocking event/audit sink).
+    /// Initialize observability (console output, OTLP pipelines, W3C trace context and the non-blocking event/audit sink).
     pub fn init_tracing(self) -> AppResult<Self> {
         observability::init(&self.config, &self.environment)?;
         Ok(self)
@@ -137,6 +136,18 @@ impl AppBuilder {
             workload_authenticator,
             console_seed_config(&self.config)?,
         )?));
+        Ok(self)
+    }
+
+    /// Make the first pseudonymization key, so telemetry carries pseudonyms
+    /// from the first request on. The hourly rotation job retries later.
+    pub async fn ensure_pseudonymization_key(self) -> AppResult<Self> {
+        self.services
+            .as_ref()
+            .ok_or_else(|| Error::other("services must be built first"))?
+            .key_rotation()
+            .ensure_pseudonymization_key()
+            .await?;
         Ok(self)
     }
 

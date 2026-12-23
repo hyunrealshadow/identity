@@ -133,6 +133,13 @@
     "reserved": true
   },
   {
+    "scope": "pseudonym.convert",
+    "action": "pseudonym.convert",
+    "authentication": "recent_aal2",
+    "machineAllowed": false,
+    "reserved": true
+  },
+  {
     "scope": "role.read",
     "action": "role.read",
     "authentication": "aal2",

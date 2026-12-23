@@ -7,6 +7,7 @@ pub(crate) mod keyset;
 pub(crate) mod localized;
 pub mod oauth_grant;
 pub mod overview;
+pub mod pseudonym;
 pub mod secret;
 pub mod setting;
 pub mod shared;

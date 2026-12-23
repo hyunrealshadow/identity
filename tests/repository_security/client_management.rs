@@ -35,11 +35,11 @@ use uuid::Uuid;
 
 use super::common::isolated;
 
-async fn sql(db: &DatabaseConnection, statement: &str) {
+pub(super) async fn sql(db: &DatabaseConnection, statement: &str) {
     db.execute_unprepared(statement).await.unwrap();
 }
 
-async fn scalar<T: sea_orm::TryGetable>(db: &DatabaseConnection, statement: &str) -> T {
+pub(super) async fn scalar<T: sea_orm::TryGetable>(db: &DatabaseConnection, statement: &str) -> T {
     db.query_one_raw(Statement::from_string(
         DbBackend::Postgres,
         statement.to_owned(),
@@ -940,7 +940,7 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
                 >= 1
         );
 
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{owner_role_oid}'")).await, 29);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{owner_role_oid}'")).await, 30);
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{admin_role_oid}'")).await, 25);
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM role_permission rp JOIN \"role\" r ON r.id=rp.role_id WHERE r.oid='{viewer_role_oid}'")).await, 13);
 
@@ -950,8 +950,8 @@ async fn postgres_seed_reconciles_renamed_scopes_presets_and_built_in_clients() 
 
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.oid='{login_oid}'")).await, 9);
         assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{login_oid}' AND s.code IN ('self.read','self.write')")).await, 2);
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.oid='{console_oid}'")).await, 33);
-        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{console_oid}' AND s.resource_id IS NOT NULL")).await, 30);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id WHERE c.oid='{console_oid}'")).await, 34);
+        assert_eq!(scalar::<i64>(&db, &format!("SELECT count(*)::bigint AS value FROM client_scope cs JOIN client c ON c.id=cs.client_id JOIN scope s ON s.id=cs.scope_id WHERE c.oid='{console_oid}' AND s.resource_id IS NOT NULL")).await, 31);
 
         let role_ver = scalar::<Uuid>(&db, "SELECT version AS value FROM \"role\" WHERE name='LegacyEditors'").await;
         let app_ver = scalar::<Uuid>(&db, &format!("SELECT version AS value FROM client WHERE oid='{legacy_app_oid}'")).await;

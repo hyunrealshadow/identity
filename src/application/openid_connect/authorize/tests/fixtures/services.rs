@@ -146,7 +146,7 @@ pub(in crate::openid_connect) fn stub_key_repo() -> MockallKeyRepository {
     mock.expect_find_by_oid().returning(|_| Ok(None));
     mock.expect_list_active_asymmetric()
         .returning(|| Ok(vec![]));
-    mock.expect_list_decryptable_symmetric()
+    mock.expect_list_unrevoked_symmetric()
         .returning(|| Ok(vec![]));
     mock.expect_list_active_jwks().returning(|| Ok(vec![]));
     mock

@@ -1,13 +1,11 @@
-use std::fmt;
-
 use ipnet::IpNet;
 use serde::Deserialize;
 
-use super::{ConfigResult, SecretSourceConfig, default_true, invalid_config};
+use super::{ConfigResult, default_true, invalid_config};
 
 /// Observability pipeline configuration.
 ///
-/// Trace trust, sampling, PII handling and OTLP delivery are configured here.
+/// Trace trust, sampling and OTLP delivery are configured here.
 /// The console output level/format stays under [`super::LoggerConfig`].
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,8 +24,6 @@ pub struct ObservabilityConfig {
     #[serde(default)]
     pub trace_context: TraceContextConfig,
     #[serde(default)]
-    pub pii: PiiConfig,
-    #[serde(default)]
     pub events: EventsPipelineConfig,
     #[serde(default)]
     pub diagnostics: DiagnosticsPipelineConfig,
@@ -43,7 +39,6 @@ impl Default for ObservabilityConfig {
             otlp: OtlpConfig::default(),
             sampling: SamplingConfig::default(),
             trace_context: TraceContextConfig::default(),
-            pii: PiiConfig::default(),
             events: EventsPipelineConfig::default(),
             diagnostics: DiagnosticsPipelineConfig::default(),
             self_metrics: SelfMetricsConfig::default(),
@@ -129,30 +124,6 @@ impl Default for TraceContextConfig {
             trust_verified_workload: true,
             propagate_to_origins: Vec::new(),
         }
-    }
-}
-
-#[derive(Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PiiConfig {
-    /// HMAC key used to pseudonymize PII fields that opt in with
-    /// [`crate::observability::pii::Pii::pseudonymized`]. Without a key those
-    /// fields fall back to `[REDACTED]`; raw values are never emitted.
-    #[serde(default)]
-    pub hmac_key: Option<SecretSourceConfig>,
-    /// Key version included in pseudonymized output so rotations remain
-    /// explicit in stored data.
-    #[serde(default = "default_hmac_key_version")]
-    pub hmac_key_version: String,
-}
-
-impl fmt::Debug for PiiConfig {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("PiiConfig")
-            .field("hmac_key", &self.hmac_key.as_ref().map(|_| "[REDACTED]"))
-            .field("hmac_key_version", &self.hmac_key_version)
-            .finish()
     }
 }
 
@@ -261,9 +232,6 @@ impl ObservabilityConfig {
             )
             .into());
         }
-        if let Some(source) = &self.pii.hmac_key {
-            source.validate("observability.pii.hmac_key")?;
-        }
         Ok(())
     }
 }
@@ -274,10 +242,6 @@ fn default_otlp_endpoint() -> String {
 
 const fn default_otlp_timeout_ms() -> u64 {
     10_000
-}
-
-fn default_hmac_key_version() -> String {
-    "v1".to_owned()
 }
 
 const fn default_events_queue_capacity() -> usize {

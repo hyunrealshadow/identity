@@ -24,6 +24,7 @@ use identity_application::{
         registration::DynamicClientRegistrationService, token::TokenService,
         user_info::UserInfoService,
     },
+    pseudonym::PseudonymService,
     rbac::{GroupManagementService, RbacManagementService},
     setting::{AppSettings, SessionSettings, Setting, management::InstanceSettingService},
     user::{invitation::InvitationService, management::UserManagementService},
@@ -41,6 +42,7 @@ pub struct AppServices {
     pub key: Arc<AsymmetricKeyService>,
     pub key_rotation: KeyRotationService,
     pub key_management: KeyManagementService,
+    pub pseudonym: PseudonymService,
     pub instance_setting: InstanceSettingService,
     pub install: InstallService,
     pub audit_query: AuditQueryService,
@@ -114,6 +116,11 @@ impl AppServices {
     #[must_use]
     pub fn key_rotation(&self) -> &KeyRotationService {
         &self.key_rotation
+    }
+
+    #[must_use]
+    pub fn pseudonym(&self) -> &PseudonymService {
+        &self.pseudonym
     }
 
     #[must_use]

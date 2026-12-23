@@ -1,6 +1,6 @@
 //! Non-blocking pipeline for key business results and security audit facts.
 //!
-//! Records are rendered (including PII policy) and enqueued with `try_send`
+//! Records are rendered (including PII markings) and enqueued with `try_send`
 //! into a bounded channel. A dedicated worker turns them into OTel log records
 //! for the events provider. The queue never blocks a request: when it is full
 //! the record is dropped and reflected in [`super::metrics`].

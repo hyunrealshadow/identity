@@ -1,5 +1,6 @@
 //! Instance key management: the signing keys behind the published JWKS and
-//! the symmetric keys that protect sessions, tokens and cursors.
+//! the symmetric keys that protect sessions, tokens and cursors or compute
+//! pseudonyms.
 //!
 //! Only metadata leaves this module; private and secret material never does.
 //!
@@ -11,11 +12,13 @@
 //!   decrypting existing payloads until it expires.
 //! - Signing keys of several algorithms can be active at once; a client that
 //!   asks for an algorithm is served by that key, and the newest key signs for
-//!   everyone else. Data protection keys are never added by hand.
-//! - A signing or data protection key in use can be revoked only while another
+//!   everyone else. Data protection and pseudonymization keys are never added
+//!   by hand.
+//! - A signing, data protection or pseudonymization key in use can be revoked only while another
 //!   active key of the same use remains. The last request encryption key can
 //!   go, which withdraws the feature. Revoking removes the key
-//!   from the JWKS, or makes payloads protected by it unreadable, immediately.
+//!   from the JWKS, makes payloads protected by it unreadable, or ends the
+//!   conversion of its pseudonyms, immediately.
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -64,6 +67,7 @@ enum ManagedKeyUseWire {
     Signing,
     RequestEncryption,
     DataProtection,
+    Pseudonymization,
 }
 
 #[derive(Serialize)]
@@ -82,6 +86,7 @@ impl From<&ManagedKeyFilter> for ManagedKeyCursorFilter {
                 ManagedKeyUse::Signing => ManagedKeyUseWire::Signing,
                 ManagedKeyUse::RequestEncryption => ManagedKeyUseWire::RequestEncryption,
                 ManagedKeyUse::DataProtection => ManagedKeyUseWire::DataProtection,
+                ManagedKeyUse::Pseudonymization => ManagedKeyUseWire::Pseudonymization,
             }),
             statuses: filter
                 .statuses
@@ -102,8 +107,8 @@ impl From<&ManagedKeyFilter> for ManagedKeyCursorFilter {
 pub struct ManagedKeyView {
     pub record: ManagedKeyRecord,
     pub status: ManagedKeyStatus,
-    /// Whether this key signs new tokens, receives new encrypted requests or
-    /// protects new data right now.
+    /// Whether this key signs new tokens, receives new encrypted requests,
+    /// protects new data or makes new pseudonyms right now.
     pub in_use: bool,
 }
 
@@ -278,6 +283,10 @@ impl KeyManagementService {
             ManagedKeyUse::DataProtection => ring
                 .data_protection()
                 .encrypting_key(now)
+                .is_some_and(|key| key.descriptor.oid == record.oid),
+            ManagedKeyUse::Pseudonymization => ring
+                .pseudonymization()
+                .current()
                 .is_some_and(|key| key.descriptor.oid == record.oid),
         };
         ManagedKeyView {

@@ -20,6 +20,7 @@ const-oid = { workspace = true }
 der = { workspace = true }
 jiff = { workspace = true }
 hkdf = { version = "0.13.0" }
+hmac = { workspace = true }
 identity-domain = { workspace = true }
 josekit = { workspace = true }
 ml-kem = { workspace = true }

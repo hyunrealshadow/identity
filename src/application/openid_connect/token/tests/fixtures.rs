@@ -126,7 +126,7 @@ pub(super) fn key_repo_with_keys_and_bindings(
     mock.expect_list_active_asymmetric()
         .returning(move || Ok(k.iter().cloned().map(stored_without_secret).collect()));
     let k = keys;
-    mock.expect_list_decryptable_symmetric()
+    mock.expect_list_unrevoked_symmetric()
         .returning(move || Ok(k.iter().cloned().map(stored_without_secret).collect()));
     let b = bindings.clone();
     mock.expect_list_active_jwks()

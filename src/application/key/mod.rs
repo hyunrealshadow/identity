@@ -5,3 +5,4 @@ pub mod kem;
 pub mod management;
 pub mod rotation;
 pub mod runtime;
+pub mod symmetric;

@@ -25,8 +25,7 @@ pub enum EventValue {
     Integer(i64),
     Float(f64),
     Boolean(bool),
-    /// PII that must render as `[REDACTED]` unless the deployment configured
-    /// HMAC pseudonymization.
+    /// PII that always renders as `[REDACTED]`.
     Redacted(String),
     /// PII correlated by value across records. The purpose is a stable,
     /// low-cardinality field name.

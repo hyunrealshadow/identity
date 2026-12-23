@@ -35,12 +35,6 @@ data:
         trust_verified_workload: {{ .Values.identity.observability.traceContext.trustVerifiedWorkload }}
         propagate_to_origins:
           {{- toYaml .Values.identity.observability.traceContext.propagateToOrigins | nindent 10 }}
-      {{- if .Values.identity.observability.pii.existingSecret }}
-      pii:
-        hmac_key:
-          environment: IDENTITY_PII_HMAC_KEY
-        hmac_key_version: {{ .Values.identity.observability.pii.keyVersion | quote }}
-      {{- end }}
       events:
         queue_capacity: {{ .Values.identity.observability.events.queueCapacity | int64 }}
         queue_bytes: {{ .Values.identity.observability.events.queueBytes | int64 }}

@@ -31,7 +31,7 @@ component-specific setup.
 | [Authorization model](authorization.md) | Principals, resources and scopes, effective permissions, client authority, authentication requirements, delegation, recovery, credential authority, built-in definitions, audit |
 | [GraphQL API](graphql.md) | Transport, schema conventions, `@access` requirements, pagination, limits, error envelope, management scope catalog, generated artifacts |
 | [Authentication flows](authentication-flows.md) | Login stages, credential methods, assurance and freshness, consent, code and token exchange, device authorization, step-up, logout |
-| [Security](security.md) | Password policy, multi-factor authentication, session protection, API authorization summary, security auditing, secrets at rest and key encryption keys, browser windows |
+| [Security](security.md) | Password policy, multi-factor authentication, session protection, API authorization summary, security auditing, pseudonyms in telemetry, secrets at rest and key encryption keys, browser windows |
 | [Testing](testing.md) | Suite selection, unit versus integration boundaries, isolated databases, contract checks, container verification |
 
 ## Component guides

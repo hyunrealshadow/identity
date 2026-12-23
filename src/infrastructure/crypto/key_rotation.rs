@@ -1,20 +1,19 @@
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use identity_application::{
     error::{AppError, codes::common},
     key::{
         asymmetric::KeyJwkGenerator,
         rotation::{GeneratedKeyMaterial, KeyRotationMaterialGenerator},
+        symmetric::generate_symmetric_key,
     },
     setting::{AppSettings, Setting},
 };
 use identity_domain::key::{
     AsymmetricKeyAlgorithm, AsymmetricKeyData, JwaEncryptionAlgorithm, JwaSigningAlgorithm,
-    JwkAlgorithm, KeyData, KeyUse, KeyWithMaterial, SymmetricKeyData,
+    JwkAlgorithm, KeyData, KeyUse, KeyWithMaterial,
     generator::{AsymmetricKeyGenerator, AsymmetricKeySpec},
 };
 use identity_domain::secret::Stored;
 use jiff::Timestamp;
-use rand::{RngExt, rng};
 
 use super::{
     certificate::generate_self_signed_certificate,
@@ -92,17 +91,10 @@ impl KeyRotationMaterialGenerator for KeyRotationMaterialGeneratorImpl {
                     jwks,
                 })
             }
-            KeyData::Symmetric(previous_data) => {
-                let mut key_bytes = [0u8; 32];
-                rng().fill(&mut key_bytes);
-                Ok(GeneratedKeyMaterial {
-                    data: KeyData::Symmetric(SymmetricKeyData {
-                        key: STANDARD.encode(key_bytes),
-                        algorithm: previous_data.algorithm,
-                    }),
-                    jwks: Vec::new(),
-                })
-            }
+            KeyData::Symmetric(previous_data) => Ok(GeneratedKeyMaterial {
+                data: generate_symmetric_key(previous_data.algorithm),
+                jwks: Vec::new(),
+            }),
         }
     }
 }

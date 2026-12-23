@@ -187,7 +187,6 @@ workload identity or configured gateway networks.
 | Console output | `observability.console` through the mounted compose configuration | `identity.observability.console` (enabled in production by the default values) |
 | Trace sampling | production default 10%, override `observability.sampling.trace_ratio` in the mounted configuration | `identity.observability.sampling.traceRatio` |
 | Trace trust | `observability.trace_context.trusted_gateways`; workload-verified internal calls are trusted when `trust_verified_workload` is true | `identity.observability.traceContext.*` |
-| PII pseudonymization | `observability.pii.hmac_key.environment` / `file` | `identity.observability.pii.existingSecret` + `key` (mounted as `IDENTITY_PII_HMAC_KEY`) |
 | Self-metrics | internal listener `/internal/observability/metrics` | `identity.observability.selfMetrics.*` |
 | Login OTLP | `IDENTITY_LOGIN_OTLP_ENABLE`, `OTEL_EXPORTER_OTLP_ENDPOINT` | `login.observability.otlp.*` |
 | Login self-metrics | `IDENTITY_LOGIN_METRICS_ENABLE` → `/health/metrics` | `login.observability.selfMetrics.enabled` |
@@ -207,8 +206,10 @@ Deployment responsibilities:
   networks to `trusted_gateways` when that path clears externally supplied
   `traceparent`/`tracestate` headers or authenticates the caller as a verified
   service.
-- The `[REDACTED]` fallback applies when the HMAC key is missing or cannot be
-  read; authentication continues with redacted PII output.
+- User and session IDs are exported as HMAC pseudonyms. Identity creates,
+  stores and rotates the key itself; there is nothing to configure. Fields
+  render as `[REDACTED]` until the key is loaded. See
+  [pseudonyms in telemetry](../docs/security.md#pseudonyms-in-telemetry).
 - Login key events (`login.callback.result`, `token.exchange.observed`,
   `logout.local.result`, `login.runtime_configuration.changed`) are exported
   only when `IDENTITY_LOGIN_OTLP_ENABLE=true`; the pipeline is bounded and

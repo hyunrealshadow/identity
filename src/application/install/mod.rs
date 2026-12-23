@@ -1,16 +1,10 @@
 use std::{fmt, sync::Arc};
 
 use async_trait::async_trait;
-use base64::{
-    Engine as _,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use identity_domain::{
     client::{ClientCredentialData, ClientCredentialOid, NewClientCredential},
-    key::{
-        GeneratedKeyJwk, KeyData, KeyOid, SymmetricKeyAlgorithm, SymmetricKeyData,
-        generator::AsymmetricKeySpec,
-    },
+    key::{GeneratedKeyJwk, KeyData, KeyOid, SymmetricKeyAlgorithm, generator::AsymmetricKeySpec},
     secret::Sealed,
     user::normalization::{
         EmailNormalizationError, normalize_email as normalization_normalize_email,
@@ -43,6 +37,7 @@ use crate::{
     key::{
         asymmetric::{CertificateGenerator, KeyJwkGenerator},
         runtime::RuntimeKeyRingProvider,
+        symmetric::generate_symmetric_key,
     },
     observability::{BusinessEvent, EventValue, error_outcome, event_sink},
     secret::SecretSealer,
@@ -252,16 +247,11 @@ impl InstallService {
             .seal_record(key_oid.as_uuid(), KeyData::Asymmetric(key_data))
             .map_err(AppError::internal)?;
         let data_protection_key_oid = KeyOid::generate();
-        let mut data_protection_key_bytes = Zeroizing::new([0_u8; 32]);
-        rng().fill(data_protection_key_bytes.as_mut_slice());
         let data_protection_key = self
             .sealer
             .seal_record(
                 data_protection_key_oid.as_uuid(),
-                KeyData::Symmetric(SymmetricKeyData {
-                    key: STANDARD.encode(data_protection_key_bytes.as_slice()),
-                    algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
-                }),
+                generate_symmetric_key(SymmetricKeyAlgorithm::XChaCha20Poly1305),
             )
             .map_err(AppError::internal)?;
         let console_domain = input.console_url.to_string();

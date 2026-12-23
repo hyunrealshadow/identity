@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 
 use jiff::Timestamp;
 
-use crate::key::{KeyOid, KeyType, KeyWithMaterial};
+use crate::key::{KeyOid, KeyUse, KeyWithMaterial};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataProtectionKeyRing {
@@ -24,7 +24,7 @@ impl DataProtectionKeyRing {
     }
 
     fn is_active(key: &KeyWithMaterial, now: Timestamp) -> bool {
-        key.descriptor.key_type == KeyType::Symmetric
+        key.descriptor.key_use == KeyUse::DataProtection
             && key.descriptor.revoked_at.is_none()
             && key.descriptor.expires_at.is_none_or(|exp| exp > now)
     }
@@ -39,7 +39,7 @@ mod tests {
     use jiff::SignedDuration;
 
     use crate::key::{
-        KeyData, KeyDescriptor, KeyUse, SymmetricKeyAlgorithm, material::SymmetricKeyData,
+        KeyData, KeyDescriptor, KeyType, SymmetricKeyAlgorithm, material::SymmetricKeyData,
     };
 
     use super::*;

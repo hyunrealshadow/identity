@@ -102,8 +102,9 @@ impl KeyMutation {
     }
 
     /// Rotate a key in use and revoke it at once. Tokens it signed stop
-    /// validating and data it protected can no longer be read, so sessions and
-    /// tokens it protected end. Requires both key write and revoke permissions.
+    /// validating, data it protected can no longer be read, so sessions and
+    /// tokens it protected end, and pseudonyms it made can no longer be
+    /// converted. Requires both key write and revoke permissions.
     #[graphql(
         guard = "ManagementGuard::new(ManagementScope::KeysWrite, ManagementTarget::instance()).and(ManagementGuard::new(ManagementScope::KeysRevoke, ManagementTarget::instance()))",
         directive = access::apply(rotate_and_revoke_policy())
@@ -116,11 +117,12 @@ impl KeyMutation {
         replace(ctx, input, true).await
     }
 
-    /// Revoke a key. An active signing or data protection key needs another
-    /// active key of its use; the last request encryption key can be revoked,
+    /// Revoke a key. An active signing, data protection or pseudonymization
+    /// key needs another active key of its use; the last request encryption key can be revoked,
     /// which ends request encryption. An asymmetric key leaves the published
     /// key set; data protected by a data protection key can no longer be
-    /// read, which ends the sessions and tokens it protected.
+    /// read, which ends the sessions and tokens it protected; pseudonyms made
+    /// by a pseudonymization key can no longer be converted.
     #[graphql(
         guard = "ManagementGuard::new(ManagementScope::KeysRevoke, ManagementTarget::instance())",
         directive = access::apply(ManagementGuard::policy(ManagementScope::KeysRevoke))

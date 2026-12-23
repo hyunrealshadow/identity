@@ -21,12 +21,15 @@ pub(crate) enum KeyUseValue {
     RequestEncryption,
     /// Protects sessions, tokens and cursors.
     DataProtection,
+    /// Computes the pseudonyms that stand in for user and session IDs in logs
+    /// and traces.
+    Pseudonymization,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 #[graphql(name = "KeyStatus", remote = "ManagedKeyStatus")]
 pub(crate) enum KeyStatusValue {
-    /// Used for new signatures or new encryption.
+    /// Used for new signatures, new encryption or new pseudonyms.
     Active,
     /// Replaced by a successor; still verifies or decrypts until it expires.
     Retired,
@@ -94,14 +97,14 @@ impl KeyNode {
         self.view.status.into()
     }
 
-    /// Whether this key signs new tokens, receives new encrypted requests or
-    /// protects new data on this instance.
+    /// Whether this key signs new tokens, receives new encrypted requests,
+    /// protects new data or makes new pseudonyms on this instance.
     async fn in_use(&self) -> bool {
         self.view.in_use
     }
 
-    /// JWA algorithms of a signing or request encryption key, or the cipher of
-    /// a data protection key.
+    /// JWA algorithms of a signing or request encryption key, or the cipher or
+    /// MAC of a symmetric key.
     async fn algorithms(&self) -> &[String] {
         &self.view.record.algorithms
     }

@@ -15,9 +15,11 @@ mock! {
     impl KeyRepository for KeyRepository {
         async fn find_by_oid(&self, oid: KeyOid) -> Result<Option<Stored<KeyWithMaterial>>, KeyRepositoryError>;
         async fn list_active_asymmetric(&self) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;
-        async fn list_decryptable_symmetric(&self) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;
+        async fn list_unrevoked_symmetric(&self) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;
         async fn create(&self, oid: KeyOid, data: &Sealed<KeyData>, expires_at: Option<Timestamp>)
             -> Result<Stored<KeyWithMaterial>, KeyRepositoryError>;
+        async fn create_symmetric_if_absent(&self, oid: KeyOid, data: &Sealed<KeyData>, now: Timestamp)
+            -> Result<bool, KeyRepositoryError>;
         async fn update_certificate_by_oid(&self, oid: KeyOid, certificate_pem: &str)
             -> Result<Option<Stored<KeyWithMaterial>>, KeyRepositoryError>;
         async fn revoke_by_oid(&self, oid: KeyOid, revoked_at: Timestamp)

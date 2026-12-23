@@ -49,7 +49,7 @@ mod tests;
 
 pub use observability::{
     DiagnosticsPipelineConfig, EventsPipelineConfig, ObservabilityConfig, OtlpCompression,
-    OtlpConfig, PiiConfig, SamplingConfig, SelfMetricsConfig, TraceContextConfig,
+    OtlpConfig, SamplingConfig, SelfMetricsConfig, TraceContextConfig,
 };
 
 #[derive(Clone, Debug, Deserialize)]

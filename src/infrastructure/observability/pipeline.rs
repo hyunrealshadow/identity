@@ -488,7 +488,7 @@ impl<E: PushMetricExporter> PushMetricExporter for CountingMetricExporter<E> {
 }
 
 /// Prints key events and audit records when the console is enabled. Raw values
-/// are already rendered through the shared PII policy.
+/// are already rendered through the shared PII markings.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ConsoleLogExporter {
     format: LogFormat,

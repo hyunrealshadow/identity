@@ -1,4 +1,4 @@
-//! Instance key management: metadata of signing and data encryption keys and
+//! Instance key management: metadata of every stored key and
 //! their rotation and revocation. Key material never crosses this surface.
 
 mod mutation;
@@ -7,3 +7,4 @@ mod types;
 
 pub(crate) use mutation::KeyMutation;
 pub(crate) use query::KeyQuery;
+pub(crate) use types::KeyStatusValue;

@@ -115,6 +115,7 @@ pub enum ManagementScope {
     KeysWrite,
     KeysRevoke,
     AuditRead,
+    PseudonymsConvert,
     RolesRead,
     RolesWrite,
     RoleAssignmentsRead,
@@ -148,6 +149,7 @@ impl ManagementScope {
         Self::KeysWrite,
         Self::KeysRevoke,
         Self::AuditRead,
+        Self::PseudonymsConvert,
         Self::RolesRead,
         Self::RolesWrite,
         Self::RoleAssignmentsRead,
@@ -413,6 +415,14 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
         ManagementFlowAllowance::USER_AND_CLIENT_CREDENTIALS,
     ),
     entry(
+        ManagementScope::PseudonymsConvert,
+        "pseudonym.convert",
+        "pseudonym.convert",
+        "Convert between user or session IDs and their pseudonyms in logs",
+        HumanAuthenticationRequirement::RecentAal2,
+        ManagementFlowAllowance::USER_ONLY,
+    ),
+    entry(
         ManagementScope::RolesRead,
         "role.read",
         "role.read",
@@ -495,13 +505,14 @@ pub const MANAGEMENT_SCOPES: [ManagementScopeDefinition; MANAGEMENT_SCOPE_COUNT]
 ];
 
 /// Scopes that must never be issued to machine clients in the first release.
-pub const HUMAN_ONLY_SCOPES: [ManagementScope; 12] = [
+pub const HUMAN_ONLY_SCOPES: [ManagementScope; 13] = [
     ManagementScope::ClientsDelete,
     ManagementScope::ClientCredentialsWrite,
     ManagementScope::ClientCredentialsRevoke,
     ManagementScope::SettingsWrite,
     ManagementScope::KeysWrite,
     ManagementScope::KeysRevoke,
+    ManagementScope::PseudonymsConvert,
     ManagementScope::RolesWrite,
     ManagementScope::RoleAssignmentsWrite,
     ManagementScope::GroupsWrite,

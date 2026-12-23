@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use super::{
     PgKeyRepository,
-    codec::{parse_symmetric_algorithm_name, symmetric_algorithm_name},
+    codec::{parse_symmetric_algorithm_name, symmetric_algorithm_name, symmetric_use_condition},
     rotation::{
         KEY_ROTATION_LOCK, KeyLifecycleRow, insert_key, insert_successor, select_key_lifecycle,
     },
@@ -91,6 +91,14 @@ fn select_key_metadata() -> sea_orm::Select<KeyEntity> {
         )
 }
 
+/// The algorithm of a symmetric key row; rows without one use the default.
+fn symmetric_algorithm(stored: Option<&str>) -> Result<SymmetricKeyAlgorithm, KeyRepositoryError> {
+    stored.map_or(
+        Ok(SymmetricKeyAlgorithm::XChaCha20Poly1305),
+        parse_symmetric_algorithm_name,
+    )
+}
+
 fn published_algorithms(bindings: &[(String, Uuid)]) -> Vec<JwkAlgorithm> {
     bindings
         .iter()
@@ -149,17 +157,11 @@ async fn records<C: ConnectionTrait>(
     rows.into_iter()
         .map(|row| {
             let key_type = row.r#type.parse::<KeyType>().map_err(storage)?;
-            let key_use = KeyUse::of(
-                key_type,
-                &published_algorithms(bindings.get(&row.oid).map_or(&[], Vec::as_slice)),
-            );
-            let (algorithms, key_ids, has_certificate) = match key_type {
+            let (key_use, algorithms, key_ids, has_certificate) = match key_type {
                 KeyType::Symmetric => {
-                    let algorithm = match row.algorithm {
-                        Some(raw) => parse_symmetric_algorithm_name(&raw)?,
-                        None => SymmetricKeyAlgorithm::XChaCha20Poly1305,
-                    };
+                    let algorithm = symmetric_algorithm(row.algorithm.as_deref())?;
                     (
+                        algorithm.key_use(),
                         vec![symmetric_algorithm_name(algorithm).to_owned()],
                         Vec::new(),
                         false,
@@ -167,6 +169,7 @@ async fn records<C: ConnectionTrait>(
                 }
                 KeyType::Asymmetric => {
                     let mut bound = bindings.remove(&row.oid).unwrap_or_default();
+                    let key_use = KeyUse::of_published(&published_algorithms(&bound));
                     // Signing bindings first: they identify the key in tokens.
                     bound.sort_by_key(|(algorithm, oid)| {
                         let signing = matches!(
@@ -185,7 +188,7 @@ async fn records<C: ConnectionTrait>(
                         .iter()
                         .map(|(_, oid)| identity_domain::protocol::identifier::key_id(*oid))
                         .collect();
-                    (algorithms, key_ids, row.has_certificate)
+                    (key_use, algorithms, key_ids, row.has_certificate)
                 }
             };
             Ok(KeyDescriptor {
@@ -281,13 +284,13 @@ fn publishes_only_encryption() -> Condition {
 fn filter_condition(filter: &KeyFilter, now: Timestamp) -> Condition {
     let mut condition = Condition::all();
     if let Some(key_use) = filter.key_use {
-        condition = condition
-            .add(KeyColumn::Type.eq(key_use.key_type().to_string()))
-            .add_option(match key_use {
-                KeyUse::Signing => Some(publishes_only_encryption().not()),
-                KeyUse::RequestEncryption => Some(publishes_only_encryption()),
-                KeyUse::DataProtection => None,
-            });
+        let asymmetric =
+            || Condition::all().add(KeyColumn::Type.eq(KeyType::Asymmetric.to_string()));
+        condition = condition.add(match key_use {
+            KeyUse::Signing => asymmetric().add(publishes_only_encryption().not()),
+            KeyUse::RequestEncryption => asymmetric().add(publishes_only_encryption()),
+            KeyUse::DataProtection | KeyUse::Pseudonymization => symmetric_use_condition(key_use),
+        });
     }
     if !filter.statuses.is_empty() {
         let mut any = Condition::any();
@@ -544,7 +547,7 @@ impl PgKeyRepository {
         let current = lock_key(&txn, key_oid).await?;
         match lifecycle_status(&current, now) {
             KeyStatus::Revoked => return Err(KeyRepositoryError::AlreadyRevoked),
-            // Signing and data protection keep at least one active key.
+            // Every use but request encryption keeps at least one active key.
             KeyStatus::Active => ensure_another_active_key_remains(&txn, &current, now).await?,
             KeyStatus::Retired | KeyStatus::Expired => {}
         }
@@ -635,10 +638,11 @@ async fn ensure_another_active_key_remains<C: ConnectionTrait>(
             }
         }
     } else {
+        let algorithm = symmetric_algorithm(current.algorithm.as_deref())?;
         let others = KeyEntity::find()
             .select_only()
             .column(KeyColumn::Id)
-            .filter(KeyColumn::Type.eq(current.r#type.clone()))
+            .filter(symmetric_use_condition(algorithm.key_use()))
             .filter(KeyColumn::Id.ne(current.id))
             .filter(status_condition(KeyStatus::Active, now))
             .count(txn)
@@ -805,6 +809,7 @@ mod tests {
             id: 10,
             oid: signing_oid,
             r#type: "asymmetric".to_owned(),
+            algorithm: None,
             created_at: now.to_db(),
             expires_at: (now + SignedDuration::from_hours(24)).to_db(),
             rotated_at: None,
@@ -845,6 +850,7 @@ mod tests {
             id: 11,
             oid: kem_oid,
             r#type: "asymmetric".to_owned(),
+            algorithm: None,
             created_at: now.to_db(),
             expires_at: (now + SignedDuration::from_hours(24)).to_db(),
             rotated_at: None,
@@ -884,6 +890,7 @@ mod tests {
             id: 20,
             oid: mldsa_oid,
             r#type: "asymmetric".to_owned(),
+            algorithm: None,
             created_at: now.to_db(),
             expires_at: (now + SignedDuration::from_hours(24)).to_db(),
             rotated_at: None,
@@ -939,6 +946,7 @@ mod tests {
             id: 21,
             oid: es256_oid,
             r#type: "asymmetric".to_owned(),
+            algorithm: None,
             created_at: now.to_db(),
             expires_at: (now + SignedDuration::from_hours(24)).to_db(),
             rotated_at: None,

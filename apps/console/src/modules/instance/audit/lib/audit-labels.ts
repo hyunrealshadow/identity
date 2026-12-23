@@ -74,6 +74,8 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<AuditAction, MessageKey>> = {
   SESSION_REAUTHENTICATE: 'auditActionSessionReauthenticate',
   SESSION_REVOKE: 'auditActionSessionRevoke',
   SESSION_REUSE: 'auditActionSessionReuse',
+  SESSION_PSEUDONYM_RESOLVE: 'auditActionSessionPseudonymResolve',
+  SESSION_PSEUDONYM_GENERATE: 'auditActionSessionPseudonymGenerate',
   CLIENT_AUTHENTICATE: 'auditActionClientAuthenticate',
   SETTING_AUTHENTICATION_UPDATE: 'auditActionSettingAuthenticationUpdate',
   SETTING_EMAIL_UPDATE: 'auditActionSettingEmailUpdate',
@@ -96,6 +98,8 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<AuditAction, MessageKey>> = {
   USER_MFA_RESET: 'auditActionUserMfaReset',
   USER_SESSION_REVOKE: 'auditActionUserSessionRevoke',
   USER_DELETE: 'auditActionUserDelete',
+  USER_PSEUDONYM_RESOLVE: 'auditActionUserPseudonymResolve',
+  USER_PSEUDONYM_GENERATE: 'auditActionUserPseudonymGenerate',
   USER_UPDATE: 'auditActionUserUpdate',
 }
 
@@ -254,6 +258,8 @@ export const AUDIT_SENTENCE_LABELS: Readonly<Record<AuditAction, MessageKey>> = 
   SESSION_REAUTHENTICATE: 'auditSentenceSessionReauthenticate',
   SESSION_REVOKE: 'auditSentenceSessionRevoke',
   SESSION_REUSE: 'auditSentenceSessionReuse',
+  SESSION_PSEUDONYM_RESOLVE: 'auditSentenceSessionPseudonymResolve',
+  SESSION_PSEUDONYM_GENERATE: 'auditSentenceSessionPseudonymGenerate',
   CLIENT_AUTHENTICATE: 'auditSentenceClientAuthenticate',
   SETTING_AUTHENTICATION_UPDATE: 'auditSentenceSettingAuthenticationUpdate',
   SETTING_EMAIL_UPDATE: 'auditSentenceSettingEmailUpdate',
@@ -276,6 +282,8 @@ export const AUDIT_SENTENCE_LABELS: Readonly<Record<AuditAction, MessageKey>> = 
   USER_MFA_RESET: 'auditSentenceUserMfaReset',
   USER_SESSION_REVOKE: 'auditSentenceUserSessionRevoke',
   USER_DELETE: 'auditSentenceUserDelete',
+  USER_PSEUDONYM_RESOLVE: 'auditSentenceUserPseudonymResolve',
+  USER_PSEUDONYM_GENERATE: 'auditSentenceUserPseudonymGenerate',
   USER_UPDATE: 'auditSentenceUserUpdate',
 }
 

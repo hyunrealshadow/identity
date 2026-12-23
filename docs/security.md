@@ -260,8 +260,13 @@ A client secret or assertion rejected at any client-authenticated endpoint
 target; an unknown `client_id` or a malformed request is not. Ending a session
 through RP-initiated logout names the client when a verified `id_token_hint` or
 an accepted registered post-logout redirect URI identifies it. Work Identity
-does on its own, such as installation and scheduled key rotation, is recorded
-with the `system` actor.
+does on its own, such as installation, creating the first pseudonymization key,
+and scheduled key rotation, is recorded with the `system` actor.
+
+Converting a pseudonym is recorded although it changes nothing: computing the
+pseudonyms of a user or session, or finding the one behind a pseudonym, is a
+`management` record whose target is that user or session. A lookup without a
+match discloses nothing and is not recorded.
 
 Repositories write each record in the same transaction as the change it
 describes, in a single statement, so a failed audit insert rolls the change back
@@ -272,6 +277,35 @@ The audit repository exposes append and read operations only. Database roles
 must separately restrict direct modification of historical facts; application
 append-only behavior does not restrict a privileged database operator.
 
+## Pseudonyms in telemetry
+
+Logs, traces, and business events name users and sessions by a pseudonym instead
+of their ID. It stays the same for as long as one key is in use, so
+records can still be correlated:
+
+```text
+hmac:<key id>:<user_oid|session_oid>:<hex digest>
+```
+
+The digest is an HMAC-SHA256 of the field name and the ID. The key ID is the one
+Console shows under **Settings → Pseudonymization keys**. The audit log is not
+telemetry: it stores the IDs themselves and is protected by `audit.read`.
+
+Identity creates the key at first start and replaces it every 60 days, or when an
+administrator rotates it; it cannot be supplied through configuration. A new
+key changes every pseudonym from then on. Replaced keys, expired ones included,
+stay available for conversion until they are revoked. Revoking one permanently
+ends the conversion of the pseudonyms it made. Until the key is loaded at
+startup, the fields render as `[REDACTED]`.
+
+**Pseudonyms** in Console converts in both directions. An ID gives one pseudonym
+per key, to search logs with. A pseudonym gives the user or session; nothing
+stores that relation, so Identity recomputes the pseudonym of each existing
+object until one matches, and a deleted user or session cannot be found any
+more. Conversion requires `pseudonym.convert` and recent multi-factor
+authentication. The permission is separate from `audit.read` and `key.read`,
+is not available to machine clients, and only the Owner role has it by default.
+
 ## Secrets at rest
 
 Secrets Identity must read back in the clear are sealed before they reach the
@@ -280,7 +314,7 @@ keep their own protection.
 
 | Secret | Owner | Opened when |
 |---|---|---|
-| Signing, request encryption, and data protection key material | The key | The key ring loads, at startup and on refresh |
+| Signing, request encryption, data protection, and pseudonymization key material | The key | The key ring loads, at startup and on refresh |
 | Authenticator app (TOTP) seed | The user's credential | A code is verified |
 | Client secret | The client credential | The client authenticates |
 | SMTP password, OAuth client secret, and refresh token | The `email.delivery.authentication` setting | Delivery settings load |
@@ -379,6 +413,9 @@ while that key was in use stays readable with it. After an exposure, configure a
 new key and retire the exposed one. Then replace what it protected:
 
 - rotate signing, encryption, and data protection keys;
+- rotate the pseudonymization key: whoever holds it can test which user or
+  session a pseudonym stands for. Revoking the old key does not undo that, and
+  ends your own conversion of its pseudonyms;
 - issue new client secrets;
 - replace the SMTP credentials;
 - ask users to enrol their authenticator apps again.
@@ -416,6 +453,6 @@ Identity defaults Console-created signing keys to **ML-DSA-65** (NIST FIPS 204) 
 
 - **Transport (TLS 1.3)**: Server and outbound `rustls` connections unconditionally initialize the `aws-lc-rs` crypto provider preferring hybrid `X25519MLKEM768` key exchange.
 - **Crypto backends**: Identity does not link OpenSSL. Classical JOSE signing, verification and key generation go through `josekit`, whose backend is chosen by its feature in the workspace `Cargo.toml`; X.509 certificates are encoded and parsed as plain DER (`crypto::x509`), and hashes outside JOSE use RustCrypto. ML-DSA, ML-KEM and HPKE call `aws-lc-rs` directly, and the `rustls` provider is installed by `identity-boot`. Passkeys verify through `webauthn-rs` on RustCrypto.
-- **Key separation**: Signing, request encryption and data protection keys are distinct, and each rotates and is revoked on its own. Signing needs a published signing binding and decryption an encryption binding for the exact algorithm, so neither key can stand in for the other. The last active signing or data protection key cannot be revoked; the last request encryption key can, which withdraws the feature.
+- **Key separation**: Signing, request encryption, data protection and pseudonymization keys are distinct, and each rotates and is revoked on its own. Signing needs a published signing binding and decryption an encryption binding for the exact algorithm, so neither key can stand in for the other. The last active signing, data protection or pseudonymization key cannot be revoked; the last request encryption key can, which withdraws the feature.
 - **JOSE Encryption (JWE)**: Supports `HPKE-9` / `HPKE-9-KE` (`MLKEM768-X25519`), `HPKE-12` / `HPKE-12-KE` (`ML-KEM-768`), and `HPKE-13` / `HPKE-13-KE` (`ML-KEM-1024`) with `SHAKE256` + `AES-256-GCM`.
 - **Token and header sizing**: Browser session cookies store only encrypted opaque `SessionOid` UUIDs and are unaffected by post-quantum signature sizes. However, `ML-DSA-65` signed JWTs are ~4.6 KB (`ML-DSA-87` ~6.5 KB). Reverse proxies in front of Identity or relying parties should configure header and request-line buffers of at least 16 KB (for example, `large_client_header_buffers` in Nginx) to accommodate `Authorization: Bearer` headers and RP-initiated logout `id_token_hint` URLs. Clients that cannot carry tokens of this size can be switched to [opaque access tokens](protocol.md#token-claims); ID Tokens are always signed, so a client should read them once and not keep them in a cookie.

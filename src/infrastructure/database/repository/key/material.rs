@@ -178,8 +178,8 @@ impl PgKeyRepository {
             let algorithms = published
                 .remove(&key.descriptor.oid.as_uuid())
                 .unwrap_or_default();
-            key.descriptor.key_use = KeyUse::of(key.descriptor.key_type, &algorithms);
             if key.descriptor.key_type == KeyType::Asymmetric {
+                key.descriptor.key_use = KeyUse::of_published(&algorithms);
                 key.descriptor.algorithms = algorithms
                     .iter()
                     .map(|algorithm| algorithm.as_str().to_owned())
@@ -208,8 +208,8 @@ impl PgKeyRepository {
         Ok(keys)
     }
 
-    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_decryptable_symmetric"))]
-    pub(super) async fn list_decryptable_symmetric_impl(
+    #[tracing::instrument(skip_all, name = "db.query", fields(db.system = "postgresql", db.operation = "list_unrevoked_symmetric"))]
+    pub(super) async fn list_unrevoked_symmetric_impl(
         &self,
     ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError> {
         let txn = begin_snapshot(&self.db).await.map_err(storage)?;

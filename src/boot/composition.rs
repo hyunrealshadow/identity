@@ -38,6 +38,7 @@ use identity_application::{
         token::{TokenService, TokenServiceDependencies},
         user_info::{UserInfoService, UserInfoServiceDependencies},
     },
+    pseudonym::{PseudonymService, PseudonymServiceDependencies},
     rbac::{GroupManagementService, RbacManagementService},
     setting::{
         AppSettings, EmailPolicySettings, InstallationSettings, OpenIdConnectSettings,
@@ -80,6 +81,7 @@ use identity_infrastructure::{
             key::PgKeyRepository,
             oauth_grant::{PgGrantArtifactRepository, PgUserConsentRepository},
             overview::PgInstanceOverviewRepository,
+            pseudonym::PgPseudonymRepository,
             setting::{PgInstallRepository, PgInstanceSettingRepository},
             user::{PgUserCredentialRepository, PgUserRepository},
         },
@@ -292,6 +294,10 @@ pub fn build_services(
             Arc::clone(&secret_sealer),
             settings.key_ring(),
         ),
+        pseudonym: PseudonymService::new(PseudonymServiceDependencies {
+            repository: Arc::new(PgPseudonymRepository::new(db.clone())),
+            runtime_key_ring: settings.key_ring(),
+        }),
         key_management: KeyManagementService::new(KeyManagementDependencies {
             repository: key_repo.clone(),
             generator: rotation_material.clone(),

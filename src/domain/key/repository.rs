@@ -145,9 +145,10 @@ pub trait KeyRepository: Send + Sync {
         &self,
     ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;
 
-    /// Lists unrevoked symmetric keys, including expired keys retained to
-    /// decrypt payloads created before their encryption lifetime ended.
-    async fn list_decryptable_symmetric(
+    /// Lists unrevoked symmetric keys of every use, including expired keys
+    /// retained to decrypt payloads and convert pseudonyms made before their
+    /// lifetime ended.
+    async fn list_unrevoked_symmetric(
         &self,
     ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError>;
 
@@ -158,6 +159,16 @@ pub trait KeyRepository: Send + Sync {
         data: &Sealed<KeyData>,
         expires_at: Option<Timestamp>,
     ) -> Result<Stored<KeyWithMaterial>, KeyRepositoryError>;
+
+    /// Stores a key Identity makes for itself, recorded as its own action,
+    /// unless an unrevoked key of the same symmetric use exists. Returns
+    /// whether the key was stored.
+    async fn create_symmetric_if_absent(
+        &self,
+        oid: KeyOid,
+        data: &Sealed<KeyData>,
+        now: Timestamp,
+    ) -> Result<bool, KeyRepositoryError>;
 
     async fn update_certificate_by_oid(
         &self,

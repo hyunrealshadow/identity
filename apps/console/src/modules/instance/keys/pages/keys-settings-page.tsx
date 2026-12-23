@@ -83,6 +83,7 @@ const COPY: Record<
       | '/settings/signing-keys'
       | '/settings/request-encryption-keys'
       | '/settings/data-protection-keys'
+      | '/settings/pseudonymization-keys'
     title: MessageKey
     description: MessageKey
     listHint: MessageKey
@@ -117,6 +118,15 @@ const COPY: Record<
     rotateDescription: 'keysRotateDataProtectionHint',
     rotateAndRevokeDescription: 'keysRotateAndRevokeDataProtectionHint',
     revokeDescription: 'keysRevokeDataProtectionDescription',
+  },
+  PSEUDONYMIZATION: {
+    path: '/settings/pseudonymization-keys',
+    title: 'keysPseudonymizationTitle',
+    description: 'keysPseudonymizationDescription',
+    listHint: 'keysPseudonymizationListHint',
+    rotateDescription: 'keysRotatePseudonymizationHint',
+    rotateAndRevokeDescription: 'keysRotateAndRevokePseudonymizationHint',
+    revokeDescription: 'keysRevokePseudonymizationDescription',
   },
 }
 
@@ -294,8 +304,8 @@ function KeysSection({ use, search }: { use: KeyUse; search: KeysSearch }) {
   }
 
   const items = (connection?.edges ?? []).map(({ node }) => node)
-  // Revoking a signing or data protection key in use needs another active key
-  // of its use. The server enforces this; the listed keys only decide whether
+  // Revoking a key in use needs another active key of its use, except for
+  // request encryption. The server enforces this; the listed keys only decide whether
   // to offer it.
   const activeCount = items.filter((key) => key.status === 'ACTIVE').length
 

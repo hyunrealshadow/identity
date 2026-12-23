@@ -3,6 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use async_trait::async_trait;
 use identity_domain::{
     key::{DataProtectionKeyRing, JwaSigningAlgorithm, KeyOid, KeyWithMaterial},
+    pseudonym::PseudonymKeyRing,
     secret::SecretRef,
 };
 
@@ -15,12 +16,13 @@ pub struct RuntimeSigningKey {
     pub algorithm: JwaSigningAlgorithm,
 }
 
-/// The keys this instance signs, decrypts and protects data with, opened
-/// once when the ring is loaded. Requests take keys from here and never
+/// The keys this instance signs, decrypts, protects data and computes
+/// pseudonyms with, opened once when the ring is loaded. Requests take keys from here and never
 /// open a stored key themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeKeyRing {
     data_protection: DataProtectionKeyRing,
+    pseudonymization: PseudonymKeyRing,
     signing_key: Option<RuntimeSigningKey>,
     asymmetric_keys: Vec<KeyWithMaterial>,
     /// The stored secret each opened key came from, so a reload opens only
@@ -36,6 +38,7 @@ impl RuntimeKeyRing {
     ) -> Self {
         Self {
             data_protection,
+            pseudonymization: PseudonymKeyRing::default(),
             signing_key,
             asymmetric_keys: Vec::new(),
             opened_from: HashMap::new(),
@@ -49,6 +52,12 @@ impl RuntimeKeyRing {
         self
     }
 
+    #[must_use]
+    pub fn with_pseudonymization(mut self, keys: PseudonymKeyRing) -> Self {
+        self.pseudonymization = keys;
+        self
+    }
+
     /// The stored secret each opened key came from.
     #[must_use]
     pub fn with_opened_from(mut self, opened_from: HashMap<KeyOid, SecretRef>) -> Self {
@@ -59,6 +68,11 @@ impl RuntimeKeyRing {
     #[must_use]
     pub fn data_protection(&self) -> &DataProtectionKeyRing {
         &self.data_protection
+    }
+
+    #[must_use]
+    pub fn pseudonymization(&self) -> &PseudonymKeyRing {
+        &self.pseudonymization
     }
 
     #[must_use]
@@ -87,6 +101,7 @@ impl RuntimeKeyRing {
         }
         self.asymmetric_key(oid)
             .or_else(|| self.data_protection.decrypting_key(&oid))
+            .or_else(|| self.pseudonymization.key(oid))
     }
 }
 

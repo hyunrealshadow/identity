@@ -205,6 +205,8 @@ enum AuditAction {
 	USER_MFA_RESET
 	USER_SESSION_REVOKE
 	USER_DELETE
+	USER_PSEUDONYM_GENERATE
+	USER_PSEUDONYM_RESOLVE
 	USER_ROLE_GRANT
 	USER_ROLE_REVOKE
 	GROUP_CREATE
@@ -245,6 +247,8 @@ enum AuditAction {
 	KEY_CREATE
 	KEY_ROTATE
 	KEY_REVOKE
+	SESSION_PSEUDONYM_GENERATE
+	SESSION_PSEUDONYM_RESOLVE
 	SETTING_PROTOCOL_UPDATE
 	SETTING_AUTHENTICATION_UPDATE
 	SETTING_SESSION_UPDATE
@@ -1676,6 +1680,23 @@ type GeneralSettings {
 	initializedAt: DateTime
 }
 
+input GeneratePseudonymsInput {
+	"""
+	Global ID of a user or session. It may have been deleted.
+	"""
+	id: ID!
+	clientMutationId: String
+}
+
+type GeneratePseudonymsPayload {
+	kind: PseudonymSubjectKind!
+	"""
+	Newest key first.
+	"""
+	pseudonyms: [Pseudonym!]!
+	clientMutationId: String
+}
+
 type Group implements Node {
 	id: ID!
 	name: String!
@@ -1990,13 +2011,13 @@ type Key {
 	use: KeyUse!
 	status: KeyStatus!
 	"""
-	Whether this key signs new tokens, receives new encrypted requests or
-	protects new data on this instance.
+	Whether this key signs new tokens, receives new encrypted requests,
+	protects new data or makes new pseudonyms on this instance.
 	"""
 	inUse: Boolean!
 	"""
-	JWA algorithms of a signing or request encryption key, or the cipher of
-	a data protection key.
+	JWA algorithms of a signing or request encryption key, or the cipher or
+	MAC of a symmetric key.
 	"""
 	algorithms: [String!]!
 	"""
@@ -2084,7 +2105,7 @@ type KeyPayload {
 
 enum KeyStatus {
 	"""
-	Used for new signatures or new encryption.
+	Used for new signatures, new encryption or new pseudonyms.
 	"""
 	ACTIVE
 	"""
@@ -2109,6 +2130,11 @@ enum KeyUse {
 	Protects sessions, tokens and cursors.
 	"""
 	DATA_PROTECTION
+	"""
+	Computes the pseudonyms that stand in for user and session IDs in logs
+	and traces.
+	"""
+	PSEUDONYMIZATION
 }
 
 """
@@ -2323,16 +2349,18 @@ type MutationRoot {
 	rotateKey(input: KeyLifecycleInput!): RotateKeyPayload! @access(policy: {scopes: ["key.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
 	Rotate a key in use and revoke it at once. Tokens it signed stop
-	validating and data it protected can no longer be read, so sessions and
-	tokens it protected end. Requires both key write and revoke permissions.
+	validating, data it protected can no longer be read, so sessions and
+	tokens it protected end, and pseudonyms it made can no longer be
+	converted. Requires both key write and revoke permissions.
 	"""
 	rotateAndRevokeKey(input: KeyLifecycleInput!): RotateKeyPayload! @access(policy: {scopes: ["key.write", "key.revoke"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
-	Revoke a key. An active signing or data protection key needs another
-	active key of its use; the last request encryption key can be revoked,
+	Revoke a key. An active signing, data protection or pseudonymization
+	key needs another active key of its use; the last request encryption key can be revoked,
 	which ends request encryption. An asymmetric key leaves the published
 	key set; data protected by a data protection key can no longer be
-	read, which ends the sessions and tokens it protected.
+	read, which ends the sessions and tokens it protected; pseudonyms made
+	by a pseudonymization key can no longer be converted.
 	"""
 	revokeKey(input: KeyLifecycleInput!): KeyPayload! @access(policy: {scopes: ["key.revoke"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 	"""
@@ -2340,6 +2368,17 @@ type MutationRoot {
 	explicit override.
 	"""
 	setDefaultSigningAlgorithm(input: SetDefaultSigningAlgorithmInput!): SetDefaultSigningAlgorithmPayload! @access(policy: {scopes: ["key.write"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	"""
+	Compute the pseudonyms of a user or session under every
+	pseudonymization key that is not revoked, to search logs and traces
+	with. Recorded in the security audit.
+	"""
+	generatePseudonyms(input: GeneratePseudonymsInput!): GeneratePseudonymsPayload! @access(policy: {scopes: ["pseudonym.convert"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
+	"""
+	Find the user or session a pseudonym from logs or traces stands for. A
+	match is recorded in the security audit.
+	"""
+	resolvePseudonym(input: ResolvePseudonymInput!): ResolvePseudonymPayload! @access(policy: {scopes: ["pseudonym.convert"], authentication: RECENT_AAL2, maxAge: 300, elevatedMaxAge: null, userOnly: true, runtime: true})
 }
 
 """
@@ -2440,6 +2479,25 @@ type ProtocolSettings {
 	UUID optimistic-lock version of this section.
 	"""
 	version: UUID!
+}
+
+"""
+The pseudonym of a user or session under one key.
+"""
+type Pseudonym {
+	value: String!
+	keyId: ID!
+	keyStatus: KeyStatus!
+	keyCreatedAt: DateTime!
+	"""
+	Whether new logs and traces carry this pseudonym.
+	"""
+	current: Boolean!
+}
+
+enum PseudonymSubjectKind {
+	USER
+	SESSION
 }
 
 """
@@ -2596,6 +2654,25 @@ type ResetUserPasswordPayload {
 	read again. The user must replace it at the next sign-in.
 	"""
 	temporaryPassword: String!
+	clientMutationId: String
+}
+
+input ResolvePseudonymInput {
+	"""
+	A pseudonym as logs and traces carry it, starting with `hmac:`.
+	"""
+	pseudonym: String!
+	clientMutationId: String
+}
+
+type ResolvePseudonymPayload {
+	kind: PseudonymSubjectKind!
+	keyId: ID!
+	"""
+	Global ID of the matching user or session, or null when none exists any
+	more.
+	"""
+	subjectId: ID
 	clientMutationId: String
 }
 

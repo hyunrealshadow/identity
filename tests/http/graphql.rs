@@ -548,7 +548,7 @@ async fn graphql_http_denies_client_management_without_management_authority() {
 #[tokio::test]
 async fn graphql_http_denies_email_settings_without_management_authority() {
     let version = Uuid::new_v4();
-    for (field, operation) in [
+    assert_denied_without_management_authority([
         (
             "emailTemplatePreview",
             r#"query { emailTemplatePreview(input: { kind: SIGN_IN_CODE, locale: "en-US",
@@ -578,7 +578,33 @@ async fn graphql_http_denies_email_settings_without_management_authority() {
             r#"mutation { sendTestEmail(input: { recipient: "a@example.com", locale: "en-US" }) { sent } }"#
                 .to_owned(),
         ),
-    ] {
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn graphql_http_denies_pseudonym_conversion_without_management_authority() {
+    let user = GlobalId::<UserGlobalId>::generate();
+    assert_denied_without_management_authority([
+        (
+            "generatePseudonyms",
+            format!(
+                r#"mutation {{ generatePseudonyms(input: {{ id: "{user}" }}) {{ pseudonyms {{ value }} }} }}"#
+            ),
+        ),
+        (
+            "resolvePseudonym",
+            r#"mutation { resolvePseudonym(input: { pseudonym: "hmac:key:user_oid:00" }) { subjectId } }"#
+                .to_owned(),
+        ),
+    ])
+    .await;
+}
+
+async fn assert_denied_without_management_authority<const N: usize>(
+    operations: [(&str, String); N],
+) {
+    for (field, operation) in operations {
         let fixture = fixture(FixtureOptions {
             tail: FixtureTail::ManagementDenial,
             ..FixtureOptions::default()

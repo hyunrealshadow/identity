@@ -42,13 +42,6 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.identity.database.existingSecret }}
                   key: {{ .Values.identity.database.urlKey }}
-            {{- if .Values.identity.observability.pii.existingSecret }}
-            - name: IDENTITY_PII_HMAC_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.identity.observability.pii.existingSecret }}
-                  key: {{ .Values.identity.observability.pii.key }}
-            {{- end }}
             {{- with .Values.identity.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

@@ -76,12 +76,6 @@ identity:
       # Origins allowed to receive W3C context on outbound calls. Empty means
       # no outbound target inherits internal context.
       propagateToOrigins: []
-    pii:
-      # Name an existing Secret containing the HMAC pseudonymization key. When
-      # empty, PII fields render as [REDACTED].
-      existingSecret: ""
-      key: hmac-key
-      keyVersion: v1
     events:
       queueCapacity: 8192
       queueBytes: 16777216

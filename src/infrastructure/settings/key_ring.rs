@@ -6,11 +6,16 @@ use identity_application::{
     key::runtime::{RuntimeKeyRing, RuntimeKeyRingProvider, RuntimeSigningKey},
     observability::{BusinessEvent, EventValue, event_sink},
     openid_connect::provider::{SigningAlgorithmDetector, key_signing_algorithms},
+    pseudonym::Pseudonymizer,
     secret::SecretSealer,
     setting::{OpenIdConnectSettings, Setting, runtime::RefreshableSetting},
 };
 use identity_domain::{
-    key::{DataProtectionKeyRing, JwkAlgorithm, KeyData, KeyOid, KeyRepository, KeyWithMaterial},
+    key::{
+        DataProtectionKeyRing, JwkAlgorithm, KeyData, KeyOid, KeyRepository, KeyUse,
+        KeyWithMaterial,
+    },
+    pseudonym::PseudonymKeyRing,
     secret::{SecretError, SecretRef, Stored},
 };
 use sea_orm::DatabaseConnection;
@@ -18,7 +23,7 @@ use sea_orm::DatabaseConnection;
 use super::cache::ReloadableCache;
 use crate::{
     crypto::signing_algorithm::SigningAlgorithmDetectorImpl,
-    database::repository::key::PgKeyRepository,
+    database::repository::key::PgKeyRepository, observability::pii,
 };
 
 pub struct CachedRuntimeKeyRingProvider {
@@ -116,7 +121,7 @@ impl CachedRuntimeKeyRingProvider {
         let mut opened_from = HashMap::new();
         let symmetric_keys = self.open_all(
             &current,
-            self.key_repo.list_decryptable_symmetric().await?,
+            self.key_repo.list_unrevoked_symmetric().await?,
             unopenable,
             &mut opened_from,
         )?;
@@ -193,11 +198,16 @@ impl CachedRuntimeKeyRingProvider {
             }
         }
 
-        Ok(
-            RuntimeKeyRing::new(DataProtectionKeyRing::new(symmetric_keys), signing_key)
-                .with_asymmetric_keys(asymmetric_keys)
-                .with_opened_from(opened_from),
+        let (pseudonymization_keys, data_protection_keys) = symmetric_keys
+            .into_iter()
+            .partition(|key| key.descriptor.key_use == KeyUse::Pseudonymization);
+        Ok(RuntimeKeyRing::new(
+            DataProtectionKeyRing::new(data_protection_keys),
+            signing_key,
         )
+        .with_pseudonymization(PseudonymKeyRing::new(pseudonymization_keys))
+        .with_asymmetric_keys(asymmetric_keys)
+        .with_opened_from(opened_from))
     }
 
     #[tracing::instrument(skip_all, name = "key.ring.refresh")]
@@ -206,7 +216,16 @@ impl CachedRuntimeKeyRingProvider {
     }
 
     async fn reload(&self, unopenable: Unopenable) -> Result<(), AppError> {
-        if let Some((previous, next)) = self.cache.refresh_with(|| self.load(unopenable)).await? {
+        let change = self.cache.refresh_with(|| self.load(unopenable)).await?;
+        // Telemetry has no access to the ring, so it is handed the current key.
+        pii::install(
+            self.cache
+                .current()
+                .pseudonymization()
+                .current()
+                .and_then(Pseudonymizer::from_key),
+        );
+        if let Some((previous, next)) = change {
             let previous_signing_key = previous.signing_key().map(|key| key.key_id.as_str());
             let next_signing_key = next.signing_key().map(|key| key.key_id.as_str());
             if previous_signing_key != next_signing_key {
@@ -271,6 +290,7 @@ mod tests {
 
     use arc_swap::ArcSwap;
     use async_trait::async_trait;
+    use identity_application::key::symmetric::generate_symmetric_key;
     use identity_application::{
         key::runtime::RuntimeKeyRingProvider, openid_connect::provider::SigningAlgorithmDetector,
         secret::SecretSealer,
@@ -366,7 +386,7 @@ mod tests {
             Ok(self.asymmetric.lock().unwrap().clone())
         }
 
-        async fn list_decryptable_symmetric(
+        async fn list_unrevoked_symmetric(
             &self,
         ) -> Result<Vec<Stored<KeyWithMaterial>>, KeyRepositoryError> {
             Ok(self.symmetric.lock().unwrap().clone())
@@ -378,6 +398,15 @@ mod tests {
             _data: &Sealed<KeyData>,
             _expires_at: Option<Timestamp>,
         ) -> Result<Stored<KeyWithMaterial>, KeyRepositoryError> {
+            unreachable!()
+        }
+
+        async fn create_symmetric_if_absent(
+            &self,
+            _oid: KeyOid,
+            _data: &Sealed<KeyData>,
+            _now: Timestamp,
+        ) -> Result<bool, KeyRepositoryError> {
             unreachable!()
         }
 
@@ -541,6 +570,41 @@ mod tests {
                 algorithm: SymmetricKeyAlgorithm::XChaCha20Poly1305,
             }),
         }
+    }
+
+    #[tokio::test]
+    async fn pseudonymization_keys_never_protect_data_and_the_newest_one_is_current() {
+        let now = Timestamp::now();
+        let sealer = ephemeral_secret_sealer().unwrap();
+        let protection = symmetric_key(now - SignedDuration::from_mins(5));
+        let pseudonymization = |created_at, expires_at| {
+            let mut key = symmetric_key(created_at);
+            key.descriptor.key_use = KeyUse::Pseudonymization;
+            key.descriptor.expires_at = Some(expires_at);
+            key.data = generate_symmetric_key(SymmetricKeyAlgorithm::HmacSha256);
+            key
+        };
+        let expired = pseudonymization(now - SignedDuration::from_hours(72), now);
+        let current = pseudonymization(now, now + SignedDuration::from_hours(24));
+        let provider = CachedRuntimeKeyRingProvider::from_repository(
+            Arc::new(StubKeyRepository::new(
+                [&expired, &protection, &current]
+                    .map(|key| stored(&sealer, key))
+                    .to_vec(),
+                vec![],
+                vec![],
+            )),
+            Arc::new(StubDetector),
+            settings(None),
+            sealer,
+        );
+
+        let ring = provider.load(Unopenable::Fail).await.unwrap();
+
+        assert_eq!(ring.data_protection().keys(), [protection]);
+        // An expired key still converts the pseudonyms made with it.
+        assert_eq!(ring.pseudonymization().keys(), [current.clone(), expired]);
+        assert_eq!(ring.pseudonymization().current(), Some(&current));
     }
 
     fn jwk_binding(key_oid: KeyOid, algorithm: JwaSigningAlgorithm) -> KeyJwk {

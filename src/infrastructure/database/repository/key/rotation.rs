@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::{
     PgKeyRepository,
-    codec::encode_public_jwk,
+    codec::{encode_public_jwk, symmetric_use_condition},
     material::{insert_sealed_key, stored_keys},
 };
 use crate::database::{
@@ -26,7 +26,7 @@ use crate::database::{
         key::{Column as KeyColumn, Entity as KeyEntity},
         key_jwk,
     },
-    query::advisory_transaction_lock,
+    query::{advisory_transaction_lock, json_text},
     repository::{audit, sql_support::begin_snapshot},
     timestamp::{DbTimestamp, ToDb},
 };
@@ -40,18 +40,26 @@ pub(super) struct KeyLifecycleRow {
     pub rotated_at: Option<DbTimestamp>,
     pub revoked_at: Option<DbTimestamp>,
     pub created_at: DbTimestamp,
+    /// Of a symmetric key; it decides the key's use.
+    pub algorithm: Option<String>,
 }
 
 pub(super) fn select_key_lifecycle() -> sea_orm::Select<KeyEntity> {
-    KeyEntity::find().select_only().columns([
-        KeyColumn::Id,
-        KeyColumn::Oid,
-        KeyColumn::Type,
-        KeyColumn::ExpiresAt,
-        KeyColumn::RotatedAt,
-        KeyColumn::RevokedAt,
-        KeyColumn::CreatedAt,
-    ])
+    KeyEntity::find()
+        .select_only()
+        .columns([
+            KeyColumn::Id,
+            KeyColumn::Oid,
+            KeyColumn::Type,
+            KeyColumn::ExpiresAt,
+            KeyColumn::RotatedAt,
+            KeyColumn::RevokedAt,
+            KeyColumn::CreatedAt,
+        ])
+        .expr_as(
+            json_text((KeyEntity, KeyColumn::Data), "algorithm"),
+            "algorithm",
+        )
 }
 
 /// Advisory lock serializing every key rotation and revocation.
@@ -82,6 +90,46 @@ impl PgKeyRepository {
         txn.commit().await.map_err(storage)?;
         // The successor serves the same use.
         self.with_published_use(due).await
+    }
+
+    pub(super) async fn create_symmetric_if_absent_impl(
+        &self,
+        oid: KeyOid,
+        data: &Sealed<KeyData>,
+        now: Timestamp,
+    ) -> Result<bool, KeyRepositoryError> {
+        let KeyData::Symmetric(symmetric) = data else {
+            return Err(KeyRepositoryError::InvalidKeyType(
+                data.key_type().to_string(),
+            ));
+        };
+        let txn = self.db.begin().await.map_err(storage)?;
+        txn.execute(&advisory_transaction_lock(KEY_ROTATION_LOCK))
+            .await
+            .map_err(storage)?;
+        let existing = KeyEntity::find()
+            .select_only()
+            .column(KeyColumn::Id)
+            .filter(symmetric_use_condition(symmetric.algorithm.key_use()))
+            .filter(KeyColumn::RevokedAt.is_null())
+            .into_tuple::<i64>()
+            .one(&txn)
+            .await
+            .map_err(storage)?;
+        if existing.is_some() {
+            return Ok(false);
+        }
+        insert_key(&txn, oid, data, Vec::new(), None, now)
+            .await
+            .map_err(storage)?;
+        audit::record(
+            &txn,
+            AuditRecord::success(AuditAction::KeyCreate, oid.as_uuid()).actor(AuditActor::system()),
+        )
+        .await
+        .map_err(|e| KeyRepositoryError::AuditFailed(Box::new(e)))?;
+        txn.commit().await.map_err(storage)?;
+        Ok(true)
     }
 
     pub(super) async fn rotate_if_due_impl(
@@ -173,7 +221,8 @@ pub(super) async fn insert_successor<C: ConnectionTrait>(
     .await?;
 
     // Asymmetric predecessors remain available for signature verification.
-    // Symmetric predecessors remain loaded for decryption even after expiry.
+    // Symmetric predecessors remain loaded even after expiry, to decrypt or to
+    // convert the pseudonyms they made.
     let retiring_expiry = previous
         .expires_at
         .min((now + SignedDuration::from_hours(24 * 30)).into());

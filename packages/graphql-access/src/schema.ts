@@ -2311,6 +2311,28 @@ export const schemaMetadata: SchemaMetadata = {
         }
       }
     },
+    "GeneratePseudonymsPayload": {
+      "kind": "OBJECT",
+      "interfaces": [],
+      "possibleTypes": [],
+      "fields": {
+        "clientMutationId": {
+          "name": "clientMutationId",
+          "returnType": "String",
+          "policies": []
+        },
+        "kind": {
+          "name": "kind",
+          "returnType": "PseudonymSubjectKind",
+          "policies": []
+        },
+        "pseudonyms": {
+          "name": "pseudonyms",
+          "returnType": "Pseudonym",
+          "policies": []
+        }
+      }
+    },
     "Group": {
       "kind": "OBJECT",
       "interfaces": [
@@ -3830,6 +3852,21 @@ export const schemaMetadata: SchemaMetadata = {
             }
           ]
         },
+        "generatePseudonyms": {
+          "name": "generatePseudonyms",
+          "returnType": "GeneratePseudonymsPayload",
+          "policies": [
+            {
+              "scopes": [
+                "pseudonym.convert"
+              ],
+              "authentication": "RECENT_AAL2",
+              "userOnly": true,
+              "runtime": true,
+              "maxAge": 300
+            }
+          ]
+        },
         "prepareMfaManagement": {
           "name": "prepareMfaManagement",
           "returnType": "Boolean",
@@ -3942,6 +3979,21 @@ export const schemaMetadata: SchemaMetadata = {
               "authentication": "AAL2",
               "userOnly": false,
               "runtime": true
+            }
+          ]
+        },
+        "resolvePseudonym": {
+          "name": "resolvePseudonym",
+          "returnType": "ResolvePseudonymPayload",
+          "policies": [
+            {
+              "scopes": [
+                "pseudonym.convert"
+              ],
+              "authentication": "RECENT_AAL2",
+              "userOnly": true,
+              "runtime": true,
+              "maxAge": 300
             }
           ]
         },
@@ -4685,6 +4737,38 @@ export const schemaMetadata: SchemaMetadata = {
         }
       }
     },
+    "Pseudonym": {
+      "kind": "OBJECT",
+      "interfaces": [],
+      "possibleTypes": [],
+      "fields": {
+        "current": {
+          "name": "current",
+          "returnType": "Boolean",
+          "policies": []
+        },
+        "keyCreatedAt": {
+          "name": "keyCreatedAt",
+          "returnType": "DateTime",
+          "policies": []
+        },
+        "keyId": {
+          "name": "keyId",
+          "returnType": "ID",
+          "policies": []
+        },
+        "keyStatus": {
+          "name": "keyStatus",
+          "returnType": "KeyStatus",
+          "policies": []
+        },
+        "value": {
+          "name": "value",
+          "returnType": "String",
+          "policies": []
+        }
+      }
+    },
     "QueryRoot": {
       "kind": "OBJECT",
       "interfaces": [],
@@ -5291,6 +5375,33 @@ export const schemaMetadata: SchemaMetadata = {
         "version": {
           "name": "version",
           "returnType": "UUID",
+          "policies": []
+        }
+      }
+    },
+    "ResolvePseudonymPayload": {
+      "kind": "OBJECT",
+      "interfaces": [],
+      "possibleTypes": [],
+      "fields": {
+        "clientMutationId": {
+          "name": "clientMutationId",
+          "returnType": "String",
+          "policies": []
+        },
+        "keyId": {
+          "name": "keyId",
+          "returnType": "ID",
+          "policies": []
+        },
+        "kind": {
+          "name": "kind",
+          "returnType": "PseudonymSubjectKind",
+          "policies": []
+        },
+        "subjectId": {
+          "name": "subjectId",
+          "returnType": "ID",
           "policies": []
         }
       }

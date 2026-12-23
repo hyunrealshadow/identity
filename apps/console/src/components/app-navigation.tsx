@@ -20,6 +20,7 @@ import {
   Shield,
   UserRound,
   UsersRound,
+  VenetianMask,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -35,6 +36,7 @@ interface NavEntry {
     | '/clients'
     | '/resources'
     | '/audit-events'
+    | '/pseudonyms'
     | '/settings'
     | '/email'
   icon: LucideIcon
@@ -69,7 +71,10 @@ const groups: NavGroup[] = [
   },
   {
     label: 'navAudit',
-    entries: [{ label: 'navAuditLog', to: '/audit-events', icon: ScrollText }],
+    entries: [
+      { label: 'navAuditLog', to: '/audit-events', icon: ScrollText },
+      { label: 'navPseudonyms', to: '/pseudonyms', icon: VenetianMask },
+    ],
   },
   {
     label: 'navInstance',

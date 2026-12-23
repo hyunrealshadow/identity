@@ -15,6 +15,7 @@ const messages = {
   settingsTabSigningKeys: 'Signing keys',
   settingsTabRequestEncryptionKeys: 'Request encryption keys',
   settingsTabDataProtectionKeys: 'Data encryption keys',
+  settingsTabPseudonymizationKeys: 'Pseudonymization keys',
   settingsNoReadTitle: 'Settings are not available',
   settingsNoReadDescription: 'Your account cannot read instance settings.',
   settingsAddressesSection: 'Addresses',
@@ -298,6 +299,41 @@ const messages = {
   keysSigningListHint:
     'The default key signs for clients that ask for no particular algorithm. Valid keys are published at the JWKS endpoint so applications can verify tokens.',
   keysDataProtectionListHint: 'Valid keys can still decrypt data they protected. They are never published.',
+  keysPseudonymizationTitle: 'Pseudonymization keys',
+  keysPseudonymizationDescription:
+    'Compute the pseudonyms that replace user and session IDs in logs and traces. Created by the instance; a new key replaces the one in use every 60 days.',
+  keysPseudonymizationListHint:
+    'Retired and expired keys can still convert the pseudonyms they made until they are revoked. They are never published.',
+  keysRotatePseudonymizationHint:
+    'A new key makes new pseudonyms, so the same user appears under a different pseudonym from now on. Existing pseudonyms can still be converted.',
+  keysRotateAndRevokePseudonymizationHint:
+    'Also revokes the current key. Pseudonyms it made can never be converted again.',
+  keysRevokePseudonymizationDescription:
+    'Pseudonyms made by this key in existing logs and traces can never be converted again. This cannot be undone.',
+  pseudonymsTitle: 'Pseudonyms',
+  pseudonymsDescription:
+    'Logs and traces carry pseudonyms instead of user and session IDs. Convert between the two here; every successful conversion is recorded in the audit log.',
+  pseudonymsNoAccessTitle: 'Pseudonyms are not available',
+  pseudonymsNoAccessDescription: 'Your account cannot convert pseudonyms.',
+  pseudonymsInputLabel: 'ID or pseudonym',
+  pseudonymsInputHint:
+    'Enter a pseudonym starting with hmac: to find its user or session, or a user or session ID to get its pseudonyms.',
+  pseudonymsInputRequired: 'Enter an ID or a pseudonym.',
+  pseudonymsConvert: 'Convert',
+  pseudonymsKind: 'Type',
+  pseudonymsKindUser: 'User',
+  pseudonymsKindSession: 'Session',
+  pseudonymsSubjectId: 'ID',
+  pseudonymsPseudonym: 'Pseudonym',
+  pseudonymsViewUser: 'View user',
+  pseudonymsResolvedTitle: 'Match',
+  pseudonymsNoMatchTitle: 'No match',
+  pseudonymsNoMatchDescription:
+    'No existing user or session has this pseudonym. It may have been deleted.',
+  pseudonymsGeneratedTitle: 'Pseudonyms',
+  pseudonymsGeneratedHint:
+    'Each key makes its own pseudonym. Search logs with the one whose key was in use at the time.',
+  pseudonymsKeyCreated: 'Key created {time}',
   keysJwksUri: 'JWKS endpoint',
   keysShow: 'Keys shown',
   keysShowValid: 'Valid keys',

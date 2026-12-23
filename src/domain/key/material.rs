@@ -1,12 +1,25 @@
 use std::fmt;
 
-use super::model::{KeyDescriptor, KeyType};
+use super::model::{KeyDescriptor, KeyType, KeyUse};
 use crate::secret::{HoldsSecret, SecretPurpose};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SymmetricKeyAlgorithm {
     Aes256Gcm,
     XChaCha20Poly1305,
+    /// Computes pseudonyms; never encrypts.
+    HmacSha256,
+}
+
+impl SymmetricKeyAlgorithm {
+    /// What a key of this algorithm is for.
+    #[must_use]
+    pub const fn key_use(self) -> KeyUse {
+        match self {
+            Self::Aes256Gcm | Self::XChaCha20Poly1305 => KeyUse::DataProtection,
+            Self::HmacSha256 => KeyUse::Pseudonymization,
+        }
+    }
 }
 
 /// A symmetric key. `S` is the form its secret takes: the base64 plaintext
