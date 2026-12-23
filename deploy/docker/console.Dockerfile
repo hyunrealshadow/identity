@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS builder
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@12.9.1 --activate
+RUN corepack enable && corepack prepare pnpm@12.30.1 --activate
 COPY --parents package.json pnpm-lock.yaml pnpm-workspace.yaml apps/console/package.json packages/*/package.json ./
 RUN pnpm install --frozen-lockfile --filter console...
 COPY --parents apps/console packages ./

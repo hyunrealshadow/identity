@@ -28,5 +28,5 @@
     "@unrealshadow/ui-kit": "^0.1.9",
     "tailwindcss": "4.3.3"
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.30.1"
 }

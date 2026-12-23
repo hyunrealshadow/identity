@@ -70,7 +70,7 @@ checks, structured logs, optional OTLP export, and security audit records.
 
 - Rust **1.100.0**, pinned in [rust-toolchain.toml](rust-toolchain.toml).
 - PostgreSQL with an existing database and a user allowed to run migrations.
-- Node.js **22** and pnpm **12.9.1**, as used by the deployment build.
+- Node.js **22** and pnpm **12.30.1**, as used by the deployment build.
 - A C toolchain and `pkg-config` to build AWS-LC (`aws-lc-sys`); OpenSSL is not needed.
 
 Run both terminals from the repository root. These examples use a POSIX shell;
