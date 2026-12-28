@@ -1,5 +1,10 @@
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Button } from '@unrealshadow/ui-kit/components/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@unrealshadow/ui-kit/components/collapsible'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { cn } from '@unrealshadow/ui-kit/lib/utils'
 import {
@@ -488,7 +493,9 @@ export function AuditEventDetailContent({
         ) : null}
       </dl>
 
-      <div
+      <Collapsible
+        open={showUserAgent}
+        onOpenChange={setShowUserAgent}
         aria-label={t('auditDetailSectionDiagnostics')}
         className="space-y-2 border-t border-border/60 pt-2.5 text-xs text-muted-foreground"
       >
@@ -539,29 +546,35 @@ export function AuditEventDetailContent({
           ) : null}
 
           {event.userAgent ? (
-            <button
-              type="button"
-              aria-expanded={showUserAgent}
-              onClick={() => setShowUserAgent((value) => !value)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+            <CollapsibleTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="h-auto px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                />
+              }
             >
               <ChevronRight
                 className={cn('size-3 transition-transform', showUserAgent && 'rotate-90')}
                 aria-hidden="true"
               />
               {t('auditDetailShowUserAgent')}
-            </button>
+            </CollapsibleTrigger>
           ) : null}
         </div>
 
-        {showUserAgent && event.userAgent ? (
-          <CopyableValue
-            layout="block"
-            value={event.userAgent}
-            label={t('auditDetailUserAgent')}
-          />
+        {event.userAgent ? (
+          <CollapsibleContent>
+            <CopyableValue
+              layout="block"
+              value={event.userAgent}
+              label={t('auditDetailUserAgent')}
+            />
+          </CollapsibleContent>
         ) : null}
-      </div>
+      </Collapsible>
     </div>
   )
 }

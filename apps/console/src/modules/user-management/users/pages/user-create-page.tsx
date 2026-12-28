@@ -6,6 +6,12 @@ import {
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Card, CardContent } from '@unrealshadow/ui-kit/components/card'
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@unrealshadow/ui-kit/components/collapsible'
+import { cn } from '@unrealshadow/ui-kit/lib/utils'
+import {
   Field,
   FieldContent,
   FieldDescription,
@@ -95,6 +101,9 @@ export function UserCreatePage() {
       (field) => initialDraft.draft.profile[field] !== '',
     ),
   )
+  const additionalProfileOpen =
+    showAdditionalProfile ||
+    ADDITIONAL_PROFILE_FIELDS.some((field) => Boolean(fieldErrors[field]))
   const [restoredPasswordHint, setRestoredPasswordHint] = useState(
     initialDraft.restored,
   )
@@ -626,26 +635,30 @@ export function UserCreatePage() {
               isDisabled={pending}
               fields={BASIC_PROFILE_FIELDS}
             />
-            <details
-              className="group"
-              open={
-                showAdditionalProfile ||
-                ADDITIONAL_PROFILE_FIELDS.some((field) =>
-                  Boolean(fieldErrors[field]),
-                )
-              }
-              onToggle={(event) =>
-                setShowAdditionalProfile(event.currentTarget.open)
-              }
+            <Collapsible
+              open={additionalProfileOpen}
+              onOpenChange={setShowAdditionalProfile}
             >
-              <summary className="console-focus flex w-fit cursor-pointer list-none items-center gap-2 py-2 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="-ml-2.5 text-muted-foreground hover:text-foreground"
+                  />
+                }
+              >
                 {t('usersAdditionalProfile')}
                 <ChevronDown
-                  className="size-4 transition-transform group-open:rotate-180"
+                  className={cn(
+                    'size-4 transition-transform',
+                    additionalProfileOpen && 'rotate-180',
+                  )}
                   aria-hidden="true"
                 />
-              </summary>
-              <div className="pt-3">
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pt-3">
                 <UserProfileFields
                   draft={draft.profile}
                   onChange={setProfileField}
@@ -653,8 +666,8 @@ export function UserCreatePage() {
                   isDisabled={pending}
                   fields={ADDITIONAL_PROFILE_FIELDS}
                 />
-              </div>
-            </details>
+              </CollapsibleContent>
+            </Collapsible>
           </section>
 
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-6">

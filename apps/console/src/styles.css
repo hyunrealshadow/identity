@@ -3,8 +3,6 @@
 @import "@identity/lucene-input/styles.css";
 
 :root {
-  --sidebar-width: 240px;
-  --sidebar-collapsed-width: 72px;
   --content-max-width: 1280px;
 }
 
@@ -57,29 +55,6 @@ body {
     0 8px 24px -20px color-mix(in oklab, var(--destructive) 22%, transparent);
 }
 
-.console-nav-link {
-  transition:
-    color 140ms ease,
-    background-color 140ms ease;
-}
-
-.console-nav-link:hover:not([aria-disabled="true"]) {
-  color: var(--foreground);
-  background: color-mix(in oklab, var(--foreground) 8%, transparent);
-}
-
-.console-nav-link-active,
-.console-nav-link[aria-current="page"] {
-  color: var(--foreground);
-  background: color-mix(in oklab, var(--foreground) 11%, transparent);
-}
-
-.console-nav-link-active:hover,
-.console-nav-link[aria-current="page"]:hover {
-  background: color-mix(in oklab, var(--foreground) 14%, transparent);
-}
-
-.console-nav-link:focus-visible,
 .console-focus:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;

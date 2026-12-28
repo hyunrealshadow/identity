@@ -1,5 +1,7 @@
+import { Alert, AlertDescription } from '@unrealshadow/ui-kit/components/alert'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
 import { Spinner } from '@unrealshadow/ui-kit/components/spinner'
+import { ToggleGroup, ToggleGroupItem } from '@unrealshadow/ui-kit/components/toggle-group'
 import { CircleAlert } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 
@@ -129,41 +131,33 @@ export function EmailPreview({
                 <span className="text-xs text-muted-foreground">
                   {t('settingsEmailPreviewScenario')}
                 </span>
-                <div
-                  role="radiogroup"
+                <ToggleGroup
+                  variant="outline"
+                  size="sm"
+                  spacing={0}
                   aria-label={t('settingsEmailPreviewScenario')}
-                  className="inline-flex flex-wrap rounded-lg bg-muted p-0.5"
+                  value={[scenario ?? scenarios[0]]}
+                  onValueChange={(next) => {
+                    const chosen = next[0] as EmailTemplatePreviewScenario | undefined
+                    if (chosen) onScenarioChange?.(chosen)
+                  }}
                 >
-                  {scenarios.map((entry) => {
-                    const selected = entry === (scenario ?? scenarios[0])
-                    return (
-                      <button
-                        key={entry}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => onScenarioChange?.(entry)}
-                        className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                          selected
-                            ? 'bg-background text-foreground shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {t(emailTemplatePreviewScenarioLabels[entry])}
-                      </button>
-                    )
-                  })}
-                </div>
+                  {scenarios.map((entry) => (
+                    <ToggleGroupItem key={entry} value={entry} className="h-7 px-2.5 text-xs">
+                      {t(emailTemplatePreviewScenarioLabels[entry])}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
               </div>
             ) : null}
             {state.status === 'error' ? (
-              <div role="alert" className="flex gap-2 border-b border-border bg-destructive/5 px-5 py-3 text-xs leading-5 text-destructive">
-                <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <p className="min-w-0 break-words">
+              <Alert variant="destructive" className="rounded-none border-0 border-b px-5 py-3 text-xs">
+                <CircleAlert aria-hidden="true" />
+                <AlertDescription className="text-xs leading-5 text-destructive">
                   {partLabel ? <span className="font-semibold">{partLabel}: </span> : null}
                   {state.message}
-                </p>
-              </div>
+                </AlertDescription>
+              </Alert>
             ) : null}
             <div className="border-b border-border px-5 py-3">
               <p className="text-xs text-muted-foreground">{t('settingsEmailTemplateSubject')}</p>

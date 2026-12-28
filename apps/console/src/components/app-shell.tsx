@@ -7,16 +7,16 @@ import {
   DropdownMenuTrigger,
 } from '@unrealshadow/ui-kit/components/dropdown-menu'
 import { Flashbar } from '@unrealshadow/ui-kit/components/flashbar'
+import {
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+} from '@unrealshadow/ui-kit/components/sidebar'
 import { Outlet, useNavigate } from '@tanstack/react-router'
 import { ArrowLeftRight, ChevronDown, ExternalLink, LogOut } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 
-import {
-  Brand,
-  MobileNavigation,
-  NavigationLinks,
-  SidebarCollapseButton,
-} from '#/components/app-navigation'
+import { AppSidebar } from '#/components/app-navigation'
 import { AccountAvatar } from '@unrealshadow/ui-kit/components/account-avatar'
 import { useAuth } from '#/lib/auth/context'
 import { currentReturnTo } from '#/lib/auth/return-to'
@@ -152,16 +152,14 @@ function AppShellLayout() {
     document.title = `${title} - ${config.displayName}`
   }, [config.displayName, title])
 
-  function toggleSidebar() {
-    setCollapsed((current) => {
-      const next = !current
-      try {
-        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0')
-      } catch {
-        // The layout still collapses when storage is unavailable.
-      }
-      return next
-    })
+  function handleOpenChange(open: boolean) {
+    const next = !open
+    setCollapsed(next)
+    try {
+      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0')
+    } catch {
+      // The layout still collapses when storage is unavailable.
+    }
   }
 
   // Signing out ends the Identity session as well, so the next sign-in asks
@@ -178,64 +176,44 @@ function AppShellLayout() {
   }
 
   return (
-    <>
-      <div className="flex min-h-screen bg-background text-foreground">
-        <aside
-          id="console-sidebar"
-          className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-card transition-[width] duration-200 lg:flex ${
-            collapsed ? 'w-[72px]' : 'w-[240px]'
-          }`}
-        >
-          <div
-            className={`flex h-16 shrink-0 items-center border-b border-border ${collapsed ? 'justify-center px-2' : 'px-4'}`}
-          >
-            <Brand displayName={config.displayName} collapsed={collapsed} />
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
-            <NavigationLinks collapsed={collapsed} />
-          </div>
-        </aside>
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 h-16 shrink-0 border-b border-border bg-card/90 backdrop-blur-md">
-            <div className="flex h-full items-center gap-2 px-4 sm:px-5 lg:px-6">
-              <MobileNavigation displayName={config.displayName} />
-              <div className="hidden shrink-0 lg:flex">
-                <SidebarCollapseButton
-                  collapsed={collapsed}
-                  onToggle={toggleSidebar}
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <AppBreadcrumbs items={breadcrumbs} />
-                <p className="truncate text-sm font-medium text-foreground md:hidden">
-                  {title}
-                </p>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-0.5">
-                <AccountMenu
-                  name={name}
-                  email={email}
-                  picture={picture}
-                  accountUrl={config.accountUrl}
-                  onSwitchAccount={switchAccount}
-                  onSignOut={signOut}
-                />
-              </div>
+    <SidebarProvider
+      open={!collapsed}
+      onOpenChange={handleOpenChange}
+      style={{ '--sidebar-width': '240px' } as CSSProperties}
+    >
+      <AppSidebar displayName={config.displayName} />
+      <SidebarInset className="min-w-0">
+        <header className="sticky top-0 z-20 h-16 shrink-0 border-b border-border bg-card/90 backdrop-blur-md">
+          <div className="flex h-full items-center gap-2 px-4 sm:px-5 lg:px-6">
+            <SidebarTrigger />
+            <div className="min-w-0 flex-1">
+              <AppBreadcrumbs items={breadcrumbs} />
+              <p className="truncate text-sm font-medium text-foreground md:hidden">
+                {title}
+              </p>
             </div>
-          </header>
 
-          <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-5 lg:px-6">
-            {/* Outcomes of operations, above the page they changed. It stays
-                in view under the header while the page scrolls, on a strip of
-                page colour as wide as <main> so nothing shows around it. */}
-            <Flashbar className="sticky top-16 z-10 -mx-4 -mt-6 mb-2 bg-background px-4 pt-6 pb-4 sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6" />
-            <Outlet />
-          </main>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <AccountMenu
+                name={name}
+                email={email}
+                picture={picture}
+                accountUrl={config.accountUrl}
+                onSwitchAccount={switchAccount}
+                onSignOut={signOut}
+              />
+            </div>
+          </div>
+        </header>
+
+        <div className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-5 lg:px-6">
+          {/* Outcomes of operations, above the page they changed. It stays
+              in view under the header while the page scrolls, on a strip of
+              page colour as wide as the content so nothing shows around it. */}
+          <Flashbar className="sticky top-16 z-10 -mx-4 -mt-6 mb-2 bg-background px-4 pt-6 pb-4 sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6" />
+          <Outlet />
         </div>
-
-      </div>
-    </>
+      </SidebarInset>
+    </SidebarProvider>
   )
 }

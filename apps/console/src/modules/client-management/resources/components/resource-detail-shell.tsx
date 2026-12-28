@@ -1,6 +1,7 @@
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { Tabs, TabsList, TabsTrigger } from '@unrealshadow/ui-kit/components/tabs'
 import {
   Link,
   Outlet,
@@ -46,6 +47,7 @@ export function ResourceDetailShell({ resourceId }: { resourceId: string }) {
     select: (state) => state.location.pathname,
   })
   const permissions = pathname.includes('/permissions')
+  const currentTab = permissions ? '/resources/$resourceId/permissions' : '/resources/$resourceId'
   const variables = useMemo(
     () => (scope.resourcesRead ? { id: resourceId } : null),
     [resourceId, scope.resourcesRead],
@@ -104,39 +106,26 @@ export function ResourceDetailShell({ resourceId }: { resourceId: string }) {
           ) : null}
         </div>
       </header>
-      <nav
-        aria-label={t('resourcesTabs')}
-        className="mb-5 border-b border-border"
-      >
-        <div className="flex gap-1">
-          <Link
-            to="/resources/$resourceId"
-            params={{ resourceId }}
-            className={
-              'border-b-2 px-3 py-2.5 text-sm ' +
-              (!permissions
-                ? 'border-primary font-semibold'
-                : 'border-transparent text-muted-foreground')
-            }
+      <Tabs value={currentTab} className="mb-5">
+        <TabsList aria-label={t('resourcesTabs')}>
+          <TabsTrigger
+            value="/resources/$resourceId"
+            nativeButton={false}
             aria-current={!permissions ? 'page' : undefined}
+            render={<Link to="/resources/$resourceId" params={{ resourceId }} />}
           >
             {t('resourcesDetails')}
-          </Link>
-          <Link
-            to="/resources/$resourceId/permissions"
-            params={{ resourceId }}
-            className={
-              'border-b-2 px-3 py-2.5 text-sm ' +
-              (permissions
-                ? 'border-primary font-semibold'
-                : 'border-transparent text-muted-foreground')
-            }
+          </TabsTrigger>
+          <TabsTrigger
+            value="/resources/$resourceId/permissions"
+            nativeButton={false}
             aria-current={permissions ? 'page' : undefined}
+            render={<Link to="/resources/$resourceId/permissions" params={{ resourceId }} />}
           >
             {t('resourcesPermissions')}
-          </Link>
-        </div>
-      </nav>
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
       {query.status === 'error' ? (
         <AsyncState
           kind={query.forbidden ? 'forbidden' : 'error'}

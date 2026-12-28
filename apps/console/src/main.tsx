@@ -1,3 +1,5 @@
+import { Button } from '@unrealshadow/ui-kit/components/button'
+import { Card, CardContent } from '@unrealshadow/ui-kit/components/card'
 import { RouterProvider } from '@tanstack/react-router'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
@@ -31,22 +33,24 @@ function StartupError({ error }: { error: unknown }) {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
-      <div className="w-full max-w-lg rounded-field border border-border bg-surface p-6 shadow-sm">
-        <h1 className="text-lg font-semibold">{translate(locale, 'startupConfigTitle')}</h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          {translate(locale, 'startupConfigDescription')}
-        </p>
-        <p className="mt-3 text-sm leading-6 text-muted-foreground">
-          {translate(locale, fetchFailed ? 'startupConfigFetch' : 'startupConfigInvalid')}
-        </p>
-        <button
-          type="button"
-          className="mt-5 rounded-field bg-accent px-4 py-2 text-sm font-medium text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-          onClick={() => window.location.reload()}
-        >
-          {translate(locale, 'startupConfigRetry')}
-        </button>
-      </div>
+      <Card className="console-card w-full max-w-lg border border-border">
+        <CardContent className="block p-6">
+          <h1 className="text-lg font-semibold">{translate(locale, 'startupConfigTitle')}</h1>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">
+            {translate(locale, 'startupConfigDescription')}
+          </p>
+          <p className="mt-3 text-sm leading-6 text-muted-foreground">
+            {translate(locale, fetchFailed ? 'startupConfigFetch' : 'startupConfigInvalid')}
+          </p>
+          <Button
+            type="button"
+            className="mt-5"
+            onClick={() => window.location.reload()}
+          >
+            {translate(locale, 'startupConfigRetry')}
+          </Button>
+        </CardContent>
+      </Card>
     </main>
   )
 }

@@ -1,3 +1,4 @@
+import { Tabs, TabsList, TabsTrigger } from '@unrealshadow/ui-kit/components/tabs'
 import { Link } from '@tanstack/react-router'
 import type { LucideIcon } from 'lucide-react'
 import { Info, KeyRound, LockKeyhole, Shield, UserRound, UsersRound } from 'lucide-react'
@@ -35,35 +36,26 @@ function DetailTabNav({
 }) {
   const t = useTranslator()
   return (
-    <nav
-      aria-label={ariaLabel}
-      className="mb-4 overflow-x-auto overflow-y-hidden border-b border-border"
-    >
-      <ul className="flex min-w-max items-center gap-1">
+    <Tabs value={current} className="mb-4">
+      <TabsList aria-label={ariaLabel}>
         {tabs.map((tab) => {
           const Icon = tab.icon
           const active = tab.to === current
           return (
-            <li key={tab.label}>
-              <Link
-                to={tab.to}
-                params={params}
-                activeOptions={{ exact: true }}
-                aria-current={active ? 'page' : undefined}
-                className={`-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
-                  active
-                    ? 'border-primary font-semibold text-foreground'
-                    : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'
-                }`}
-              >
-                <Icon className="size-4" aria-hidden="true" />
-                {t(tab.label)}
-              </Link>
-            </li>
+            <TabsTrigger
+              key={tab.label}
+              value={tab.to}
+              nativeButton={false}
+              aria-current={active ? 'page' : undefined}
+              render={<Link to={tab.to} params={params} activeOptions={{ exact: true }} />}
+            >
+              <Icon aria-hidden="true" />
+              {t(tab.label)}
+            </TabsTrigger>
           )
         })}
-      </ul>
-    </nav>
+      </TabsList>
+    </Tabs>
   )
 }
 

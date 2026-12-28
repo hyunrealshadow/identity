@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { IntlProvider, createIntl, createIntlCache, useIntl } from 'react-intl'
+import { TooltipProvider } from '@unrealshadow/ui-kit/components/tooltip'
 import { UiLabelsProvider, type UiLabels } from '@unrealshadow/ui-kit/lib/labels'
 
 import enUS from '#/lib/locales/en-US'
@@ -225,6 +226,8 @@ export function LocaleProvider({
       notificationsCollapse: t('notificationsCollapse'),
       loading: t('loading'),
       breadcrumb: t('breadcrumbLabel'),
+      sidebarTitle: t('navigationLabel'),
+      sidebarDescription: t('navigationLabel'),
       sidebarToggle: t('openNavigation'),
       tableEmpty: t('tableEmpty'),
       tableLoading: t('tableLoading'),
@@ -241,7 +244,9 @@ export function LocaleProvider({
           defaultLocale={defaultLocale}
           messages={messages[state.locale]}
         >
-          <UiLabelsProvider labels={uiLabels}>{children}</UiLabelsProvider>
+          <UiLabelsProvider labels={uiLabels}>
+            <TooltipProvider>{children}</TooltipProvider>
+          </UiLabelsProvider>
         </IntlProvider>
     </LocaleContext.Provider>
   )

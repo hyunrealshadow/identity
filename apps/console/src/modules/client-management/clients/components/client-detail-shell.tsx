@@ -1,5 +1,6 @@
 import { Button } from '@unrealshadow/ui-kit/components/button'
 import { Skeleton } from '@unrealshadow/ui-kit/components/skeleton'
+import { Tabs, TabsList, TabsTrigger } from '@unrealshadow/ui-kit/components/tabs'
 import {
   Link,
   Outlet,
@@ -105,6 +106,7 @@ export function ClientDetailShell({ clientId }: { clientId: string }) {
     [workspace.data?.effectivePermissions],
   )
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const currentTab = tabs.find((tab) => tab.match(pathname))?.to ?? tabs[0].to
   const variables = useMemo(
     () => (scope.read ? { id: clientId } : null),
     [clientId, scope.read],
@@ -169,29 +171,21 @@ export function ClientDetailShell({ clientId }: { clientId: string }) {
           ) : null}
         </div>
       </header>
-      <nav aria-label={t('clientsTabs')} className="mb-5 border-b border-border">
-        <div className="flex gap-1">
-          {tabs.map((tab) => {
-            const active = tab.match(pathname)
-            return (
-              <Link
-                key={tab.to}
-                to={tab.to}
-                params={{ clientId }}
-                className={
-                  'border-b-2 px-3 py-2.5 text-sm ' +
-                  (active
-                    ? 'border-primary font-semibold'
-                    : 'border-transparent text-muted-foreground')
-                }
-                aria-current={active ? 'page' : undefined}
-              >
-                {t(tab.label)}
-              </Link>
-            )
-          })}
-        </div>
-      </nav>
+      <Tabs value={currentTab} className="mb-5">
+        <TabsList aria-label={t('clientsTabs')}>
+          {tabs.map((tab) => (
+            <TabsTrigger
+              key={tab.to}
+              value={tab.to}
+              nativeButton={false}
+              aria-current={tab.to === currentTab ? 'page' : undefined}
+              render={<Link to={tab.to} params={{ clientId }} />}
+            >
+              {t(tab.label)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
       {/* One branch chain keeps the routed page mounted at the same position
           while permissions load or refresh (after a step-up, for example), so
           open dialogs and drafts survive. */}

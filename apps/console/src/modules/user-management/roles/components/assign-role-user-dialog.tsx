@@ -9,6 +9,7 @@ import { RelationDialog } from '../../components/relation-dialog'
 import { useRelationMutation } from '../../lib/relation-mutation'
 
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { RadioGroup, RadioGroupItem } from '@unrealshadow/ui-kit/components/radio-group'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 
 import { UserPlus } from 'lucide-react'
@@ -199,45 +200,45 @@ export function AssignUserDialog({
           label={t('roleUsersSearchUsers')}
           empty={t('roleUsersNoCandidates')}
         >
-          <ul className="divide-y divide-border">
+          <RadioGroup
+            className="gap-0 divide-y divide-border"
+            aria-label={t('roleUsersSearchUsers')}
+            value={selectedUserId ?? ''}
+            onValueChange={(next) => setSelectedUserId(String(next))}
+          >
             {edges.map(({ node }) => (
-              <li key={node.id}>
-                <label className="flex cursor-pointer items-start gap-3 p-3 hover:bg-muted">
-                  <input
-                    type="radio"
-                    name="assign-user"
-                    className="mt-1 size-4"
-                    checked={selectedUserId === node.id}
-                    onChange={() => setSelectedUserId(node.id)}
-                  />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium">
-                      {node.username}
-                    </span>
-                    <span className="block break-all text-xs text-muted-foreground">
-                      {node.email}
-                    </span>
-                    <span className="mt-1 flex gap-1">
-                      {node.enabled === null ||
-                      node.enabled === undefined ? null : (
-                        <Badge
-                          variant="secondary"
-                          className={node.enabled ? 'text-success' : undefined}
-                        >
-                          {t(node.enabled ? 'usersEnabled' : 'usersDisabled')}
-                        </Badge>
-                      )}
-                      {node.locked ? (
-                        <Badge variant="secondary" className="text-warning">
-                          {t('usersLocked')}
-                        </Badge>
-                      ) : null}
-                    </span>
+              <label
+                key={node.id}
+                className="flex cursor-pointer items-start gap-3 p-3 hover:bg-surface-hover"
+              >
+                <RadioGroupItem value={node.id} className="mt-1" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium">
+                    {node.username}
                   </span>
-                </label>
-              </li>
+                  <span className="block break-all text-xs text-muted-foreground">
+                    {node.email}
+                  </span>
+                  <span className="mt-1 flex gap-1">
+                    {node.enabled === null ||
+                    node.enabled === undefined ? null : (
+                      <Badge
+                        variant="secondary"
+                        className={node.enabled ? 'text-success' : undefined}
+                      >
+                        {t(node.enabled ? 'usersEnabled' : 'usersDisabled')}
+                      </Badge>
+                    )}
+                    {node.locked ? (
+                      <Badge variant="secondary" className="text-warning">
+                        {t('usersLocked')}
+                      </Badge>
+                    ) : null}
+                  </span>
+                </span>
+              </label>
             ))}
-          </ul>
+          </RadioGroup>
         </CandidateResults>
         {connection ? (
           <RelationPagination

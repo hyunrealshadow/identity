@@ -1,21 +1,22 @@
-import { Button } from '@unrealshadow/ui-kit/components/button'
 import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from '@unrealshadow/ui-kit/components/sheet'
-import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
-import { Link } from '@tanstack/react-router'
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  useSidebar,
+} from '@unrealshadow/ui-kit/components/sidebar'
+import { Link, useMatchRoute } from '@tanstack/react-router'
 import {
   AppWindow,
   Boxes,
-  ChevronsLeft,
-  ChevronsRight,
   KeyRound,
   LayoutDashboard,
   Mail,
-  Menu,
   ScrollText,
   Settings,
   Shield,
@@ -114,7 +115,7 @@ export function Brand({
     >
       {collapsed ? (
         <span
-          className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-xs font-semibold tracking-tight text-foreground"
+          className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-xs font-semibold tracking-tight text-foreground"
           title={accessibleName}
         >
           <span aria-hidden="true">{initials}</span>
@@ -134,141 +135,77 @@ export function Brand({
   )
 }
 
-export function NavigationLinks({
-  collapsed,
-  onNavigate,
-}: {
-  collapsed: boolean
-  onNavigate?: () => void
-}) {
+export function AppSidebar({ displayName }: { displayName: string }) {
   const t = useTranslator()
+  const matchRoute = useMatchRoute()
+  const { state, isMobile, setOpenMobile } = useSidebar()
+  const collapsed = state === 'collapsed' && !isMobile
 
   const renderEntry = (entry: NavEntry) => {
     const Icon = entry.icon
     const label = t(entry.label)
     if (!entry.to) {
       return (
-        <li key={entry.label}>
-          <span
-            role="link"
+        <SidebarMenuItem key={entry.label}>
+          <SidebarMenuButton
+            disabled
             aria-disabled="true"
-            aria-label={`${label}. ${t('plannedLater')}`}
-            title={t('plannedLater')}
-            tabIndex={-1}
-            className={`console-nav-link flex cursor-not-allowed items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted-foreground opacity-50 ${collapsed ? 'justify-center' : ''}`}
+            tooltip={`${label}. ${t('plannedLater')}`}
           >
-            <Icon className="size-4 shrink-0" aria-hidden="true" />
-            <span className={collapsed ? 'sr-only' : 'min-w-0 truncate'}>
-              {label}
-            </span>
+            <Icon aria-hidden="true" />
+            <span>{label}</span>
             <span className="sr-only">{t('plannedLater')}</span>
-          </span>
-        </li>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
       )
     }
 
-    const base =
-      'console-nav-link flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted-foreground'
+    const isActive = Boolean(
+      matchRoute({ to: entry.to, fuzzy: entry.to !== '/' }),
+    )
     return (
-      <li key={entry.label}>
-        <Link
-          to={entry.to}
-          aria-label={label}
-          title={collapsed ? label : undefined}
-          onClick={onNavigate}
-          className={`${base} ${collapsed ? 'justify-center' : ''}`}
-          activeOptions={{ exact: entry.to === '/' }}
-          activeProps={{
-            className: `${base} console-nav-link-active font-medium ${collapsed ? 'justify-center' : ''}`,
-          }}
+      <SidebarMenuItem key={entry.label}>
+        <SidebarMenuButton
+          isActive={isActive}
+          tooltip={label}
+          render={
+            <Link
+              to={entry.to}
+              onClick={() => {
+                if (isMobile) setOpenMobile(false)
+              }}
+            />
+          }
         >
-          <Icon className="size-4 shrink-0" aria-hidden="true" />
-          <span className={collapsed ? 'sr-only' : 'min-w-0 truncate'}>
-            {label}
-          </span>
-        </Link>
-      </li>
+          <Icon aria-hidden="true" />
+          <span>{label}</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
     )
   }
 
   return (
-    <div className="space-y-5">
-      <ul className="space-y-0.5">{renderEntry(overviewEntry)}</ul>
-      {groups.map((group) => (
-        <nav key={group.label} aria-label={t(group.label)}>
-          <p
-            className={
-              collapsed
-                ? 'sr-only'
-                : 'mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground'
-            }
-          >
-            {t(group.label)}
-          </p>
-          <ul className="space-y-0.5">
-            {group.entries.map((entry) => renderEntry(entry))}
-          </ul>
-        </nav>
-      ))}
-    </div>
-  )
-}
-
-export function SidebarCollapseButton({
-  collapsed,
-  onToggle,
-}: {
-  collapsed: boolean
-  onToggle: () => void
-}) {
-  const t = useTranslator()
-  const label = collapsed ? t('expandNavigation') : t('collapseNavigation')
-  const Icon = collapsed ? ChevronsRight : ChevronsLeft
-
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={label}
-      aria-expanded={!collapsed}
-      aria-controls="console-sidebar"
-      onClick={onToggle}
-    >
-      <Icon className="size-4" aria-hidden="true" />
-    </Button>
-  )
-}
-
-export function MobileNavigation({ displayName }: { displayName: string }) {
-  const t = useTranslator()
-  const state = useOverlayState()
-
-  return (
-    <>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="lg:hidden"
-        aria-label={t('openNavigation')}
-        onClick={state.open}
-      >
-        <Menu className="size-5" aria-hidden="true" />
-      </Button>
-      <Sheet open={state.isOpen} onOpenChange={state.setOpen}>
-        <SheetContent
-          side="left"
-          closeLabel={t('closeNavigation')}
-          className="w-[min(84vw,320px)] max-w-[320px] gap-0"
-        >
-          <SheetHeader className="flex flex-row items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <SheetTitle className="sr-only">{t('navigationLabel')}</SheetTitle>
-            <Brand displayName={displayName} />
-          </SheetHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            <NavigationLinks collapsed={false} onNavigate={state.close} />
-          </div>
-        </SheetContent>
-      </Sheet>
-    </>
+    <Sidebar id="console-sidebar" collapsible="icon">
+      <SidebarHeader className="h-16 justify-center border-b border-sidebar-border px-4 group-data-[collapsible=icon]:px-2">
+        <Brand displayName={displayName} collapsed={collapsed} />
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>{renderEntry(overviewEntry)}</SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        {groups.map((group) => (
+          <SidebarGroup key={group.label}>
+            <SidebarGroupLabel>{t(group.label)}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {group.entries.map((entry) => renderEntry(entry))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
+      </SidebarContent>
+    </Sidebar>
   )
 }

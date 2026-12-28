@@ -1,5 +1,12 @@
 import { Alert, AlertDescription, AlertTitle } from '@unrealshadow/ui-kit/components/alert'
 import { Button } from '@unrealshadow/ui-kit/components/button'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from '@unrealshadow/ui-kit/components/empty'
 import { Spinner } from '@unrealshadow/ui-kit/components/spinner'
 import { CircleAlert, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -83,32 +90,30 @@ export function AsyncState({
 
   if (kind === 'empty') {
     return (
-      <div
+      <Empty
         data-slot="async-state"
         className={
           compact
-            ? 'py-6 text-center'
-            : 'rounded-lg border border-border bg-card p-8 text-center'
+            ? 'gap-2 px-4 py-6'
+            : 'rounded-lg border border-solid border-border bg-card p-8'
         }
       >
-        <div className="mx-auto max-w-md">
-          <p
+        <EmptyHeader className="max-w-md gap-1.5">
+          <EmptyTitle
             className={
               compact
-                ? 'text-sm text-muted-foreground'
+                ? 'text-sm font-normal text-muted-foreground'
                 : 'text-sm font-semibold'
             }
           >
             {resolvedTitle}
-          </p>
+          </EmptyTitle>
           {resolvedDescription ? (
-            <p className="mt-1.5 text-sm text-muted-foreground">{resolvedDescription}</p>
+            <EmptyDescription>{resolvedDescription}</EmptyDescription>
           ) : null}
-          {action ? (
-            <div className="mt-4 flex justify-center">{action}</div>
-          ) : null}
-        </div>
-      </div>
+        </EmptyHeader>
+        {action ? <EmptyContent>{action}</EmptyContent> : null}
+      </Empty>
     )
   }
 

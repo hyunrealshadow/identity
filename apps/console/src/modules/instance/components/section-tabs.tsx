@@ -1,3 +1,4 @@
+import { Tabs, TabsList, TabsTrigger } from '@unrealshadow/ui-kit/components/tabs'
 import { Link } from '@tanstack/react-router'
 import type { LucideIcon } from 'lucide-react'
 
@@ -53,33 +54,25 @@ export function SectionTabs<Tab extends SectionTab>({
   const t = useTranslator()
   const current = activeSectionTab<SectionPath>(tabs, pathname)
   return (
-    <nav
-      aria-label={label}
-      className="mb-6 overflow-x-auto overflow-y-hidden border-b border-border"
-    >
-      <ul className="flex min-w-max items-center gap-1">
+    <Tabs value={current ?? null} className="mb-6">
+      <TabsList aria-label={label}>
         {tabs.map((tab) => {
           const Icon = tab.icon
           const active = tab.to === current
           return (
-            <li key={tab.to}>
-              <Link
-                to={tab.to}
-                className={
-                  '-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ' +
-                  (active
-                    ? 'border-primary font-semibold text-foreground'
-                    : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground')
-                }
-                aria-current={active ? 'page' : undefined}
-              >
-                {Icon ? <Icon className="size-4" aria-hidden="true" /> : null}
-                {t(tab.label)}
-              </Link>
-            </li>
+            <TabsTrigger
+              key={tab.to}
+              value={tab.to}
+              nativeButton={false}
+              aria-current={active ? 'page' : undefined}
+              render={<Link to={tab.to} />}
+            >
+              {Icon ? <Icon aria-hidden="true" /> : null}
+              {t(tab.label)}
+            </TabsTrigger>
           )
         })}
-      </ul>
-    </nav>
+      </TabsList>
+    </Tabs>
   )
 }

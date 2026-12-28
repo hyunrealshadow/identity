@@ -9,6 +9,7 @@ import { RelationDialog } from '../../components/relation-dialog'
 import { useRelationMutation } from '../../lib/relation-mutation'
 
 import { Badge } from '@unrealshadow/ui-kit/components/badge'
+import { Checkbox } from '@unrealshadow/ui-kit/components/checkbox'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 
 import { ShieldPlus } from 'lucide-react'
@@ -191,16 +192,15 @@ export function AssignRolesDialog({
           <ul className="divide-y divide-border">
             {edges.map(({ node }) => (
               <li key={node.id}>
-                <label className="flex cursor-pointer items-start gap-3 p-3 hover:bg-muted">
-                  <input
-                    type="checkbox"
-                    className="mt-1 size-4"
+                <label className="flex cursor-pointer items-start gap-3 p-3 hover:bg-surface-hover">
+                  <Checkbox
+                    className="mt-1"
                     checked={selected.has(node.id)}
-                    onChange={() => {
+                    onCheckedChange={(checked) => {
                       setSelected((current) => {
                         const next = new Set(current)
-                        if (next.has(node.id)) next.delete(node.id)
-                        else next.add(node.id)
+                        if (checked) next.add(node.id)
+                        else next.delete(node.id)
                         return next
                       })
                     }}

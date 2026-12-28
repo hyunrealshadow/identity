@@ -3,6 +3,7 @@ import {
   ConsoleRemoveGroupMemberDocument,
 } from '#/generated/graphql'
 import { OperationDialogButton } from '#/components/operation-dialog-button'
+import { RadioGroup, RadioGroupItem } from '@unrealshadow/ui-kit/components/radio-group'
 import { useOverlayState } from '@unrealshadow/ui-kit/hooks/use-overlay-state'
 import { useNavigate } from '@tanstack/react-router'
 import { UserPlus } from 'lucide-react'
@@ -270,58 +271,66 @@ function AddMembershipDialog({
               : 'userGroupsAddNoCandidates',
           )}
         >
-          <ul className="divide-y divide-border">
-            {fixedGroup
-              ? userEdges.map(({ node }) => (
-                  <li key={node.id}>
-                    <label className="flex cursor-pointer items-start gap-3 p-3 hover:bg-muted">
-                      <input
-                        type="radio"
-                        name="membership-user"
-                        className="mt-1 size-4"
-                        checked={selection.id === node.id}
-                        onChange={() => select(node.id)}
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium">
-                          {node.username}
-                        </span>
-                        <span className="block break-all text-xs text-muted-foreground">
-                          {node.email}
-                        </span>
-                        <UserStatusBadges user={node} />
-                      </span>
-                    </label>
-                  </li>
-                ))
-              : groupEdges.map(({ node }) => (
-                  <li key={node.id}>
-                    <label className="flex cursor-pointer items-start gap-3 p-3 hover:bg-muted">
-                      <input
-                        type="radio"
-                        name="membership-group"
-                        className="mt-1 size-4"
-                        checked={selection.id === node.id}
-                        onChange={() => select(node.id, node.version)}
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium">
-                          {resolveLocalizedText(node.names, locale) ??
-                            node.name}
-                        </span>
-                        <span className="block text-xs text-muted-foreground">
-                          {resolveLocalizedText(node.descriptions, locale) ??
-                            node.description}
-                        </span>
-                        <span className="mt-1 flex gap-1">
-                          <GroupKindChip builtIn={node.builtIn} />
-                          <GroupStatusChip enabled={node.enabled} />
-                        </span>
-                      </span>
-                    </label>
-                  </li>
-                ))}
-          </ul>
+          {fixedGroup ? (
+            <RadioGroup
+              className="gap-0 divide-y divide-border"
+              aria-label={t('groupMembersAddResultsLabel')}
+              value={selection.id}
+              onValueChange={(next) => select(String(next))}
+            >
+              {userEdges.map(({ node }) => (
+                <label
+                  key={node.id}
+                  className="flex cursor-pointer items-start gap-3 p-3 hover:bg-surface-hover"
+                >
+                  <RadioGroupItem value={node.id} className="mt-1" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">
+                      {node.username}
+                    </span>
+                    <span className="block break-all text-xs text-muted-foreground">
+                      {node.email}
+                    </span>
+                    <UserStatusBadges user={node} />
+                  </span>
+                </label>
+              ))}
+            </RadioGroup>
+          ) : (
+            <RadioGroup
+              className="gap-0 divide-y divide-border"
+              aria-label={t('userGroupsAddResultsLabel')}
+              value={selection.id}
+              onValueChange={(next) => {
+                const found = groupEdges.find(
+                  ({ node }) => node.id === String(next),
+                )?.node
+                if (found) select(found.id, found.version)
+              }}
+            >
+              {groupEdges.map(({ node }) => (
+                <label
+                  key={node.id}
+                  className="flex cursor-pointer items-start gap-3 p-3 hover:bg-surface-hover"
+                >
+                  <RadioGroupItem value={node.id} className="mt-1" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">
+                      {resolveLocalizedText(node.names, locale) ?? node.name}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {resolveLocalizedText(node.descriptions, locale) ??
+                        node.description}
+                    </span>
+                    <span className="mt-1 flex gap-1">
+                      <GroupKindChip builtIn={node.builtIn} />
+                      <GroupStatusChip enabled={node.enabled} />
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </RadioGroup>
+          )}
         </CandidateResults>
         {connection ? (
           <div className="mt-2">
