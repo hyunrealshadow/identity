@@ -50,7 +50,7 @@ describe('TimeZoneSelectField', () => {
     const search = await screen.findByPlaceholderText('搜索城市、时区或 UTC 偏移')
     fireEvent.change(search, { target: { value: '协调世界时' } })
 
-    const utcOption = await screen.findByRole('option', { name: /协调世界时/ })
+    const utcOption = await screen.findByRole('option', { name: /^协调世界时/ })
     fireEvent.click(utcOption)
 
     await waitFor(() => {
@@ -84,7 +84,7 @@ describe('TimeZoneSelect', () => {
     expect(trigger.textContent).toContain('Choose a zone')
 
     fireEvent.click(trigger)
-    const utcOption = await screen.findByRole('option', { name: /Coordinated Universal Time/ })
+    const utcOption = await screen.findByRole('option', { name: /^Coordinated Universal Time/ })
     expect(screen.queryByRole('option', { name: /Follow system/ })).toBeNull()
 
     fireEvent.click(utcOption)
