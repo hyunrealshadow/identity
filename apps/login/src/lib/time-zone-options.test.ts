@@ -3,7 +3,7 @@ import {
   matchesTimeZone,
   timeZoneOption,
   timeZoneOptions,
-} from './time-zone-options'
+} from '@unrealshadow/ui-kit/components/time-zone-select'
 
 describe('time zone option presentation', () => {
   it('localizes names and preserves IANA identifiers as values', () => {

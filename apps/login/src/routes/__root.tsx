@@ -162,7 +162,14 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   // Text the shared components show on their own (close buttons, spinners).
   const uiLabels = useMemo<Partial<UiLabels>>(() => {
     const resolved = resolveLocale({ uiLocales: [locale] })
-    return { close: translate(resolved, 'close'), loading: translate(resolved, 'loading') }
+    return {
+      close: translate(resolved, 'close'),
+      loading: translate(resolved, 'loading'),
+      timeZoneBrowser: translate(resolved, 'accountTimeZoneBrowser'),
+      timeZoneLocal: translate(resolved, 'accountTimeZoneLocal'),
+      timeZoneSearch: translate(resolved, 'accountTimeZoneSearch'),
+      timeZoneEmpty: translate(resolved, 'accountTimeZoneEmpty'),
+    }
   }, [locale])
   const serverTheme = themePreference === 'light' || themePreference === 'dark'
     ? themePreference

@@ -1,46 +1,29 @@
+import {
+  BROWSER_TIME_ZONE_VALUE,
+  UTC_TIME_ZONE,
+  browserTimeZone,
+  initialTimeZoneValues,
+  isValidTimeZone,
+  timeZoneSelectionValue,
+  timeZoneValues,
+} from '@unrealshadow/ui-kit/components/time-zone-select'
 import { useSyncExternalStore } from 'react'
 
-export const BROWSER_TIME_ZONE_VALUE = 'browser'
-export const UTC_TIME_ZONE = 'UTC'
-
-const FALLBACK_TIME_ZONES = [
-  'Europe/London',
-  'Europe/Paris',
-  'Asia/Shanghai',
-  'Asia/Tokyo',
-  'America/New_York',
-  'America/Los_Angeles',
-  'Australia/Sydney',
-] as const
+export {
+  BROWSER_TIME_ZONE_VALUE,
+  UTC_TIME_ZONE,
+  browserTimeZone,
+  initialTimeZoneValues,
+  isValidTimeZone,
+  timeZoneSelectionValue,
+  timeZoneValues,
+}
 
 /**
  * Browser detection is a display fallback, never a saved preference. An
  * explicit IANA zone always wins; an unsupported saved value follows the
  * browser, and an unusable browser value falls back to UTC.
  */
-export function isValidTimeZone(value: string | null | undefined): value is string {
-  if (typeof value !== 'string') return false
-  const zone = value.trim()
-  // Intl accepts UTC offsets in some runtimes, but the account contract stores
-  // IANA identifiers only.
-  if (!zone || zone.startsWith('+') || zone.startsWith('-')) return false
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone }).format(0)
-    return true
-  } catch {
-    return false
-  }
-}
-
-export function browserTimeZone() {
-  try {
-    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
-    return isValidTimeZone(zone) ? zone : UTC_TIME_ZONE
-  } catch {
-    return UTC_TIME_ZONE
-  }
-}
-
 export function resolveAccountTimeZone(
   preference: string | null | undefined,
   browserZone: string | null | undefined = browserTimeZone(),
@@ -54,31 +37,6 @@ export function resolveAccountTimeZone(
 export function timeZonePreferenceValue(value: string | null | undefined) {
   const normalized = value?.trim()
   return !normalized || normalized === BROWSER_TIME_ZONE_VALUE ? null : normalized
-}
-
-export function timeZoneSelectionValue(preference: string | null | undefined) {
-  const normalized = typeof preference === 'string' ? preference.trim() : ''
-  return isValidTimeZone(normalized) ? normalized : BROWSER_TIME_ZONE_VALUE
-}
-
-/**
- * UTC and the current alias are enough for the first render. The full ICU list
- * is added after hydration so a difference between the server and browser ICU
- * data cannot change the collection during hydration.
- */
-export function initialTimeZoneValues(selected?: string | null) {
-  const values = [UTC_TIME_ZONE]
-  const selectedZone = timeZoneSelectionValue(selected)
-  if (selectedZone !== BROWSER_TIME_ZONE_VALUE && selectedZone !== UTC_TIME_ZONE) {
-    values.push(selectedZone)
-  }
-  return values
-}
-
-export function timeZoneValues(selected?: string | null) {
-  const values = initialTimeZoneValues(selected)
-  const supported = supportedTimeZones()
-  return [...new Set([...values, ...(supported.length ? supported : FALLBACK_TIME_ZONES)])]
 }
 
 export function safeTimeZone(value: string | null | undefined) {
@@ -174,26 +132,6 @@ function zonedDayNumber(value: Date, timeZone: string) {
 function validDate(value: string | number | Date) {
   const date = value instanceof Date ? value : new Date(value)
   return Number.isNaN(date.getTime()) ? undefined : date
-}
-
-let supportedTimeZoneCache: string[] | undefined
-
-function supportedTimeZones() {
-  if (supportedTimeZoneCache) return supportedTimeZoneCache
-  try {
-    const supportedValuesOf = (Intl as typeof Intl & {
-      supportedValuesOf?: (key: string) => string[]
-    }).supportedValuesOf
-    if (typeof supportedValuesOf !== 'function') return []
-    const values = supportedValuesOf('timeZone')
-    // These identifiers come from the runtime's own supported catalog.
-    supportedTimeZoneCache = Array.isArray(values)
-      ? values.filter((zone) => typeof zone === 'string' && zone !== UTC_TIME_ZONE)
-      : []
-    return supportedTimeZoneCache
-  } catch {
-    return []
-  }
 }
 
 function subscribeToBrowserTimeZone(notify: () => void) {

@@ -9,7 +9,7 @@ import {
   SelectValue,
 } from '@unrealshadow/ui-kit/components/select'
 
-import { TimeZoneSelect } from '#/components/time-zone-select'
+import { TimeZoneSelectField } from '@unrealshadow/ui-kit/components/time-zone-select'
 import type { ThemePreference } from '#/lib/appearance'
 import { translate } from '#/lib/i18n'
 import { useAccountTimeZone } from '#/lib/time-zone'
@@ -80,11 +80,12 @@ export function ProfilePageView() {
           <div className="grid gap-4 sm:grid-cols-2">
             <ProfileLocaleSelect account={account} t={t} />
             <ProfileThemeSelect account={account} t={t} />
-            <TimeZoneSelect
+            <TimeZoneSelectField
+              name="zone_info"
+              label={t('accountTimeZone')}
               locale={locale}
-              value={account.zoneInfo}
+              defaultValue={account.zoneInfo}
               error={flash.fields?.zone_info}
-              t={t}
             />
           </div>
         </SettingsCard>
